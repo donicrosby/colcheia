@@ -184,6 +184,25 @@ through pinned memory, a power-tier routing policy for a three-device
 engine (CPU, iGPU, NPU), and the context budget with lemonade's LLM
 co-resident.
 
+## 6. Decision (owner, 2026-11-27)
+
+Not now. The NPU spikes are created after the perf gate's initial tests are
+done, and only if the project is worth doing (`Decision: BUILD` in
+`spikes/perf-gate-results.md`). They then run in parallel with the project's
+other lanes. Prepared so creation is one command: the wiring script
+`/work/board/boards/colcheia/make-npu.py` (run inside the agent
+container) refuses to create anything unless main's verdict file says
+BUILD; `FORCE=1` overrides after an explicit owner decision and records the
+override on every task; `DRY_RUN=1` renders the bodies only.
+
+Lane shape: N1 (`spikes/101-npu-stack`) and N2 (`spikes/102-npu-iron-gemm`)
+start together as roots; both need the same NPU measurement window, which
+the owner grants by pausing the live FLM process inside lemonade-server
+(cards ask through the board, never act). N3 (`spikes/103-npu-handoff`) is
+gated on N2's kill line: best full-array GEMM at least 5 TOPS INT8 (10
+percent of the synthetic 51) on S2 or S3 at batch 4 after IRON's autotune.
+One implementation review closes the lane; landing is the coordinator's.
+
 ## Sources
 
 - AMD Ryzen AI Max+ 395 specifications: amd.com product page (NPU 50 TOPS,
