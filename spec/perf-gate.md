@@ -39,7 +39,7 @@ VERIFIED — source read at
 | `decoder_layers` | 4 |
 | `max_source_positions` | 1500 |
 | `num_mel_bins` | 128 |
-| `torch_dtype` | `"float16"` |
+| `torch_dtype` | `"float32"` (VERIFIED at the pinned commit, 2026-11-27) |
 | `attention_dropout` | 0.0 |
 | `dropout` | 0.0 |
 | `activation_function` | `"gelu"` |
@@ -81,7 +81,7 @@ d_k = d_model / encoder_attention_heads = 1280 / 20 = 64
 TFLOPS on Whisper-large-v3-turbo encoder GEMM shapes?
 
 **Gate threshold (card ruling):** minimum over shapes of median ratio of
-candiddate to baseline TFLOPS ≥ 0.75, at batch=4 and batch=16 separately.
+candidate to baseline TFLOPS ≥ 0.75, at batch=4 and batch=16 separately.
 
 ### 2.1. GEMM Shapes
 
@@ -95,7 +95,8 @@ Batch values: 1, 4, 8, 16.
 | S2 | MLP up (fc1) | M×1280 | 1280×5120 | M×5120 |
 | S3 | MLP down (fc2) | M×5120 | 5120×1280 | M×1280 |
 
-K is always 1280 and varies with the weight-matrix orientation. The Q projection
+S1 and S2 have K = 1280; S3 (fc2) has K = 5120 — the 5120-dim hidden
+activations are the K dimension of the down projection. The Q projection
 weight in PyTorch is stored as `(1280, 1280)`; the GEMM call is
 `torch.matmul(x, weight.T)` or equivalently `F.linear(x, weight)`.
 
@@ -111,42 +112,44 @@ FLOPs = 2 × M × K × N
 | S2 (MLP up) | batch×1500 | 1280 | 5120 | 19.661 | 78.643 | 157.286 | 314.573 |
 | S3 (MLP down) | batch×1500 | 5120 | 1280 | 19.661 | 78.643 | 157.286 | 314.573 |
 
-Per GEMM shape × batch, five repetitions after one warm-up. Measured independently
+Per GEMM shape × batch, five repetitions after the ten-call warm-up. Measured independently
 (not stacked inside one encoder layer — we time one GEMM at a time).
 
 ### 2.2. Baseline: rocBLAS via torch.matmul
 
-**Container:** throwaway container from `ghcr.io/nousresearch/insanely-fast-whisper-rocm`
-image (VERIFIED — the live `insanely-fast-whisper-rocm` container runs
-`torch 2.10.0+rocm7.13.0a20260513, HIP 7.13.26183`).
-
-ASSIMED — the image name must be confirmed by `docker inspect` on the live container.
+**Container:** throwaway container from
+`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main`
+(VERIFIED — docker ps/inspect on the live container, 2026-11-27: image
+`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main` running
+`torch 2.10.0+rocm7.13.0a20260513`, `HIP 7.13.26183`).
 
 **Dtype:** `torch.bfloat16` for A, B, and output.
 
 **Device:** `"cuda"` (HIP maps to cuda device index 0).
 
-**Timing:** HIP events (`torch.cuda.Event`).
+**Timing:** identical method on both sides — wall clock bracketing the call
+with `torch.cuda.synchronize()` barriers immediately before and after. Never
+mix methods across sides (GPU events on one side and wall clock on the other
+are not comparable; wall clock keeps the launch overhead inside the
+measurement on both sides, which is what the decode-shaped §3.4 regime
+needs).
 
 ```
-start = torch.cuda.Event(enable_timing=True)
-end   = torch.cuda.Event(enable_timing=True)
-
 A = torch.randn(M, K, dtype=torch.bfloat16, device="cuda")
 B = torch.randn(K, N, dtype=torch.bfloat16, device="cuda")
 
-# warm-up
+# warm-up (ten untimed calls, same count as the candidate)
 for _ in range(10): torch.matmul(A, B)
 torch.cuda.synchronize()
 
 # timed iterations (5 reps, each preceded by sync)
+import time
 for run in range(5):
     torch.cuda.synchronize()
-    start.record()
+    t0 = time.perf_counter()
     C = torch.matmul(A, B)
-    end.record()
     torch.cuda.synchronize()
-    elapsed_ms = start.elapsed_time(end)
+    elapsed_ms = (time.perf_counter() - t0) * 1000
     tflops = (2 * M * K * N) / (elapsed_ms / 1000) / 1e12
 ```
 
@@ -154,8 +157,8 @@ for run in range(5):
 The ten warm-up calls settle the autotune cache. No parameters are reset between
 repetitions; autotune state is allowed to persist.
 
-ASSIMED — `torch.matmul` on HIP rocm 7.13 dispatches to rocBLAS via
-hipBLASLt/MIOPen heuristics. The exact backend can be confirmed by setting
+ASSUMED — `torch.matmul` on HIP rocm 7.13 dispatches to rocBLAS via
+hipBLASLt/MIOpen heuristics. The exact backend can be confirmed by setting
 `TORCH_BLAS_PREFER_HIPBLASLT=1` and verifying absence of MIOpen GEMM in the
 rocm profiler.
 
@@ -164,33 +167,38 @@ rocm profiler.
 **Crate and feature:** `cubecl = { version = "0.11.4", features = ["hip"] }`,
 `cubek = { version = "0.3.1", features = ["matmul"] }`. The matmul path is
 reached through Burn's CubeCL backend, which routes `Module.forward` `Linear`
-ops to `cubek-matmul` (ASSIMED — scoping notes state Burn 0.22.1 pins cubek
+ops to `cubek-matmul` (ASSUMED — scoping notes state Burn 0.22.1 pins cubek
 0.3.x for GEMM; the exact routing dispatch is in `burn-cubecl` source. The spike
 code confirms it by logging the kernel selection).
 
 **Dtype:** bf16 (`half::bf16` in Rust, `Elem::BF16` in CubeCL).
 
-**Autotune:** cubek matmul autotunes on first launch. The coder calls each
-shape once for autotune warm-up before the five timed runs. The selected
-configuration is logged: `MatmulAutotuneKey` (VERIFIED — `cubek-matmul` 0.3.1
-exposes `tune_key::MatmulAutotuneKey`).
+**Autotune:** cubek matmul autotunes on first launch. The coder runs ten
+untimed calls per shape+batch (the first triggers autotune + compilation, the
+rest settle caches) before the five timed runs — the same warm-up count as
+the baseline. The selected configuration is logged:
+`MatmulAutotuneKey` (VERIFIED — `cubek-matmul` 0.3.1 exposes
+`tune_key::MatmulAutotuneKey`).
 
-**Timing:** `cubecl::benchmark::Benchmark` or raw `Instant::now()` bracketing
-the `client.execute()` call with a preceding `sync()`. Five repetitions after
-one warm-up per shape+batch combination.
+**Timing:** wall clock (`Instant::now()`) bracketing the `client.execute()`
+call with a preceding and trailing `client.sync()` — identical in form to the
+baseline's method. Five repetitions after the ten-call warm-up per
+shape+batch combination. (`cubecl::benchmark::Benchmark` exists at 0.11.4 —
+VERIFIED on docs.rs — and is an acceptable replacement only if it is used on
+every candidate shape; never mix methods across sides.)
 
 ```
 use std::time::Instant;
 
 // warm-up
-client.execute(workoad); // one autotune + compilation
+for _ in 0..10 { client.execute(workload); } // autotune + compilation + cache settle
 client.sync();
 
 // timed
 for run in 0..5 {
     client.sync();
     let start = Instant::now();
-    client.execute(workoad);
+    client.execute(workload);
     client.sync();
     let elapsed = start.elapsed();
     // record
@@ -211,10 +219,21 @@ min_ratio_b4 = min(median(candidate_TFLOPS_b4_s1) / median(baseline_TFLOPS_b4_s1
 ```
 For batch=16: same formula.
 
-Gate opens when `min_ratio_b4 ≥ 0.75` AND `min_ratio_b16 ≥ 0.75`.
+The ratio is computed as median(candidate TFLOPS) / median(baseline TFLOPS)
+per shape — the task ruling's "minimum over shapes of median ratios" is
+implemented here as the ratio of medians; with five repetitions of one fixed
+shape this equals the median of the per-repetition ratios up to measurement
+noise, and this spec pins the ratio-of-medians reading.
 
-If either fails, spike 001 **FAILS**. Spike 002 still runs (shapes recorded, no
-gate). Spike 003 is marked NOT RUN. A consolidated verdict table is written.
+Gate opens when `min_ratio_b4 ≥ 0.75` AND `min_ratio_b16 ≥ 0.75` AND
+numerics pass on **every gated shape** (S1, S2, S3 at batch 4 and batch 16,
+§7). A shape that fails numerics is **never dropped from the min** — a
+numerics failure on any gated shape closes the gate even if every ratio
+passes.
+
+If either ratio fails, or any gated shape fails numerics, spike 001
+**FAILS**. Spike 002 still runs (shapes recorded, no gate). Spike 003 is
+marked NOT RUN. A consolidated verdict table is written.
 
 ## 3. Spike 002: Attention, Conv1d, and STFT Parity
 
@@ -224,16 +243,20 @@ hard gate.
 
 ### 3.1. Attention
 
-**Baseline:** `torch.nn.functional.scaled_dot_product_attention` on the same QKV
-shapes as 001. bf16. Five reps after one warm-up.
+**Baseline:** `torch.nn.functional.scaled_dot_product_attention` on the same
+QKV shapes as the candidate. bf16. Five reps after the ten-call warm-up.
 
 **Candidate:** cubek attention via Burn's CubeCL backend. bf16. Feature flag
-`cubek = { features = ["attention"] }`. cubek 0.3.1 ships FlashAttention forward
-pass (VERIFIED — docs.rs shows `cubek_attention::forward` module, `mma`, `unit`,
-`multi-rows` variants).
+`cubek = { features = ["attention"] }`. cubek 0.3.1 ships a FlashAttention
+forward pass (VERIFIED — `cubek_attention::forward` module exists at 0.3.1 on
+docs.rs; the exact entry point and variant list must be pinned from the tag
+source at implementation time). Pin the candidate's tensor-layout convention
+from the tag before writing the harness.
 
-Q, K, V tensors: shape `(M, 20, 64)` in bf16. M = batch × 1500. No attenntion
-mask (Whisper encoder is unmasked). Five reps after one warm-up.
+Q, K, V tensors: shape `(batch, 20, 1500, 64)` — (batch, heads, sequence,
+d_k) — in bf16, for both sides. M in the GEMM sense (batch × 1500) is **not**
+an attention tensor dimension. No attention mask (Whisper encoder is
+unmasked). Five reps after the ten-call warm-up.
 
 ### 3.2. Conv1d
 
@@ -245,25 +268,38 @@ the Whisper encoder stem:
 | conv1 | (batch,128,3000) | (1280,128,3) | 1 | (batch,1280,3000) |
 | conv2 | (batch,1280,3000) | (1280,1280,3) | 2 | (batch,1280,1500) |
 
-bf16. Five reps after one warm-up.
+bf16. Five reps after the ten-call warm-up.
 
 **Candidate:** `burn-cubecl` `conv_forward` (VERIFIED — burn-cubecl 0.22.1
-`kernel::conv::conv_forward`). bf16. Five reps after one warm-up.
+`kernel::conv::conv_forward`). bf16. Five reps after the ten-call warm-up.
 
 ### 3.3. STFT
 
-**Baseline:** `torch.stft(input, n_fft=1024, hop_length=256, win_length=1024,
-window=torch.hann_window(1024, device="cuda"), center=True, return_complex=True,
-onesided=True)` (VERIFIED — PyTorch 2.7 docs at
-<https://pytorch.org/docs/stable/generated/torch.stft.html>). Input: mel
-spectrogram tensor of shape `(1, 3000)` to stand in for pre-conv stem audio,
-or a raw waveform tensor `(1, 480000)` at 16 kHHz. bf16. Five reps after one
-warm-up.
+Two window configurations, both measured, Whisper's first:
 
-**Candidate:** `burn_signal::stft(signal, window, StftOptions { n_fft: 1024,
-hop_length: 256, center: true, pad_mode: "reflect", ... })`. bf16. Five reps
-after one autotune warm-up (VERIFIED — burn-signal 0.22.0 docs.rs: `stft` returns
-`[batch, n_frames, n_freqs, 2]`).
+1. **Whisper frontend (STT):** n_fft 400, hop_length 160, win_length 400,
+   Hann window, center=True, 16 kHz — 30 s of audio (480 000 samples) yields
+   the 3000 frames the encoder consumes. Baseline:
+   `torch.stft(input, n_fft=400, hop_length=160, win_length=400,
+   window=torch.hann_window(400, device="cuda"), center=True,
+   return_complex=True, onesided=True)` (VERIFIED — PyTorch docs at
+   <https://pytorch.org/docs/stable/generated/torch.stft.html>). Input: raw
+   waveform `(16, 480000)` at 16 kHz.
+2. **Codec frontend (TTS, EnCodec/Mimi-class):** n_fft 1024, hop_length 256,
+   win_length 1024, Hann window, 24 kHz. Input: raw waveform `(16, 720000)`
+   at 24 kHz (30 s).
+
+An STFT takes a waveform — never feed the mel spectrogram through it. bf16 on
+both sides (ASSUMED — if `torch.stft` rejects bf16 on this build, fall back
+to fp32 for both sides and record the deviation). Five reps after the
+ten-call warm-up.
+
+**Candidate:** `burn_signal::stft(signal, window, StftOptions { n_fft,
+hop_length, center, onesided, win_length })` (VERIFIED — burn-signal 0.22.1
+docs.rs: `pub fn stft` and `StftOptions` with fields n_fft, hop_length,
+win_length, center, onesided; there is no `pad_mode` field). bf16. Returns
+`[..., n_frames, n_freqs, 2]` with the last dimension holding
+[real, imaginary]. Five reps after the ten-call warm-up.
 
 ### 3.4. Decode-Shaped Small GEMMs (Launch-Overhead Regime)
 
@@ -272,12 +308,13 @@ kernel launch overhead dominates.
 
 | Shape ID | A (M×K) | B (K×N) | M values |
 |---|---|---|---|
-| D1 (decoder self-attn Q/K/V) | M×1280 | 1280×1280 | 1, 2, 4, 8, 16 × batch_{1,4} |
-| D2 (decoder cross-attn Q) | M×1280 | 1280×1280 | 1, 2, 4, 8, 16 × batch_{1,4} |
-| D3 (decoder MLP up) | M×1280 | 1280×5120 | 1, 2, 4, 8, 16 × batch_{1,4} |
-| D4 (decoder MLP down) | M×5120 | 5120×1280 | 1, 2, 4, 8, 16 × batch_{1,4} |
+| D1 (decoder self-attn Q/K/V) | M×1280 | 1280×1280 | M ∈ {1, 2, 4, 8, 16} tokens per sequence × batch ∈ {1, 4} |
+| D2 (decoder cross-attn Q) | M×1280 | 1280×1280 | same as D1 (identical shape, kept as a separate row) |
+| D3 (decoder MLP up) | M×1280 | 1280×5120 | same as D1 |
+| D4 (decoder MLP down) | M×5120 | 5120×1280 | same as D1 |
 
-Same baseline and candidate timing discipline as 001. No gate; ratios recorded.
+Total GEMM M = tokens-per-sequence × batch. Same baseline and candidate
+timing discipline as 001. No gate; ratios recorded.
 
 ### 3.5. Output
 
@@ -296,7 +333,8 @@ faster-whisper (CTranslate2) on the same box: RTF.
 **Container:** throwaway container from `ghcr.io/donicrosby/speakeasy:rocm`
 image, with models volume mounted read-only:
 `- v speakeasy_speakeasy_models:/models:ro` (card ruling: never inside the
-live container).
+live container; VERIFIED — docker inspect speakeasy, 2026-11-27: volume
+`speakeasy_speakeasy_models` mounted at `/models`).
 
 VERIFIED — the speakeasy image ships CTranslate2 4.8.2 built from source
 against ROCm 10.1 (read from `/work/workspace/speakeasy/Dockerfile.rocm`,
@@ -305,8 +343,12 @@ lines 75–90).
 **Entry point:** `WhisperModel.encode(features)` — encoder-only forward pass.
 VERIFIED — `faster-whisper` source at commit
 `bced5f04c09967b91ced5d2d605e4c9853b2479e`, method `encode()` at
-<https://github.com/SYSTRAN/faster-whisper/blob/bced5f04/faster_whisper/transcribe.py>.
-Returns `ctranslate2.StorageView`. Takes mel spectrogram features `(1, 128, 3000)`.
+<https://github.com/SYSTRAN/faster-whisper/blob/bced5f04/faster_whisper/transcribe.py>
+(L819): `def encode(self, features: np.ndarray) -> ctranslate2.StorageView`.
+Returns `ctranslate2.StorageView`. Takes mel spectrogram features of shape
+`(128, 3000)` in float32 — `encode()` adds the batch dimension itself via
+`np.expand_dims(features, 0)` (L826), so the caller must NOT pass an
+already-batched `(1, 128, 3000)` array.
 
 **Timing:** wall clock from `encode()` call to return. The method copies
 the NumPy array to CTranslate2 storage, runs the encoder, and copies the
@@ -317,29 +359,41 @@ import time, numpy as np
 import faster_whisper
 
 model = faster_whisper.WhisperModel(
-    "/models/models--mobiuslabsgmbh--faster-whisper-large-v3-turbo",
+    "/models/hub/models--mobiuslabsgmbh--faster-whisper-large-v3-turbo/snapshots/<hash>",
     device="cuda",
     compute_type="float16",
     local_files_only=True,
 )
+# <hash> is the snapshot directory inside the HF cache layout — resolve it with
+# os.listdir at runtime. The volume is `speakeasy_speakeasy_models` mounted at
+# /models (VERIFIED — docker inspect speakeasy, 2026-11-27); the model lives
+# under /models/hub/.
 
-mel = np.random.randn(1, 128, 3000).astype(np.float16)  # or load real audio
+mel = np.random.randn(128, 3000).astype(np.float32)  # or load real audio
 
-# warm-up
-_ = model.encode(mel)
+# warm-up (ten untimed calls, same count as the candidate)
+for _ in range(10):
+    _ = model.encode(mel)
 
 # timed
 for run in range(5):
-    t0 = time.per_counter()
+    torch.cuda.synchronize()
+    t0 = time.perf_counter()
     output = model.encode(mel)
     torch.cuda.synchronize()  # if torch is importable
-    elapsed = time.per_counter() - t0
+    elapsed = time.perf_counter() - t0
     # record
 ```
 
-ASSIMED — `torch.cuda.synchronize()` works in the speakeasy container because
-it ships `torch 2.14.0+rocm10.1.0` (Dockerfile line 8). If import fails,
-use `cudaDeviceSynchronize()` through ctypes on `libamdhip64.so`.
+ASSUMED — `torch.cuda.synchronize()` works in the speakeasy container because
+the venv ships `torch 2.14.0+rocm10.1.0` (VERIFIED 2026-11-27:
+`/app/.venv/lib/python3.12/site-packages` contains
+`torch-2.14.0+rocm10.1.0.dist-info`; `/app/.venv/bin/python3 -c "import torch"`
+succeeds with `torch.cuda.is_available() == True`. The system `python3` has no
+torch — always invoke the script with `/app/.venv/bin/python3`). If the import
+ever fails, use `hipDeviceSynchronize()` through ctypes on `libamdhip64.so`;
+CTranslate2's `encode()` is itself synchronous, so wall-clock `perf_counter`
+alone is the accepted fallback.
 
 **What is timed:** the full encoder forward pass (conv1 → conv2 → positional
 embed → 32 pre-LN blocks → final layer norm). The mel extraction from raw audio
@@ -354,26 +408,38 @@ Kernels deployed through CubeCL HIP. Feature flags:
 
 ```toml
 cubecl = { version = "0.11.4", features = ["hip"] }
-burn = { version = "0.22.1", features = ["cubecl-hip"] }
+burn = { version = "0.22.1" }
+burn-cubecl = { version = "0.22.1", features = ["hip"] }
 cubek = { version = "0.3.1", features = ["matmul", "attention", "convolution", "reduce"] }
 burn-signal = { version = "0.22.1" }
 ```
 
+(VERIFIED against the crates.io sparse index, 2026-11-27: `burn` 0.22.1 has NO
+backend features — backend selection lives on the backend crates, and
+`burn-cubecl` 0.22.1 exposes the `hip` feature. An earlier draft of this spec
+wrote `burn = { features = ["cubecl-hip"] }`, which does not exist.)
+
 The Burn Whisper encoder module must:
 
 1. Port the conv1d stem (conv1 + GELU + conv2 + GELU).
-2. Port the positional embedding (sinusoidal, size 1500×1280, not trained).
+2. Load the positional embedding, size 1500×1280, from the checkpoint —
+   `model.encoder.embed_positions.weight` (VERIFIED present in the
+   safetensors header at the pinned commit, 2026-11-27). It is initialized
+   from sinusoids in the HF source and then trained: the checkpoint value is
+   the trained one and MUST be loaded, not recomputed. Sinusoids are only
+   the initialization fallback if the checkpoint tensor were absent.
 3. Implement 32 pre-LN blocks: self-attention + MLP, each as a residual branch.
 4. Apply final LayerNorm.
 5. Take input `(1, 128, 3000)` in bf16 and return `(1, 1500, 1280)` in bf16.
 
-ASSIMED — Burn's CubeCL backend routes `Linear` ops to cubek matmul, conv1d
+ASSUMED — Burn's CubeCL backend routes `Linear` ops to cubek matmul, conv1d
 ops to `burn-cubecl` `kernel::conv::conv_forward`, and the attention ops
 to cubek attention. The spike code confirms the kernel path by logging the
 selected kernel at runtime.
 
 **Timing:** wall clock from `module.forward(input)` call to return, with
-`client.sync()` before and after. Five repetitions after one autotune warm-up.
+`client.sync()` before and after. Five repetitions after the ten-call
+untimed warm-up.
 
 ### 4.3. Pass / Fail
 
@@ -386,31 +452,31 @@ baseline RTF × 2 is the "worth building" ceiling.
 ### 5.1. rocBLAS (Spike 001)
 
 - **API:** `torch.matmul(A, B)` with A, B in `torch.bfloat16` on `device="cuda"`.
-- **Warm-up:** 10 untimed calls per shape.
-- **Timing:** `torch.cuda.Event` record/elapsed_time, with `torch.cuda.synchronize()`
-  barriers bracketing. Five repetitions.
+- **Warm-up:** ten untimed calls per shape (the warm-up phase).
+- **Timing:** wall clock with `torch.cuda.synchronize()` barriers bracketing —
+  the same method as the candidate (§6.1). Five repetitions.
 - **Cache:** rocBLAS autotune heap persists between repetitions.
 
 ### 5.2. torch SDPA (Spike 002)
 
 - **API:** `torch.nn.functional.scaled_dot_product_attention(query, key, value,
   attn_mask=None, dropout_p=0.0, is_causal=False)`. bf16.
-- **Warm-up:** 10 untimed calls. Five reps.
+- **Warm-up:** ten untimed calls. Five reps.
 
 ### 5.3. torch conv1d (Spike 002)
 
 - **API:** `torch.nn.functional.conv1d(input, weight, bias, stride, padding=1)`.
-  bf16. Five reps after 10 warm-ups.
+  bf16. Five reps after ten warm-ups.
 
 ### 5.4. torch.stft (Spike 002)
 
-- **API:** `torch.stft(...)`. bf16 complex-valued input (or real with `return_complex=True`).
-  Five reps after 10 warm-ups.
+- **API:** `torch.stft(...)` on a real waveform with `return_complex=True`.
+  bf16 (fp32 fallback per §3.3). Five reps after ten warm-ups.
 
 ### 5.5. CTranslate2 Encoder (Spike 003)
 
 - **API:** `model.encode(features)` as described in §4.1.
-- **Warm-up:** one call. Five reps. Wall clock + GPU sync.
+- **Warm-up:** ten untimed calls. Five reps. Wall clock + GPU sync.
 
 ## 6. Candidate Definitions
 
@@ -420,10 +486,11 @@ baseline RTF × 2 is the "worth building" ceiling.
 - **Backend:** HIP via `cubecl-hip 0.11.0` → `cubecl-hip-sys 7.14.6085001`
   (VERIFIED — `cubecl-hip` 0.11.0 dependency list at <https://crates.io/crates/cubecl-hip>).
 - **Matmul path:** cubek matmul reached through Burn's CubeCL backend.
-  ASSIMED — explicit routing confirmed by spike code logging.
-- **Warm-up:** one call per shape+batch (triggers autotune + compilation).
+  ASSUMED — explicit routing confirmed by spike code logging.
+- **Warm-up:** ten untimed calls per shape+batch (first triggers autotune +
+  compilation; §2.3).
 - **Timing:** `Instant::now()` bracketing `client.execute()` with `client.sync()`
-  bars. Five reps.
+  barriers — same method as the baseline (§5.1). Five reps.
 - **Kernel config:** logged per shape. Field `matmul_autotune_key` in results.
 
 ### 6.2. cubek Attention (Spike 002)
@@ -435,14 +502,14 @@ baseline RTF × 2 is the "worth building" ceiling.
 ### 6.3. Burn Conv1d (Spike 002)
 
 - **Crate:** `burn-cubecl = { version = "0.22.1" }`.
-- **Path:** `kernel::conv::conv_forward` with `ConvStrrategy` enum.
+- **Path:** `kernel::conv::conv_forward` with `ConvStrategy` enum.
   VERIFIED — burn-cubecl 0.22.1 module structure.
 
 ### 6.4. burn-signal STFT (Spike 002)
 
 - **Crate:** `burn-signal = { version = "0.22.1" }`.
-- **API:** `burn_signal::stft(signal, window, options)` → `[batch, n_frames, n_freqs, 2]`.
-  VERIFIED — burn-signal 0.22.0 docs.rs. bf16.
+- **API:** `burn_signal::stft(signal, window, options)` → `[..., n_frames, n_freqs, 2]`.
+  VERIFIED — burn-signal 0.22.1 docs.rs. bf16.
 
 ## 7. Numerics
 
@@ -455,42 +522,62 @@ Every spike records numerics alongside performance. The reference is fp32 torch.
 4. For STFT: fp32 stft.
 5. For encoder line: fp32 encoder forward (torch, same weights).
 
-**Error metric:** maximum absolute error (MAE) and mean relative error (MRE)
-per output element. Quantiles: P50, P95, P99, P100.
+**Error metric:** per-row relative Frobenius error, against the same fp32
+reference for baseline and candidate alike:
 
 ```
-MAE = max(|candidate_f32 - ref_f32|)
-MRE = mean(|candidate_f32 - ref_f32| / (|ref_f32| + 1e-8))
+RFE_row = || candidate_row - ref_row ||_F / (|| ref_row ||_F + 1e-8)
+RFE     = median over rows of RFE_row
 ```
 
-**Tolerances per dtype:**
-- bf16: MAE ≤ 1e-2, MRE ≤ 1e-3. Any element exceeding MAE of 0.1 is a numerics failure.
-- fp16: MAE ≤ 1e-3, MRE ≤ 1e-4 (for CTranslate2 baseline in 003; encoder is
-  fp16 not bf16).
+Quantiles of the per-row RFE (P50, P95, P99, P100) are recorded in the raw
+JSON. Absolute-error statistics may be reported alongside but are not
+pass/fail criteria — with randn inputs and K = 5120 the outputs have
+magnitude ≈ 72, and bf16's eight-bit mantissa puts the absolute rounding
+error of a CORRECT kernel around 0.1–1.0 on the largest elements, so any
+absolute-error bar tight enough to catch wrong kernels also fails correct
+ones.
 
-**What counts as numerics failure:** more than 0.01 percent of output elements
-exceeding MAE = 0.1 for bf16, or more than 0.001 percent for fp16. A single
-NaN or Inf is a numerics failure regardless of count.
+**Tolerances (baseline-relative, k = 2):**
 
-If a shape fails numerics, it is recorded but does NOT gate perf. The perf gate
-only uses bf16 shapes that pass numerics. If all shapes of one dtype fail
-numerics, spike 001 FAILS regardless of perf — we cannot build on wrong math.
+- A candidate passes a shape when `RFE_candidate ≤ k × RFE_baseline` on the
+  same shape and inputs, with k = 2, and no NaN or Inf anywhere in the
+  candidate output.
+- Rationale: the rocBLAS baseline at bf16 embodies the achievable error on
+  this hardware; a correct CubeCL kernel lands near it, while a wrong kernel
+  (transposed operands, wrong accumulation, bad tiling) blows past 2×.
+- fp16 in spike 003 uses the same baseline-relative rule (the CTranslate2
+  baseline is fp16; the Burn candidate runs bf16, and the comparison is made
+  against the same fp32 reference on both sides).
+
+**What counts as numerics failure:** `RFE_candidate > 2 × RFE_baseline`, any
+NaN or Inf in the candidate output, or a missing reference. If the BASELINE
+itself fails against the fp32 reference, record it — it is a measurement
+problem, not a candidate failure.
+
+A single NaN or Inf is a numerics failure regardless of count.
+
+If a gated shape fails numerics, the gate CLOSES (§2.4, §9.1) — a shape is
+never dropped from the gate's min because it failed numerics, and a numerics
+failure overrides passing ratios. If all shapes of one dtype fail numerics,
+spike 001 FAILS regardless of perf — we cannot build on wrong math.
 
 ## 8. Measurement Discipline
 
 ### 8.1. Repetitions
 
-Five repetitions after one warm-up. Report **min** and **median**, never a
-single run. The warm-up is not counted in either.
+Five repetitions after one ten-call warm-up phase (§5). Report **min** and
+**median**, never a single run. The warm-up is not counted in either.
 
 ### 8.2. Co-Tenant Snapshot
 
-Before the first run and after the last run, record:
+Before and after **each shape × batch measurement** (every raw-results JSON
+object carries its own before/after snapshot):
 
 ```bash
-docker stats --no-stream --format "{{.Name}},{{.CPUPerc}},{{. MemUsage}},{{.MemPerc}}" \
+docker stats --no-stream --format "{{.Name}},{{.CPUPerc}},{{.MemUsage}},{{.MemPerc}}" \
   $(docker ps --filter "name=speakeasy" --filter "name=insanely-fast" \
-     --filter "name=lemonade-server" -q)
+     --filter "name=lemonade-server" --filter "name=spike5" -q)
 ```
 
 And the GPU state:
@@ -506,6 +593,11 @@ missing or a sysfs file is unreadable, record `"not_measured"`.
 
 ### 8.3. Raw Result JSON Schema
 
+One JSON object per shape × batch. Objects are written to a mounted writable
+directory (§10.4) and committed next to the spike's code (spikes README:
+"results land next to each spike's code") **before** the consolidated verdict
+(§9.4) is written — the verdict cites the raw files.
+
 ```json
 {
   "spike": "001",
@@ -516,28 +608,28 @@ missing or a sysfs file is unreadable, record `"not_measured"`.
   "N": 1280,
   "dtype_baseline": "bf16",
   "dtype_candidate": "bf16",
-  "co_tenants_before": { "docker_stats": "...", "mem_info_vram_used": 12345, ... },
-  "co_tenants_after": { ... },
-  "container_baseline": "insanely-fast-whisper-rocm: torch 2.10.0+rocm7.13, HIP 7.13.26183",
-  "container_candidate": "insanely-fast-whisper-rocm: cubecl 0.11.4, cubek 0.3.1, Rust 1.98.1",
-  "kernel_config_candidate": { "matmul_autotune_key": {...} },
-  "warm_up_iters": 1,
+  "co_tenants_before": { "docker_stats": "...", "mem_info_vram_used": 12345 },
+  "co_tenants_after": { "docker_stats": "...", "mem_info_vram_used": 12345 },
+  "container_baseline": "ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main: torch 2.10.0+rocm7.13, HIP 7.13.26183",
+  "container_candidate": "ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main: cubecl 0.11.4, cubek 0.3.1, Rust 1.98.1",
+  "kernel_config_candidate": { "matmul_autotune_key": {} },
+  "warm_up_iters": 10,
   "reps": 5,
   "timing_unit": "ms",
-  "timing_method": "HIP events (baseline), Instant (candidate)",
+  "timing_method": "wall clock + sync (identical on both sides)",
   "elapsed_ms_baseline": [1.23, 1.21, 1.22, 1.24, 1.23],
   "elapsed_ms_candidate": [2.45, 2.41, 2.42, 2.44, 2.43],
   "elapsed_min_ms_baseline": 1.21,
   "elapsed_median_ms_baseline": 1.23,
   "elapsed_min_ms_candidate": 2.41,
   "elapsed_median_ms_candidate": 2.43,
-  "tflops_baseline": [4.00, 4.07, 4.03, 3.97, 4.00],
-  "tflops_candidate": [2.01, 2.05, 2.04, 2.03, 2.04],
-  "ratio_median": 0.506,
-  "numerics_mae_baseline_vs_fp32ref": 0.0003,
-  "numerics_mre_baseline_vs_fp32ref": 0.0001,
-  "numerics_mae_candidate_vs_fp32ref": 0.0012,
-  "numerics_mre_candidate_vs_fp32ref": 0.0003,
+  "tflops_baseline": [63.94, 65.00, 64.46, 63.42, 63.94],
+  "tflops_candidate": [32.10, 32.63, 32.50, 32.23, 32.36],
+  "ratio_median": 0.507,
+  "rfe_row_quantiles_baseline": { "p50": 0.0, "p95": 0.0, "p99": 0.0, "p100": 0.0 },
+  "rfe_row_quantiles_candidate": { "p50": 0.0, "p95": 0.0, "p99": 0.0, "p100": 0.0 },
+  "rfe_median_baseline": 0.0016,
+  "rfe_median_candidate": 0.0018,
   "numerics_pass": true
 }
 ```
@@ -559,14 +651,15 @@ missing or a sysfs file is unreadable, record `"not_measured"`.
 
 When baseline and candidate run in different containers, the spec states why
 comparison is valid: "one kernel driver, one GPU" (AGENTS.md, line 36).
-Each result records both containers' userspace versions (HIP, troch, ROCm).
+Each result records both containers' userspace versions (HIP, torch, ROCm).
 
 ## 9. Pass / Fail Semantics
 
 ### 9.1. Spike 001
 
 ```
-if min_ratio_b4 < 0.75 or min_ratio_b16 < 0.75:
+numerics_pass_001 = all gated shapes (S1, S2, S3 at batch 4 and batch 16) pass §7
+if min_ratio_b4 < 0.75 or min_ratio_b16 < 0.75 or not numerics_pass_001:
     verdict = "GATE CLOSED"
     spike_003 = "NOT RUN"
 else:
@@ -592,21 +685,25 @@ else:
     NOT RUN
 ```
 
-### 9.4. Consoliddated Verdict
+### 9.4. Consolidated Verdict
 
 A single markdown file `spikes/perf-gate-results.md` carries:
 
 ```
-## Consoliddated Perf Gate Verdict
+## Consolidated Perf Gate Verdict
 
 | Spike | Status | Key Finding |
 |---|---|---|
-| 001 | GATE OPEN / GATE CLOSED | min ratio: X.XX (batch 4), X.XX (batch 16) |
+| 001 | GATE OPEN / GATE CLOSED | min ratio: X.XX (batch 4), X.XX (batch 16); numerics: PASS/FAIL |
 | 002 | COMPLETED | ... |
-| 003 | RUN / NOT RUN | RTF: X.XXX (baseline), X.XXX (candidate) |
+| 003 | RUNS / NOT RUN | RTF: X.XXX (baseline), X.XXX (candidate) |
 
-**Decision:** BUILD / RE-PLAN
+**Decision:** BUILD / RE-PLAN / ASSESS
 ```
+
+The consolidated verdict is written only after every raw-results JSON object
+(§8.3) exists and is committed next to its spike's code; each verdict row
+cites the raw files it summarizes.
 
 If 001 fails the gate, Decision is RE-PLAN (roadmap re-planned before any
 engine code). If 001 opens but 003 RTF > 2× baseline, Decision is ASSESS
@@ -618,7 +715,7 @@ engine code). If 001 opens but 003 RTF > 2× baseline, Decision is ASSESS
 
 | Spike | Container | Image | Key Libraries |
 |---|---|---|---|
-| 001, 002 | throwaway `baseline-001` | `ghcr.io/nousresearch/insanely-fast-whisper-rocm` | torch 2.10.0+rocm7.13, HIP 7.13.26183 |
+| 001, 002 | throwaway `baseline-001` | `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main` | torch 2.10.0+rocm7.13, HIP 7.13.26183 |
 | 003 | throwaway `baseline-003` | `ghcr.io/donicrosby/speakeasy:rocm` | CTranslate2 4.8.2, ROCm 10.1 |
 
 Baseline-001/002 uses the same image as the live `insanely-fast-whisper-rocm`
@@ -630,29 +727,39 @@ Baseline-003 uses the speakeasy image with models volume mounted read-only:
 
 ### 10.2. Candidate Container
 
-**Image:** `ghcr.io/nousresearch/insanely-fast-whisper-rocm` (same as baseline
-001/002). This image carries HIP 7.13 runtime libraries: `libamdhip64.so` and
-`libhiprtc.so`.
+**Image:** `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main` (same as
+baseline 001/002). This image carries the HIP 7.13 runtime libraries:
+(VERIFIED — docker exec in the live image, 2026-11-27:
+`/opt/rocm/core-7.13/lib` holds unversioned `libamdhip64.so` and
+`libhiprtc.so` alongside their `.so.7` files). The directory is NOT in
+`ldconfig` and the image env leaves `LD_LIBRARY_PATH` empty, so the
+`LD_LIBRARY_PATH` export in §10.4 is REQUIRED; the §10.3 symlink step is a
+no-op in this image (the unversioned names already exist) and matters only
+in wheel-bundled layouts like speakeasy's.
 
 **Why this image:** it provides the HIP runtime CubeCL HIP needs at runtime.
-The candidate binary compiles in the sandbox (no ROCm needed at compile time)
-and runs inside this container where HIP libraries are reachable.
 
-**Rust toolchain:** bind-mount the sandbox cargo home into the container:
+**Build inside the container:** the candidate builds inside the ROCm
+container, not in the sandbox — a sandbox-built binary must then run against
+the container's glibc, and nothing in the spec checks that ABI assumption.
+Bind-mount the coder's own worktree plus persistent cargo/target volumes
+into the container:
 
 ```
-- v /home/user/.cargo:/home/user/.cargo:ro
-- v /home/user/.rustup:/home/user/.rustup:ro
-- v /work/workspace/colcheia:/workspace:ro
+- v /work/workspace/colcheia/.checkouts/<card>:/workspace
+- v <persistent cargo registry volume>:/cargo-registry
+- v <persistent target volume>:/workspace/target
 ```
 
-ASSIMED — the sandbox Rust 1.98.1 toolchain binary is ABI-compatible with
-the container's Ubuntu libc. Confirm by running `rustc --version` inside the
-container after bind-mount. If it segfaults, install Rust via `rustup` inside
-the container instead.
+Never mount the shared checkout at `/work/workspace/colcheia` — it is
+the coordinator's, sits on `main` without spike code, and is read-only.
 
-**Alterrnative (if bind-mount fails):** install Rust in the container at
-startup:
+**Fallback (only if the in-container build is impossible):** build in the
+sandbox and copy the binary in, after verifying `rustc --version` runs
+inside the container against the bind-mounted toolchain — the sandbox Rust
+1.98.1 being ABI-compatible with the container's libc is an ASSUMED property
+that must then be checked explicitly. If it fails, install Rust in the
+container at startup:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.98.1
@@ -674,14 +781,14 @@ vec![
 ```
 
 Where `name` is `"amdhip64"` or `"hiprtc"`. It does NOT probe `.so.7` or other
-versioned sufffixes.
+versioned suffixes.
 
 **Pitfall:** if the container's HIP libraries are versioned (e.g.,
 `libamdhip64.so.7` with no `libamdhip64.so`), the loader finds nothing
 and `is_available()` returns false. The error is silent — CubeCL reports "no
 devices" because it never loaded the library.
 
-**Fix (ASSIMED — must be verified per container at runtime):**
+**Fix (ASSUMED — must be verified per container at runtime):**
 
 ```bash
 cd $(dirname $(find / -name "libamdhip64.so*" -type f 2>/dev/null | head -1))
@@ -701,34 +808,42 @@ the HIP libraries must be present and on `LD_LIBRARY_PATH`.
 
 ### 10.4. Run Commands
 
+`<worktree>` below is the coder's own worktree
+(`/work/workspace/colcheia/.checkouts/<card>`), never the shared
+checkout. Every command mounts a writable results directory — the containers
+run with `--rm`, so anything written to the container filesystem is lost, and
+the raw results JSON (§8.3) is a deliverable.
+
 **Baseline 001/002 (torch):**
 
 ```bash
 docker run --rm --name baseline-001 \
   --device /dev/kfd --device /dev/dri \
-  -v /work/workspace/colcheia:/workspace:ro \
-  ghcr.io/nousresearch/insanely-fast-whisper-rocm \
-  python3 /workspace/spikes/001-gemm-parity/baseline_gemm.py
+  -v <worktree>:/workspace:ro \
+  -v <worktree>/spikes/001-gemm-parity/results:/results \
+  ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main \
+  python3 /workspace/spikes/001-gemm-parity/baseline_gemm.py --out /results
 ```
+
+(Spike 002's baseline runs the same way against
+`spikes/002-attention-conv-stft-parity/baseline_attn_conv_stft.py`.)
 
 **Candidate 001:**
 
 ```bash
-# Build in sandbox
-cd /work/workspace/colcheia
-cargo build --release --bin spike-001-candidate
-
-# Run in container
+# Build INSIDE the container (§10.2): bind-mount the worktree plus persistent
+# cargo/target volumes, then cargo build there.
 docker run --rm --name candidate-001 \
   --device /dev/kfd --device /dev/dri \
-  -v /work/workspace/colcheia:/workspace:ro \
-  -v /home/user/.cargo:/home/user/.cargo:ro \
-  ghcr.io/nousresearch/insanely-fast-whisper-rocm \
+  -v <worktree>:/workspace \
+  -v <cargo-registry-volume>:/cargo-registry \
+  -v <worktree>/spikes/001-gemm-parity/results:/results \
+  ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main \
   /bin/bash -c '
-    cd /workspace
-    # Apply HIP library symlink fix if needed
+    export CARGO_HOME=/cargo-registry
+    cd /workspace/spikes/001-gemm-parity && cargo build --release
     export LD_LIBRARY_PATH=$(dirname $(find / -name "libamdhip64.so*" -type f 2>/dev/null | head -1))
-    ./target/release/spike-001-candidate
+    ./target/release/spike-001-candidate --out /results
   '
 ```
 
@@ -737,25 +852,28 @@ docker run --rm --name candidate-001 \
 ```bash
 docker run --rm --name baseline-003 \
   --device /dev/kfd --device /dev/dri \
+  -v <worktree>:/workspace:ro \
+  -v <worktree>/spikes/003-whisper-encoder-line/results:/results \
   -v speakeasy_speakeasy_models:/models:ro \
   ghcr.io/donicrosby/speakeasy:rocm \
-  /app/.venv/bin/python3 /workspace/spikes/003-whisper-encoder-line/baseline_encoder.py
+  /app/.venv/bin/python3 /workspace/spikes/003-whisper-encoder-line/baseline_encoder.py --out /results
 ```
 
 ## 11. Risks and Unknowns
 
 | # | Risk | Resolution | Owner |
 |---|---|---|---|
-| R1 | cubecl-hip-sys 7.14.6085001 bindings may be ABI-incompatible with HIP 7.13 runtime in `insanely-fast-whisper-rocm`. | Run the CubeCL probe binary. If `is_available()` returns false or launch fails, fall back to building in `speakeasy:rocm` image (ROCm 10.1) with `CUBECL_HIP_SYS_HIP_VERSION_OVERRIDE=60850`. | Coder |
+| R1 | cubecl-hip-sys 7.14.6085001 bindings may be ABI-incompatible with HIP 7.13 runtime in the candidate image. | Run the CubeCL probe binary (ships with cubecl-hip-sys). If `is_available()` returns false or launch fails, record the loader error verbatim. NOTE (reviewer, verified 2026-11-27): the draft's `CUBECL_HIP_SYS_HIP_VERSION_OVERRIDE=60850` fallback could not be verified — no such env var appears in `cubecl-hip-sys` `build.rs` at main; version selection on crates.io is by cargo features `hip_41134` … `hip_60850`, and `hip_60850` targets an OLDER HIP (6.08.50), a downgrade against the image's 7.13. Pin the real selection mechanism from the tag before using any override. | Coder |
 | R2 | `libamdhip64.so` symlink missing in candidate container. | Apply the symlink fix (§10.3) and verify with `cubecl::Device::default()`. If fix fails, record the actual library filenames and note which symlink was needed. | Coder |
 | R3 | Burn's CubeCL backend may not route `Linear` to cubek matmul in all cases. | Instrument the candidate binary to log the kernel selected at runtime. If a shape falls back to a generic path, record the ratio for both paths and note the fallback. | Coder |
-| R4 | cubek attention 0.3.1 may not support unmasked self-attention with M=24000 (batch=16). | Test with decreasing M. If M=24000 fails (OOM or timeout), record M=12000 (batch=8) as the top end and note the limit. | Coder |
+| R4 | cubek attention 0.3.1 may not support unmasked self-attention at batch 16 (sequence 1500, 20 heads, d_k 64). | Test with decreasing batch. If batch 16 fails (OOM or timeout), record batch 8 as the top end and note the limit. | Coder |
 | R5 | CTranslate2 encoder via speakeasy image may not match the live server's exact configuration (e.g., different `intra_threads` / `inter_threads`). | Match the live server's `WhisperModel` constructor arguments. Read them from the live server if accessible (e.g., inspect its environment variables or process args). | Coder |
 | R6 | Whisper encoder weights not cached locally (only CTranslate2 conversion). Burn encoder needs original HuggingFace safetensors. | Download from HuggingFace Hub at `openai/whisper-large-v3-turbo` using `huggingface_hub.snapshot_download()`. The HF cache at `/work/workspace/.hf-cache` is shared. If download bandwidth is limited, pre-fetch and record hash. | Coder |
 | R7 | GPU may be memory-constrained with co-tenants, especially for batch=16 encoder shapes. | Run `docker stats --no-stream` before each batch size. If allocation fails, record OOM and continue with smaller batch sizes. | Coder |
 | R8 | `torch.cuda.synchronize()` may not be available in the speakeasy container (the torch there is ROCm 10.1 from pip wheels). | Fall back to `ctypes.CDLL("libamdhip64.so").hipDeviceSynchronize()` or count on CTranslate2's own sync (its encoder call is synchronous). | Coder |
 | R9 | Autotune state may drift between repetitions in the candidate. | Log the selected kernel configuration for every repetition, not just the first. If it changes, record the sequence and use the median of the last three (settled) reps. | Coder |
 | R10 | Burn 0.22.1 `conv_forward` may only support 2D convolution and not 1D. | If `conv_forward` rejects 1D inputs, reshape to `(1, C_in, L)` 2D (height=1) and verify the kernel still dispatches to cubek convolution. | Coder |
+| R11 | MIOpen conv1d in bf16 may be unsupported or fall back on gfx1151. | If `torch.nn.functional.conv1d` errors in bf16, run the conv1d comparison in fp32 on both sides and record the deviation. | Coder |
 
 ---
 
@@ -776,7 +894,7 @@ a README carrying `Verdict: VALIDATED | PARTIAL | INVALIDATED`.
 
 ---
 
-## Appendix A: Refrence Material
+## Appendix A: Reference Material
 
 - Whisper config: <https://huggingface.co/openai/whisper-large-v3-turbo/raw/f1baaf0c070fd03fc67d773bebeff75023422b6d/config.json>
 - Whisper encoder source: <https://github.com/huggingface/transformers/blob/main/src/transformers/models/whisper/modeling_whisper.py>
@@ -787,7 +905,7 @@ a README carrying `Verdict: VALIDATED | PARTIAL | INVALIDATED`.
 - CubeK: `crate cubek 0.3.1` at <https://crates.io/crates/cubek>
 - CubeK Matmul: `crate cubek-matmul 0.3.1` at <https://docs.rs/cubek-matmul/0.3.1/>
 - CubeK Attention: `crate cubek-attention 0.3.1` at <https://docs.rs/cubek-attention/0.3.1/>
-- Burn Signal: `crate burn-signal 0.22.1` at <https://docs.rs/burn-signal/0.22.0/>
+- Burn Signal: `crate burn-signal 0.22.1` at <https://docs.rs/burn-signal/0.22.1/>
 - Burn CubeCL: `crate burn-cubecl 0.22.1` at <https://docs.rs/burn-cubecl/0.22.1/>
 - faster-whisper: source at <https://github.com/SYSTRAN/faster-whisper/blob/bced5f04/faster_whisper/transcribe.py>
 - Speakeasy Dockerfile: `/work/workspace/speakeasy/Dockerfile.rocm` (read 2026-11-27)
