@@ -246,12 +246,18 @@ hard gate.
 **Baseline:** `torch.nn.functional.scaled_dot_product_attention` on the same
 QKV shapes as the candidate. bf16. Five reps after the ten-call warm-up.
 
-**Candidate:** cubek attention via Burn's CubeCL backend. bf16. Feature flag
-`cubek = { features = ["attention"] }`. cubek 0.3.1 ships a FlashAttention
-forward pass (VERIFIED — `cubek_attention::forward` module exists at 0.3.1 on
-docs.rs; the exact entry point and variant list must be pinned from the tag
-source at implementation time). Pin the candidate's tensor-layout convention
-from the tag before writing the harness.
+**Candidate:** `cubek_attention::forward::launch::launch_attention`. VERIFIED —
+docs.rs at cubek-attention 0.3.1, 2026-11-27: `pub fn launch_attention<A:
+Routine>(client: &ComputeClient, query: TensorBinding, key: TensorBinding,
+value: TensorBinding, mask: Option<TensorBinding>, out: TensorBinding,
+global_dtypes: &AttentionGlobalTypes, strategy: BlueprintStrategy<A>,
+attention_options: AttentionOptions) -> Result<(),
+AttentionSetupError>`. The concrete `TensorArgs` (implements `AttentionArgs`)
+expects Q/K/V tensors in `(batch, heads, seq, d_k)` layout — same as our
+shapes. `mask = None` for unmasked Whisper attention.
+`BlueprintStrategy::Autotune` selects the best variant at runtime and logs
+`AttentionAutotuneKey` to the results JSON. Feature flag:
+`cubek = { features = ["attention"] }`.
 
 Q, K, V tensors: shape `(batch, 20, 1500, 64)` — (batch, heads, sequence,
 d_k) — in bf16, for both sides. M in the GEMM sense (batch × 1500) is **not**
@@ -483,8 +489,8 @@ baseline RTF × 2 is the "worth building" ceiling.
 ### 6.1. CubeCL GEMM (Spike 001)
 
 - **Crate:** `cubecl = { version = "0.11.4", features = ["hip"] }`.
-- **Backend:** HIP via `cubecl-hip 0.11.0` → `cubecl-hip-sys 7.14.6085001`
-  (VERIFIED — `cubecl-hip` 0.11.0 dependency list at <https://crates.io/crates/cubecl-hip>).
+- **Backend:** HIP via `cubecl-hip 0.11.4` → `cubecl-hip-sys 7.14.6085001`
+  (VERIFIED — `cubecl-hip` 0.11.4 dependency list at <https://crates.io/crates/cubecl-hip>).
 - **Matmul path:** cubek matmul reached through Burn's CubeCL backend.
   ASSUMED — explicit routing confirmed by spike code logging.
 - **Warm-up:** ten untimed calls per shape+batch (first triggers autotune +
@@ -868,7 +874,7 @@ docker run --rm --name baseline-003 \
 
 | # | Risk | Resolution | Owner |
 |---|---|---|---|
-| R1 | cubecl-hip-sys 7.14.6085001 bindings may be ABI-incompatible with HIP 7.13 runtime in the candidate image. | Run the CubeCL probe binary (ships with cubecl-hip-sys). If `is_available()` returns false or launch fails, record the loader error verbatim. NOTE (reviewer, verified 2026-11-27): the draft's `CUBECL_HIP_SYS_HIP_VERSION_OVERRIDE=60850` fallback could not be verified — no such env var appears in `cubecl-hip-sys` `build.rs` at main; version selection on crates.io is by cargo features `hip_41134` … `hip_60850`, and `hip_60850` targets an OLDER HIP (6.08.50), a downgrade against the image's 7.13. Pin the real selection mechanism from the tag before using any override. | Coder |
+| R1 | cubecl-hip-sys 7.14.6085001 bindings may be ABI-incompatible with HIP 7.13 runtime in the candidate image. | VERIFIED — `cubecl-hip` main branch `src/hipconfig.rs` (2026-11-27): `CUBECL_HIP_SYS_HIP_VERSION_OVERRIDE` (L13) and `CUBECL_HIP_SYS_HIP_VERSION_DEFAULT` exist — the build.rs `include!`s hipconfig.rs and calls `get_hip_patch_version_from_env()` before auto-detection. Selection order: (1) `CUBECL_HIP_SYS_HIP_VERSION_OVERRIDE` env, (2) `hipconfig --version` auto-detect, (3) `CUBECL_HIP_SYS_HIP_VERSION_DEFAULT` env, (4) latest `hip_*` feature in Cargo.toml. Cargo.toml features (L17–27) go up to `hip_60850` (HIP 6.08.50); the container's HIP 7.13 is newer than any listed feature. Workflow: run `hipconfig --version` in the container — if the patch parses to a supported feature, build.rs auto-selects it. If not (expected for HIP 7.13), set `CUBECL_HIP_SYS_HIP_VERSION_OVERRIDE=60850` to force the closest supported version, then run the CubeCL probe binary. NEVER set a `hip_*` cargo feature manually — the build.rs panics on that path. | Coder |
 | R2 | `libamdhip64.so` symlink missing in candidate container. | Apply the symlink fix (§10.3) and verify with `cubecl::Device::default()`. If fix fails, record the actual library filenames and note which symlink was needed. | Coder |
 | R3 | Burn's CubeCL backend may not route `Linear` to cubek matmul in all cases. | Instrument the candidate binary to log the kernel selected at runtime. If a shape falls back to a generic path, record the ratio for both paths and note the fallback. | Coder |
 | R4 | cubek attention 0.3.1 may not support unmasked self-attention at batch 16 (sequence 1500, 20 heads, d_k 64). | Test with decreasing batch. If batch 16 fails (OOM or timeout), record batch 8 as the top end and note the limit. | Coder |
@@ -908,7 +914,7 @@ a README carrying `Verdict: VALIDATED | PARTIAL | INVALIDATED`.
 - Whisper config: <https://huggingface.co/openai/whisper-large-v3-turbo/raw/f1baaf0c070fd03fc67d773bebeff75023422b6d/config.json>
 - Whisper encoder source: <https://github.com/huggingface/transformers/blob/main/src/transformers/models/whisper/modeling_whisper.py>
 - CubeCL: `crate cubecl 0.11.4` at <https://crates.io/crates/cubecl>
-- CubeCL HIP: `crate cubecl-hip 0.11.0` at <https://crates.io/crates/cubecl-hip>
+- CubeCL HIP: `crate cubecl-hip 0.11.4` at <https://crates.io/crates/cubecl-hip>
 - CubeCL HIP Sys: `crate cubecl-hip-sys 7.14.6085001` at <https://crates.io/crates/cubecl-hip-sys>
   - Dynamic loader source: <https://github.com/tracel-ai/cubecl-hip/blob/main/crates/cubecl-hip-sys/src/dynamic.rs>
 - CubeK: `crate cubek 0.3.1` at <https://crates.io/crates/cubek>
