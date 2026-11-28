@@ -189,11 +189,10 @@ co-resident.
 Not now. The NPU spikes are created after the perf gate's initial tests are
 done, and only if the project is worth doing (`Decision: BUILD` in
 `spikes/perf-gate-results.md`). They then run in parallel with the project's
-other lanes. Prepared so creation is one command: the wiring script
-`/work/board/boards/colcheia/make-npu.py` (run inside the agent
-container) refuses to create anything unless main's verdict file says
-BUILD; `FORCE=1` overrides after an explicit owner decision and records the
-override on every task; `DRY_RUN=1` renders the bodies only.
+other lanes. The lane is prepared so creation is one command: its wiring
+script refuses to create anything unless main's verdict file says BUILD;
+`FORCE=1` overrides after an explicit owner decision and records the
+override on every task; `DRY_RUN=1` renders the task bodies only.
 
 Lane shape: N1 (`spikes/101-npu-stack`) and N2 (`spikes/102-npu-iron-gemm`)
 start together as roots; both need the same NPU measurement window, which

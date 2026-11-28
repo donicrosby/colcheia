@@ -1,4 +1,4 @@
-# worktrees provisioned by the scheduler
+# per-task worktrees, never committed
 .checkouts/
 
 # rust

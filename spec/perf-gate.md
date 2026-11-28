@@ -778,7 +778,7 @@ Bind-mount the coder's own worktree plus persistent cargo/target volumes
 into the container:
 
 ```
-- v /work/workspace/colcheia/.checkouts/<card>:/workspace
+- v <your worktree>:/workspace
 - v <persistent cargo registry volume>:/cargo-registry
 - v <persistent target volume>:/workspace/target
 ```
@@ -840,8 +840,7 @@ the HIP libraries must be present and on `LD_LIBRARY_PATH`.
 
 ### 10.4. Run Commands
 
-`<worktree>` below is the coder's own worktree
-(`/work/workspace/colcheia/.checkouts/<card>`), never the shared
+`<worktree>` below is the implementer's own worktree, never the shared
 checkout. Every command mounts a writable results directory — the containers
 run with `--rm`, so anything written to the container filesystem is lost, and
 the raw results JSON (§8.3) is a deliverable.

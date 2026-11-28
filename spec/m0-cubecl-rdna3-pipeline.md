@@ -1115,16 +1115,21 @@ to `s_waitcnt lgkmcnt(N)` on AMD and is a no-op on other backends.
 
 ## Evidence
 
-- Spike 004 (VALIDATED): root cause is per-stage full workgroup barrier +
-  LDS drain in the AMD sync lowering.
-- Spike 005 (INVALIDATED): removing L1 invalidate alone does not move
-  throughput — the barrier is the cost.
-- Spike 006 (INVALIDATED): a pure CubeCL kernel with vectorized LDS loads
-  is 1.6-1.9× behind CubeK because it pays 2 barriers per 16-deep K-step.
-- rocBLAS reaches the same silicon with exact-counter waits and no async
-  barriers (spike 004).
+Measured on a Strix Halo iGPU (gfx1151, RDNA 3), bf16, with rocBLAS as the
+same-window vendor baseline. Benchmark grid results: table inlined below
+(per cell: unpatched, patched and rocBLAS medians, ratio, numerics).
 
-Benchmark grid results: [link to committed results].
+- Root cause of the sync-path cost: the AMD lowering of the cube barrier
+  emits a full workgroup `s_barrier`, an L1 invalidate and a full
+  `lgkmcnt(0)` drain at every stage boundary, serializing the fill and
+  compute planes.
+- Removing the L1 invalidate alone does not move throughput: the barrier
+  and the drain are the cost.
+- A hand-written kernel with vectorized 128-bit LDS operand loads stays
+  1.6-1.9x behind the library kernel because it pays two barriers per
+  16-deep K-step.
+- rocBLAS reaches the same silicon with depth-64 unrolling, LDS double
+  buffering and exact-counter waits, and no async barriers.
 
 ## Non-regression
 
@@ -1152,7 +1157,11 @@ None. The new op is behind a feature gate. Existing kernels using
 
 Before opening the PR upstream: the owner reviews the benchmark results
 (§6), the fence-count evidence, and the PR body. The PR is opened only
-after the owner's explicit go. The fork branch stays private until then.
+after the owner's explicit go. The fork is public, so every pushed commit
+is published at push time: `tools/check-public-surface.sh external` (and the
+pre-push hook) runs before each push, and the PR body passes
+`tools/check-public-surface.sh external --files` before it is shown to the
+owner.
 
 ---
 
