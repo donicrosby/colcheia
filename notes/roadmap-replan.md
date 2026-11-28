@@ -39,13 +39,10 @@ Reasoning:
    × 5 cells; 165 launched (28 inferred + 137 forced), 62 rejected with exact
    messages. No launched configuration closes the gap — the best forced tiling
    is 0.28-0.59 of the inferred one. Buffer count and barrier primitive are
-   not launch-time knobs. The sweep omitted 15 of 39 non-Naive multi-level
-   Strategy variants: the async and Tma families cannot run on gfx1151
-   (recorded `base.rs:79` async-barrier rejection covers the family), and the
-   remaining variants (SimpleVecMat, DoubleVecMat, SpecializedCyclicMma,
-   SpecializedStridedMma, and two Specialized-Tma variants) are being added
-   in the 004 fix round now under way. "Exhausted" is not established until
-   that fix lands.
+   not launch-time knobs. The sweep does not cover every cubek Strategy
+   variant; the omitted set is enumerated and dispositioned in the 004 fix
+   round's corrected README, and that enumeration is itself under review
+   there. "Exhausted" is not established until that review closes.
 2. The mechanism is named with code-level evidence (spike 004 README, section
    "The mechanism"): the sync double-buffered family carries exactly two stage
    buffers and fences every 32-deep K-step with `s_barrier` +
@@ -189,7 +186,7 @@ Reasoning:
    (512-point) grid — the checkpoint's 201×128 filterbank cannot be reused;
    this is a deliberate frontend deviation the test gates. Go/no-go is
    unchanged tokens / WER equivalence on a named test set (e.g. a LibriSpeech
-   subset); the encoder-output diff (which tensors, which norm) is
+   subset); the encoder-output diff (final encoder hidden states, relative L2) is
    informational, not the decision criterion. An encoder-output difference is
    expected: recomputing the mel filterbank on the 512-point grid is an
    input-distribution change, not a numerical perturbation — per-band mel
@@ -230,7 +227,7 @@ target.**
 
 Reasoning:
 
-1. The charter (README.md lines 3, 39-46) says "streaming-first" and lists
+1. The charter (README.md lines 3, 37-46) says "streaming-first" and lists
    four scheduler paradigms. A streaming STT box processes one audio stream at
    a time; batching comes from concurrent streams. At batch 4 the GEMM is at
    0.784-0.900 of rocBLAS — competitive for a streaming service.
@@ -246,7 +243,7 @@ Reasoning:
    Batching fixed shapes." The batch axis amortises the encoder's fixed cost
    across concurrent streams, not across one stream's time steps. A scheduler
    that caps batch size at the point where GEMM throughput begins to degrade
-   (batch 8 at 0.761-0.999, well within noise) will not bottleneck real workloads.
+   (batch 8 at 0.761-0.999) will not bottleneck real workloads.
 4. The real competitor (CTranslate2 at batch 1) is the production baseline;
    the 75%-of-rocBLAS floor at batch 4 is already a stricter target than
    parity with the production encoder. Batch 16 at present GEMM ratios would
