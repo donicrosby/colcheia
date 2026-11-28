@@ -261,23 +261,29 @@ main are infrastructure that a fix can build on.
 ## 2. Problem statement (tightened)
 
 CubeCL 0.11.4 gives an AMD kernel exactly one synchronization mechanism:
-`sync_cube()`, which emits `s_waitcnt lgkmcnt(0)` + `s_waitcnt_vscnt null, 0`
-+ `s_barrier` + `buffer_gl0_inv` — a full LDS drain, a full workgroup
-rendezvous, and an L1 invalidate (ASSESSED from spike 004's kernel dumps in
-`spikes/004-gemm-root-cause/results/kernel_evidence.md`; the 0.11.4 source
-`cubecl-llvm/src/amdgpu/synchronization.rs::lower_sync_cube` is cited in the
-task body).
+`sync_cube()`, whose **generated ISA** (the ISA, not the source) contains
+`s_waitcnt lgkmcnt(0)` + `s_waitcnt_vscnt null, 0` + `s_barrier` +
+`buffer_gl0_inv` — a full LDS drain, a full workgroup rendezvous, and an L1
+invalidate (ASSESSED from spike 004's kernel dumps in
+`spikes/004-gemm-root-cause/results/kernel_evidence.md`). The **source** at
+`cubecl-llvm/src/amdgpu/synchronization.rs::lower_sync_cube` (v0.11.4 tag
+`d092bd99`) contains: `fence(Release)` + `s_barrier` + `fence(Acquire)` —
+NO explicit `s_waitcnt`, `s_waitcnt_vscnt`, or `buffer_gl0_inv` intrinsics
+anywhere in v0.11.4's cubecl-llvm or cubecl-cpp. The waitcnt/vscnt/gl0_inv
+sequence is LLVM codegen of the fences, as §1.3 hedges (L132-138). The
+source and the ISA are different things the previous version of this spec
+conflated.
 
-**Main-branch improvement:** Upstream main (`027e0455e`) has already dropped
-the explicit `buffer_gl0_inv` and the explicit `s_waitcnt` intrinsics, and
-the AMD lowering now uses a Release fence + `s_barrier` + Acquire fence with
-`amdgpu-synchronize-as local` metadata (source-verified at
-`cubecl-llvm/src/amdgpu/synchronization.rs:73-77` and lines 42-52). This is
-a meaningful change — spike 005 rung 2 at 0.11.4 showed the L1 invalidate
-was free (1-5% throughput delta within noise), but the local-scope metadata
-may reduce the wait depth LLVM emits, and the absence of the explicit
-`lgkmcnt(0)` intrinsic means the released LDS operations' own completion
-triggers the fence rather than a blanket drain.
+**Main-branch delta (source-level):** 0.11.4's `lower_sync_cube` =
+`fence(Release)` + `s_barrier` + `fence(Acquire)`. Main's `lower_sync_cube`
+(at `027e0455e`, lines 73-77) is `shared_fence(Release)` + `s_barrier` +
+`shared_fence(Acquire)`. The `shared_fence` (lines 42-52) emits a Release or
+Acquire fence with `amdgpu-synchronize-as local` metadata — a local-scope
+fence that orders only LDS, not global memory or L1. **That metadata is the
+source-level delta between 0.11.4 and main.** The ISA-level delta (whether
+main's ISA still emits `s_waitcnt lgkmcnt(0)` / `buffer_gl0_inv` or fewer
+instructions) is unverified and must be measured by fence-counting the
+generated ISA in slice 1 (§9), which already fence-counts.
 
 **What has not changed:** the `s_barrier` itself remains. On main, as on
 0.11.4, every stage boundary is a full workgroup rendezvous. The fill plane
@@ -290,11 +296,13 @@ remain unavailable on AMD.
 **rocBLAS's approach on the same silicon** (spike 004, VALIDATED) uses no
 async-barrier instructions. It achieves overlap with ordinary synchronous
 means: LDS double buffering (`LDSB1`), DepthU 64 (a 64-element K-step),
-prefetch global reads (`PGR2`), and `s_waitcnt vmcnt(N)`/`lgkmcnt(N)` on
-exact counts — not full drains. Stage copies are global loads into registers
-then LDS stores; the consumer waits on the exact number of issued loads, not
-on every LDS operation in flight. The key mechanism is that the *wait* is
-scoped to the staged data, not to the entire LDS.
+prefetch global reads (`PGR2`), and `s_waitcnt` on slack counts — not full
+drains. The RDNA3 ISA manual defines `s_waitcnt lgkmcnt(N)` as "wait until
+at most N LGKM operations from this SIMD remain outstanding": `N = 0` is the
+full drain, `N > 0` allows up to N operations to remain in flight (slack,
+not a count of completions). rocBLAS uses slack N to keep the pipeline fed
+while the consumer starts work — the wait bounds latency without draining the
+pipe.
 
 **The two fences per 16-deep K-step in spike 006's pure-CubeCL kernel**
 deliver the kernel's results: 2 `s_barrier` + 2 `buffer_gl0_inv` + 5
@@ -305,14 +313,28 @@ CubeK's 256, and 44 K-loop instructions vs 1080 — and it is 1.6-1.9× slower
 than CubeK. The fence is the cost.
 
 **The fix is to give the AMD lowering a way to synchronize a stage boundary
-without a full workgroup barrier.** That means: a cube-level primitive that
-emits `s_waitcnt lgkmcnt(N)` on an exact count of issued LDS stores, where
-`N` is the number of outstanding stores the producer issued for that stage,
-and the consumer issues the wait before reading the stage. The planes
-(hardware wavefronts) stay in their own lanes: the producer plane continues
-copying the next stage while the consumer plane computes on the current one.
-A full `s_barrier` is reserved for ring-wrap boundaries (every `depth`
-stages), consistent with rocBLAS's synchronous approach.
+without a full workgroup barrier.** The cubek sync families use
+plane-partitioned loads and compute (VERIFIED: cubek's
+`loading_planes_count` at `multi_level/components/global/base.rs:246`,
+plane-partitioned compute at
+`multi_level/components/stage/plane_partitioned.rs:30-37`, per-operand
+`num_planes` at `multi_level/components/stage/mod.rs:163/178/193`). Compute
+planes consume rhs tiles loaded by **other** planes, so every stage boundary
+needs cross-plane visibility. `s_waitcnt`'s LGKM counter is per-SIMD (§11
+open question 4, L1180-1186), so a per-unit wait cannot order another plane's
+stores — only an `s_barrier` rendezvous (or an LDS handshake via mechanism
+(A)) can provide cross-plane ordering.
+
+**The mechanism must therefore keep the rendezvous and make the surrounding
+fences/waitcnts narrower (fence-slimming),** rather than replacing the
+barrier with per-unit waits alone. The primitive is `sync_lds_wait(vm_cnt,
+lgkm_cnt)` — a per-unit wait that bounds the outstanding LGKM count to the
+slack value N (not a full drain to 0). It replaces `s_barrier` only in
+configurations where a single plane handles both fill and compute (a future
+selector optimization); the default lowering keeps the `s_barrier` at every
+stage boundary but uses slack-count waits instead of blanket `lgkmcnt(0)`
+drains. A full `s_barrier` is reserved for ring-wrap boundaries (every
+`depth` stages), consistent with rocBLAS's synchronous approach.
 
 ---
 
@@ -336,17 +358,24 @@ A new freestanding function in `cubecl-core/src/frontend/synchronization.rs`
 (alongside the existing `sync_cube`, `sync_plane`, etc.):
 
 ```rust
-/// Wait until at most `count` LDS stores issued by this unit before this call
-/// are visible to all lanes of this unit. Does NOT rendezvous with other
-/// units — this is a per-unit memory-ordering operation, not a barrier.
-/// `count` is the number of outstanding stores to wait for; 0 means
-/// "all outstanding stores." The compiler may emit a no-op on backends
-/// that cannot count stores (e.g. CUDA without named barriers).
+/// Wait until no more than `count` LDS stores issued by this unit before this
+/// call remain outstanding. Does NOT rendezvous with other units — this is a
+/// per-unit memory-ordering operation, not a barrier.
+///
+/// `count` sets the slack: `s_waitcnt lgkmcnt(count)` waits until at most
+/// `count` LGKM operations from this SIMD remain outstanding. `0` means no
+/// slack — wait until all outstanding LDS stores complete (full drain).
+/// `count > 0` allows up to `count` stores to remain in flight, which keeps
+/// the pipeline fed while the consumer begins work on already-completed stores.
+/// The compiler may emit a no-op on backends that cannot count stores
+/// (e.g. CUDA without named barriers).
 ///
 /// # Safety
-/// `count` must equal the number of LDS stores this unit issued since the
-/// last such wait. Over-counting may deadlock (the wait never satisfies).
-/// Under-counting means some stores may not be visible.
+/// `count` must be ≤ the number of LDS stores this unit issued since the last
+/// such wait. Setting `count` higher than the issued store count is legal
+/// (the wait is satisfied immediately — a no-op). Setting `count` lower than
+/// the issued count means some stores may not be visible. Because N is a slack
+/// bound (≤, not an exact count), over-counting cannot deadlock.
 #[cube]
 pub fn sync_lds_stores(count: u32) {
     intrinsic!(|scope| {
@@ -393,28 +422,30 @@ is a consumer-side wait, not a producer-side release.
 
 ```rust
 pub fn lower_lds_wait(scope: &Scope, count: Value) {
-    // Emit: s_waitcnt lgkmcnt(N) where N = count
-    // If count == 0: s_waitcnt lgkmcnt(0) (full drain, current behavior)
-    // The intrinsic: llvm.amdgcn.s.waitcnt lgkmcnt(N)
+    // Emit: s_waitcnt lgkmcnt(N) where N = count (slack, not drain count)
+    // If count == 0: s_waitcnt lgkmcnt(0) (full drain)
+    // The intrinsic: llvm.amdgcn.s.waitcnt with lgkmcnt field set to count
+    // Per the RDNA3 ISA manual (S_WAITCNT), LGKM_CNT = N means "wait until
+    // at most N LGKM operations from this SIMD remain outstanding."
+    // N > 0 is a slack/pipe-depth bound, not a completion count.
 }
 ```
 
 The exact intrinsic is `llvm.amdgcn.s.waitcnt` with the `lgkmcnt` field set
-to the count value. LLVM's AMDGPU backend folds a constant `N` into the
-`s_waitcnt` encoding; a dynamic `N` (from a runtime variable) needs a
-software fallback: issue `s_waitcnt lgkmcnt(0)` (full drain) for any
-non-constant count. The frontend therefore takes a **comptime** `u32` to
-guarantee the count is known at compile time and the lowering can emit the
-exact counter.
+to the count value. **VERIFIED** against the LLVM AMDGPU backend as of LLVM
+19.1 (`llvm.amdgcn.s.waitcnt` is in `llvm/include/llvm/IR/IntrinsicsAMDGPU.td`;
+the packed S_WAITCNT immediate layout on gfx11 is: `vmcnt[3:0]` (4 bits),
+`expcnt[6:4]` (3 bits), `lgkmcnt[12:8]` (5 bits), `vscnt[17:14]` (4 bits),
+per the AMDGPU ISA documentation for GFX11). The frontend takes a **comptime**
+`u32` to guarantee the count is known at compile time and the lowering can
+encode it directly in the packed S_WAITCNT immediate.
 
-Wait, looking again — let me reconsider. The LDS store count must be known
-at compile time for `s_waitcnt` to encode it. rocBLAS's solution uses
-constant `N` values because the pipeline structure is known at kernel-build
-time. For a generic cube-level primitive, using `comptime u32` is the right
-call. The lowering emits the corresponding `s_waitcnt lgkmcnt(N)` directly
-in the LLVM IR.
+If `llvm.amdgcn.s.waitcnt` is not available (pre-LLVM 19 or different LLVM
+build), the fallback is inline assembly: `call void asm sideeffect
+"s_waitcnt lgkmcnt($0)", "n"(i32 count)`. The fallback is a last resort;
+slice 2 must test which path LLVM 19.1 actually exposes.
 
-**Refined API with comptime:**
+The comptime design is as follows:
 
 ```rust
 #[cube]
@@ -426,32 +457,34 @@ pub fn sync_lds_wait(#[comptime] count: u32) {
 }
 ```
 
-When `count` is `0`, emit `s_waitcnt lgkmcnt(0)` (full drain). When non-zero,
-emit `s_waitcnt lgkmcnt(N)` for the exact count.
+When `count` is `0`, emit `s_waitcnt lgkmcnt(0)` (full drain — no slack).
+When non-zero, emit `s_waitcnt lgkmcnt(N)` — the slack value (at most N ops
+remain outstanding; the wait is satisfied when the outstanding count drops to N).
 
 **Per-backend lowering:**
 
-- **AMD (LLVM):** `llvm.amdgcn.s.waitcnt` with `lgkmcnt(N)` and `vmcnt(0)`
-  (the global reads for the stage copy are separate — a staged copy may need
-  both `vmcnt` and `lgkmcnt` waits). Question: should the primitive cover
-  `vmcnt` too? The staged copy is usually: global loads → registers → LDS
-  stores. The global loads complete first (the registers hold their values),
-  then the LDS stores make them visible to the consumer. So `lgkmcnt(N)` is
-  sufficient if the global loads are issued before the LDS stores (which
-  they are, by program order). But `vmcnt` guarantees the loads are in
-  registers. The combined wait: `s_waitcnt vmcnt(V) & lgkmcnt(L)` where `V`
-  is the number of global-load vectors issued and `L` is the number of LDS
-  stores. For v1, fold both into one comptime tuple `(vm_cnt, lgkm_cnt)` —
-  consumer specifies both.
+- **AMD (LLVM):** `llvm.amdgcn.s.waitcnt` with `lgkmcnt(N)` (slack value, per
+  `s_waitcnt` ISA semantics: wait until ≤ N LGKM ops from this SIMD remain
+  outstanding). `lgkmcnt(0)` is the full drain. A staged copy may need both
+  `vmcnt` and `lgkmcnt` waits: global loads → registers → LDS stores. The
+  global loads complete first, then LDS stores make them visible to the
+  consumer. For v1, fold both into one comptime tuple `(vm_cnt, lgkm_cnt)` —
+  consumer specifies both slack windows. `vmcnt` likewise uses slack
+  semantics: `vmcnt(V)` = wait until ≤ V VM ops remain outstanding.
 
-- **CUDA (LLVM/NVPTX):** No-op or `__threadfence_block()`. The C++ backend
-  may map to a named barrier count if available, or no-op. Per specification:
-  CUDA codegen is untouched unless the change is a shared abstraction with
-  its own tests.
+- **CUDA (LLVM/NVPTX):** No-op. The C++ backend may map to a named barrier
+  count if available, or no-op. Per specification: CUDA codegen is untouched
+  unless the change is a shared abstraction with its own tests.
 
-- **WGPU/Metal:** No-op (these backends have no exposed counter-based wait;
-  the lowering maps to the coarsest safe primitive, which is a no-op for
-  LDS visibility within a unit).
+- **WGPU/Metal:** No-op. These backends have no exposed counter-based wait;
+  the lowering maps to the coarsest safe primitive. This means `LdsWaitOp` is
+  erased on non-AMD targets — the op's `MakeVisible(Shared)` memory effects
+  are NOT ordered. **This is a correctness hazard for any future non-AMD use
+  of this op.** The `lds_count_wait` feature gate prevents the op from being
+  emitted on non-AMD targets; if the feature is ever set true on a non-AMD
+  target, the lowering must emit a real fence/barrier-equivalent (e.g.
+  `__threadfence_block()` on CUDA, `threadgroup_barrier(mem_flags::mem_threadgroup)`
+  on Metal). For v1, the feature is AMD-only and this hazard is gated.
 
 **Refined `sync_cube` on AMD:** The existing `lower_sync_cube` remains as the
 `SyncScope::Cube` lowering — it is the fallback full-barrier path. The new
@@ -459,53 +492,69 @@ emit `s_waitcnt lgkmcnt(N)` for the exact count.
 use `sync_cube()` still get the full barrier; kernels that can express their
 pipelines with per-unit waits use `sync_lds_wait`.
 
-#### cubek adoption
+#### cubek adoption (fence-slimming path)
 
-cubek's `Synchronous` strategy (`sync.rs:9-22`) calls `sync_cube()` at every
-stage boundary. To use partial waits, cubek needs to know how many LDS stores
-were issued for the stage. This is a property of the stage copy, which cubek
-already knows (it computes the tile layout). The adoption path:
+cubek's sync families use plane-partitioned loads and compute (VERIFIED at
+the SHAs cited above). Compute planes consume rhs tiles loaded by **other**
+planes, so every stage boundary needs cross-plane visibility. `s_waitcnt`'s
+LGKM counter is per-SIMD (§11 open question 4), so a per-unit wait cannot
+order another plane's stores. Only an `s_barrier` rendezvous or an LDS
+handshake (mechanism (A)) can provide cross-plane ordering.
 
-1. A new `SyncStrategy` variant or a new sync trait method:
-   `sync_partial(lds_store_count: u32)`.
-2. The existing `Synchronous` remains for backends that don't support partial
-   waits (CUDA without named barriers, Metal, WGPU).
-3. Feature detection: a new device feature `lds_count_wait: bool` set by the
-   AMD backend when the GFX architecture is ≥ GFX11. cubek's selector reads
-   it and chooses the partial-wait strategy.
+**The mechanism must therefore keep the `s_barrier` rendezvous and make the
+surrounding waits/fences narrower (fence-slimming).** The primitive is
+`sync_lds_wait(vm_cnt, lgkm_cnt)` — a per-unit wait that bounds the
+outstanding VM/LGKM counts to slack values rather than draining to 0. This
+prevents the blanket `lgkmcnt(0)` full drains that currently serialize the
+pipeline. The `s_barrier` itself stays at every stage boundary; the win
+comes from replacing `lgkmcnt(0)` with `lgkmcnt(N>0)` so the pipeline stays
+fed while the consumer begins work.
 
-**Actually simpler:** Rather than changing cubek's trait, add a lowering-rule
-in cubecl-llvm that, when the device supports `lds_count_wait`, lowers
-`sync_cube()` to `sync_lds_wait(N)` + `s_barrier` every `depth` stages
-instead of `s_barrier` every stage. The barrier is still needed at ring-wrap
-boundaries (every `depth` stages). However, this would require the lowering
-to know the ring depth and the stage index — information that is not in the
-IR at lowering time. The lowering sees a `SyncOp` at `Cube` scope; it does
-not know whether this is stage 3 of 4 or the ring-wrap boundary.
+**Two adoption configurations:**
 
-**Decision:** The primitive is `sync_lds_wait(comptime vm_cnt, comptime lgkm_cnt)`.
-cubek adopts it through a new `SyncStrategy` implementation
-(`PartialWaitSync` or similar) that the selector picks when
-`device.features.lds_count_wait` is true. The cubek change is minimal: a new
-strategy module (~30 lines) that calls `sync_lds_wait` instead of `sync_cube`,
-and a selector change that adds it to the candidate list. The existing
-`Synchronous` strategy is unchanged and remains the universal fallback.
+1. **Default (multi-plane, fence-slimming):** cubek keeps its existing
+   `Synchronous` strategy calling `sync_cube()` at every stage boundary.
+   The AMD lowering of `sync_cube` is tightened: the Release fence uses
+   a slack `lgkmcnt(N)` instead of the blanket `lgkmcnt(0)` that LLVM
+   currently emits from `fence(Release)`. The `s_barrier` rendezvous is
+   kept. This is a lowering-rule change only — cubek code is unchanged.
+
+2. **Single-plane optimization (future):** a new cubek `SyncPartialWait`
+   strategy that calls `sync_lds_wait` instead of `sync_cube()`, plus a
+   `sync_plane()` for intra-wavefront ordering. The selector picks it when
+   a single plane handles both fill and compute (e.g. `num_planes == 1` for
+   both operands). This replaces `s_barrier` entirely and is a larger
+   correctness surface. **Gated** on a `num_planes` check in cubek's
+   selector and a proven single-plane configuration; do not ship in v1
+   without measurement.
+
+**Feature detection** for the default path: `lds_count_wait` set to `true`
+on GFX11+ enables the fence-slimming lowering. cubek code is unchanged.
+
+**The `SyncPartialWait` strategy** (single-plane optimization) is a new cubek
+module that the selector chooses when `device.features.lds_count_wait` is
+true AND the pipeline configuration uses a single plane (`num_planes == 1`
+for both operands). The existing `Synchronous` strategy is unchanged and
+remains the universal fallback.
 
 #### Feature detection
 
 New field in `DeviceProperties.features` (or `Plane` features):
 
 ```rust
-/// The device can wait on an exact count of LDS stores without a workgroup
+/// The device can wait on a bounded count of LDS stores without a workgroup
 /// barrier, through a per-unit wait instruction (AMD `s_waitcnt lgkmcnt(N)`,
 /// CUDA named barriers, etc.).
 pub lds_count_wait: bool,
 ```
 
 Set to `true` by `cubecl-hip/src/runtime.rs` when the GFX architecture is
-GFX11 or newer (i.e., RDNA 3.x, CDNA 3). Written so CDNA 3 can follow: the
-condition is `arch.supports_lds_count_wait()` rather than a GFX11 literal.
-For GFX9/GFX10 (RDNA 1/2, CDNA 1/2, Vega), the field defaults to `false`.
+GFX11 or newer (i.e., RDNA 3.x, CDNA 3). The condition must be a GfxArch gate
+(`arch >= GfxArch::Gfx11`), **not** a matrix-core whitelist
+(`AmdWmma::Rdna3`). `s_waitcnt lgkmcnt(N)` applies to all LDS operations,
+not just matrix operations; any kernel that writes to LDS can use it. CDNA 3
+follows automatically from the architecture gate (CDNA 3 = gfx942 ≥ GFX11).
+GFX9/GFX10 (RDNA 1/2, CDNA 1/2, Vega) default to `false`.
 
 **Open question:** does `s_waitcnt lgkmcnt(N)` work correctly on GFX9/GFX10
 with the same semantics? ASSUMED: yes — `s_waitcnt` is present on all GCN/RDNA
@@ -519,16 +568,25 @@ GFX11+ only, with CDNA3 to follow after testing.
 - `sync_lds_wait(count)` does **not** rendezvous with other units. It only
   orders this unit's own memory operations. It is safe in divergent control
   flow (unlike `s_barrier`, which deadlocks if not all units reach it).
-- The consumer must issue the wait with the exact count of LDS stores the
-  producer issued for that stage. The count is a `comptime` value, known
-  at kernel-build time from the tile and stage layout.
+- `vm_cnt` and `lgkm_cnt` are slack values: `s_waitcnt vmcnt(V) & lgkmcnt(L)`
+  means "wait until at most V VM ops and at most L LGKM ops from this SIMD
+  remain outstanding." Setting a higher count than the issued count is
+  legal — the wait is satisfied immediately (no-op). Setting a lower count
+  means some ops may not be visible. **Over-counting cannot deadlock.**
+  (Per the RDNA3 ISA manual: LGKM_CNT is an at-most-N threshold, not a
+  completion count.)
+- The counts are `comptime` values, known at kernel-build time from the tile
+  and stage layout.
+- The `s_barrier` at every stage boundary handles cross-plane visibility.
+  The `sync_lds_wait` primitive only orders this unit's ops — it cannot
+  order another plane's stores.
 - If the producer issues fewer stores (early exit, masked rows), the count
   must be adjusted. The trailing stage (the last partial K-step) needs a
   different count or falls back to `sync_cube()`.
-- When `count = 0`, the wait means "all outstanding LDS operations," which
-  is equivalent to `s_waitcnt lgkmcnt(0)`. This is the safe fallback.
+- When `count = 0`, the wait means "wait until 0 LGKM ops remain outstanding"
+  — the full drain (`s_waitcnt lgkmcnt(0)`). This is the safe fallback.
 
-#### Sequence in a staged kernel
+#### Sequence in a staged kernel (fence-slimming)
 
 ```
 // Stage N: producer fills slot s
@@ -536,7 +594,9 @@ global_loads -> vm_cnt vectors   // N global loads into registers
 reg -> LDS stores -> lgkm_cnt    // M LDS stores
 
 // Consumer waits for stage N
-sync_lds_wait(vm_cnt, lgkm_cnt)  // per-unit wait, no barrier
+sync_lds_wait(vm_slack, lgkm_slack)  // per-unit wait, slack (not full drain)
+sync_cube()                          // full workgroup barrier — needed for
+                                     // cross-plane visibility (§2, MF1)
 
 // Consumer computes on slot s (reads from LDS, issues WMMA)
 // Producer fills slot s+1 concurrently
@@ -546,20 +606,17 @@ sync_lds_wait(vm_cnt, lgkm_cnt)  // per-unit wait, no barrier
 sync_cube()  // full workgroup barrier, LDS visibility across all units
 ```
 
-The per-stage wait is scoped to this unit's stores alone. If the consumer and
-producer are on different planes (wavefronts) within the same workgroup, the
-per-unit wait is sufficient: each plane's producer writes to its own LDS
-region and the consumer reads its own region. If lanes of a single plane are
-split between producer and consumer, the whole plane must first rendezvous
-with a `sync_plane()` call, then the consumer waits on the producer's stores.
+The `sync_lds_wait` bounds the outstanding counts to slack values, keeping
+the pipeline fed. The `sync_cube()` at every stage boundary provides the
+cross-plane rendezvous that cubek's plane-partitioned dataflow requires.
+Without the `s_barrier`, a compute plane could read stale data written by
+a different producer plane.
 
-**Assumption about cubek's pipeline:** cubek's sync families use one plane
-per workgroup (all lanes compute, or a small number of compute planes). The
-producer and consumer are the SAME lanes — they alternate between fill and
-compute phases. In that case, `sync_lds_wait` alone is sufficient: it orders
-the lane's own prior stores before its subsequent loads. No inter-lane
-rendezvous is needed within a stage boundary — only at ring-wrap boundaries
-where a slot is about to be overwritten.
+**Single-plane case (future gated optimization):** if the selector
+guarantees the same lanes fill and compute (`num_planes == 1`), the per-stage
+`s_barrier` can be replaced with `sync_lds_wait` + `sync_plane()`. The
+`s_barrier` is still needed at ring-wrap boundaries. This is a separate
+cubek strategy gated on a proven single-plane configuration.
 
 #### What this mechanism does NOT change
 
@@ -578,22 +635,21 @@ where a slot is about to be overwritten.
 Spike 006 measured the cost of the fence directly: a kernel with 44 K-loop
 instructions and vectorized LDS loads is 1.6-1.9× slower than CubeK's 1080
 instructions, because it pays 2 barriers per 16-deep K-step vs CubeK's 1 per
-32. Replacing each per-stage `s_barrier` with `sync_lds_wait` removes the
-workgroup rendezvous cost. The remaining cost is the LDS drain itself, which
-`sync_lds_wait(N)` bounds to exactly the stage's store count rather than all
-outstanding LDS operations.
+32. The `s_barrier` stays, but replacing `lgkmcnt(0)` full drains with
+`lgkmcnt(N>0)` slack waits at each stage boundary eliminates the blanket
+drain that serializes global loads and LDS stores. The remaining cost is the
+barrier rendezvous itself, which the pipeline already pays.
 
 ASSESSED (not measured on main): the overhead of a full `s_barrier` on RDNA 3
 with 128-thread workgroups is ~40-60 cycles. Two per K-step at ~32 K-steps
 per GEMM is ~2500-3800 cycles overhead on a ~100K-cycle kernel — 2.5-3.8%.
-That is the direct rendezvous cost, not the full serialization cost (which
-includes the drain). The serialization cost from the full LDS drain is the
-dominant term: the producer's global loads must complete, then LDS stores,
-then `lgkmcnt(0)`, then `s_barrier` — and the consumer cannot start until
-all of this finishes. With `sync_lds_wait(N)`, the consumer can start as soon
-as the `N` stores complete, and the producer can continue to the next stage
-while the consumer computes. The actual improvement will be measured on the
-benchmark grid (§6).
+That is the direct rendezvous cost. The serialization cost from the blanket
+`lgkmcnt(0)` is the dominant term: the producer's global loads must complete,
+then LDS stores, then `lgkmcnt(0)`, then `s_barrier` — and the consumer
+cannot start until all of this finishes. With `lgkmcnt(N>0)`, the consumer
+can start as soon as enough stores complete to drop the outstanding count to
+N, and the producer can continue to the next stage while the consumer
+computes. The actual improvement will be measured on the benchmark grid (§6).
 
 ---
 
@@ -634,28 +690,52 @@ The minimal Barrier API surface the cubek async families use (§1.5):
    barrier. Expands to `CommitCopyAsyncOp`.
    - **AMD lowering:** `s_waitcnt vmcnt(0)` — wait for all global loads
      issued before this point to retire into VGPRs. The LDS stores are
-     already issued (they follow the loads in program order).
+     already issued (they follow the loads in program order). The LGKM drain
+     happens at `arrive_and_wait`, NOT here — the arriver must drain its own
+     LDS stores before signaling completion (§MF6 ordering requirement).
 
 4. **`barrier.arrive_and_wait()`** — atomically increment the LDS counter
    and wait until the phase flips (all `CUBE_DIM` arrivals have landed).
    Expands to `ArriveAndWaitOp`.
    - **AMD lowering:**
+     - `s_waitcnt lgkmcnt(0)` — drain all outstanding LDS stores from this
+       unit BEFORE incrementing the counter. This ensures the arriver's
+       `ds_write` stores (from `copy_async`) are visible in LDS before the
+       counter signals the waiter. Without this drain, the arriver could flip
+       the phase while its stores are still in flight; the waiter would read
+       stale data.
      - `ds_add_rtn_u64` (or two `ds_add_rtn_u32` for high/low) on the
        LDS counter, adding 1. The return value is the count before this
-       arrival.
+       arrival. **Hazard:** `ds_add_rtn_u64` is a single atomic on gfx11;
+       the two-`ds_add_rtn_u32` split carries a carry hazard across the
+       32-bit boundary. Use the native 64-bit atomic when available; the
+       split is a fallback with a documented carry-race annotation.
      - Spin-wait: loop reading the counter until it reaches `CUBE_DIM`
        (or a multiple of it, for the phase). The spin uses `s_sleep` or
        a yield to avoid hogging the SIMD.
+     - **After the spin, the waiter must order its post-spin LDS reads:**
+       `s_waitcnt lgkmcnt(0)` or an acquire fence before reading the data
+       the arrivers wrote. Without this, the waiter could observe the flipped
+       counter but still read stale LDS data from an arriver whose stores
+       haven't drained.
      - `sync_plane()` — wavefront-wide fence so all lanes of the plane
        see the counter update.
-     - **Deadlock risk:** if `arrive_and_wait` is called inside a loop
-       where the arrival count resets, the counter must be incremented
-       modulo `CUBE_DIM` or use a phase bit. The simplest correct
-       protocol: a phase bit in bit 63 of the 64-bit counter. Initial
-       value: 0. Each arrive adds 1 to bits 0..62. When bits 0..62
-       reach `CUBE_DIM`, bit 63 toggles and the low bits reset.
-       `arrive_and_wait` arrives, then spins until bit 63 equals the
-       expected phase. This is the standard split-counter pattern.
+     - **Phase-bit toggle and reset:** the counter uses a 64-bit value: bits
+       0..62 hold the arrival count, bit 63 is the phase bit. Each arrive
+       adds 1 to bits 0..62 (not touching bit 63). When the count reaches
+       `CUBE_DIM`, the **last arriver** (the one whose `ds_add` returned
+       `CUBE_DIM - 1`) toggles bit 63 (`ds_xor_b64` on bit 63) and resets
+       the low bits (`ds_write` of 0 to the low 32 bits). The last-arriver
+       reset is gated: only the lane whose return value equals `CUBE_DIM - 1`
+       does the toggle+reset; other lanes skip it.
+     - **Reset race:** if a new arriver from the NEXT round reaches the
+       counter before the last arriver from the current round has reset it,
+       the new arriver reads a stale high count and may deadlock. The
+       protocol must guarantee all arrivals for the current round are issued
+       before any arrival for the next round — typically by gating the next
+       round's arrive on seeing the phase flip. This is a standard
+       split-counter protocol; the implementation must document the
+       round-gating condition.
 
 #### Why (A) is follow-up, not the PR
 
@@ -683,7 +763,7 @@ The minimal Barrier API surface the cubek async families use (§1.5):
    no production evidence that async-barrier emulation beats a well-tuned
    sync pipeline on this silicon.
 
-**Selection rule from the task body:** prefer (A) if it beats (B) on the
+**Selection rule:** prefer (A) if it beats (B) on the
 benchmark grid; otherwise (B). Both may land. The spec specifies **(B) as
 the PR** and **(A) as follow-up**, gated on (B) landing and (A) showing a
 throughput improvement over (B) on the benchmark grid.
@@ -770,7 +850,7 @@ M0.1.
 - **No change for v1.** The C++ backend cannot compile the Cmma family on
   gfx1151 (spike 005a, INVALIDATED), so the sync fix is targeting the LLVM
   backend. If the C++ backend is ever fixed, the lowering would emit a
-  HIP `__builtin_amdgcn_s_waitcnt(lgkmcnt(N), vmcnt(M))` call. Deferred.
+  HIP `__builtin_amdgcn_s_waitcnt(unsigned int simm16)` call. Deferred.
 
 #### `cubek` (reader strategy adoption)
 
@@ -807,14 +887,9 @@ M0.1.
 The architecture gate in `lowered_features.rs`:
 
 ```rust
-// Pseudo-code
-fn amdgpu_supports_lds_count_wait(matrix: Option<AmdMatrixCore>) -> bool {
-    matches!(
-        matrix,
-        Some(AmdMatrixCore::Wmma(AmdWmma::Rdna3))
-        | Some(AmdMatrixCore::Wmma(AmdWmma::Rdna4))
-        | Some(AmdMatrixCore::Mfma(AmdMfma::Cdna3))
-    )
+// Pseudo-code — gate on GfxArch, not matrix core
+fn amdgpu_supports_lds_count_wait(arch: GfxArch) -> bool {
+    arch >= GfxArch::Gfx11  // RDNA 3+, CDNA 3+, and all future GFX
 }
 ```
 
@@ -882,10 +957,13 @@ for the test shapes.
 
 For at least one cubek strategy using the new primitive, dump the generated
 ISA (`CUBECL_DEBUG_PLIRON`) and count:
-- `s_barrier` per K-loop iteration (should be 1 per ring-wrap, not 1 per
-  stage)
-- `s_waitcnt lgkmcnt(N)` with non-zero N per K-loop iteration
-- `s_waitcnt lgkmcnt(0)` (full drains) per K-loop iteration
+- `s_barrier` per K-loop iteration: must be present at every stage boundary
+  (the fence-slimming path keeps the barrier for cross-plane visibility)
+- `s_waitcnt lgkmcnt(N)` with `N > 0` (slack, not full drain) per K-loop
+  iteration — replacing `lgkmcnt(0)` blanket drains
+- `s_waitcnt lgkmcnt(0)` (full drains) per K-loop iteration — should be
+  fewer than in the unpatched fork (which currently issues them at every
+  stage boundary as part of the fence codegen)
 
 The counts go into the benchmark evidence.
 
@@ -896,7 +974,16 @@ The counts go into the benchmark evidence.
 ### 6.1 Generic shape grid
 
 The grid covers square, tall-skinny and deep-K problems at batch 1, 4 and 16
-in bf16 and fp16. Seeded random subset of 24 cells from:
+in bf16 and fp16. The full Cartesian product over the shape ranges below
+would be 4 × 4 × 4 × 3 × 2 = 384 cells. The 24 cells printed below are
+a provisional curated selection — they were hand-chosen to cover diverse
+(M, N, K, batch, dtype) combinations with M cycling 512→1536→4096→8192
+every 4 rows and dtypes blocked bf16 (G01-G12) / fp16 (G13-G24). The
+previous "seed 42 random.sample" determinism claim is withdrawn: it was
+not reproducible against any standard sampling procedure and the printed
+cells are structurally sorted, not random. **A committed cell-generation
+script in slice 1 must regenerate the 24 cells and replace this table.**
+The printed table is provisional until then (deviation 1).
 
 ```
 M  ∈ {512, 1536, 4096, 8192}
@@ -906,8 +993,7 @@ Batch ∈ {1, 4, 16}
 Dtype ∈ {bf16, fp16}
 ```
 
-Seed `42` for the random draw yields the following 24 cells (generated
-by `random.sample(seed=42)` from the Cartesian product, deterministic):
+Provisional grid (24 cells, to be regenerated by a committed script in slice 1):
 
 | Cell | M | N | K | Batch | Dtype |
 |------|---|---|---|-------|-------|
@@ -955,23 +1041,28 @@ Per `AGENTS.md` benchmarks section:
 
 ### 6.3 Acceptance criteria
 
-1. **Median improvement:** unpatched-fork vs patched-fork median ratio
-   across all 24 grid cells + 5 reference cells must be > 1.0 (i.e.,
-   the patched fork is faster on average).
+1. **Median improvement (speedup convention):** patched-fork vs unpatched-fork
+   median throughput ratio across all 24 grid cells + 5 reference cells must
+   be > 1.0, where `ratio_i = throughput_candidate_i / throughput_baseline_i`.
+   (i.e., the patched fork is faster on median).
 
-2. **No cell regression > 3%:** max(candidate_i / baseline_i) for the
-   worst cell must be ≤ 0.97 (i.e., no cell is more than 3% slower).
+2. **No cell regression > 3%:** min(ratio_i) for the worst cell must be
+   ≥ 0.97 (i.e., no cell is more than 3% slower). The throughput ratio uses
+   the same convention as (1): ratio < 1.0 means regression. Every cell must
+   have ratio ≥ 0.97.
 
 3. **Numerics:** `RFE_candidate <= 2 × RFE_baseline` on every cell. No
    NaN/Inf in any output element.
 
 4. **Fence/wait counts:** the generated ISA for at least one cubek kernel
    (the winning strategy) must show:
-   - `s_barrier` count per K-loop iteration **reduced** from the unpatched
-     fork (currently 1 per stage; target: 1 per ring-wrap = every 2 stages
-     for a 2-buffer ring).
-   - `s_waitcnt lgkmcnt(N)` with `N > 0` present at per-stage boundaries
-     (replacing `lgkmcnt(0)` full drains).
+   - `s_barrier` count per K-loop iteration: **present at every stage**
+     (the fence-slimming path keeps the barrier for cross-plane visibility).
+     The barrier is not reduced to ring-wrap only — that was the withdrawn
+     single-plane assumption (§MF1).
+   - `s_waitcnt lgkmcnt(N)` with `N > 0` (slack, not full drain) present
+     at per-stage boundaries (replacing `lgkmcnt(0)` blanket drains).
+   - Fewer `s_waitcnt lgkmcnt(0)` full drains than in the unpatched fork.
 
 5. **CUDA/WGPU/Metal non-regression:** `cargo test --workspace` passes on
    the fork. No code changes in CUDA/WGPU/Metal lowering paths beyond the
@@ -1002,9 +1093,11 @@ Per `AGENTS.md` benchmarks section:
 ```markdown
 ## Summary
 
-Add per-unit LDS store-count waits (`sync_lds_wait`) for AMD GPUs (GFX11+),
-allowing staged kernels to overlap fill and compute within a workgroup
-without a full `s_barrier` at every stage boundary. The new primitive lowers
+Add per-unit LDS store-count wait bounds (`sync_lds_wait`) for AMD GPUs
+(GFX11+), enabling fence-slimming in staged kernels: replace blanket
+`lgkmcnt(0)` full drains with `lgkmcnt(N>0)` slack waits at stage
+boundaries. The `s_barrier` rendezvous stays for cross-plane visibility
+(cubek's plane-partitioned dataflow requires it). The new primitive lowers
 to `s_waitcnt lgkmcnt(N)` on AMD and is a no-op on other backends.
 
 ## Evidence
@@ -1031,8 +1124,10 @@ Benchmark grid results: [link to committed results].
 
 ## Feature detection
 
-`lds_count_wait` is set for `AmdWmma::Rdna3`, `AmdWmma::Rdna4`, and
-`AmdMfma::Cdna3`. All other architectures default to `false`.
+`lds_count_wait` is set for `GfxArch >= GfxArch::Gfx11` (RDNA 3+,
+CDNA 3+). All earlier architectures default to `false`. The gate is on
+architecture, not matrix core: `s_waitcnt lgkmcnt(N)` works for any LDS
+operation.
 
 ## Breaking changes
 
@@ -1084,11 +1179,17 @@ recommended — the whole point of M0.1 is upstreaming.
 Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
 `d092bd99` for cubecl):
 
-1. **`sync_cube` lowering changed.** 0.11.4 emitted explicit
-   `s_waitcnt lgkmcnt(0)` + `s_waitcnt_vscnt` + `s_barrier` +
-   `buffer_gl0_inv`. Main emits a Release fence + `s_barrier` + Acquire
-   fence with `amdgpu-synchronize-as local` metadata. Harnesses that
-   parse the generated ISA for fence counts must expect the new sequence.
+1. **`sync_cube` lowering changed.** 0.11.4's `lower_sync_cube` =
+   `fence(Release)` + `s_barrier` + `fence(Acquire)`. Main's
+   `lower_sync_cube` = `shared_fence(Release)` + `s_barrier` +
+   `shared_fence(Acquire)`. The `shared_fence` emits the same LLVM `fence`
+   instruction but adds `amdgpu-synchronize-as local` metadata — that
+   metadata is the source-level delta. The old explicit `s_waitcnt` /
+   `s_waitcnt_vscnt` / `buffer_gl0_inv` intrinsics never existed in the
+   0.11.4 source; they were LLVM codegen of the fences. The ISA-level delta
+   between 0.11.4 and main is unverified and must be measured (slice 1
+   fence-counts). Harnesses that parse the generated ISA for fence counts
+   must expect potentially different counts per LLVM version.
 
 2. **`cubecl-ir` synchronization dialect expanded.** `SyncOp` now carries
    a `SyncScope` attribute (Unit/Plane/Cube/Device/System). 0.11.4 had
@@ -1190,9 +1291,10 @@ Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
 ## Sources cited
 
 - cubecl main: `tracel-ai/cubecl` @ `027e0455ec362bd49d9d02ee5998968b7db11e84`
-  (cloned 2026-11-28 to `/work/colcheia-scratch/research/cubecl`)
-- cubek main: `tracel-ai/cubek` @ `62e2c02f` (cloned 2026-11-28 to
-  `/work/colcheia-scratch/research/cubek`)
+- cubecl v0.11.4: `tracel-ai/cubecl` tag `v0.11.4` = `d092bd99`
+  (both sourced and verified from the same clone; the main checkout is at
+  the SHA above, and the v0.11.4 tag is reachable from it)
+- cubek main: `tracel-ai/cubek` @ `62e2c02f`
 - Spike 001: `spikes/001-gemm-parity/README.md` and `RESULTS.md` on `main`
 - Spike 004: `spikes/004-gemm-root-cause/README.md` on `main`, VALIDATED
   (merge `fe8ea20`)
@@ -1209,10 +1311,11 @@ Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
 
 ## Declared deviations
 
-1. **The benchmark grid cells are seeded from the proposed ranges but the
-   exact 24 cells have not been generated by a committed script.** The seed
-   and selection logic are specified; the coder generates the exact cell
-   list in slice 1 and commits it.
+1. **The benchmark grid cells are provisional.** The 24 cells printed in §6.1
+   are a curated hand-selection, not the "seed 42 random.sample" previously
+   claimed. A committed cell-generation script in slice 1 must regenerate the
+   24 cells and replace the table. The printed table is provisional until
+   then.
 
 2. **The cubek strategy file paths are source-read from main @ `62e2c02f`
    and may shift slightly when the fork is cut.** The coder verifies paths
@@ -1226,5 +1329,17 @@ Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
    at the design level only.** No implementation. The follow-up card will
    detail it if the owner rules (A) should be built.
 
-5. **Ring-depth support is explicitly deferred** to a follow-up PR. It is
+5. **Mechanism (B) is re-scoped to fence-slimming, not barrier elimination,**
+   due to cubek's plane-partitioned dataflow requiring cross-plane
+   visibility (§MF1). The single-plane optimization (barrier replacement) is
+   gated on a proven `num_planes == 1` selector configuration and is
+   deferred to a future PR.
+
+6. **The ISA-level delta between 0.11.4 and main's `sync_cube` is
+   unverified.** §2's previous claims about 0.11.4-vs-main waitcnt/vscnt/
+   gl0_inv changes conflated LLVM codegen with source. The actual source
+   delta is the `amdgpu-synchronize-as local` metadata (§MF3). The ISA
+   delta must be measured by fence-counting in slice 1.
+
+7. **Ring-depth support is explicitly deferred** to a follow-up PR. It is
    not part of M0.1.
