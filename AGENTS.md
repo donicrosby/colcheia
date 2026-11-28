@@ -12,8 +12,9 @@
 ## Public surfaces
 
 - How the work is tracked stays out of everything that can be published: no task
-  ids, board names, ticket numbers, review passes or their findings ("required",
-  "round 2"), agent role names, or "the owner ruled" phrasing in commit subjects
+  ids, board names, ticket numbers, review passes, numbered slices or waves, or
+  their findings ("required", "round 2", "slice 3"), agent role names, or "the
+  owner ruled" phrasing in commit subjects
   or bodies, pull request titles, bodies or comments, code, comments, test names,
   log lines or docs. A commit message describes the change; a commit fixing a
   review finding names the defect, never the round that found it.

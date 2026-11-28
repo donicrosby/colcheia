@@ -18,11 +18,11 @@
 # Exit 0 when clean, 1 with the offending lines on stdout, 2 on misuse.
 set -u
 
-MSG_CI='board\b|agent\b|scheduler\b|coordinator\b|\bmust-?fix|\bshould-?fix|\bre-?review|\breview rounds?|\breviewed tip|\breview merge|\bcards?\b|\btickets?\b|board name|project board|\bverdict\b|\bruling\b|\bthe owner\b|per owner|owner'"'"'?s? (go|decision|ruling)|\bcoder\b|\bplanner\b|bug-?hunter|\bworkers?\b|\.checkouts/|/work/|wire-[a-z0-9-]+\.py'
+MSG_CI='board\b|agent\b|scheduler\b|coordinator\b|\bmust-?fix|\bshould-?fix|\bre-?review|\breview rounds?|\breviewed tip|\breview merge|\bslices? [0-9]+|\bslice-[0-9]|\bwaves? [0-9]+|\bwave[-_][0-9]+|\bcards?\b|\btickets?\b|board name|project board|\bverdict\b|\bruling\b|\bthe owner\b|per owner|owner'"'"'?s? (go|decision|ruling)|\bcoder\b|\bplanner\b|bug-?hunter|\bworkers?\b|\.checkouts/|/work/|wire-[a-z0-9-]+\.py'
 MSG_CS='t_[0-9a-f]{8}'
 CONTENT_CI='board|agent|scheduler|coordinator|must-?fix|should-?fix|re-?review|review passes?|reviewed head|review landing|task ids?|task rule|the task|this task|every task|board name|project board|/work/board|\.checkouts/|/work/|wire-[a-z0-9-]+\.py'
 CONTENT_CS='t_[0-9a-f]{8}'
-EXTERNAL_CI='colcheia|spikes?/|\bspikes?\b|perf gate|\bdecision [0-9]+\b|\broadmap\b|\bverdict\b|\bthe owner (decides|decided|reviews|reviewed|approved|ruled)\b|\bper owner\b|\bowner ruling\b|\bruled\b|\breviewers?\b|\bboard\b|\btickets?\b|\bcards?\b'
+EXTERNAL_CI='colcheia|spikes?/|\bspikes?\b|perf gate|\bdecision [0-9]+\b|\broadmap\b|\bverdict\b|\bthe owner (decides|decided|reviews|reviewed|approved|ruled)\b|\bper owner\b|\bowner ruling\b|\bruled\b|\breviewers?\b|\bboard\b|\btickets?\b|\bcards?\b|\bslices? [0-9]+|\bslice-[0-9]|\bwaves? [0-9]+|\bwave[-_][0-9]+'
 EXTERNAL_CS='\bM[0-9]+(\.[0-9]+)?\b'
 EXCLUDES=('AGENTS.md' '.gitignore' '.dockerignore' 'tools/check-public-surface.sh' 'tools/hooks/pre-push')
 
