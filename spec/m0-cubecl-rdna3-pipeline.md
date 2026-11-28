@@ -321,7 +321,7 @@ plane-partitioned compute at
 `num_planes` at `multi_level/components/stage/mod.rs:163/178/193`). Compute
 planes consume rhs tiles loaded by **other** planes, so every stage boundary
 needs cross-plane visibility. `s_waitcnt`'s LGKM counter is per-SIMD (§11
-open question 4, L1281-1287), so a per-unit wait cannot order another plane's
+open question 4, L1294-1302), so a per-unit wait cannot order another plane's
 stores — only an `s_barrier` rendezvous (or an LDS handshake via mechanism
 (A)) can provide cross-plane ordering.
 
@@ -360,17 +360,20 @@ A new freestanding function in `cubecl-core/src/frontend/synchronization.rs`
 (alongside the existing `sync_cube`, `sync_plane`, etc.):
 
 ```rust
-/// Wait until no more than `count` LDS stores issued by this unit before this
-/// call remain outstanding. Does NOT rendezvous with other units — this is a
-/// per-unit memory-ordering operation, not a barrier.
+/// Wait until no more than the per-counter slack limits of LDS stores issued by
+/// this unit before this call remain outstanding.  Does NOT rendezvous with
+/// other units — this is a per-unit memory-ordering operation, not a barrier.
 ///
-/// `count` sets the slack: `s_waitcnt lgkmcnt(count)` waits until at most
-/// `count` LGKM operations from this SIMD remain outstanding. `0` means no
-/// slack — wait until all outstanding LDS stores complete (full drain).
-/// `count > 0` allows up to `count` stores to remain in flight, which keeps
-/// the pipeline fed while the consumer begins work on already-completed stores.
-/// The compiler may emit a no-op on backends that cannot count stores
-/// (e.g. CUDA without named barriers).
+/// `vm_cnt` controls the VM counter (load/store): `s_waitcnt vmcnt(vm_cnt)`
+/// waits until at most `vm_cnt` VM operations from this SIMD remain
+/// outstanding.  `lgkm_cnt` controls the LGKM counter (LDS/GDS/message):
+/// `s_waitcnt lgkmcnt(lgkm_cnt)` waits until at most `lgkm_cnt` LGKM
+/// operations remain outstanding.  `0` means no slack — wait until all
+/// outstanding ops of that class complete (full drain).  `count > 0` allows
+/// up to `count` ops to remain in flight, which keeps the pipeline fed while
+/// the consumer begins work on already-completed ops.  The compiler may emit a
+/// no-op on backends that cannot count stores (e.g. CUDA without named
+/// barriers).
 ///
 /// # Safety
 /// `count` is a slack bound: `s_waitcnt lgkmcnt(count)` waits until at most
@@ -441,7 +444,8 @@ fields set to the comptime counts. **ASSESSED** against the LLVM AMDGPU
 backend as of LLVM 23.1 (intrinsic `int_amdgcn_s_waitcnt` at
 `llvm/include/llvm/IR/IntrinsicsAMDGPU.td`, packed-i32 ImmArg, no return;
 the packed `S_WAITCNT` immediate is simm16 (bits 0—15). The gfx11 layout, per
-the LLVM encoder in `AMDGPUBaseInfo.h`, is: `expcnt[2:0]` (3 bits, shift 0),
+the LLVM encoder in `AMDGPUBaseInfo.cpp:65-98` (declared in the .h,
+`encodeWaitcnt` defined at .cpp:1887), is: `expcnt[2:0]` (3 bits, shift 0),
 `lgkmcnt[9:4]` (6 bits, shift 4), `vmcnt[15:10]` (6 bits, shift 10). `vscnt`
 is the separate `s_waitcnt_vscnt` instruction on gfx11, not a field of
 `S_WAITCNT`). The frontend takes a **comptime** `u32` to guarantee the count
@@ -450,7 +454,8 @@ is known at compile time and the lowering can encode it directly in the packed
 
 If `llvm.amdgcn.s.waitcnt` is not available (different LLVM build or
 version), the fallback is inline assembly: `call void asm sideeffect
-"s_waitcnt lgkmcnt($0)", "n"(i32 count)`. The fallback is a last resort;
+"s_waitcnt lgkmcnt($0)", "n"(i32 lgkm_cnt)` (vmcnt handled separately; each
+count maps to its counter). The fallback is a last resort;
 slice 2 must test which path the linked LLVM 23.1 actually exposes.
 
 The comptime design is as follows:
@@ -576,7 +581,7 @@ GFX11+ only, with CDNA3 to follow after testing.
 
 #### Correctness and deadlock conditions
 
-- `sync_lds_wait(count)` does **not** rendezvous with other units. It only
+- `sync_lds_wait(vm_cnt, lgkm_cnt)` does **not** rendezvous with other units. It only
   orders this unit's own memory operations. It is safe in divergent control
   flow (unlike `s_barrier`, which deadlocks if not all units reach it).
 - `vm_cnt` and `lgkm_cnt` are slack values: `s_waitcnt vmcnt(V) & lgkmcnt(L)`
@@ -594,7 +599,7 @@ GFX11+ only, with CDNA3 to follow after testing.
 - If the producer issues fewer stores (early exit, masked rows), the count
   must be adjusted. The trailing stage (the last partial K-step) needs a
   different count or falls back to `sync_cube()`.
-- When `count = 0`, the wait means "wait until 0 LGKM ops remain outstanding"
+- When `lgkm_cnt = 0`, the wait means "wait until 0 LGKM ops remain outstanding"
   — the full drain (`s_waitcnt lgkmcnt(0)`). This is the safe fallback.
 
 #### Sequence in a staged kernel (default fence-slimming path, config 1)
@@ -889,7 +894,7 @@ M0.1.
 
 ---
 
-### 4.2 Feature detection: GFX11 first, CDNA3-ready
+### 4.2 Feature detection: GFX11 first, CDNA3 to follow
 
 The architecture gate in `lowered_features.rs`:
 
@@ -1292,7 +1297,9 @@ Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
    wavefront are counted separately, a per-unit wait may not see another
    lane's stores. The `sync_plane()` (wavefront barrier) before the wait
    would order intra-wavefront stores. For cross-wavefront visibility, a
-   full `s_barrier` is still needed — that is the ring-wrap boundary.
+   full `s_barrier` is still needed — under the gated single-plane config
+   that boundary is the ring-wrap; the shipped default keeps the `s_barrier` at
+   every stage boundary.
 
 ---
 
