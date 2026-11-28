@@ -25,16 +25,16 @@ cost, and what would reverse it. The owner rules on each item.
 
 - **(a) Owned CubeCL-level kernel for the encoder shapes.** Write a
   shape-specialized `#[cube]` bf16 GEMM for the two encoder shapes (S1
-     K=1280 N=1280, S2 K=1280 N=5120; M = 1500·batch) in CubeCL, no CubeK, with f32
+  K=1280 N=1280, S2 K=1280 N=5120; M = 1500·batch) in CubeCL, no CubeK, with f32
   accumulate. Use CubeK for attention — it is already competitive per
   spike 002. Spike 006 tested this path: the kernel is correct and its
   hot loop loads every WMMA operand with `ds_load_b128` (162 VGPR,
   16384 B LDS, 14 × b128 loads per 12 WMMA, zero `ds_load_u16`), but it
   is 1.6-1.9× slower than the CubeK kernel in the same window
   (candidate/CubeK median 0.539 S1 b16, 0.635 S2 b16) and at batch 16
-     reaches only 0.358-0.466 of rocBLAS (at batch 4 the same kernel
-     reached 0.622 S3, 0.976 S1, 0.420 S2). The fence cost dominates the load-width
-  saving: the lowering still emits full `s_barrier` + `buffer_gl0_inv`
+  reaches only 0.358-0.466 of rocBLAS (at batch 4 the same kernel
+  reached 0.622 S1, 0.976 S2, 0.420 S3). The fence cost dominates the
+  load-width saving: the lowering still emits full `s_barrier` + `buffer_gl0_inv`
   + `s_waitcnt lgkmcnt(0)` at every K-step boundary, and this kernel
   pays it twice per 16-deep K-step.
 - **(b) Upstream AMD-lowering fix in CubeCL.** Change how CubeCL's AMD
