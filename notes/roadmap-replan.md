@@ -5,8 +5,9 @@ Perf gate verdict: **GATE CLOSED** (spike 001, `min_ratio_b16 = 0.704`,
 re-plans the roadmap before any engine code, per spec §9.4 Decision RE-PLAN
 and the charter (README.md line 50-54).
 
-Evidence cited below: spikes 001, 002 and the root-cause spike 004, source-read
+Evidence cited below: spikes 001, 002, 004, 005, 005a and 006, source-read
 at the pinned versions (cubecl 0.11.4 / cubek 0.3.1 / burn-cubecl 0.22.1);
+spikes 005, 005a and 006 evidence from the branches listed in Sources cited;
 scoping notes and NPU research of 2026-11-27; the perf gate spec §1-9.
 
 ---
@@ -18,89 +19,132 @@ cost, and what would reverse it. The owner rules on each item.
 
 ---
 
-### 1. GEMM path
+### 1. GEMM path: CubeK at the algorithm level, CubeCL at the lowering level
 
 **Options.**
 
-- **(a) Stay on CubeCL.** Write an upstream pipeline change in cubecl for
-  RDNA 3.x that does not depend on the unavailable async-barrier feature, then
-  re-run spike 001. This is the path spike 004 recommends.
-- **(b) Route GEMM to rocBLAS.** Write a HIP FFI backend (or a burn-cubecl
-  rocBLAS path) for matmul, keep Burn for everything else. This would pass the
-  gate today.
-- **(c) Both, benchmarked head-to-head.** Implement both, time both, pick the
-  winner.
+- **(a) Owned CubeCL-level kernel for the encoder shapes.** Write a
+  shape-specialized `#[cube]` bf16 GEMM for the two encoder shapes (S1
+  K=1280 M≤1500, S2 K=1280 M≤1500) in CubeCL, no CubeK, with f32
+  accumulate. Use CubeK for attention — it is already competitive per
+  spike 002. Spike 006 tested this path: the kernel is correct and its
+  hot loop loads every WMMA operand with `ds_load_b128` (162 VGPR,
+  16384 B LDS, 14 × b128 loads per 12 WMMA, zero `ds_load_u16`), but it
+  is 1.6-1.9× slower than the CubeK kernel in the same window
+  (candidate/CubeK median 0.539 S1 b16, 0.635 S2 b16) and reaches only
+  0.358-0.466 of rocBLAS. The fence cost dominates the load-width
+  saving: the lowering still emits full `s_barrier` + `buffer_gl0_inv`
+  + `s_waitcnt lgkmcnt(0)` at every K-step boundary, and this kernel
+  pays it twice per 16-deep K-step.
+- **(b) Upstream AMD-lowering fix in CubeCL.** Change how CubeCL's AMD
+  backend lowers `sync_cube` calls: replace the full barrier + L1
+  invalidate with exact-counter waits (`s_waitcnt lgkmcnt(N)` on the
+  staged-element count), and extend the ring depth so the wait pins the
+  right buffer slot rather than draining all LDS. rocBLAS reaches the
+  same silicon with exact-counter waits + LDS double buffering +
+  DepthU 64, ordinary synchronous kernel semantics, no async-barrier
+  instructions (spike 004). After the fix lands, re-measure the generic
+  CubeK path (re-run spike 001). If the fix does not close the gate,
+  path (a) becomes the fallback — an owned kernel on the fixed lowering.
+- **(c) rocBLAS route (fallback).** Route GEMM to rocBLAS through a HIP
+  FFI path, keep CubeCL for everything else. Passes the gate today,
+  abandons portability. This is the reversal path if neither (b) nor (a)
+  closes the gate.
 
-**Recommendation: (a) — stay on CubeCL, fix the pipeline upstream.**
+**Recommendation: (b) — fix the AMD lowering upstream, re-measure CubeK.**
+
+The recommendation is to fix CubeCL's AMD backend lowering (b), submit it
+upstream to `tracel-ai/cubecl`, then re-measure the generic CubeK path.
+The owned kernel (a) is not v1 — spike 006 INVALIDATED on the current
+lowering — but it is the right fallback if the fixing lowering does not
+close the gate alone. The rocBLAS route (c) is the hard reversal.
 
 Reasoning:
 
-1. Spike 004 swept cubek 0.3.1's configuration space: 227 points per cell
-   × 5 cells; 165 launched (28 inferred + 137 forced), 62 rejected with exact
-   messages. No launched configuration closes the gap — the best forced tiling
-   is 0.28-0.59 of the inferred one. Buffer count and barrier primitive are
-   not launch-time knobs. The sweep does not cover every cubek Strategy
-   variant; the omitted set is enumerated and dispositioned in the 004 fix
-   round's corrected README, and that enumeration is itself under review
-   there. "Exhausted" is not established until that review closes.
-2. The mechanism is named with code-level evidence (spike 004 README, section
-   "The mechanism"): the sync double-buffered family carries exactly two stage
-   buffers and fences every 32-deep K-step with `s_barrier` +
-   `buffer_gl0_inv` + `s_waitcnt lgkmcnt(0)`, so global→LDS staging cannot
-   overlap MMA issue. rocBLAS achieves the same silicon with DepthU 64 + LDS
-   double buffering + exact-counter waits — ordinary synchronous kernel
-   semantics, no async-barrier instructions.
-3. The gap is a fixable pipeline shape, not a hardware limit, but the fix is
-   a cross-crate effort, not a constant flip. Specifically:
+1. **CubeK owns the algorithm; CubeCL owns the lowering.** CubeK specifies
+   the tiling, the stage loop, and *which* `sync_cube` calls happen and
+   where — it is the backend-agnostic library it was designed to be.
+   CubeCL's AMD backend decides *how* those sync calls lower: WMMA operand-
+   load width (scalar `ds_load_u16` vs vector `ds_load_b128`), wait
+   placement, the barrier instruction, VGPR pressure. The old text's
+   cross-crate CubeK redesign — deeper ring machinery inside
+   `DoubleBufferingMatmulFamily`, a revamped `num_stages()`, ring-buffer
+   enumeration — is **withdrawn**: it crossed the crate boundary in the
+   wrong direction. The ring depth is a lowering-level concept (how many
+   buffer slots the AMD backend manages under one `sync_cube` call), not a
+   cubek family enumeration. The fix lives in cubecl-core (the frontend
+   intrinsic), cubecl-ir (IR node) and cubecl-cpp (AMD lowering) — the
+   same three crates spike 005's barrier patch touched — not in
+   cubek-matmul.
+2. **The evidence chain pins the lowering, not the kernel definition.**
+   - Spike 005 (branch `spike/005-gemm-pipeline-fork` @ `f97bac9`,
+     INVALIDATED per review): removing the `buffer_gl0_inv` from the sync
+     lowering changed the generated kernel as designed and moved no
+     throughput — the per-K-step full drain plus barrier is the cost, and
+     the LDS operand loads and occupancy are the consequence.
+   - Spike 005a (branch `spike/005a-hip-backend-compare` @ `2cf72aa`,
+     INVALIDATED): the C++/RTC backend cannot compile the Cmma family at
+     all (rocWMMA bf16 type mismatch under HIP RTC), and on the Mma
+     family it is 0.895/0.693 of the LLVM backend on S1/S2 b16 — the
+     C++ path is not the shortcut. The instruction mix is essentially the
+     same (same 64 `v_wmma`, same 512 `ds_load_u16`, same 4 `s_barrier` +
+     4 `buffer_gl0_inv` per K-loop) across both front ends, so the LDS
+     shape is a property of the cubek blueprint, not the compiler.
+   - Spike 006 (branch `spike/006-cubecl-gemm` @ `485ba1d`, INVALIDATED):
+     a pure CubeCL GEMM with vector LDS loads (14 × `ds_load_b128`, zero
+     `ds_load_u16`, 162 VGPR vs CubeK's 256, 44 K-loop instructions vs
+     CubeK's 1080, 2 `s_barrier` + 2 `buffer_gl0_inv` + 5 `s_waitcnt`
+     per 16-deep K-step) is 1.6-1.9× behind CubeK — the lowering's fence,
+     not the load width, is the cost. Gate measurement: min_ratio 0.420
+     (b4) / 0.358 (b16); cand/CubeK 0.539/0.635. No configuration in the
+     tuned grid beats CubeK.
+   - Spike 004 (branch `spike/004-gemm-root-cause` @ `4e2c504`): rocBLAS's
+     Tensile solution on the same shapes uses `MT96x128x64`/`MT128x96x64`,
+     DepthU 64, LDS double buffering (LDSB1), prefetch global read 2
+     (PGR2), and exact-counter waits — ordinary synchronous kernel
+     semantics, no async-barrier instructions. CubeK's 2-buffer sync
+     pipeline fences every 32-deep K-step with a full drain; the hardware
+     can overlap them.
+3. **The lowering fix is the right level of change.** rocBLAS's solution
+   is a pipeline shape, not a hardware feature. The change is: a new
+   `sync_cube` variant (or a lowering-rule change) that emits
+   `s_waitcnt lgkmcnt(N)` on the staged-element count rather than
+   `lgkmcnt(0)`, without the `buffer_gl0_inv` that spike 005 already
+   showed is free to drop, and ring-depth plumbing so the wait pins the
+   right buffer slot. This is a cubecl-core + cubecl-ir + cubecl-cpp
+   change, not a cubek-matmul change. It benefits every RDNA 3.x user
+   and every backend — the CUDA and discrete-AMD paths use the same
+   `sync_cube` lowering.
+4. **Path (a) is not v1.** Spike 006's owned kernel is correct and
+   reaches the vector-load path, but it is behind CubeK on the current
+   lowering. It would need the same lowering fix as (b) to become
+   competitive, and then it would be measured against a CubeK that also
+   benefits from the fix. The owned kernel's value — Colcheia owns the
+   pipeline end-to-end and can tune for the encoder shapes alone — is
+   real but contingent on the lowering fix landing first.
+5. **Path (c) stays as the hard reversal.** The rocBLAS route passes the
+   gate today at the cost of portability (HIP-only, second matmul code
+   path). It is not the recommendation but it is the measured fallback.
 
-   - **Deeper LDS ring (3-4 stages):** `StageBuffer` is a two-variant enum
-     (`reader/shared.rs:10-14`), the double-buffering execute loop hard-codes
-     two-phase A/B alternation ("Algorithm assumes an even number of stages",
-     `matmul.rs:137-139`), and no family in cubek 0.3.1 implements more than
-     two stages (every `num_stages()` impl is (1,1), (1,2) or (2,2)). A 3-4
-     stage ring is new pipeline machinery in the
-     `DoubleBufferingMatmulFamily`, not a constant flip.
-   - **Exact-counter waits:** cubecl 0.11.4's frontend exposes only full
-     barriers (`sync_cube`, `sync_plane`, `sync_storage` —
-     `synchronization.rs:22,35,62`); the only partial-wait machinery is the
-     Barrier/memcpy_async/TMA path (`barrier.rs`) that gfx1151 rejects ("Async
-     barrier instructions are not available on the current device").
-     `s_waitcnt` on exact LDS counts has no primitive to call — it needs a
-     new cubecl intrinsic spanning frontend, IR, and per-backend lowering.
+**Cost.** 2-4 weeks for the upstream lowering change: a partial-wait sync
+intrinsic in cubecl-core, its IR node, the AMD-backend lowering that emits
+`s_waitcnt lgkmcnt(N)` instead of `lgkmcnt(0)` + `s_barrier` +
+`buffer_gl0_inv`, and ring-depth support in the lowering. Tested on gfx1151
+and at least one discrete RDNA 3 GPU. Plus 1 day to re-run spike 001 with
+the fix. The owned kernel (a) is 3-5 days of CubeCL kernel engineering
+(the spike 006 kernel is ~300 lines and correct; adapting it to the fixed
+lowering is a smaller delta), gated on the lowering fix landing.
 
-   The fix spans **cubecl-core, cubecl-ir, cubecl-cpp AND cubek-matmul**, not
-   a single crate.
-4. An rocBLAS route (b) would pass the gate today, but it abandons portability:
-   the CUDA path and the discrete-AMD path use the same CubeCL pipeline. Fixing
-   the pipeline fixes all three backends. Writing an rocBLAS FFI path fixes
-   only HIP and introduces a second matmul code path to maintain.
-5. The upstream contribution carries a risk (review/acceptance latency), but
-   the change benefits every CubeCL user on RDNA 3.x. The 2-4 week estimate
-   stands (see Cost below for scope). If upstream acceptance stalls beyond
-   4 weeks, a local fork unblocks us without committing to (b) forever.
-
-**Should spike 003 run as an informational step before the choice?** No.
-CTranslate2 uses its own kernels, not rocBLAS; an encoder-line RTF now would
-only re-measure the quantified conv1d (0.2-5.5% of MIOpen) and STFT (no n_fft
-400) gaps, plus add the GEMM gap's end-to-end expression — none of which
-changes the mechanism or the fix. The recommendation from the perf-gate
-implementation review is better: when spike 001 is re-run with the fixed
-pipeline, include a CTranslate2 GEMM-only baseline alongside rocBLAS to
-calibrate how strict the 75%-of-rocBLAS floor is against the production GEMM
-target.
-
-**Cost.** 2-4 weeks of upstream CubeCL work: a deeper LDS ring (3-4 stages)
-with exact-counter waits, tested on gfx1151 and at least one discrete RDNA 3
-GPU. Plus one day to re-run spike 001 with the fix. The work is kernel/pipeline
-engineering, not application code.
-
-**What would reverse it.** If the pipeline change is rejected upstream and
-a local fork causes untenable maintenance burden, or if the change does not
+**What would reverse it.** If the lowering fix is rejected upstream and a
+local fork causes untenable maintenance burden, or if the fix does not
 close the gated gap (M0.4 shows `min_ratio_b4 < 0.75` on S1/S2, or the
-mechanism evidence shows the pipeline fix cannot scale to competitive b4
-throughput), fall back to (b) — route GEMM to rocBLAS through a HIP FFI path
-and keep CubeCL for everything else. The b16 ratio is informational per
-Decision 4 (contingent on the owner's ruling).
+mechanism evidence shows the fixed lowering cannot scale to competitive b4
+throughput), fall back to (c) — route GEMM to rocBLAS through a HIP FFI
+path and keep CubeCL for everything else. The b16 ratio is informational
+per Decision 4 (contingent on the owner's ruling). If the lowering fix
+closes only part of the gap — measurable improvement but `min_ratio_b4`
+still below 0.75 — evaluate path (a): an owned kernel on the fixed
+lowering, tuned for the two encoder shapes.
 
 ---
 
@@ -148,9 +192,11 @@ for the two stem shapes. The spike confirms the approach before committing.
 **What would reverse it.** If the hand-written kernel underperforms MIOpen
 by more than 2× in spike 005 (unlikely — the shapes are tiny and the direct
 kernel already produces correct results), write the MIOpen path instead.
-Also: if the GEMM pipeline fix (decision 1) happens to unblock the implicit-GEMM
-conv variants (they share the same unavailable async families), re-measure
-those in the spike.
+Also: if the GEMM lowering fix (decision 1) changes how `sync_cube` lowers on
+AMD, the implicit-GEMM conv variants that use the same sync primitive
+should be re-measured in the spike (the async variants — AsyncBarrier /
+AsyncCopy / TMA — are a separate path and are not affected by the
+lowering fix).
 
 ---
 
@@ -234,7 +280,7 @@ Reasoning:
 2. The GEMM gap at batch 16 for the two failing shapes (S1 and S2, K=1280) is
    the same mechanism as batch 4 (the K-step + barrier count, same K, just
    larger M). Note that S3 (K=5120) improves at larger batches (0.900 → 1.081
-   from b4 to b16) — batch-scaling is shape-dependent. For S1/S2 the pipeline
+   from b4 to b16) — batch-scaling is shape-dependent. For S1/S2 the lowering
    fix that closes the b4 gap (decision 1) is expected to also improve b16
    proportionally (this is an assumption; the M0.4 re-run tests it). Making b16
    a gate collects no new information beyond what the b4 gate already captures
@@ -279,7 +325,7 @@ GPU engine build, not as a prerequisite.
   argument needs a bench with a working power counter before it is
   load-bearing.
 - **N2** (open-path IRON GEMM on the full `npu2` array, 1-2 weeks) runs
-  **during M0** (the GEMM pipeline fix). Kill line: under 10% of the synthetic
+  **during M0** (the GEMM lowering fix). Kill line: under 10% of the synthetic
   51 TOPS peak on S2 or S3 at batch 4 after IRON's autotune (i.e., <5 TOPS
   INT8). If it passes, the NPU earns a power-tier slot in the scheduler.
 - **N3** (NPU↔GPU handoff + power-tier routing policy, 1 week) runs only if N2
@@ -318,7 +364,7 @@ engine code.
 
 | ID | Milestone | Depends on | Duration | Deliverable |
 |---|---|---|---|---|
-| M0.1 | CubeCL pipeline fix (upstream) | Decision 1 | 2-4 w | PR to cubecl/cubek: deeper LDS ring + exact-counter waits for sync families on GFX11/RDNA3 |
+| M0.1 | CubeCL AMD-lowering fix (upstream) | Decision 1 | 2-4 w | PR to cubecl: partial-wait sync intrinsic + exact-counter waits in AMD lowering for GFX11/RDNA3 |
 | M0.2 | Conv1d kernel spike → kernel | Decision 2 | 1 w | `spikes/005-conv1d-kernel/` (VALIDATED) → kernel in `crates/colcheia-kernel/` |
 | M0.3 | STFT pad-to-512 verification | Decision 3 | 1 d | Script + results: mel diff vs PyTorch reference; go/no-go on padding |
 | M0.4 | GEMM re-gate (spike 001 re-run) | M0.1 lands, Decision 4 | 1 d | `min_ratio_b4 ≥ 0.75`, `min_ratio_b16` informational per owner ruling on Decision 4; CTranslate2 GEMM baseline alongside |
@@ -424,6 +470,9 @@ lands in the scheduler no earlier than M2.
 - Spike 002: `spikes/002-attention-conv-stft-parity/README.md` and `RESULTS.md` on `main`
 - Spike 004: branch `spike/004-gemm-root-cause` @ `4e2c504` (under review;
   findings cited as evidence, not landed fact)
+- Spike 005: branch `spike/005-gemm-pipeline-fork` @ `f97bac9`
+- Spike 005a: branch `spike/005a-hip-backend-compare` @ `2cf72aa`
+- Spike 006: branch `spike/006-cubecl-gemm` @ `485ba1d`
 - Spec: `spec/perf-gate.md` commit `f0b7fa4` on `main`
 - Scoping: `notes/2026-11-27-scoping.md` on `main`
 - NPU research: `notes/2026-11-27-npu-research.md` on `main`
