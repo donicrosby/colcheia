@@ -315,10 +315,17 @@ batch size and the cap's impact can be measured in production before deciding.
 same Strix Halo APU is a third device for the scheduler — a low-power tier
 (the research note quotes vendor measurements of ~2 W vs ~25 W for the iGPU;
 these are not our measurements — see N1 below). The NPU lane (spikes N1-N3,
-defined in `notes/2026-11-27-npu-research.md` §5) runs in parallel with the
-GPU engine build, not as a prerequisite.
+defined in `notes/2026-11-27-npu-research.md` §5) was explored in parallel
+with the GPU engine build and is now parked.
 
-**Recommendation: parallel track, gated on N2.**
+**Recommendation: parked.**
+
+The NPU lane is parked — it is not a v1 compute tier. The only form in which it
+may return is as an optional hybrid accelerator (federation of a FastFlowLM
+endpoint as a scheduler backend, with the iGPU as the default compute tier), no
+earlier than M4, and only on a new owner decision. The direct-kernel path (IRON
+behind our scheduler) stays parked: slower than the iGPU on our workloads
+(1.4–3.0× per N1), heavy toolchain, no verified power win.
 
 - **N1** (stack + baseline, 1 day) is **done** (`spikes/101-npu-stack/` @ `84300f9`,
   VALIDATED). FLM v1.0.14 Whisper-large-v3-turbo RTF medians: 0.306 / 0.215 /
@@ -328,30 +335,26 @@ GPU engine build, not as a prerequisite.
   32-core saturation); declared not measured. The N1 README states the energy
   argument needs a bench with a working power counter before it is
   load-bearing.
-- **N2** (open-path IRON GEMM on the full `npu2` array, 1-2 weeks) runs
-  **during M0** (the GEMM lowering fix). Kill line: under 10% of the synthetic
-  51 TOPS peak on S2 or S3 at batch 4 after IRON's autotune (i.e., <5 TOPS
-  INT8). If it passes, the NPU earns a power-tier slot in the scheduler.
-- **N3** (NPU↔GPU handoff + power-tier routing policy, 1 week) runs only if N2
-  passes, after M2 (Whisper STT server) lands. Includes the NPU context-budget
-  check with lemonade's LLM co-resident. It tests zero-copy handoff through
-  `hipHostRegister`ed buffers and a three-device routing policy.
+- **N2** (open-path IRON GEMM on the full `npu2` array) is **done**
+  (`spikes/102-npu-iron-gemm/`, VALIDATED): 5.53 TOPS median (10.83 % of the
+  51 TOPS peak) on S2 batch 4 INT8 at `tile_n=128` — an out-of-domain tiling
+  that IRON's shipped autotune pins out. The kill line (≥5 TOPS INT8) passes.
+  The Rust XRT driver runs the kernel and reads C back bit-exactly, but
+  `xrtBOAllocUserPtr` (zero-copy userptr over pinned host memory) was not
+  tried.
+- **N3** (NPU↔GPU handoff + power-tier routing policy) is **parked** as a
+  direct-kernel item (`spikes/103-npu-handoff/`, VALIDATED). Its design work —
+  zero-copy handoff via `xrt::bo` userptr over `hipHostMalloc` memory
+  (byte-identical, no sync call; the reverse `hipHostRegister` over XRT BO
+  is refused), the partition-boundary rule, and a three-device routing
+  policy — is preserved as design notes for the federation re-entry path.
 
-The NPU's value is power efficiency and parallelism, not raw speed (the iGPU's
-rocBLAS bf16 throughput is ~26–31 TFLOPS on this GPU per spike 001 README; the
-NPU's Whisper encoder is ~3.8 TFLOPS effective from the research note). The
-argument: an always-on listener on the NPU keeps the iGPU idle and its VRAM
-untouched, and STT flows on the NPU while TTS/LLM decode runs on the iGPU.
-
-**Risk.** The lemonade-server co-tenant already occupies the NPU with a
-9B-parameter LLM. The NPU holds 16 hardware contexts across all processes;
-N1/N2 need an idle NPU window (the owner pauses lemonade's FLM process). If
-co-residency is impossible, the NPU lane is a v1.5 item.
-
-**What must the NPU prove to earn a power-tier.** N2's pass: open-path
-full-array GEMM ≥ 5 TOPS INT8 (10% of synthetic peak) on encoder shapes, with
-correct numerics. Below that, encoder work on the NPU needs a kernel project,
-not an integration — and the NPU stays a future item.
+**Reversal condition.** A listener-tier requirement (always-on NPU STT with the
+iGPU asleep) combined with a measured power win on this hardware (verified
+against a working power counter) would reverse the parking decision. The
+federation shape (FastFlowLM endpoint as scheduler backend, iGPU default) is
+the only re-entry path; the direct-kernel path does not return without a new
+owner decision.
 
 ---
 
@@ -372,11 +375,12 @@ engine code.
 | M0.2 | Conv1d kernel spike → kernel | Decision 2 | 1 w | `spikes/005-conv1d-kernel/` (VALIDATED) → kernel in `crates/colcheia-kernel/` |
 | M0.3 | STFT pad-to-512 verification | Decision 3 | 1 d | Script + results: mel diff vs PyTorch reference; go/no-go on padding |
 | M0.4 | GEMM re-gate (spike 001 re-run) | M0.1 lands, Decision 4 | 1 d | `min_ratio_b4 ≥ 0.75`, `min_ratio_b16` informational per owner ruling on Decision 4; CTranslate2 GEMM baseline alongside |
-| M0.5 | NPU N2 (IRON GEMM) | N1 done, NPU window | 1-2 w | `spikes/102-npu-iron-gemm/` VERDICT: pass/kill; NPU GEMM TFLOPS vs rocBLAS |
+| M0.5 | NPU N2 (IRON GEMM) | N1 done, NPU window | done | `spikes/102-npu-iron-gemm/` VALIDATED; 5.53 TOPS INT8, kill line PASS |
 
-M0.1-M0.4 are sequential gate work. M0.5 (NPU N2) runs in parallel with M0.1,
-sharing NPU measurement windows. N1 is done (`spikes/101-npu-stack/`,
-VALIDATED); its RTF numbers are in Decision 5.
+M0.1-M0.4 are sequential gate work. M0.5 (NPU N2) is done
+(`spikes/102-npu-iron-gemm/`, VALIDATED; 5.53 TOPS INT8, kill line PASS).
+N1 is done (`spikes/101-npu-stack/`, VALIDATED); its RTF numbers are in
+Decision 5. The NPU lane is parked (Decision 5).
 
 **First engine milestone: M0.4 — the GEMM re-gate passes.** No model or
 application code before this. M0.2's kernel lives in `crates/colcheia-kernel/`
@@ -455,16 +459,16 @@ M2 delivers a working Whisper STT server with streaming long-form transcription.
 
 ---
 
-#### NPU parallel track
+#### NPU parking
 
 | ID | Milestone | Depends on | Duration | Deliverable |
 |---|---|---|---|---|
-| N1 | NPU stack + baseline | NPU window | 1 d | `spikes/101-npu-stack/` |
-| N2 | IRON open-path GEMM | N1, NPU window | 1-2 w | `spikes/102-npu-iron-gemm/` VERDICT; kill line ≥5 TOPS INT8 |
-| N3 | NPU↔GPU handoff + power-tier | N2 pass, M2 done | 1 w | `spikes/103-npu-handoff/`; three-device routing policy, NPU context budget with lemonade's LLM co-resident |
+| N1 | NPU stack + baseline | NPU window | done | `spikes/101-npu-stack/` VALIDATED |
+| N2 | IRON open-path GEMM | N1, NPU window | done | `spikes/102-npu-iron-gemm/` VALIDATED; 5.53 TOPS INT8, kill line PASS |
+| N3 | NPU↔GPU handoff + power-tier | — | parked | `spikes/103-npu-handoff/` VALIDATED; design notes preserved; see Decision 5 for re-entry path |
 
-N1/N2 run during M0. N3 runs after M2 if N2 passes. The power-tier abstraction
-lands in the scheduler no earlier than M2.
+N1 and N2 are done. N3 is parked. See Decision 5 for the parking rationale
+and reversal condition.
 
 ---
 
