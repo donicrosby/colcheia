@@ -25,14 +25,15 @@ cost, and what would reverse it. The owner rules on each item.
 
 - **(a) Owned CubeCL-level kernel for the encoder shapes.** Write a
   shape-specialized `#[cube]` bf16 GEMM for the two encoder shapes (S1
-  K=1280 M≤1500, S2 K=1280 M≤1500) in CubeCL, no CubeK, with f32
+     K=1280 N=1280, S2 K=1280 N=5120; M = 1500·batch) in CubeCL, no CubeK, with f32
   accumulate. Use CubeK for attention — it is already competitive per
   spike 002. Spike 006 tested this path: the kernel is correct and its
   hot loop loads every WMMA operand with `ds_load_b128` (162 VGPR,
   16384 B LDS, 14 × b128 loads per 12 WMMA, zero `ds_load_u16`), but it
   is 1.6-1.9× slower than the CubeK kernel in the same window
-  (candidate/CubeK median 0.539 S1 b16, 0.635 S2 b16) and reaches only
-  0.358-0.466 of rocBLAS. The fence cost dominates the load-width
+  (candidate/CubeK median 0.539 S1 b16, 0.635 S2 b16) and at batch 16
+     reaches only 0.358-0.466 of rocBLAS (at batch 4 the same kernel
+     reached 0.622 S3, 0.976 S1, 0.420 S2). The fence cost dominates the load-width
   saving: the lowering still emits full `s_barrier` + `buffer_gl0_inv`
   + `s_waitcnt lgkmcnt(0)` at every K-step boundary, and this kernel
   pays it twice per 16-deep K-step.
@@ -73,8 +74,9 @@ Reasoning:
    wrong direction. The ring depth is a lowering-level concept (how many
    buffer slots the AMD backend manages under one `sync_cube` call), not a
    cubek family enumeration. The fix lives in cubecl-core (the frontend
-   intrinsic), cubecl-ir (IR node) and cubecl-cpp (AMD lowering) — the
-   same three crates spike 005's barrier patch touched — not in
+   intrinsic), cubecl-ir (IR node), and the AMD sync lowering in cubecl-llvm
+   (where spike 005's barrier patch landed, `amdgpu/synchronization.rs`),
+   with its cubecl-cpp counterpart for the C++/RTC backend — not in
    cubek-matmul.
 2. **The evidence chain pins the lowering, not the kernel definition.**
    - Spike 005 (branch `spike/005-gemm-pipeline-fork` @ `f97bac9`,
@@ -111,10 +113,11 @@ Reasoning:
    `s_waitcnt lgkmcnt(N)` on the staged-element count rather than
    `lgkmcnt(0)`, without the `buffer_gl0_inv` that spike 005 already
    showed is free to drop, and ring-depth plumbing so the wait pins the
-   right buffer slot. This is a cubecl-core + cubecl-ir + cubecl-cpp
-   change, not a cubek-matmul change. It benefits every RDNA 3.x user
-   and every backend — the CUDA and discrete-AMD paths use the same
-   `sync_cube` lowering.
+   right buffer slot. This is a cubecl-core (frontend intrinsic),
+   cubecl-ir (IR node), cubecl-llvm (AMD sync lowering, where spike 005's
+   barrier patch landed) and cubecl-cpp (C++/RTC counterpart) change, not
+   a cubek-matmul change. It benefits every RDNA 3.x user through the same
+   `sync_cube` intrinsic, lowered per backend.
 4. **Path (a) is not v1.** Spike 006's owned kernel is correct and
    reaches the vector-load path, but it is behind CubeK on the current
    lowering. It would need the same lowering fix as (b) to become
@@ -179,8 +182,9 @@ Reasoning:
 4. Spike 004 recorded `conv_direct` as the winning tunable for the conv1d
    cells, with the caveat that the recorded `ConvAutotuneKey`s do not
    match the stem shapes (the artifact carries one identical F32 key
-   that includes the bf16-labeled cases; under correction in the 004
-   fix round). The implicit-GEMM variants that could be faster are the
+   that includes the bf16-labeled cases; the caveat was corrected
+   in the landed spike 004 README — keys retained only as probe identifiers).
+   The implicit-GEMM variants that could be faster are the
    same unavailable async/specialized families spike 001 hit. So even
    if we wrote a MIOpen path, there is no CubeCL fallback to compare
    against; the dedicated kernel is the comparison.
@@ -468,11 +472,13 @@ lands in the scheduler no earlier than M2.
 
 - Spike 001: `spikes/001-gemm-parity/README.md` and `RESULTS.md` on `main`
 - Spike 002: `spikes/002-attention-conv-stft-parity/README.md` and `RESULTS.md` on `main`
-- Spike 004: branch `spike/004-gemm-root-cause` @ `4e2c504` (under review;
-  findings cited as evidence, not landed fact)
+- Spike 004: landed on `main` (merge `fe8ea20`, reviewed head `f8123cd`,
+  verdict VALIDATED)
 - Spike 005: branch `spike/005-gemm-pipeline-fork` @ `f97bac9`
+  (reviewed merge `ce0836a`, fix tip `1bc9865`)
 - Spike 005a: branch `spike/005a-hip-backend-compare` @ `2cf72aa`
 - Spike 006: branch `spike/006-cubecl-gemm` @ `485ba1d`
+  (landed merge `714184e`)
 - Spec: `spec/perf-gate.md` commit `f0b7fa4` on `main`
 - Scoping: `notes/2026-11-27-scoping.md` on `main`
 - NPU research: `notes/2026-11-27-npu-research.md` on `main`
