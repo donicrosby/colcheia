@@ -227,14 +227,19 @@ Reasoning:
 
 1. **Where the limitation lives.** burn-signal 0.22.1 `stft.rs:46` asserts a
    power-of-two `n_fft`; the FFT kernels are CubeK's `cubek-fft` (reached
-   through burn-cubecl's `fft` feature); nothing in the stack supports a
-   non-power-of-two length. The upstream panic text itself names Bluestein's
-   algorithm as a planned follow-up — the change is orchestration only (relax
-   the assertions, wrap the existing kernels), not a new kernel. VERIFIED
+   through burn-cubecl's `fft` feature); what rejects a non-power-of-two
+   length today is burn-signal's assertion — nothing above the kernels exposes
+   a non-power-of-two path. Whether `cubek-fft`'s kernel itself accepts a
+   non-power-of-two length was not examined (the spike used burn-signal's
+   `rfft`/`irfft`/`stft` only, not `cubek-fft` directly; this decision wraps
+   the existing kernels either way). The upstream panic text itself names
+   Bluestein's algorithm as a planned follow-up — the change is orchestration
+   only (relax the assertions, wrap the existing kernels), not a new kernel.
+   VERIFIED
    (source: `spikes/010-stft-bluestein-400/UPSTREAM.md` @ `17688b8`, read at
    that commit; quotes the panic from burn-signal 0.22.1 `fft.rs` and
-   `stft.rs`; `Cargo.lock` @ `17688b8` shows burn-cubecl 0.22.1 →
-   cubek 0.3.1 → `cubek-fft` 0.3.1).
+   `stft.rs`; `spikes/010-stft-bluestein-400/Cargo.lock` @ `17688b8` shows
+   burn-cubecl 0.22.1 → cubek 0.3.1 → `cubek-fft` 0.3.1).
 2. **The Bluestein path composes from public ops.** Two `rfft` plus two
    `irfft` of length 1024 per frame plus elementwise complex multiplies — no
    fork, no dependency change, no new kernel. The chirp and convolution tables
@@ -258,11 +263,12 @@ Reasoning:
    measurement confirms or rejects this.
 5. **kaldi fbank keeps its pad to 512.** Kaldi itself pads
    (`RoundUpToNearestPowerOfTwo`), so the reference behaviour is the padded
-   one by default. VERIFIED (source: Kaldi `src/feat/feature-window.h`,
-   `PaddedWindowSize` calls `RoundUpToNearestPowerOfTwo` when
-   `round_to_power_of_two` defaults true; 400 → 512). The two frontends are separate paths — the 400-point Bluestein
-   path serves the Whisper frontend only, and the kaldi fbank uses the
-   padded-512 path — and are not conflated.
+   one by default. VERIFIED (source: kaldi-asr/kaldi
+   `src/feat/feature-window.h` @ `0cc71f1`, `PaddedWindowSize` calls
+   `RoundUpToNearestPowerOfTwo` when `round_to_power_of_two` defaults true;
+   400 → 512). The two frontends are separate paths — the 400-point
+   Bluestein path serves the Whisper frontend only, and the kaldi fbank uses
+   the padded-512 path — and are not conflated.
 
 **Cost.** ~1 day: the spike's `rfft_400` is a drop-in for the engine's
 Whisper frontend module; the engine milestone wraps it on burn-signal's
@@ -274,10 +280,10 @@ existing burn-signal 0.22.1 dependency suffices.
 frontend share of a 30-second window above 1 %, or token identity drops
 below 95 % on the engine's own run, fall back to (b) — the padded frontend,
 which is verified and acceptable: WER neutral (Δ −0.25 points),
-   token identity 86.7 % (104/120), 12 of 16 differing clips
-   casing/punctuation only. VERIFIED (source: spike 008,
-   `spikes/008-stft-pad-512/` @ `e22bd3f`; read: README, RESULTS;
-   numbers identical at landed tip `e8db03a`). If upstream
+token identity 86.7 % (104/120), 12 of 16 differing clips
+casing/punctuation only. VERIFIED (source: spike 008,
+`spikes/008-stft-pad-512/` @ `e22bd3f`; read: README, RESULTS;
+numbers identical at landed tip `e8db03a`). If upstream
 refuses the Bluestein contribution and maintaining the orchestration locally
 proves untenable, also fall back to (b). Path (c) is the hard reversal if
 neither (a) nor (b) meets the engine's bar.
