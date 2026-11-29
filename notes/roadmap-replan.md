@@ -208,62 +208,85 @@ lowering fix).
 
 **Options.**
 
-- **(a) Pad n_fft 400 → 512.** Accept the changed frequency resolution
-  (40 Hz bins → 31.25 Hz bins), run the mel filterbank over it, verify the
-  encoder output against the PyTorch reference with the same padding.
-- **(b) Mixed-radix FFT.** Implement a mixed-radix FFT kernel in CubeCL (or
-  pull in a Rust FFT library for this one frontend call).
-- **(c) FFI to an external STFT.** Call torch / librosa / a Rust FFT crate
-  for the Whisper frontend only, use burn-signal for the codec frontend.
+- **(a) Exact 400-point DFT via Bluestein's algorithm.** Compute `n_fft = 400`
+  exactly by orchestrating Bluestein's algorithm over burn-signal 0.22.1's
+  existing power-of-two FFT kernels (M = 1024, host f64 chirp tables, no
+  kernel change), with the checkpoint's own 201×128 mel filterbank. No fork,
+  no dependency change — the engine's frontend module carries the
+  orchestration on burn-signal's public ops until upstream ships the same.
+- **(b) Pad n_fft 400 → 512.** Accept the changed frequency resolution
+  (40 Hz bins → 31.25 Hz bins), recompute the mel filterbank on the 257-bin
+  grid, verify the encoder output against the PyTorch reference with the same
+  padding. This is the verified fallback.
+- **(c) FFI to an external STFT.** Call a Rust FFT crate for the Whisper
+  frontend only, use burn-signal for the codec frontend.
 
-**Recommendation: (a) — pad to 512, verify against the checkpoint.**
+**Recommendation: (a) — exact 400-point DFT via Bluestein.**
 
 Reasoning:
 
-1. The Whisper frontend runs once per 30-second audio window. Performance is
-   not the bottleneck — the encoder's 32 transformer blocks dominate runtime by
-   100-1000×. (Spike 002's codec-STFT median is 17.2 ms at batch 16 with
-   n_fft 1024; the Whisper STFT cell was not measured — burn-signal rejects
-   n_fft 400 — so the frontend cost is an unmeasured estimate.)
-2. Padding an STFT changes the frequency grid but the mel filterbank smooths
-   across frequency bins: the 128 mel filters span 0-8 kHz with 400-point FFT
-   (201 unique bins) and would span the same range with 512-point FFT (257
-   unique bins). The mel energies shift slightly but the model is trained with
-   dropout and SpecAugment — it is robust to small spectral perturbations.
-3. The verification is cheap: one PyTorch script computes mel spectrograms
-   with both FFT sizes from the same audio, feeds both through the reference
-   encoder. Note that the mel filterbank must be recomputed on the 257-bin
-   (512-point) grid — the checkpoint's 201×128 filterbank cannot be reused;
-   this is a deliberate frontend deviation the test gates. Go/no-go is
-   unchanged tokens / WER equivalence on a named test set (e.g. a LibriSpeech
-   subset); the encoder-output diff (final encoder hidden states, relative L2) is
-   informational, not the decision criterion. An encoder-output difference is
-   expected: recomputing the mel filterbank on the 512-point grid is an
-   input-distribution change, not a numerical perturbation — per-band mel
-   energies shift by orders of magnitude above 1e-3 relative (a slaney-128
-   check measures per-band mel relative-L2 ≈ 0.45 median on a synthetic tonal
-   signal), so the 1e-3 threshold appropriate for same-n_fft reimplementation
-   verification (the spec's RFE rule ≈ 1.7e-3) is self-reversing here.
-4. A mixed-radix FFT in CubeCL is a multi-week kernel project that adds no
-   value beyond this one shape. Whisper's n_fft 400 is not the only
-   non-power-of-two STFT in the v1 model list: kaldi fbank (one of the three
-   v1 frontends per the scoping note, lines 73-74) uses 25 ms frames at 16 kHz
-   — 400 samples — which Kaldi itself zero-pads to 512
-   (`RoundUpToNearestPowerOfTwo`). The M4.3 zipformer and Parakeet families
-   sit on the same grid. This strengthens option (a): one validated pad-to-512
-   mel path covers both Whisper and kaldi fbank. An FFI to an external STFT
-   (c) adds a build dependency and a data-transfer step for a call that runs
-   once per window.
+1. **Where the limitation lives.** burn-signal 0.22.1 `stft.rs:46` asserts a
+   power-of-two `n_fft`; the FFT kernels are CubeK's `cubek-fft` (reached
+   through burn-cubecl's `fft` feature); what rejects a non-power-of-two
+   length today is burn-signal's assertion — nothing above the kernels exposes
+   a non-power-of-two path. Whether `cubek-fft`'s kernel itself accepts a
+   non-power-of-two length was not examined (the spike used burn-signal's
+   `rfft`/`irfft`/`stft` only, not `cubek-fft` directly; this decision wraps
+   the existing kernels either way). The upstream panic text itself names
+   Bluestein's algorithm as a planned follow-up — the change is orchestration
+   only (relax the assertions, wrap the existing kernels), not a new kernel.
+   VERIFIED
+   (source: `spikes/010-stft-bluestein-400/UPSTREAM.md` @ `17688b8`, read at
+   that commit; quotes the panic from burn-signal 0.22.1 `fft.rs` and
+   `stft.rs`; `spikes/010-stft-bluestein-400/Cargo.lock` @ `17688b8` shows
+   burn-cubecl 0.22.1 → cubek 0.3.1 → `cubek-fft` 0.3.1).
+2. **The Bluestein path composes from public ops.** Two `rfft` plus two
+   `irfft` of length 1024 per frame plus elementwise complex multiplies — no
+   fork, no dependency change, no new kernel. The chirp and convolution tables
+   are built in f64 on the host from `n^2 mod 2N` and cast to f32, so nothing
+   overflows. VERIFIED (source: spike 010 UPSTREAM.md @ `17688b8`; the spike's
+   `rfft_400` was oracle-verified on CPU against a direct O(N²) f64 DFT).
+3. **Numerics are indistinguishable from the checkpoint.** Rust mel versus
+   torch's 400-point mel: RFE 3.31e-7 median over 120 LibriSpeech test-clean
+   clips (baseline torch f32-vs-fp64 1.67e-7, rule `≤ 2× baseline` PASS by
+   1.0 %); synthetic window RFE 6.86e-8 (baseline 3.94e-8, PASS by 13 %); no
+   NaN/Inf. Token identity 99.2 % (119/120 — the one differing clip is
+   casing/punctuation only), WER delta 0.00 points (both sides 2.08 % over
+   2400 reference words). VERIFIED (source: spike 010 RESULTS.md @ `17688b8`;
+   all numbers recomputed from committed evidence by the spike's review at
+   merge `43b82f6` → fix `17688b8`; PASS on both criteria).
+4. **Frontend cost is not yet measured.** The GPU was held by the lowering
+   work's bench throughout (`gpu_busy_percent` 99–100, GTT 41–49 GB). The
+   engine milestone measures it against the padded path at batch 1 and 16
+   before any claim. ASSUMED: the frontend is a small fraction of the encoder
+   window (one STFT per 30-second window versus 32 transformer blocks); the
+   measurement confirms or rejects this.
+5. **kaldi fbank keeps its pad to 512.** Kaldi itself pads
+   (`RoundUpToNearestPowerOfTwo`), so the reference behaviour is the padded
+   one by default. VERIFIED (source: kaldi-asr/kaldi
+   `src/feat/feature-window.h` @ `0cc71f1`, `PaddedWindowSize` calls
+   `RoundUpToNearestPowerOfTwo` when `round_to_power_of_two` defaults true;
+   400 → 512). The two frontends are separate paths — the 400-point
+   Bluestein path serves the Whisper frontend only, and the kaldi fbank uses
+   the padded-512 path — and are not conflated.
 
-**Cost.** 1 day: write and run the pad-to-512 mel verification script against
-the PyTorch reference encoder. If the diff passes, no further work. If it
-fails, 2-5 days for option (c) — FFI to a Rust FFT.
+**Cost.** ~1 day: the spike's `rfft_400` is a drop-in for the engine's
+Whisper frontend module; the engine milestone wraps it on burn-signal's
+public ops. The upstream pull request (draft in the spike's UPSTREAM.md)
+opens only on the owner's explicit go. ASSUMED: no new dependency; the
+existing burn-signal 0.22.1 dependency suffices.
 
-**What would reverse it.** If the pad-to-512 mel path produces different
-tokens or a WER degradation on the named test set, fall back to (c) — use a
-Rust FFT crate for the Whisper frontend STFT. The encoder-output diff is
-informational (a difference is expected from the filterbank recomputation on
-the 257-bin grid); token/WER equivalence is the decision criterion.
+**What would reverse it.** If the engine's cost check shows the Bluestein
+frontend share of a 30-second window above 1 %, or token identity drops
+below 95 % on the engine's own run, fall back to (b) — the padded frontend,
+which is verified and acceptable: WER neutral (Δ −0.25 points),
+token identity 86.7 % (104/120), 12 of 16 differing clips
+casing/punctuation only. VERIFIED (source: spike 008,
+`spikes/008-stft-pad-512/` @ `e22bd3f`; read: README, RESULTS;
+numbers identical at landed tip `e8db03a`). If upstream
+refuses the Bluestein contribution and maintaining the orchestration locally
+proves untenable, also fall back to (b). Path (c) is the hard reversal if
+neither (a) nor (b) meets the engine's bar.
 
 ---
 
@@ -373,14 +396,15 @@ engine code.
 |---|---|---|---|---|
 | M0.1 | CubeCL AMD-lowering fix (upstream) | Decision 1 | 2-4 w | PR to cubecl: partial-wait sync intrinsic + exact-counter waits in AMD lowering for GFX11/RDNA3 |
 | M0.2 | Conv1d kernel spike → kernel | Decision 2 | 1 w | `spikes/005-conv1d-kernel/` (VALIDATED) → kernel in `crates/colcheia-kernel/` |
-| M0.3 | STFT pad-to-512 verification | Decision 3 | 1 d | Script + results: mel diff vs PyTorch reference; go/no-go on padding |
+| M0.3 | STFT frontend: Bluestein 400-point DFT | Decision 3 | done | `spikes/010-stft-bluestein-400/` VALIDATED; token identity 99.2 %, WER 0.00 Δ; cost measured at M1 |
 | M0.4 | GEMM re-gate (spike 001 re-run) | M0.1 lands, Decision 4 | 1 d | `min_ratio_b4 ≥ 0.75`, `min_ratio_b16` informational per owner ruling on Decision 4; CTranslate2 GEMM baseline alongside |
 | M0.5 | NPU N2 (IRON GEMM) | N1 done, NPU window | done | `spikes/102-npu-iron-gemm/` VALIDATED; 5.53 TOPS INT8, kill line PASS |
 
-M0.1-M0.4 are sequential gate work. M0.5 (NPU N2) is done
-(`spikes/102-npu-iron-gemm/`, VALIDATED; 5.53 TOPS INT8, kill line PASS).
-N1 is done (`spikes/101-npu-stack/`, VALIDATED); its RTF numbers are in
-Decision 5. The NPU lane is parked (Decision 5).
+M0.1 and M0.2 are the remaining sequential gate work; M0.3 (STFT
+frontend) is done — spike 010 VALIDATED, exact 400-point DFT via Bluestein.
+M0.5 (NPU N2) is done (`spikes/102-npu-iron-gemm/`, VALIDATED; 5.53 TOPS
+INT8, kill line PASS). N1 is done (`spikes/101-npu-stack/`, VALIDATED); its
+RTF numbers are in Decision 5. The NPU lane is parked (Decision 5).
 
 **First engine milestone: M0.4 — the GEMM re-gate passes.** No model or
 application code before this. M0.2's kernel lives in `crates/colcheia-kernel/`
@@ -393,10 +417,10 @@ Once M0.4 passes, the gate opens and the real build begins.
 
 | ID | Milestone | Depends on | Duration | Deliverable |
 |---|---|---|---|---|
-| M1.1 | Burn Whisper encoder module | M0.2, M0.3, M0.4 | 1 w | Conv stem + 32 pre-LN blocks + final LN in Burn, bf16 |
+| M1.1 | Burn Whisper encoder module | M0.2, M0.3, M0.4 | 1 w | Conv stem + 32 pre-LN blocks + final LN in Burn, bf16; Whisper log-mel frontend wrapping `rfft_400` on burn-signal's public ops |
 | M1.2 | Weight loader | M1.1 | 3 d | safetensors → Burn record, positional embedding loaded from checkpoint |
 | M1.3 | Encoder conformance harness | M1.2 | 3 d | Golden logits test vs PyTorch fp32/bf16; property tests |
-| M1.4 | Encoder line RTF vs CTranslate2 | M1.3 | 2 d | Spike 003 re-run; RTF comparison, bottleneck breakdown |
+| M1.4 | Encoder line RTF vs CTranslate2 | M1.3 | 2 d | Spike 003 re-run; RTF comparison, bottleneck breakdown; Bluestein-vs-padded frontend share of a 30-second window at batch 1 and 16 |
 
 M1 delivers a verified encoder that matches the PyTorch reference. The decoder
 can start in parallel with M1.3-M1.4.
@@ -483,6 +507,12 @@ and reversal condition.
 - Spike 005a: branch `spike/005a-hip-backend-compare` @ `2cf72aa`
 - Spike 006: branch `spike/006-cubecl-gemm` @ `485ba1d`
   (landed merge `714184e`)
+- Spike 008: landed on `main` (merge `942fd27`, tip `e8db03a`,
+  verdict INVALIDATED; padded frontend WER neutral, token identity 86.7 %;
+  the decision reads the reviewed pre-fix tip `e22bd3f`, same numbers)
+- Spike 010: landed on `main` (merge `2aed4ae`, fix tip `17688b8`,
+  verdict VALIDATED; exact 400-point DFT via Bluestein, token identity
+  99.2 %, WER 0.00 Δ)
 - Spec: `spec/perf-gate.md` commit `f0b7fa4` on `main`
 - Scoping: `notes/2026-11-27-scoping.md` on `main`
 - NPU research: `notes/2026-11-27-npu-research.md` on `main`
