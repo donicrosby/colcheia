@@ -226,21 +226,21 @@ lowering fix).
 Reasoning:
 
 1. **Where the limitation lives.** burn-signal 0.22.1 `stft.rs:46` asserts a
-   power-of-two `n_fft`; the FFT kernel is burn-cubecl's; neither CubeK nor
-   CubeCL has an FFT. The upstream panic text itself names Bluestein's
+   power-of-two `n_fft`; the FFT kernels are CubeK's `cubek-fft` (reached
+   through burn-cubecl's `fft` feature); nothing in the stack supports a
+   non-power-of-two length. The upstream panic text itself names Bluestein's
    algorithm as a planned follow-up — the change is orchestration only (relax
    the assertions, wrap the existing kernels), not a new kernel. VERIFIED
    (source: `spikes/010-stft-bluestein-400/UPSTREAM.md` @ `17688b8`, read at
    that commit; quotes the panic from burn-signal 0.22.1 `fft.rs` and
-   `stft.rs`).
+   `stft.rs`; `Cargo.lock` @ `17688b8` shows burn-cubecl 0.22.1 →
+   cubek 0.3.1 → `cubek-fft` 0.3.1).
 2. **The Bluestein path composes from public ops.** Two `rfft` plus two
    `irfft` of length 1024 per frame plus elementwise complex multiplies — no
    fork, no dependency change, no new kernel. The chirp and convolution tables
    are built in f64 on the host from `n^2 mod 2N` and cast to f32, so nothing
-   overflows. VERIFIED (source: spike 010 README @ `17688b8`; the spike's
-   `rfft_400` was oracle-verified on CPU against a direct O(N²) f64 DFT:
-   max abs error 8.48e-6, scaling-linear with input magnitude ⇒ rounding
-   only).
+   overflows. VERIFIED (source: spike 010 UPSTREAM.md @ `17688b8`; the spike's
+   `rfft_400` was oracle-verified on CPU against a direct O(N²) f64 DFT).
 3. **Numerics are indistinguishable from the checkpoint.** Rust mel versus
    torch's 400-point mel: RFE 3.31e-7 median over 120 LibriSpeech test-clean
    clips (baseline torch f32-vs-fp64 1.67e-7, rule `≤ 2× baseline` PASS by
@@ -258,7 +258,9 @@ Reasoning:
    measurement confirms or rejects this.
 5. **kaldi fbank keeps its pad to 512.** Kaldi itself pads
    (`RoundUpToNearestPowerOfTwo`), so the reference behaviour is the padded
-   one there. The two frontends are separate paths — the 400-point Bluestein
+   one by default. VERIFIED (source: Kaldi `src/feat/feature-window.h`,
+   `PaddedWindowSize` calls `RoundUpToNearestPowerOfTwo` when
+   `round_to_power_of_two` defaults true; 400 → 512). The two frontends are separate paths — the 400-point Bluestein
    path serves the Whisper frontend only, and the kaldi fbank uses the
    padded-512 path — and are not conflated.
 
@@ -271,10 +273,11 @@ existing burn-signal 0.22.1 dependency suffices.
 **What would reverse it.** If the engine's cost check shows the Bluestein
 frontend share of a 30-second window above 1 %, or token identity drops
 below 95 % on the engine's own run, fall back to (b) — the padded frontend,
-which is verified and acceptable: WER neutral (Δ −0.25 points, 95 % CI
-[−0.589, +0.000]), token identity 86.7 % (104/120), 12 of 16 differing clips
-casing/punctuation only. VERIFIED (source: spike 008,
-`spikes/008-stft-pad-512/` @ `e22bd3f`; read: README, RESULTS). If upstream
+which is verified and acceptable: WER neutral (Δ −0.25 points),
+   token identity 86.7 % (104/120), 12 of 16 differing clips
+   casing/punctuation only. VERIFIED (source: spike 008,
+   `spikes/008-stft-pad-512/` @ `e22bd3f`; read: README, RESULTS;
+   numbers identical at landed tip `e8db03a`). If upstream
 refuses the Bluestein contribution and maintaining the orchestration locally
 proves untenable, also fall back to (b). Path (c) is the hard reversal if
 neither (a) nor (b) meets the engine's bar.
@@ -408,10 +411,10 @@ Once M0.4 passes, the gate opens and the real build begins.
 
 | ID | Milestone | Depends on | Duration | Deliverable |
 |---|---|---|---|---|
-| M1.1 | Burn Whisper encoder module | M0.2, M0.3, M0.4 | 1 w | Conv stem + 32 pre-LN blocks + final LN in Burn, bf16 |
+| M1.1 | Burn Whisper encoder module | M0.2, M0.3, M0.4 | 1 w | Conv stem + 32 pre-LN blocks + final LN in Burn, bf16; Whisper log-mel frontend wrapping `rfft_400` on burn-signal's public ops |
 | M1.2 | Weight loader | M1.1 | 3 d | safetensors → Burn record, positional embedding loaded from checkpoint |
 | M1.3 | Encoder conformance harness | M1.2 | 3 d | Golden logits test vs PyTorch fp32/bf16; property tests |
-| M1.4 | Encoder line RTF vs CTranslate2 | M1.3 | 2 d | Spike 003 re-run; RTF comparison, bottleneck breakdown |
+| M1.4 | Encoder line RTF vs CTranslate2 | M1.3 | 2 d | Spike 003 re-run; RTF comparison, bottleneck breakdown; Bluestein-vs-padded frontend share of a 30-second window at batch 1 and 16 |
 
 M1 delivers a verified encoder that matches the PyTorch reference. The decoder
 can start in parallel with M1.3-M1.4.
@@ -498,8 +501,9 @@ and reversal condition.
 - Spike 005a: branch `spike/005a-hip-backend-compare` @ `2cf72aa`
 - Spike 006: branch `spike/006-cubecl-gemm` @ `485ba1d`
   (landed merge `714184e`)
-- Spike 008: landed on `main` (merge `942fd27`, tip `e22bd3f`,
-  verdict INVALIDATED; padded frontend WER neutral, token identity 86.7 %)
+- Spike 008: landed on `main` (merge `942fd27`, tip `e8db03a`,
+  verdict INVALIDATED; padded frontend WER neutral, token identity 86.7 %;
+  the decision reads the reviewed pre-fix tip `e22bd3f`, same numbers)
 - Spike 010: landed on `main` (merge `2aed4ae`, fix tip `17688b8`,
   verdict VALIDATED; exact 400-point DFT via Bluestein, token identity
   99.2 %, WER 0.00 Δ)
