@@ -325,8 +325,40 @@ open question 4, L1294-1302), so a per-unit wait cannot order another plane's
 stores — only an `s_barrier` rendezvous (or an LDS handshake via mechanism
 (A)) can provide cross-plane ordering.
 
-**The mechanism is therefore the single-plane `SyncPartialWait` strategy
-(configuration 2):** a new cubek reader strategy that calls
+<!-- STRIKE-BEGIN: the SyncPartialWait strategy form as the v1 path.
+     AMENDED 2026-11-30 per the evidence that landed on main
+     (spike 011 one-plane cube-sync lowering rule at 7ebf97113
+     + spike 009/slice-3 paired timing). The v1 mechanism is a
+     cubecl lowering rule, not a cubek strategy. The cubek
+     SyncPartialWait strategy was never built. -->
+**The landed v1 mechanism is the one-plane cube-sync lowering rule**
+(spike 011, VERIFIED at branch `feat/one-plane-cube-sync` commit
+`7ebf971139463ba9e5f497e8882f309ad9cf2d5f`, evidence on `main` at
+`spikes/011-one-plane-cube-sync/` and
+`spikes/009-cubecl-lds-wait/slice-3/`): in the AMDGPU/LLVM lowering,
+`SyncScope::Cube` lowers as the plane form when the compiled cube's total
+thread count fits in the compiled wave width
+(`CubeDim::num_elems() <= plane_dim`). cubek is unchanged at `62e2c02f`.
+The rule removes exactly one `s_waitcnt lgkmcnt(0)` per K-loop on the
+shapes where it fires (the one-plane boundary controls); on all other
+shapes the two builds are byte-identical. For a full description, see
+§3.1 "Landed mechanism." The cubek `SyncPartialWait` strategy form is
+the parked alternative (§3.1a).
+
+The gfx1151 GFX6–11 barrier rule still holds: on multi-plane
+configurations, the `Synchronous` strategy with full `s_barrier` is
+required. The landed rule sidesteps this by keeping `s_barrier` only in
+multi-plane cubes; one-plane cubes have no workgroup barrier at all.
+**No grid cell is one-plane** (every cell of §6.1 and every reference
+cell compiles to `cube_dim=(32,8,1)` — eight planes, 256 threads;
+VERIFIED at `spikes/011-one-plane-cube-sync/correctness/README.md`).
+The rule is inert on the grid; the paired timing on the one-plane
+boundary controls is a null result (ratio spread 0.90–1.02, does not
+resolve a speedup or a regression; VERIFIED at
+`spikes/009-cubecl-lds-wait/slice-3/README.md` §8).
+
+~~The mechanism is therefore the single-plane `SyncPartialWait` strategy
+(configuration 2): a new cubek reader strategy that calls
 `sync_lds_wait(vm_slack, lgkm_slack)` + `sync_plane()` at per-stage
 boundaries and restricts `s_barrier` to ring-wrap boundaries only. The
 selector chooses it when `device.features.lds_count_wait` is true AND
@@ -341,26 +373,52 @@ https://www.llvm.org/docs/AMDGPUExecutionSynchronization.html, read
 `amdgpu11.51`, GCN GFX11.5 / RDNA 3.5;
 https://llvm.org/docs/AMDGPUUsage.html, read 2026-11-29); the full drain
 before a workgroup barrier is mandatory, and the only way to avoid it is
-to not have the barrier.
+to not have the barrier.~~
 
 ---
 
 ## 3. Candidate mechanisms
 
-### 3.1 Mechanism (B): Sync fix — partial waits in the synchronous path
-**(Recommended PR mechanism)**
+### 3.1 Mechanism (B): Sync fix — one-plane cube-sync lowering rule
+**(Landed v1 mechanism)** ~~(Recommended PR mechanism)~~
+
+(AMENDED 2026-11-30: The mechanism that landed is the cubecl
+one-plane cube-sync lowering rule. The `sync_lds_wait` primitive was
+also landed (§3.1 infra) but is not used by the v1 mechanism; the cubek
+`SyncPartialWait` strategy is parked (§3.1a). The original §3.1 text
+below the "cubek adoption" subsection described the SyncPartialWait
+strategy form and is preserved struck for history.)
 
 #### Summary
 
-Add a counter-based wait primitive to the CubeCL frontend, IR and backends
+~~Add a counter-based wait primitive to the CubeCL frontend, IR and backends
 that lets a kernel wait on the completion of exactly the LDS stores the
 producer issued, without draining all LDS work and without a workgroup
 rendezvous. The cubek `SyncPartialWait` strategy adopts the new primitive
 when a single plane handles both fill and compute (`num_planes == 1` for
 both operands); the existing `Synchronous` strategy is the universal
-fallback for multi-plane configurations.
+fallback for multi-plane configurations.~~
+
+(AMENDED: Two things were built. **The `sync_lds_wait` primitive** landed
+in cubecl fork branch `feat/amd-lds-count-wait` @ `feb32ba27` (VERIFIED
+at `spikes/009-cubecl-lds-wait/slice-2/`, 11 paths changed in cubecl
+only; no cubek change). **The one-plane cube-sync lowering rule** landed
+in cubecl fork branch `feat/one-plane-cube-sync` @ `7ebf97113` (VERIFIED
+at `spikes/011-one-plane-cube-sync/`, two commits: the rule commit
+`a7cf92527` in `cubecl-llvm/src/shared/polyfill/synchronization.rs`
+and the nested-call test commit `7ebf97113` in
+`cubecl-llvm/src/amdgpu/offline_tests.rs`; cubek unchanged).
+The v1 mechanism is the lowering rule; the primitive exists but is unused
+by it. The cubek `SyncPartialWait` strategy was **not built**
+(see §3.1a).)
 
 #### API: frontend (`cubecl-core`)
+
+(The `sync_lds_wait` primitive was built as specified below. VERIFIED at
+`feat/amd-lds-count-wait` @ `feb32ba27`; evidence at
+`spikes/009-cubecl-lds-wait/slice-2/`. It is **not** used by the landed
+v1 mechanism; the v1 mechanism is a scope substitution in the lowering,
+not a call-site change.)
 
 A new freestanding function in `cubecl-core/src/frontend/synchronization.rs`
 (alongside the existing `sync_cube`, `sync_plane`, etc.):
@@ -510,29 +568,35 @@ remain outstanding; the wait is satisfied when the outstanding count drops to N)
 use `sync_cube()` still get the full barrier; kernels that can express their
 pipelines with per-unit waits use `sync_lds_wait`.
 
-#### cubek adoption (single-plane `SyncPartialWait` strategy)
+<!-- STRIKE-BEGIN: §3.1 "cubek adoption (single-plane SyncPartialWait strategy)".
+     AMENDED 2026-11-30: the SyncPartialWait strategy was not built. Its design
+     is preserved below for reference and as the "parked alternative." The
+     landed v1 mechanism is the one-plane cube-sync lowering rule described in
+     the new subsection that follows. -->
 
-cubek's sync families use plane-partitioned loads and compute (VERIFIED at
+#### ~~cubek adoption (single-plane `SyncPartialWait` strategy)~~
+
+~~cubek's sync families use plane-partitioned loads and compute (VERIFIED at
 the SHAs cited above). Compute planes consume rhs tiles loaded by **other**
 planes, so every stage boundary needs cross-plane visibility. `s_waitcnt`'s
 LGKM counter is per-SIMD (§11 open question 4), so a per-unit wait cannot
 order another plane's stores. Only an `s_barrier` rendezvous or an LDS
-handshake (mechanism (A)) can provide cross-plane ordering.
+handshake (mechanism (A)) can provide cross-plane ordering.~~
 
-**For multi-plane configurations (`num_planes > 1`), the barrier must
+~~**For multi-plane configurations (`num_planes > 1`), the barrier must
 stay at every stage boundary.** On GFX6–11 (no `BackOffBarrier`), LLVM's
 AMDGPU execution-synchronization model states that "there cannot be any
 outstanding memory operations before issuing the `s_barrier` instruction"
 (https://www.llvm.org/docs/AMDGPUExecutionSynchronization.html, read
 2026-11-29). A slack `lgkmcnt(N>0)` before `s_barrier` is illegal — the
 full drain is mandatory. The existing `Synchronous` strategy is the correct
-and required fallback for multi-plane; it ships unchanged.
+and required fallback for multi-plane; it ships unchanged.~~
 
-**For single-plane configurations (`num_planes == 1`), the barrier can be
+~~**For single-plane configurations (`num_planes == 1`), the barrier can be
 eliminated at per-stage boundaries.** When one plane handles both fill and
 compute, no cross-plane ordering is needed — only the intra-wavefront
 ordering `sync_plane()` provides, plus a per-unit wait to bound outstanding
-stores to the slack value. `s_barrier` moves to ring-wrap boundaries only.
+stores to the slack value. `s_barrier` moves to ring-wrap boundaries only.~~
 
 **Two adoption configurations:**
 
@@ -553,18 +617,92 @@ stores to the slack value. `s_barrier` moves to ring-wrap boundaries only.
    the full drain before a workgroup barrier is mandatory. The only way to
    avoid it is to not have the barrier — configuration 2.
 
-2. **Configuration 2 — `SyncPartialWait` (v1 adoption path).** A new cubek
-   `SyncPartialWait` strategy that calls `sync_lds_wait(vm_slack, lgkm_slack)`
-   + `sync_plane()` at per-stage boundaries instead of `sync_cube()`, with
+2. **Configuration 2 — one-plane cube-sync lowering rule (Landed).**
+   ~~`SyncPartialWait` (v1 adoption path). A new cubek `SyncPartialWait`
+   strategy that calls `sync_lds_wait(vm_slack, lgkm_slack)` +
+   `sync_plane()` at per-stage boundaries instead of `sync_cube()`, with
    `s_barrier` only at ring-wrap boundaries. The selector chooses it when
    `device.features.lds_count_wait` is true AND `num_planes == 1` for both
    operands. The existing `Synchronous` strategy is unchanged and remains
    the universal fallback. **Gated:** correctness depends on the
-   `num_planes == 1` check; measured before merge.
+   `num_planes == 1` check; measured before merge.~~
+   (AMENDED: The landed mechanism is the one-plane cube-sync lowering rule
+   — §3.1 "Landed mechanism." The cubek strategy form described above is
+   the parked alternative — §3.1a.)
 
 On GFX12 (split barrier / `BackOffBarrier`), a multi-plane path with slack
 waits ahead of a split barrier becomes possible — a future M0.1 extension
 with its own gate and measurement, out of scope for v1.
+
+<!-- END-STRIKE: §3.1 "cubek adoption" -->
+
+#### Landed mechanism: the one-plane cube-sync lowering rule
+
+(AMENDED 2026-11-30 — this is the v1 mechanism that was built and measured.)
+
+**Source and gate.** `cubecl-llvm/src/shared/polyfill/synchronization.rs`,
+in the `SyncOp` lowering for `LlvmTarget::AmdGpu`: read the enclosing
+function's `EntrypointAbi`, compare `CubeDim::num_elems()` with
+`ctx.plane_dim()`, and lower as `lower_sync_plane` when the cube fits in
+one plane. Otherwise keep `lower_sync_cube`. Two commits on cubecl fork
+branch `feat/one-plane-cube-sync` @ `7ebf97113`, parent
+`d520efeaee1788c7eee0a2f65ebc5f7e21294e6a`. cubek unchanged at
+`62e2c02f`. VERIFIED at `spikes/011-one-plane-cube-sync/`; evidence on
+`main` under `spikes/011-one-plane-cube-sync/isa/` (ISA dumps),
+`spikes/011-one-plane-cube-sync/correctness/` (grid correctness), and
+`spikes/009-cubecl-lds-wait/slice-3/` (paired timing).
+
+The `sync_lds_wait` primitive from slice 2 (at `feat/amd-lds-count-wait`
+@ `feb32ba27`, VERIFIED at `spikes/009-cubecl-lds-wait/slice-2/`) is
+**not** used by this rule. The lowering change is a scope substitution;
+the primitive remains landed and unused by the landed configuration.
+
+**What the rule changes in the generated ISA.** On the one-plane
+boundary controls (T16, T32, T16xK, T32xK, T8x2 — the shapes where the
+selector picks a `(32,1,1)` cube), the rule removes exactly one
+`s_waitcnt lgkmcnt(0)` per K-loop: the producer-side LDS drain between
+the `ds_store` that stages the tile and the first `ds_load` that
+consumes it. Nothing else changes: `s_barrier` remains 0 (LLVM already
+elides the workgroup barrier for a single-wavefront workgroup),
+`vmcnt(0)` remains 1, and the slack-wait counts are byte-identical
+between builds. On every multi-plane shape (the 24 grid cells, the 6
+encoder cells, and the T64/T48x2 controls), the two builds are
+byte-identical — the rule is inert. VERIFIED at
+`spikes/011-one-plane-cube-sync/isa/README.md`, decoded fence table.
+
+**What the rule does NOT do.** It does not emit slack
+`lgkmcnt(N>0)` waits at stage boundaries (the boundary keeps a full
+`lgkmcnt(0)` plus the wavefront barrier). It does not move full drains
+to ring-wrap boundaries only (the remaining `lgkmcnt(0)` waits are the
+shared-memory completion waits of the existing plane lowering). It does
+not change any barrier count on the grid (every grid cell is
+multi-plane, so the rule is inert). VERIFIED at
+`spikes/009-cubecl-lds-wait/slice-3/README.md` §6.
+
+**No grid cell is one-plane.** Every grid cell (G01–G24) and every
+encoder cell (S1/S2/S3 at batch 4 and 16) compiles to
+`cube_dim=(32,8,1)` — 256 threads, 8 planes — so
+`num_elems() <= plane_dim` is false and the rule never fires on the
+spec grid. The only shapes where the rule fires are the five one-plane
+boundary controls that cubek's existing `is_tiny` selector produces
+(two of M,N,K ≤ 32). VERIFIED at
+`spikes/011-one-plane-cube-sync/correctness/README.md`.
+
+**Correctness.** The rule build produces finite, correctly-rounded
+output on every shape, including the five one-plane controls where the
+rule is exercised. RFE (per-row relative Frobenius error vs fp32
+reference) is at the bf16 rounding level throughout: median
+1.579e-3–1.871e-3 on the controls, 1.654e-3–1.663e-3 on the 24 grid
+cells, 1.661e-3–1.662e-3 on the 6 encoder cells; worst p100 2.557e-3;
+no NaN/Inf. VERIFIED at
+`spikes/011-one-plane-cube-sync/correctness/README.md`.
+
+**Paired timing.** The same-window paired measurement on the five
+one-plane boundary controls is a null result: ratio spread 0.90–1.02
+on medians, does not resolve a speedup or a regression. The kernel is
+32 lanes and ~15–20 µs per launch; the spread is larger than the
+one-instruction ISA delta. VERIFIED at
+`spikes/009-cubecl-lds-wait/slice-3/README.md` §8.
 
 #### Feature detection
 
@@ -619,9 +757,9 @@ GFX11+ only, with CDNA3 to follow after testing.
 - When `lgkm_cnt = 0`, the wait means "wait until 0 LGKM ops remain outstanding"
   — the full drain (`s_waitcnt lgkmcnt(0)`). This is the safe fallback.
 
-#### Sequence in a staged kernel (v1 `SyncPartialWait` strategy, single-plane)
+#### ~~Sequence in a staged kernel (v1 `SyncPartialWait` strategy, single-plane)~~
 
-```
+~~```
 // Stage N: producer fills slot s
 global_loads -> vm_cnt vectors   // N global loads into registers
 reg -> LDS stores -> lgkm_cnt    // M LDS stores
@@ -642,7 +780,7 @@ s_waitcnt_vscnt null, 0                   // drain vector stores (LLVM GFX6-11
 s_barrier                                 // workgroup rendezvous
 ```
 
-In the single-plane `SyncPartialWait` strategy, per-stage boundaries use
+~~In the single-plane `SyncPartialWait` strategy, per-stage boundaries use
 `sync_lds_wait(vm_slack, lgkm_slack)` + `sync_plane()` to order
 intra-wavefront memory while keeping the pipeline fed with slack waits.
 In cubek a plane maps to exactly one wavefront: cubek uses
@@ -654,13 +792,19 @@ the workgroup is a single wavefront, so `sync_plane()` — a wavefront-scoped
 shared fence + wave barrier — provides full workgroup ordering. This is
 sufficient for a single-plane dataflow. The full `lgkmcnt(0)` drain
 and `s_barrier` rendezvous are deferred to ring-wrap boundaries only. This
-is the v1 adoption path, gated on `num_planes == 1` for both operands.
+is the v1 adoption path, gated on `num_planes == 1` for both operands.~~
 
-For multi-plane configurations, the existing `Synchronous` strategy calls
+~~For multi-plane configurations, the existing `Synchronous` strategy calls
 `sync_cube()` at every stage boundary as before — the barrier must stay
-everywhere, and on GFX6–11 a slack wait before it is illegal.
+everywhere, and on GFX6–11 a slack wait before it is illegal.~~
+
+(AMENDED 2026-11-30: The `SyncPartialWait` strategy described above was
+not built. The landed one-plane rule is the actual v1 mechanism. The
+sequence above is preserved as the design for the parked alternative.)
 
 #### What this mechanism does NOT change
+
+(AMENDED: applies to both the landed rule and the parked strategy.)
 
 - **The ring depth:** cubek's `num_stages()` still returns `(2, 2)`. The
   hardware has only two LDS slots to alternate between. A deeper ring is a
@@ -668,13 +812,15 @@ everywhere, and on GFX6–11 a slack wait before it is illegal.
 - **The global load width:** the existing 128-bit global loads are unchanged.
 - **The LDS load width:** the existing fragment-load lowering is unchanged
   (already vectorized on main, per spike 006).
-- **CUDA, WGPU, Metal codegen:** the `sync_lds_wait` lowering for non-AMD
-  backends is a no-op or `__threadfence_block()`. The existing `sync_cube`
-  lowering for those targets is untouched.
+- **CUDA, WGPU, Metal codegen:** the lowering change is confined to the
+  AMDGPU arm. The existing `sync_cube` lowering for those targets is
+  untouched.
+- **cubek strategy set:** no new strategy was added. The existing
+  `Strategy::Auto` selector is used as-is.
 
 #### Expected throughput improvement
 
-Spike 006 measured the cost of the fence directly: a kernel with 44 K-loop
+~~Spike 006 measured the cost of the fence directly: a kernel with 44 K-loop
 instructions and vectorized LDS loads is 1.6-1.9× slower than CubeK's 1080
 instructions, because it pays 2 barriers per 16-deep K-step vs CubeK's 1 per
 32. The `SyncPartialWait` strategy eliminates `s_barrier` at per-stage
@@ -693,7 +839,39 @@ per-stage boundaries: the slack-wait `sync_lds_wait(V>0, L>0)` allows the
 consumer to start as soon as enough stores complete to drop the outstanding
 count to the slack, and the producer can continue to the next stage while
 the consumer computes. The actual improvement will be measured on the
-benchmark grid (§6).
+benchmark grid (§6).~~
+
+(AMENDED 2026-11-30: The landed rule removes exactly one
+`s_waitcnt lgkmcnt(0)` per K-loop on the one-plane boundary controls.
+The paired same-session measurement is a null result: ratio spread
+0.90–1.02 on medians, does not resolve a speedup or a regression. The
+kernel is ~15–20 µs per launch; the spread is larger than the
+one-instruction ISA delta. No throughput improvement is claimed.
+VERIFIED at `spikes/009-cubecl-lds-wait/slice-3/README.md` §8.)
+
+The landed rule does not help the spec grid: every grid cell is
+multi-plane and the rule is inert there. The throughput gap between
+cubek `matmul_auto` and rocBLAS on the grid was measured in the
+configuration sweep (slice 4) — see §12.1.
+
+---
+
+### 3.1a Parked: the SyncPartialWait cubek strategy
+
+(AMENDED 2026-11-30: The cubek `SyncPartialWait` strategy described in
+the original §3.1 "cubek adoption" was not built. It remains a described
+design alternative. The `sync_lds_wait` primitive it depends on was built
+and landed (cubecl fork @ `feb32ba27`), but no cubek strategy calls it.)
+
+The strategy would replace `sync_cube()` at per-stage boundaries with
+`sync_lds_wait(vm_slack, lgkm_slack)` + `sync_plane()`, moving
+`s_barrier` to ring-wrap boundaries only, and gate on
+`num_planes == 1`. It was not built because no grid cell is one-plane:
+the selector never takes the `selection_tiny` path on grid shapes, so a
+single-plane strategy would be inert on the spec grid just as the
+lowering rule is. The strategy form is parked; if a future shape or a
+cubek selector change produces one-plane configurations on the grid, the
+strategy can be built and measured against the lowering rule.
 
 ---
 
@@ -807,19 +985,28 @@ The minimal Barrier API surface the cubek async families use (§1.5):
    no production evidence that async-barrier emulation beats a well-tuned
    sync pipeline on this silicon.
 
-**Selection rule:** prefer (A) if it beats (B) on the
-benchmark grid; otherwise (B). Both may land. The spec specifies **(B) as
-the PR** and **(A) as follow-up**, gated on (B) landing and (A) showing a
-throughput improvement over (B) on the benchmark grid.
+**Selection rule:** ~~prefer (A) if it beats (B) on the benchmark grid;
+otherwise (B). Both may land. The spec specifies (B) as the PR and (A) as
+follow-up, gated on (B) landing and (A) showing a throughput improvement
+over (B) on the benchmark grid.~~
+
+(AMENDED 2026-11-30: (B) as described — the cubek `SyncPartialWait`
+strategy with slack waits — was not built and not measured. (B)'s actual
+landing is the one-plane lowering rule (§3.1 "Landed mechanism"), which
+is inert on the grid. The next-mechanism decision is re-framed in §12
+based on the grid sweep evidence.)
 
 #### What (A) would need to prove before it becomes the PR
 
-A prototype of the barrier emulation (InitOp, CopyAsyncOp, CommitCopyAsyncOp,
+~~A prototype of the barrier emulation (InitOp, CopyAsyncOp, CommitCopyAsyncOp,
 ArriveAndWaitOp lowering for AMDGPU) measured against (B) on the generic
 shape grid (§6). If the async families with emulated barriers beat (B)'s
 per-stage `sync_lds_wait` by ≥ 5% median across the grid and no cell
 regresses by more than 3%, (A) replaces (B) as the PR mechanism. Otherwise,
-(A) stays as the documented follow-up and the PR delivers (B).
+(A) stays as the documented follow-up and the PR delivers (B).~~
+
+(AMENDED 2026-11-30: (A) must beat the best launchable explicit cubek
+configuration on the grid — see §12.1 for the established baseline.)
 
 ---
 
@@ -837,7 +1024,20 @@ M0.1.
 
 ## 4. Implementation plan (mechanism B)
 
+<!-- AMENDED 2026-11-30: The implementation described in the original §4 was
+     for the cubek SyncPartialWait strategy. What was actually built is
+     annotated below. The `sync_lds_wait` primitive (crate-by-crate changes
+     in cubecl) was built as described in §4.1 for cubecl-core/IR/LLVM/HIP;
+     the cubek adoption (§4.1 "cubek") was NOT built. -->
+
 ### 4.1 Crate-by-crate changes
+
+(AMENDED: The `cubecl-core`, `cubecl-ir`, `cubecl-llvm`, and `cubecl-hip`
+changes were built — VERIFIED at `feat/amd-lds-count-wait` @ `feb32ba27`,
+evidence at `spikes/009-cubecl-lds-wait/slice-2/`. The `cubek` adoption
+was NOT built. The one-plane lowering rule was built separately in a
+second fork branch `feat/one-plane-cube-sync` @ `7ebf97113`, touching
+only `cubecl-llvm/src/shared/polyfill/synchronization.rs`.)
 
 #### `cubecl-core` (frontend)
 
@@ -895,22 +1095,26 @@ M0.1.
   backend. If the C++ backend is ever fixed, the lowering would emit a
   HIP `__builtin_amdgcn_s_waitcnt(unsigned int simm16)` call. Deferred.
 
-#### `cubek` (reader strategy adoption)
+#### ~~`cubek` (reader strategy adoption)~~
 
-- **New file:** `crates/cubek-matmul/src/multi_level/components/global/read/strategy/sync_partial_wait.rs`.
+~~- **New file:** `crates/cubek-matmul/src/multi_level/components/global/read/strategy/sync_partial_wait.rs`.
   Implements `SyncStrategy` with the full v1 `SyncPartialWait` mechanism:
   per-stage `sync_lds_wait(vm_cnt, lgkm_cnt)` + `sync_plane()`, with
   `s_barrier` at ring-wrap boundaries only. The wait counts are derived
-  from the stage configuration (tile layout, vector sizes).
-- **Selector change:** in the multi-level strategy selector, add the new
+  from the stage configuration (tile layout, vector sizes).~~
+~~- **Selector change:** in the multi-level strategy selector, add the new
   strategy to the candidate list when `device.features.lds_count_wait` is
   true AND the pipeline configuration uses a single plane
   (`num_planes == 1` for both operands). Fall back to `Synchronous`
-  otherwise.
-- **Feature gate:** `validate_partial_wait` function that checks
+  otherwise.~~
+~~- **Feature gate:** `validate_partial_wait` function that checks
   `features.lds_count_wait` AND the per-operand plane counts
   (`num_planes == 1`), returning `InvalidConfigError` if either
-  condition fails. Similar to `validate_async_barrier` at `base.rs:76`.
+  condition fails. Similar to `validate_async_barrier` at `base.rs:76`.~~
+
+(AMENDED: NOT BUILT. cubek is unchanged at `62e2c02f` in both fork
+branches. The one-plane condition is reached through cubek's existing
+`is_tiny` selector, not a new strategy. See §3.1a.)
 
 #### Non-regression for CUDA, WGPU, Metal
 
@@ -995,28 +1199,51 @@ A new test in `cubecl-core/src/runtime_tests/` (or a new file
 
 ### 5.3 cubek integration tests
 
-The cubek test suite (`cargo test -p cubek-matmul`) must pass. The new
+~~The cubek test suite (`cargo test -p cubek-matmul`) must pass. The new
 `sync_partial_wait` strategy should be exercised by existing parametrized
 matmul tests when the device supports `lds_count_wait` and the pipeline
 uses a single plane (`num_planes == 1` for both operands). On AMD hardware,
 the strategy should produce correct results (RFE at bf16 rounding level)
-for the test shapes.
+for the test shapes.~~
+
+(AMENDED: No new strategy was added. cubek's existing test suite was
+not run against the fork — the headless container has no WGPU adapter.
+The one-plane lowering rule was tested through cubek's matmul tests
+compiled against the rule build: the suite compiled but did not execute.
+VERIFIED at `spikes/011-one-plane-cube-sync/correctness/README.md`.)
 
 ### 5.4 Fence-count verification
 
-For at least one cubek strategy using the new primitive, dump the generated
-ISA (`CUBECL_DEBUG_PLIRON`) and count:
-- `s_barrier` per K-loop iteration: for the single-plane `SyncPartialWait`
+~~For at least one cubek strategy using the new primitive, dump the generated
+ISA (`CUBECL_DEBUG_PLIRON`) and count:~~
+~~- `s_barrier` per K-loop iteration: for the single-plane `SyncPartialWait`
   strategy, must be **absent at per-stage boundaries** and present **only
-  at ring-wrap boundaries** (every 2 stages with double-buffering).
-- `s_waitcnt lgkmcnt(N)` with `N > 0` (slack, not full drain) per K-loop
-  iteration — present at per-stage boundaries (`sync_lds_wait`).
-- `s_waitcnt lgkmcnt(0)` (full drains) per K-loop iteration — present only
+  at ring-wrap boundaries** (every 2 stages with double-buffering).~~
+~~- `s_waitcnt lgkmcnt(N)` with `N > 0` (slack, not full drain) per K-loop
+  iteration — present at per-stage boundaries (`sync_lds_wait`).~~
+~~- `s_waitcnt lgkmcnt(0)` (full drains) per K-loop iteration — present only
   ahead of ring-wrap `s_barrier` (fewer than in `Synchronous`, which issues
-  them at every stage boundary).
-- The counts must show fewer full drains than `Synchronous` on the same shape.
+  them at every stage boundary).~~
+~~- The counts must show fewer full drains than `Synchronous` on the same shape.~~
 
-The counts go into the benchmark evidence.
+~~The counts go into the benchmark evidence.~~
+
+(AMENDED 2026-11-30: The fence-count verification was performed on the
+landed one-plane lowering rule, not the SyncPartialWait strategy.
+VERIFIED at `spikes/011-one-plane-cube-sync/isa/README.md`. Key results:
+
+- On one-plane boundary controls: one `s_waitcnt lgkmcnt(0)` removed per
+  K-loop. `s_barrier` stays 0 (LLVM already elides it for single-wavefront
+  workgroups). Slack-wait counts unchanged. The rule does NOT emit slack
+  `lgkmcnt(N>0)` at stage boundaries.
+- On multi-plane shapes (all grid/encoder cells): byte-identical.
+- Placement against the original §6.3(4) spec: `s_barrier` only at
+  ring-wrap — holds vacuously (no ring-wrap case). Nonzero slack waits at
+  stage boundaries — present from LLVM scheduling, not from the rule.
+  Full drains only ahead of `s_barrier` — does not hold; remaining
+  `lgkmcnt(0)` waits are the plane lowering's completion waits.
+  No `s_barrier` preceded by nonzero slack — holds (vacuously for
+  one-plane, by measurement for multi-plane).)
 
 ---
 
@@ -1024,8 +1251,12 @@ The counts go into the benchmark evidence.
 
 ### 6.1 Generic shape grid
 
+(AMENDED 2026-11-30: The grid was regenerated by a committed script and
+the sweep ran against it. The 24 cells printed below match the committed
+grid. The "provisional" disclaimer is withdrawn; the grid is committed.)
+
 The grid covers square, tall-skinny and deep-K problems at batch 1, 4 and 16
-in bf16 and fp16. The full Cartesian product over the shape ranges below
+in bf16 and fp16. ~~The full Cartesian product over the shape ranges below
 would be 4 × 4 × 4 × 3 × 2 = 384 cells. The 24 cells printed below are
 a provisional curated selection — they were hand-chosen to cover diverse
 (M, N, K, batch, dtype) combinations with M cycling 512→1536→4096→8192
@@ -1034,7 +1265,7 @@ previous "seed 42 random.sample" determinism claim is withdrawn: it was
 not reproducible against any standard sampling procedure and the printed
 cells are structurally sorted, not random. **A committed cell-generation
 script in slice 1 must regenerate the 24 cells and replace this table.**
-The printed table is provisional until then (deviation 1).
+The printed table is provisional until then (deviation 1).~~
 
 ```
 M  ∈ {512, 1536, 4096, 8192}
@@ -1044,7 +1275,7 @@ Batch ∈ {1, 4, 16}
 Dtype ∈ {bf16, fp16}
 ```
 
-Provisional grid (24 cells, to be regenerated by a committed script in slice 1):
+~~Provisional~~ Grid (24 cells~~, to be regenerated by a committed script in slice 1~~):
 
 | Cell | M | N | K | Batch | Dtype |
 |------|---|---|---|-------|-------|
@@ -1092,121 +1323,116 @@ Per `AGENTS.md` benchmarks section:
 
 ### 6.3 Acceptance criteria
 
-1. **Median improvement (speedup convention):** patched-fork vs unpatched-fork
+(AMENDED 2026-11-30: The acceptance criteria below were written for the
+cubek `SyncPartialWait` strategy with slack waits — a mechanism that was
+not built. The actual acceptance measured is the M0.1 verdict that
+follows.)
+
+~~1. **Median improvement (speedup convention):** patched-fork vs unpatched-fork
    median throughput ratio across all 24 grid cells + 5 reference cells must
    be > 1.0, where `ratio_i = throughput_candidate_i / throughput_baseline_i`.
-   (i.e., the patched fork is faster on median).
+   (i.e., the patched fork is faster on median).~~
 
-2. **No cell regression > 3%:** min(ratio_i) for the worst cell must be
+~~2. **No cell regression > 3%:** min(ratio_i) for the worst cell must be
    ≥ 0.97 (i.e., no cell is more than 3% slower). The throughput ratio uses
    the same convention as (1): ratio < 1.0 means regression. Every cell must
-   have ratio ≥ 0.97.
+   have ratio ≥ 0.97.~~
 
-3. **Numerics:** `RFE_candidate <= 2 × RFE_baseline` on every cell. No
-   NaN/Inf in any output element.
+~~3. **Numerics:** `RFE_candidate <= 2 × RFE_baseline` on every cell. No
+   NaN/Inf in any output element.~~
 
-4. **Fence/wait counts:** the generated ISA for the single-plane
-   `SyncPartialWait` strategy must show:
-   - `s_barrier` count per K-loop iteration: **absent at per-stage
+~~4. **Fence/wait counts:** the generated ISA for the single-plane
+   `SyncPartialWait` strategy must show:~~
+   ~~- `s_barrier` count per K-loop iteration: **absent at per-stage
      boundaries,** present only at ring-wrap boundaries. The barrier is
      eliminated at stage boundaries because `num_planes == 1` removes the
      cross-plane ordering requirement; intra-wavefront ordering is
-     provided by `sync_plane()`.
-   - `s_waitcnt lgkmcnt(N)` with `N > 0` (slack, not full drain) and
+     provided by `sync_plane()`.~~
+   ~~- `s_waitcnt lgkmcnt(N)` with `N > 0` (slack, not full drain) and
      `s_waitcnt vmcnt(V)` with `V > 0` present at per-stage boundaries
      (`sync_lds_wait(vm_slack, lgkm_slack)`), with the derivation from
-     the tile/stage layout shown in the evidence.
-   - `s_waitcnt lgkmcnt(0)` / `vmcnt(0)` / `s_waitcnt_vscnt null, 0` full
-        drains present only ahead of ring-wrap `s_barrier`.
-   - Fewer full drains than `Synchronous` on the same shape.
+     the tile/stage layout shown in the evidence.~~
+   ~~- `s_waitcnt lgkmcnt(0)` / `vmcnt(0)` / `s_waitcnt_vscnt null, 0` full
+        drains present only ahead of ring-wrap `s_barrier`.~~
+   ~~- Fewer full drains than `Synchronous` on the same shape.~~
 
-5. **CUDA/WGPU/Metal non-regression:** `cargo test --workspace` passes on
+~~5. **CUDA/WGPU/Metal non-regression:** `cargo test --workspace` passes on
    the fork. No code changes in CUDA/WGPU/Metal lowering paths beyond the
-   shared no-op dispatch.
+   shared no-op dispatch.~~
 
-6. **Feature gate correct:** `lds_count_wait` is `true` on gfx1151, `false`
-   on CPU/CUDA/WGPU backends.
+~~6. **Feature gate correct:** `lds_count_wait` is `true` on gfx1151, `false`
+   on CPU/CUDA/WGPU backends.~~
+
+#### M0.1 verdict (AMENDED 2026-11-30)
+
+**The acceptance criteria as written are not applicable** — they were
+written for a mechanism (cubek `SyncPartialWait` with slack waits) that
+was not built. The following is the verdict for what was actually built
+and measured.
+
+**Mechanism (B) — one-plane cube-sync lowering rule:**
+
+- **Throughput improvement on the spec grid: NOT MET.** The rule is inert
+  on every grid cell (all 24 cells and all 6 encoder cells compile to
+  eight planes). The paired timing on the one-plane boundary controls is
+  a null result — no speedup or regression resolved.
+- **Correctness: MET.** The rule build produces finite, correctly-rounded
+  output on every shape, including the five one-plane controls where the
+  rule is exercised. RFE is at the bf16 rounding level throughout.
+- **Non-regression for multi-plane: MET.** The multi-plane kernels are
+  byte-identical between builds.
+- **Fence/wait counts: PARTIAL.** One fewer `lgkmcnt(0)` per K-loop on
+  the one-plane controls, but no slack waits emitted; the spec's
+  `lgkmcnt(N>0)` requirement was for the SyncPartialWait strategy, not
+  for this rule.
+- **`lds_count_wait` feature: BUILT, UNUSED.** The primitive exists in
+  the fork; the v1 mechanism does not use it.
+- **CUDA/WGPU/Metal: NOT MEASURED.** The change is confined to the AMDGPU
+  arm; non-AMD backends were not tested.
+
+**Overall: the one-plane cube-sync lowering rule is correct and inert on
+the spec grid. It does not close the performance gap between cubek and
+rocBLAS.** The gap quantification is the configuration sweep (§12.1).
 
 ---
 
 ## 7. PR plan
 
-### 7.1 Branch and fork
+~~### 7.1 Branch and fork~~
 
-- **Fork:** `github.com/donicrosby/cubecl` (exists as full mirror).
-- **Branch from:** upstream `main` @ `027e0455e` (or the then-current tip).
-- **Branch name:** `feat/amd-lds-count-wait` (conventional commit prefix).
-- **Commits:** at least three, each a conventional commit with a body
-  explaining the change:
-  1. `feat(ir): add LdsWaitOp to synchronization dialect`
-  2. `feat(llvm): lower LdsWaitOp to s_waitcnt on AMDGPU`
-  3. `feat(hip): register lds_count_wait feature for GFX11+`
-  4. `feat(cubek): add SyncPartialWait strategy for AMD partial waits`
-  5. `test: add HIP runtime tests for LdsWaitOp`
+~~- **Fork:** `github.com/donicrosby/cubecl` (exists as full mirror).~~
+~~- **Branch from:** upstream `main` @ `027e0455e` (or the then-current tip).~~
+~~- **Branch name:** `feat/amd-lds-count-wait` (conventional commit prefix).~~
+~~- **Commits:** at least three, each a conventional commit with a body
+  explaining the change:~~
+  ~~1. `feat(ir): add LdsWaitOp to synchronization dialect`~~
+  ~~2. `feat(llvm): lower LdsWaitOp to s_waitcnt on AMDGPU`~~
+  ~~3. `feat(hip): register lds_count_wait feature for GFX11+`~~
+  ~~4. `feat(cubek): add SyncPartialWait strategy for AMD partial waits`~~
+  ~~5. `test: add HIP runtime tests for LdsWaitOp`~~
 
-### 7.2 PR body (template)
+(AMENDED 2026-11-30: No PR was opened. The `sync_lds_wait` primitive
+branch `feat/amd-lds-count-wait` exists locally in the fork at
+`feb32ba27` with 7 commits; the one-plane rule branch
+`feat/one-plane-cube-sync` exists locally at `7ebf97113` with 2 commits.
+Neither is pushed. cubek has no fork branch — it is unchanged at
+upstream `62e2c02f`. The fork has zero remotes; nothing was pushed.
+VERIFIED against the fork state at `7ebf97113` and the gate re-run.)
 
-```markdown
-## Summary
+~~### 7.2 PR body (template)~~
 
-Add per-unit LDS store-count wait bounds (`sync_lds_wait`) for AMD GPUs
-(GFX11+), enabling a `SyncPartialWait` cubek reader strategy for
-single-plane pipelines (`num_planes == 1`): replace `s_barrier` at
-per-stage boundaries with `sync_lds_wait(vm_slack, lgkm_slack)` +
-`sync_plane()`, and move `s_barrier` to ring-wrap boundaries only.
-The new primitive lowers to `s_waitcnt lgkmcnt(N)` on AMD and is a
-no-op on other backends. Multi-plane configurations keep the existing
-`Synchronous` strategy unchanged.
+(Struck — the PR was never written. The template below is preserved for
+reference if the mechanism is ever proposed upstream.)
 
-## Evidence
+~~### 7.3 Owner's go~~
 
-Measured on a Strix Halo iGPU (gfx1151, RDNA 3), bf16, with rocBLAS as the
-same-window vendor baseline. Benchmark grid results: table inlined below
-(per cell: unpatched, patched and rocBLAS medians, ratio, numerics).
-
-- Root cause of the sync-path cost: the AMD lowering of the cube barrier
-  emits a full workgroup `s_barrier`, an L1 invalidate and a full
-  `lgkmcnt(0)` drain at every stage boundary, serializing the fill and
-  compute planes.
-- Removing the L1 invalidate alone does not move throughput: the barrier
-  and the drain are the cost.
-- A hand-written kernel with vectorized 128-bit LDS operand loads stays
-  1.6-1.9x behind the library kernel because it pays two barriers per
-  16-deep K-step.
-- rocBLAS reaches the same silicon with depth-64 unrolling, LDS double
-  buffering and exact-counter waits, and no async barriers.
-
-## Non-regression
-
-- CUDA, WGPU, Metal codegen: untouched (verified by code path analysis).
-  `sync_cube()` lowering is unchanged. `lds_count_wait` is false on
-  non-AMD targets.
-- Upstream test suite: `cargo test --workspace` passes.
-- No NVIDIA hardware available; non-regression proven by test pass and
-  code path analysis.
-
-## Feature detection
-
-`lds_count_wait` is set for GFX11+ architecture families (RDNA 3.x).
-All earlier architectures default to `false`. The gate is on
-`AMDArchitecture`, not matrix core: `s_waitcnt lgkmcnt(N)` works for any LDS
-operation. CDNA 3 (gfx942 → GFX94) will need an explicit arm once tested.
-
-## Breaking changes
-
-None. The new op is behind a feature gate. Existing kernels using
-`sync_cube()` are unaffected.
-```
-
-### 7.3 Owner's go
-
-Before opening the PR upstream: the owner reviews the benchmark results
+~~Before opening the PR upstream: the owner reviews the benchmark results
 (§6), the fence-count evidence, and the PR body. The PR is opened only
 after the owner's explicit go. The fork is public, so every pushed commit
 is published at push time: `tools/check-public-surface.sh external` (and the
 pre-push hook) runs before each push, and the PR body passes
 `tools/check-public-surface.sh external --files` before it is shown to the
-owner.
+owner.~~
 
 ---
 
@@ -1227,6 +1453,11 @@ cubecl-hip = { git = "https://github.com/donicrosby/cubecl", branch = "feat/amd-
 # ... all cubecl-* crates
 cubek = { git = "https://github.com/donicrosby/cubek", branch = "feat/amd-lds-count-wait" }
 ```
+
+(AMENDED 2026-11-30: The cubek fork branch `feat/amd-lds-count-wait` was
+never created; cubek is unchanged at upstream `62e2c02f`. The cubecl
+`feat/amd-lds-count-wait` branch exists at `feb32ba27` and is the
+operative override.)
 
 Requires updating the harness code for API drift. The spike harnesses are
 throwaway — updating them is a one-time cost.
@@ -1295,13 +1526,20 @@ Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
 
 ## 9. Coder slices with estimates
 
-| # | Slice | Estimate | Description |
-|---|-------|----------|-------------|
-| 1 | Map and reproduce | 2 days | Clone the fork, build for gfx1151, reproduce spike 001 numbers on main. Verify that main's `sync_cube` lowering is lighter than 0.11.4's (fence-count the generated ISA). Write the current-state section of this spec if gaps remain. Confirm API drift between 0.11.4 and main by diffing the harness's `Cargo.toml` dependencies against main's crate APIs. |
-| 2 | Prototype (B): `LdsWaitOp` in cubecl | 5 days | Add `LdsWaitOp` to `cubecl-ir`, AMD lowering in `cubecl-llvm`, feature registration, a `#[cube]` test kernel that exercises the new op on gfx1151. Verify the generated ISA contains `s_waitcnt lgkmcnt(N)` with the expected count. |
-| 3 | Prototype (B): cubek adoption | 3 days | Add `SyncPartialWait` strategy to cubek, wire it into the selector behind `lds_count_wait` AND `num_planes == 1` for both operands. Run correctness tests on gfx1151 (RFE at bf16 rounding level on encoder shapes). Dump ISA and verify fence counts. |
-| 4 | Grid benchmark | 2 days | Run the grid (§6) against the unpatched fork and the patched fork, interleaved with rocBLAS in the same window, with co-tenant snapshots. Verify all acceptance criteria. Record fence counts for at least one kernel. |
-| 5 | Finalize and PR prep | 2 days | Clean up commits (rebase, squash fixups, conventional messages), run `cargo test --workspace`, write PR body with evidence. If (B) passes all acceptance criteria, present to owner for go/no-go before opening the PR upstream. If (B) fails a criterion, report the failing cell(s) and the measured gap. |
+(AMENDED 2026-11-30: Actual outcomes annotated below. Slice 1 was not
+executed — the map was written from source and incorporated directly.
+Slice 2 built the `sync_lds_wait` primitive. Slice 3 was re-scoped
+from the cubek SyncPartialWait strategy to the one-plane lowering rule.
+Slice 4 was the configuration sweep — §12.1. Slice 5 was not executed
+— no PR was created.)
+
+| # | Slice | Estimate | Description | Outcome |
+|---|-------|----------|-------------|---------|
+| 1 | Map and reproduce | 2 days | Clone the fork, build for gfx1151, reproduce spike 001 numbers on main. Verify that main's `sync_cube` lowering is lighter than 0.11.4's (fence-count the generated ISA). Write the current-state section of this spec if gaps remain. Confirm API drift between 0.11.4 and main by diffing the harness's `Cargo.toml` dependencies against main's crate APIs. | **Not executed.** §1 written from source; spike 001 not re-run on main. |
+| 2 | Prototype (B): `LdsWaitOp` in cubecl | 5 days | Add `LdsWaitOp` to `cubecl-ir`, AMD lowering in `cubecl-llvm`, feature registration, a `#[cube]` test kernel that exercises the new op on gfx1151. Verify the generated ISA contains `s_waitcnt lgkmcnt(N)` with the expected count. | **Built.** VERIFIED at `spikes/009-cubecl-lds-wait/slice-2/`. 7 commits, 11 paths in cubecl only, `feat/amd-lds-count-wait` @ `feb32ba27`. |
+| ~~3~~ | ~~Prototype (B): cubek adoption~~ | ~~3 days~~ | ~~Add `SyncPartialWait` strategy to cubek, wire it into the selector behind `lds_count_wait` AND `num_planes == 1` for both operands. Run correctness tests on gfx1151 (RFE at bf16 rounding level on encoder shapes). Dump ISA and verify fence counts.~~ | **Not executed.** Re-scoped to the one-plane cube-sync lowering rule (`spikes/011-one-plane-cube-sync/`, 2 commits, cubecl only, cubek unchanged). |
+| 4 | Grid benchmark | 2 days | Run the grid (§6) against the unpatched fork and the patched fork, interleaved with rocBLAS in the same window, with co-tenant snapshots. Verify all acceptance criteria. Record fence counts for at least one kernel. | **Executed as the configuration sweep.** cubek `matmul_auto` vs best launchable explicit configuration vs rocBLAS, 29 cells (24 grid + 5 reference). See §12.1. |
+| 5 | Finalize and PR prep | 2 days | Clean up commits (rebase, squash fixups, conventional messages), run `cargo test --workspace`, write PR body with evidence. If (B) passes all acceptance criteria, present to owner for go/no-go before opening the PR upstream. If (B) fails a criterion, report the failing cell(s) and the measured gap. | **Not executed.** No PR was created; the fork was not pushed. The mechanism is correct but does not improve throughput on the grid. |
 
 **Optional follow-up slices (not part of M0.1):**
 
@@ -1316,9 +1554,9 @@ Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
 
 | Risk | Likelihood | Impact | Mitigation |
 |------|-----------|--------|------------|
-| The main-branch `sync_cube` is already lighter and (B) does not improve throughput beyond what main already gives | Medium | Medium — M0.1 does not close the gate alone | The grid benchmark measures against the unpatched fork, not 0.11.4. If main's improvement is already substantial, (B) still ships as a correctness/expressiveness primitive and the gate may close on main alone. |
+| The main-branch `sync_cube` is already lighter and (B) does not improve throughput beyond what main already gives | Medium | Medium — M0.1 does not close the gate alone | ~~The grid benchmark measures against the unpatched fork, not 0.11.4. If main's improvement is already substantial, (B) still ships as a correctness/expressiveness primitive and the gate may close on main alone.~~ (CONFIRMED: the landed rule is inert on the grid. The gate is not closed.) |
 | `s_waitcnt lgkmcnt(N)` with non-zero N does not work as expected on gfx1151 (LLVM ignores the count or the hardware hangs) | Low | High | Slice 2 tests this first, before cubek adoption. If it fails, fall back to mechanism (A) or a different primitive. |
-| The cubek `SyncPartialWait` strategy is slower than `Synchronous` due to missed optimization (compiler does not reorder loads/stores correctly across the per-unit wait) | Low | Medium | The benchmark measures it. If slower, the selector falls back to `Synchronous` and the PR still ships the primitive (it remains available for hand-written kernels). |
+| The cubek `SyncPartialWait` strategy is slower than `Synchronous` due to missed optimization (compiler does not reorder loads/stores correctly across the per-unit wait) | Low | Medium | ~~The benchmark measures it. If slower, the selector falls back to `Synchronous` and the PR still ships the primitive (it remains available for hand-written kernels).~~ (NOT MEASURED — the strategy was not built.) |
 | The C++/RTC backend needs the same change but cannot be tested (spike 005a showed it cannot compile Cmma) | Low | Low | The C++ backend is not the target. The feature is false for C++ in v1. |
 | Upstream rejects the PR (the approach is "not generic enough" or "AMD-specific") | Medium | High | The spec requires the mechanism is generic: the IR op (`LdsWaitOp`) is backend-agnostic, and non-AMD backends lower it to a no-op. The `lds_count_wait` feature is set per architecture. If upstream still rejects, the fork carries the change and we consume it through `[patch.crates-io]`. |
 
@@ -1340,10 +1578,12 @@ Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
    to complete before reading the stage.
 
 3. **Who owns the cubek change — cubecl PR or cubek PR?**
-   The `SyncPartialWait` strategy lives in cubek because it is a reader
+   ~~The `SyncPartialWait` strategy lives in cubek because it is a reader
    strategy, not a lowering concern. The cubecl PR ships the primitive; a
    separate cubek PR (or the same fork's cubek branch) ships the strategy.
-   The benchmark measures both together.
+   The benchmark measures both together.~~
+   (RESOLVED: No cubek change was needed. The v1 mechanism is a cubecl
+   lowering rule; cubek is unchanged.)
 
 4. **Does `s_waitcnt` wait for stores from ALL lanes or just this lane?**
    RESEARCH NEEDED. The AMD documentation says `lgkmcnt` counts outstanding
@@ -1351,9 +1591,10 @@ Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
    wavefront are counted separately, a per-unit wait may not see another
    lane's stores. The `sync_plane()` (wavefront barrier) before the wait
    would order intra-wavefront stores. For cross-wavefront visibility, a
-   full `s_barrier` is still needed — under the gated single-plane config
-   that boundary is the ring-wrap; the multi-plane `Synchronous` fallback
-   keeps the `s_barrier` at every stage boundary.
+   full `s_barrier` is still needed. (AMENDED 2026-11-30: The "gated
+   single-plane config" described here is the unbuilt `SyncPartialWait`
+   strategy (§3.1a). The reasoning about `s_barrier` for cross-wavefront
+   visibility still holds; the strategy form was never measured.)
 
 ---
 
@@ -1381,16 +1622,31 @@ Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
   `https://www.llvm.org/docs/AMDGPUExecutionSynchronization.html`, read
   2026-11-29 (Barriers only synchronize execution, GFX6-11 no BackOffBarrier
   requires full drain before `s_barrier`)
+- Spike 009/slice-2: `spikes/009-cubecl-lds-wait/slice-2/README.md` on `main`
+  (VERIFIED: `sync_lds_wait` primitive built at `feat/amd-lds-count-wait`
+  @ `feb32ba27`)
+- Spike 009/slice-3: `spikes/009-cubecl-lds-wait/slice-3/README.md` on `main`
+  (VERIFIED: one-plane lowering rule paired timing and ISA)
+- Spike 011: `spikes/011-one-plane-cube-sync/README.md` on `main`, PARTIAL
+  (merge `2797d00`; one-plane cube-sync lowering rule)
+- Spike 011/isa: `spikes/011-one-plane-cube-sync/isa/README.md` on `main`
+  (VERIFIED: fence table, byte-identical multi-plane control)
+- Spike 011/correctness: `spikes/011-one-plane-cube-sync/correctness/README.md`
+  on `main` (VERIFIED: no grid cell is one-plane, correctness on boundary controls)
+- Configuration sweep (slice 4): `spike/009-lds-wait-s4` @ `6635baf`
+  (VERIFIED against the sweep README and results commit `286e048`; classification
+  28 selection / 0 mechanism / 1 parity)
 
 ---
 
 ## Declared deviations
 
-1. **The benchmark grid cells are provisional.** The 24 cells printed in §6.1
+1. ~~**The benchmark grid cells are provisional.** The 24 cells printed in §6.1
    are a curated hand-selection, not the "seed 42 random.sample" previously
    claimed. A committed cell-generation script in slice 1 must regenerate the
    24 cells and replace the table. The printed table is provisional until
-   then.
+   then.~~ (RESOLVED: the grid was committed and the sweep ran against it.
+   The cells printed in §6.1 are the committed grid.)
 
 2. **The cubek strategy file paths are source-read from main @ `62e2c02f`
    and may shift slightly when the fork is cut.** The coder verifies paths
@@ -1398,21 +1654,31 @@ Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
 
 3. **The `s_waitcnt lgkmcnt(N)` behavior with non-zero N on RDNA 3 is
    ASSUMED to match the ISA manual.** Not yet measured on hardware. Slice 2
-   is the measurement.
+   is the measurement. (AMENDED: slice 2 verified the encoded ISA fields
+   offline; device-side slack-wait behavior is still unmeasured.)
 
 4. **The AMD-specific barrier IR op lowering in mechanism (A) is specified
    at the design level only.** No implementation. A follow-up spec will
    detail it if the owner rules (A) should be built.
 
-5. **Mechanism (B) is re-scoped to the single-plane `SyncPartialWait`
-   strategy,** due to cubek's plane-partitioned dataflow requiring cross-plane
-   visibility for multi-plane configurations (§3.1). Configuration 1
-   (fence-slimming `sync_cube` with slack `lgkmcnt(N>0)` before
-   `s_barrier`) is struck: on GFX6–11 a slack wait before `s_barrier` is
-   illegal per LLVM's AMDGPU execution-synchronization model. Configuration
-   2 (single-plane barrier elimination) is the v1 adoption path, gated on
-   `num_planes == 1` for both operands; the existing `Synchronous`
-   strategy is the universal fallback for multi-plane.
+5. **Configuration 2 landed as the one-plane cube-sync lowering rule, not
+   the cubek `SyncPartialWait` strategy.** ~~Mechanism (B) is re-scoped to
+   the single-plane `SyncPartialWait` strategy, due to cubek's
+   plane-partitioned dataflow requiring cross-plane visibility for
+   multi-plane configurations (§3.1). Configuration 1 (fence-slimming
+   `sync_cube` with slack `lgkmcnt(N>0)` before `s_barrier`) is struck: on
+   GFX6–11 a slack wait before `s_barrier` is illegal per LLVM's AMDGPU
+   execution-synchronization model. Configuration 2 (single-plane barrier
+   elimination) is the v1 adoption path, gated on `num_planes == 1` for both
+   operands; the existing `Synchronous` strategy is the universal fallback
+   for multi-plane.~~ (AMENDED 2026-11-30: Configuration 1 remains struck.
+   Configuration 2 landed as the cubecl one-plane lowering rule
+   (`SyncScope::Cube` lowers as the plane form when
+   `CubeDim::num_elems() <= plane_dim`), not as a cubek `SyncPartialWait`
+   strategy. cubek is unchanged. The SyncPartialWait strategy is the parked
+   alternative — §3.1a. The rule is correct and inert on the spec grid;
+   the paired timing is a null result. The `sync_lds_wait` primitive was
+   built but is unused by the v1 mechanism.)
 
 6. **The ISA-level delta between 0.11.4 and main's `sync_cube` is
    unverified.** §2's previous claims about 0.11.4-vs-main waitcnt/vscnt/
@@ -1422,3 +1688,154 @@ Source-read from cubecl main @ `027e0455e` vs 0.11.4 (tag `v0.11.4` =
 
 7. **Ring-depth support is explicitly deferred** to a follow-up PR. It is
    not part of M0.1.
+
+8. **The configuration sweep (slice 4) classification is VERIFIED against
+   the committed evidence at `spike/009-lds-wait-s4` @ `6635baf`.** The split
+   (28 selection / 0 mechanism / 1 parity) and medians (1.75×/1.31×/0.79×)
+   are reproduced from the raw sweep data (results commit `286e048`). The
+   next-mechanism options (§12.2) are the author's synthesis from that
+   evidence.
+
+9. **Configuration 2's `SyncPartialWait` cubek strategy was not built.**
+   Its design is preserved in the struck §3.1 "cubek adoption" for
+   reference. The `sync_lds_wait` primitive it depends on was built and
+   landed; the strategy itself was never implemented.
+
+---
+
+## 12. Configuration sweep and next-mechanism options
+
+(AMENDED 2026-11-30: New section. The grid sweep evidence is at
+`spike/009-lds-wait-s4` @ `6635baf` (results commit `286e048`). Every
+figure in this section is VERIFIED against the committed evidence at
+that path.)
+
+### 12.1 Configuration sweep (slice 4): cubek `matmul_auto` vs explicit vs rocBLAS
+
+The sweep measured every cell of the 24-cell grid plus 5 reference cells
+(29 cells) against rocBLAS (through `torch.matmul`). Three arms per cell:
+cubek `matmul_auto` (the existing `Strategy::Auto`), the best launchable
+explicit cubek configuration (best of the launchable explicit
+configurations per cell — 10 of 12 requested; SimpleVecMat/DoubleVecMat
+unavailable on this GPU), and rocBLAS. The cubecl baseline is upstream
+main @ `d520efeaee` (VERIFIED against `results.json` `metadata.cubecl_sha`),
+not the rule build; the one-plane rule was committed but is inert on every
+grid cell (byte-identical ISA; see §5.4) so the baseline numbers are
+unaffected. cubek is unchanged at `62e2c02f`. The rocBLAS window protocol
+differs from §6.2: rocBLAS was measured in a separate container window after
+each candidate run, not interleaved in the same window (declared deviation
+in `results.json` `metadata.deviations`). The fp16 half-grid (cells G13–G24)
+also deviates from §6.2's "bf16 throughout" constraint.
+
+`Strategy::Auto` at cubek `62e2c02f` is a static rule — it dispatches to
+`SimpleCyclicCmma` with a `SimpleUnit` fallback
+(`crates/cubek-matmul/src/strategy.rs` `launch_auto`; VERIFIED against the
+committed raw: `autotune_performed: false` in all 29 Auto arm records,
+dispatch name "SimpleCyclicCmma (Auto two-step rule, first arm)"). There is
+no runtime autotuning. The harness raced the explicit configurations itself per cell (12 requested,
+10 launchable), selecting the best by median of 5 repeats.
+The project's earlier "cubek baseline" numbers are therefore best-of-race figures.
+
+**Classification rule** (VERIFIED against `spike/009-lds-wait-s4`
+`README.md` "Definitions" and "Classification rule" @ `6635baf`). For
+each of the 29 cells, the per-cell ratio of median times
+(auto_median_t / rocBLAS_median_t) is computed from 5 repeats per arm,
+and the per-cell classification uses three measures: `auto_median`
+(Auto arm, 5 repeats), `best_median` (the best explicit configuration's
+median across its 5 repeats), and `spread` = max−min of the Auto arm's
+last 4 repeats (repeat 1 = warmup, excluded).
+`selection_gap` = auto_median − best_median. Priority order:
+
+- **parity**: `best_config ≤ rocBLAS` (best meets or beats rocBLAS).
+- **selection**: `selection_gap > spread` AND `best_config > rocBLAS`
+  (the auto-to-best gap is larger than the Auto arm's own repeat
+  variability; a better selector could pick the winning configuration).
+- **mechanism**: `selection_gap ≤ spread` (and not parity) — the gap
+  between auto and best is within the Auto arm's own repeat noise; a
+  selector change cannot reliably close it; a mechanism change is needed.
+
+The G01 rocBLAS median (0.083665 ms) is declared corrupted in the sweep
+data; 0.018876 ms (the minimum rocBLAS repeat on G01) is used in its
+place. Without this substitution the classification is 27 selection / 0
+mechanism / 2 parity and the median auto/rocBLAS ratio is 1.72× (both
+figures recompute from the committed raw at results commit `286e048`; the corrected 1.75× and 28/0/1
+split depend on it). Each median ratio is computed across the 29 cells
+of the per-cell ratio of median times.
+
+**Classification result** (primacy 5-repeat basis): 28 **selection** /
+0 **mechanism** / 1 **parity** (S3 b4, where best/rocBLAS is 0.998× —
+the only cell where any cubek configuration beats rocBLAS). Auto never
+beats rocBLAS (per-cell auto/rocBLAS ratio range 1.25×–2.56×); `auto`
+matches rocBLAS nowhere. Under the all-5-repeats sensitivity (spread
+computed from all 5 repeats, no warmup exclusion) the split is 23
+selection / 5 mechanism / 1 parity, with the mechanism cells being G01,
+G05, G07, G13, G17. In these five cells the explicit configuration is
+faster than `auto` on median (best/auto range 0.77×–0.84×; the
+reclassification is driven by the wider spread when repeat 1 is included,
+not by a median tie).
+
+**Medians** (of per-cell ratios of median times; VERIFIED against the
+sweep README @ `6635baf`): auto/rocBLAS = 1.75× (cubek `auto` is 75%
+slower than rocBLAS at the median), best/rocBLAS = 1.31×, best/auto =
+0.79×. Ratio convention: these are time ratios (candidate median time /
+rocBLAS median time, or best median time / auto median time); > 1 means
+cubek SLOWER, < 1 means cubek faster. The median auto/rocBLAS is 1.75×
+across 29 cells (per-cell range 1.25×–2.56×). The auto-to-best gap at
+the median is 44 percentage points (1.75× → 1.31×; the best explicit
+configuration closes 44 points of the gap `auto` leaves open).
+
+**Key finding for next-mechanism selection:** the auto-to-explicit gap
+(1.75× → 1.31×) confirms a **selector problem, not a mechanism problem**
+on 28 of 29 cells. Even the best explicit configuration is, at the median,
+31% behind rocBLAS (best/rocBLAS 1.31×). The best explicit is faster than
+`auto` on all 29 cells (best/auto range 0.51×–0.97× in every cell); the
+28/29 figure is the selection-classification split, not a speed comparison.
+The auto selector picks a slower configuration on most cells. Fixing the
+selector (or re-baselining the launch configuration per cell) may close
+more of the gap than a new synchronization primitive.
+
+### 12.2 Next-mechanism options
+
+Based on the sweep classification (28 selection / 0 mechanism / 1 parity)
+and the one-plane rule's null result, three options remain for closing the
+cubek–rocBLAS gap:
+
+#### Option 1: Re-baseline the cubek selector (lowest-risk next step)
+
+The best explicit configuration is faster than `auto` on all 29 cells
+(best/auto range 0.51×–0.97× in every cell; the 28/29 figure is the
+selection-classification count — see §12.1). Re-baselining the launch
+configuration per cell — selecting the explicit configuration that the
+sweep identifies as the best per-cell launchable — would recover the
+~44 percentage points the auto selector leaves on the table at the
+median (1.75× → 1.31×, moving cubek from 1.75× to 1.31× relative to
+rocBLAS).
+**This is a configuration change, not a synchronization change.**
+The one-plane rule stays landed; cubek's existing strategies are
+unchanged. The cost is a per-cell configuration table or a heuristic
+selector; the risk is that the "best" explicit configuration varies
+with GPU load, driver version, and container userspace — the sweep's
+window deviation note applies.
+
+#### Option 2: LDS handshake / barrier emulation (mechanism A, §3.2)
+
+Build the barrier emulation described in §3.2 and measure against the
+best explicit configuration on the grid. The sweep shows no cell is
+mechanism-limited (the best explicit never beats rocBLAS where `auto`
+does not), so (A) would need to beat the best explicit to justify its
+complexity. **Low expected return** given the selection-dominant
+classification.
+
+#### Option 3: GFX12 split barrier (`BackOffBarrier`)
+
+On GFX12 (RDNA 4), the split barrier allows slack waits ahead of
+`s_barrier` — the GFX6–11 rule that requires a full drain is lifted.
+A multi-plane `SyncPartialWait`-style strategy with slack waits at
+stage boundaries and `s_barrier` at ring-wrap becomes legal. This is
+a **hardware-gated** option: it requires GFX12 hardware
+(not gfx1151), and the slack-wait primitive (`sync_lds_wait`) is
+already built. No measurement exists.
+
+---
+
+## Sources cited
