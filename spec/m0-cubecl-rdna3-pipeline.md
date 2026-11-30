@@ -404,8 +404,10 @@ in cubecl fork branch `feat/amd-lds-count-wait` @ `feb32ba27` (VERIFIED
 at `spikes/009-cubecl-lds-wait/slice-2/`, 11 paths changed in cubecl
 only; no cubek change). **The one-plane cube-sync lowering rule** landed
 in cubecl fork branch `feat/one-plane-cube-sync` @ `7ebf97113` (VERIFIED
-at `spikes/011-one-plane-cube-sync/`, two commits in
-`cubecl-llvm/src/shared/polyfill/synchronization.rs`; cubek unchanged).
+at `spikes/011-one-plane-cube-sync/`, two commits: the rule commit
+`a7cf92527` in `cubecl-llvm/src/shared/polyfill/synchronization.rs`
+and the nested-call test commit `7ebf97113` in
+`cubecl-llvm/src/amdgpu/offline_tests.rs`; cubek unchanged).
 The v1 mechanism is the lowering rule; the primitive exists but is unused
 by it. The cubek `SyncPartialWait` strategy was **not built**
 (see §3.1a).)
@@ -1003,10 +1005,8 @@ per-stage `sync_lds_wait` by ≥ 5% median across the grid and no cell
 regresses by more than 3%, (A) replaces (B) as the PR mechanism. Otherwise,
 (A) stays as the documented follow-up and the PR delivers (B).~~
 
-(AMENDED 2026-11-30: The baseline for (A) is now the landed one-plane
-rule + cubek `Synchronous` on the grid. (A) must beat the best
-launchable explicit cubek configuration on the grid — see §12.1 for the
-established baseline.)
+(AMENDED 2026-11-30: (A) must beat the best launchable explicit cubek
+configuration on the grid — see §12.1 for the established baseline.)
 
 ---
 
@@ -1417,7 +1417,7 @@ branch `feat/amd-lds-count-wait` exists locally in the fork at
 `feat/one-plane-cube-sync` exists locally at `7ebf97113` with 2 commits.
 Neither is pushed. cubek has no fork branch — it is unchanged at
 upstream `62e2c02f`. The fork has zero remotes; nothing was pushed.
-VERIFIED by the parent review task and the gate re-run.)
+VERIFIED against the fork state at `7ebf97113` and the gate re-run.)
 
 ~~### 7.2 PR body (template)~~
 
@@ -1453,6 +1453,11 @@ cubecl-hip = { git = "https://github.com/donicrosby/cubecl", branch = "feat/amd-
 # ... all cubecl-* crates
 cubek = { git = "https://github.com/donicrosby/cubek", branch = "feat/amd-lds-count-wait" }
 ```
+
+(AMENDED 2026-11-30: The cubek fork branch `feat/amd-lds-count-wait` was
+never created; cubek is unchanged at upstream `62e2c02f`. The cubecl
+`feat/amd-lds-count-wait` branch exists at `feb32ba27` and is the
+operative override.)
 
 Requires updating the harness code for API drift. The spike harnesses are
 throwaway — updating them is a one-time cost.
@@ -1550,7 +1555,7 @@ Slice 4 was the configuration sweep — §12.1. Slice 5 was not executed
 | Risk | Likelihood | Impact | Mitigation |
 |------|-----------|--------|------------|
 | The main-branch `sync_cube` is already lighter and (B) does not improve throughput beyond what main already gives | Medium | Medium — M0.1 does not close the gate alone | ~~The grid benchmark measures against the unpatched fork, not 0.11.4. If main's improvement is already substantial, (B) still ships as a correctness/expressiveness primitive and the gate may close on main alone.~~ (CONFIRMED: the landed rule is inert on the grid. The gate is not closed.) |
-| `s_waitcnt lgkmcnt(N)` with non-zero N does not work as expected on gfx1151 (LLVM ignores the count or the hardware hangs) | Low | High | Slice 2 tests this first, before cubek adoption. If it fails, fall back to mechanism (A) or a different primitive. |
+| `s_waitcnt lgkmcnt(N)` with non-zero N does not work as expected on gfx1151 (LLVM ignores the count or the hardware hangs) | Low | High | Slice 2 tests this first, before committing to a strategy change. If it fails, fall back to mechanism (A) or a different primitive. |
 | The cubek `SyncPartialWait` strategy is slower than `Synchronous` due to missed optimization (compiler does not reorder loads/stores correctly across the per-unit wait) | Low | Medium | ~~The benchmark measures it. If slower, the selector falls back to `Synchronous` and the PR still ships the primitive (it remains available for hand-written kernels).~~ (NOT MEASURED — the strategy was not built.) |
 | The C++/RTC backend needs the same change but cannot be tested (spike 005a showed it cannot compile Cmma) | Low | Low | The C++ backend is not the target. The feature is false for C++ in v1. |
 | Upstream rejects the PR (the approach is "not generic enough" or "AMD-specific") | Medium | High | The spec requires the mechanism is generic: the IR op (`LdsWaitOp`) is backend-agnostic, and non-AMD backends lower it to a no-op. The `lds_count_wait` feature is set per architecture. If upstream still rejects, the fork carries the change and we consume it through `[patch.crates-io]`. |
@@ -1586,9 +1591,10 @@ Slice 4 was the configuration sweep — §12.1. Slice 5 was not executed
    wavefront are counted separately, a per-unit wait may not see another
    lane's stores. The `sync_plane()` (wavefront barrier) before the wait
    would order intra-wavefront stores. For cross-wavefront visibility, a
-   full `s_barrier` is still needed — under the gated single-plane config
-   that boundary is the ring-wrap; the multi-plane `Synchronous` fallback
-   keeps the `s_barrier` at every stage boundary.
+   full `s_barrier` is still needed. (AMENDED 2026-11-30: The "gated
+   single-plane config" described here is the unbuilt `SyncPartialWait`
+   strategy (§3.1a). The reasoning about `s_barrier` for cross-wavefront
+   visibility still holds; the strategy form was never measured.)
 
 ---
 
@@ -1628,8 +1634,8 @@ Slice 4 was the configuration sweep — §12.1. Slice 5 was not executed
 - Spike 011/correctness: `spikes/011-one-plane-cube-sync/correctness/README.md`
   on `main` (VERIFIED: no grid cell is one-plane, correctness on boundary controls)
 - Configuration sweep (slice 4): `spike/009-lds-wait-s4` @ `6635baf`
-  (VERIFIED by parent review; classification 28 selection / 0 mechanism /
-  1 parity)
+  (VERIFIED against the sweep README and results commit `286e048`; classification
+  28 selection / 0 mechanism / 1 parity)
 
 ---
 
@@ -1683,12 +1689,12 @@ Slice 4 was the configuration sweep — §12.1. Slice 5 was not executed
 7. **Ring-depth support is explicitly deferred** to a follow-up PR. It is
    not part of M0.1.
 
-8. **The configuration sweep (slice 4) classification is VERIFIED by the
-   parent review task but not re-computed in this amendment.** The split
+8. **The configuration sweep (slice 4) classification is VERIFIED against
+   the committed evidence at `spike/009-lds-wait-s4` @ `6635baf`.** The split
    (28 selection / 0 mechanism / 1 parity) and medians (1.75×/1.31×/0.79×)
-   are ASSUMED from the review handoff; the underlying evidence is at
-   `spike/009-lds-wait-s4` @ `6635baf`. The next-mechanism options (§12.2)
-   are the author's synthesis from that evidence.
+   are reproduced from the raw sweep data (results commit `286e048`). The
+   next-mechanism options (§12.2) are the author's synthesis from that
+   evidence.
 
 9. **Configuration 2's `SyncPartialWait` cubek strategy was not built.**
    Its design is preserved in the struck §3.1 "cubek adoption" for
@@ -1700,45 +1706,93 @@ Slice 4 was the configuration sweep — §12.1. Slice 5 was not executed
 ## 12. Configuration sweep and next-mechanism options
 
 (AMENDED 2026-11-30: New section. The grid sweep evidence is at
-`spike/009-lds-wait-s4` @ `6635baf`. The classification is VERIFIED by
-the parent review task. Every claim below against the sweep is marked
-VERIFIED against the committed evidence or ASSUMED from the review
-handoff.)
+`spike/009-lds-wait-s4` @ `6635baf` (results commit `286e048`). Every
+figure in this section is VERIFIED against the committed evidence at
+that path.)
 
 ### 12.1 Configuration sweep (slice 4): cubek `matmul_auto` vs explicit vs rocBLAS
 
 The sweep measured every cell of the 24-cell grid plus 5 reference cells
-(29 cells) with the same protected window protocol as §6.2. Three
-arms per cell: cubek `matmul_auto` (the existing `Strategy::Auto`
-selector), the best launchable explicit cubek configuration, and
-rocBLAS (through `torch.matmul`). The landed one-plane rule is the
-cubecl baseline; cubek is unchanged at `62e2c02f`.
+(29 cells) against rocBLAS (through `torch.matmul`). Three arms per cell:
+cubek `matmul_auto` (the existing `Strategy::Auto`), the best launchable
+explicit cubek configuration (best of 14 configurations per cell, selected
+by the harness from the race), and rocBLAS. The cubecl baseline is upstream
+main @ `d520efeaee` (VERIFIED against `results.json` `metadata.cubecl_sha`),
+not the rule build; the one-plane rule was committed but is inert on every
+grid cell (byte-identical ISA; see §5.4) so the baseline numbers are
+unaffected. cubek is unchanged at `62e2c02f`. The rocBLAS window protocol
+differs from §6.2: rocBLAS was measured in a separate container window after
+each candidate run, not interleaved in the same window (declared deviation
+in `results.json` `metadata.deviations`). The fp16 half-grid (cells G13–G24)
+also deviates from §6.2's "bf16 throughout" constraint.
 
-**Classification** (VERIFIED by the parent review, primacy 5-repeat
-basis): cubek `matmul_auto` leaves performance on the table in 28 of
-29 cells (**selection**); no cell is mechanism-limited (**mechanism**:
-the best explicit configuration never beats rocBLAS where `auto` does
-not); only S3 b4 reaches parity (**parity**: `auto` matches rocBLAS).
-Under the all-5-repeats sensitivity the split is 23 selection / 5
-mechanism / 1 parity, with the mechanism cells being G01, G05, G07,
-G13, G17 — all small-K cells where the explicit configuration ties
-`auto` on median but the spread shifts the classification boundary.
+`Strategy::Auto` at cubek `62e2c02f` is a static rule — it dispatches to
+`SimpleCyclicCmma` with a `SimpleUnit` fallback
+(`crates/cubek-matmul/src/strategy.rs` `launch_auto`; VERIFIED against the
+committed raw: `autotune_performed: false` in all 29 Auto arm records,
+dispatch name "SimpleCyclicCmma (Auto two-step rule, first arm)"). There is
+no runtime autotuning. The harness raced the 14 explicit configurations
+itself per cell, selecting the best by median of 5 repeats. The project's
+earlier "cubek baseline" numbers (including those cited in §5.3) are
+therefore best-of-race figures.
 
-Medians (cubek `auto` / best explicit / rocBLAS):
-1.75× / 1.31× / 0.79× (ratio > 1 = cubek faster, ratio < 1 = rocBLAS
-faster). cubek `auto` is 1.75× rocBLAS on the fastest cell and 0.79×
-on median; the auto selector leaves ~44 percentage points on the table
-at the median (the gap between `auto`'s 1.31× and the best explicit's
-1.75×). ASSUMED from the review handoff; VERIFIED in the sweep README
-and RESULTS.
+**Classification rule** (VERIFIED against `spike/009-lds-wait-s4`
+`README.md` "Definitions" and "Classification rule" @ `6635baf`). For
+each of the 29 cells, the per-cell ratio of median times
+(auto_median_t / rocBLAS_median_t) is computed from 5 repeats per arm,
+and the per-cell classification uses three measures from the Auto arm's
+5 repeats: `auto_median` (5 repeats), `best_median` (the best explicit
+configuration's median across its 5 repeats), and `spread` = max−min of
+the Auto arm's last 4 repeats (repeat 1 = warmup, excluded).
+`selection_gap` = auto_median − best_median. Priority order:
+
+- **parity**: `best_config ≤ rocBLAS` (best meets or beats rocBLAS).
+- **selection**: `selection_gap > spread` AND `best_config > rocBLAS`
+  (the auto-to-best gap is larger than the Auto arm's own repeat
+  variability; a better selector could pick the winning configuration).
+- **mechanism**: `selection_gap ≤ spread` (and not parity) — the gap
+  between auto and best is within the Auto arm's own repeat noise; a
+  selector change cannot reliably close it; a mechanism change is needed.
+
+The G01 rocBLAS median (0.083665 ms) is declared corrupted in the sweep
+data; 0.018876 ms (the minimum rocBLAS repeat on G01) is used in its
+place. Without this substitution the classification is 27 selection / 0
+mechanism / 2 parity and the median auto/rocBLAS ratio is 1.72× (both
+figures are recorded in the sweep README; the corrected 1.75× and 28/0/1
+split depend on it). Each median ratio is computed across the 29 cells
+of the per-cell ratio of median times.
+
+**Classification result** (primacy 5-repeat basis): 28 **selection** /
+0 **mechanism** / 1 **parity** (S3 b4, where best/rocBLAS is 0.998× —
+the only cell where any cubek configuration beats rocBLAS). Auto never
+beats rocBLAS (per-cell auto/rocBLAS ratio range 1.25×–2.56×); `auto`
+matches rocBLAS nowhere. Under the all-5-repeats sensitivity (spread
+computed from all 5 repeats, no warmup exclusion) the split is 23
+selection / 5 mechanism / 1 parity, with the mechanism cells being G01,
+G05, G07, G13, G17. In these five cells the explicit configuration is
+faster than `auto` on median (best/auto range 0.77×–0.84×; the
+reclassification is driven by the wider spread when repeat 1 is included,
+not by a median tie).
+
+**Medians** (of per-cell ratios of median times; VERIFIED against the
+sweep README @ `6635baf`): auto/rocBLAS = 1.75× (cubek `auto` is 75%
+slower than rocBLAS at the median), best/rocBLAS = 1.31×, best/auto =
+0.79×. Ratio convention: these are time ratios (candidate median time /
+rocBLAS median time, or best median time / auto median time); > 1 means
+cubek SLOWER, < 1 means cubek faster. The median auto/rocBLAS is 1.75×
+across 29 cells (per-cell range 1.25×–2.56×). The auto-to-best gap at
+the median is 44 percentage points (1.75× → 1.31×; the best explicit
+configuration closes 44 points of the gap `auto` leaves open).
 
 **Key finding for next-mechanism selection:** the auto-to-explicit gap
-confirms a **selector problem, not a mechanism problem** on 28 of 29
-cells. The existing cubek explicit configurations already hold a
-pipeline that beats rocBLAS on the fast cells; the auto selector picks
-a slower configuration on most cells. Fixing the selector (or
-re-baselining the launch configuration per cell) may close more of the
-gap than a new synchronization primitive.
+(1.75× → 1.31×) confirms a **selector problem, not a mechanism problem**
+on 28 of 29 cells. Even the best explicit configuration is, on average,
+31% behind rocBLAS (best/rocBLAS 1.31×). The best explicit is faster than
+`auto` on all 29 cells (best/auto range 0.51×–0.97× in every cell); the
+28/29 figure is the selection-classification split, not a speed comparison.
+The auto selector picks a slower configuration on most cells. Fixing the
+selector (or re-baselining the launch configuration per cell) may close
+more of the gap than a new synchronization primitive.
 
 ### 12.2 Next-mechanism options
 
@@ -1748,11 +1802,14 @@ cubek–rocBLAS gap:
 
 #### Option 1: Re-baseline the cubek selector (lowest-risk next step)
 
-The sweep shows the explicit configurations are faster than `auto` on
-28 of 29 cells. Re-baselining the launch configuration per cell —
-selecting the explicit configuration that the sweep identifies as the
-best per-cell launchable — would recover the ~44 percentage points the
-auto selector leaves on the table at the median (1.31× → 1.75×).
+The best explicit configuration is faster than `auto` on all 29 cells
+(best/auto range 0.51×–0.97× in every cell; the 28/29 figure is the
+selection-classification count — see §12.1). Re-baselining the launch
+configuration per cell — selecting the explicit configuration that the
+sweep identifies as the best per-cell launchable — would recover the
+~44 percentage points the auto selector leaves on the table at the
+median (1.75× → 1.31×, moving cubek from 1.75× to 1.31× relative to
+rocBLAS).
 **This is a configuration change, not a synchronization change.**
 The one-plane rule stays landed; cubek's existing strategies are
 unchanged. The cost is a per-cell configuration table or a heuristic
