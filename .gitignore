@@ -1,0 +1,24 @@
+# per-task worktrees, never committed
+.checkouts/
+
+# rust
+target/
+**/target/
+*.pdb
+
+# python helpers inside spikes
+.venv/
+__pycache__/
+*.pyc
+
+# models, audio and raw benchmark dumps never enter git
+models/
+*.wav
+*.flac
+*.mp3
+*.safetensors
+*.gguf
+*.onnx
+*.pt
+*.bin
+spikes/*/results/raw/

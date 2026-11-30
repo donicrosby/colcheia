@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# pre-push hook: runs the public-surface check on everything this push publishes.
+# Install as a symlink so the hook keeps resolving the check script next to it:
+#   ln -sf <this repo>/tools/hooks/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-push"
+#
+# Ref names are checked first, then the commits each pushed ref adds. Commits in
+# this repository are scanned with `repo`; any other repository (a fork clone that
+# symlinked this hook) with `external`. The repository owner can bypass a false
+# positive with `git push --no-verify`, and owns what that publishes.
+set -u
+here=$(dirname "$(readlink -f "$0")")
+check="$here/../check-public-surface.sh"
+[ -x "$check" ] || { echo "pre-push: check script not found at $check" >&2; exit 1; }
+REPO_GIT_DIR="${COLCHEIA_GIT_DIR:-/work/workspace/colcheia/.git}"
+common=$(cd "$(git rev-parse --git-common-dir)" && pwd -P)
+case "$common" in
+  "$REPO_GIT_DIR"|"$REPO_GIT_DIR"/*) profile=repo ;;
+  *) profile=external ;;
+esac
+
+status=0
+lines=()
+while read -r line; do lines+=("$line"); done
+refs=()
+for line in "${lines[@]}"; do
+  read -r local_ref local_sha _ < <(printf '%s\n' "$line")
+  [ -n "${local_ref:-}" ] || continue
+  [ "$local_sha" != 0000000000000000000000000000000000000000 ] || continue  # a delete publishes nothing
+  refs+=("$local_ref")
+done
+[ ${#refs[@]} -gt 0 ] || exit 0
+
+"$check" refs "${refs[@]}" || status=1
+
+for line in "${lines[@]}"; do
+  read -r local_ref local_sha _ remote_sha < <(printf '%s\n' "$line")
+  [ "$local_sha" != 0000000000000000000000000000000000000000 ] || continue
+  base=
+  if [ "$remote_sha" != 0000000000000000000000000000000000000000 ]; then
+    base=$remote_sha
+  else
+    base=
+    for cand in upstream/main upstream/master origin/main origin/master $(git for-each-ref refs/remotes --format='%(refname:short)'); do
+      if git rev-parse --verify -q "$cand^{commit}" >/dev/null; then
+        base=$(git merge-base "$cand" "$local_sha" 2>/dev/null) && [ -n "$base" ] && break
+      fi
+    done
+    base=${base:-ROOT}  # first push of a repository with no remote-tracking refs: scan everything
+  fi
+  echo "pre-push: $profile check on $local_ref (${base:0:9}..${local_sha:0:9})"
+  "$check" "$profile" "$base" "$local_sha" || status=1
+done
+
+if [ "$status" -ne 0 ]; then
+  echo "pre-push: refused; fix the text above and push again." >&2
+fi
+exit "$status"

@@ -1,0 +1,64 @@
+# Colcheia
+
+A streaming-first speech inference engine, STT and TTS, written in Rust. Kernels on
+CubeCL, model code in Burn. The working description is "vLLM for speech, in Rust".
+
+Status: perf gate only. Nothing of the engine exists yet. The first question is
+whether CubeCL's HIP kernels are fast enough on the Strix Halo to justify building
+the engine on them at all. See `spikes/`.
+
+The name is the Portuguese word for the eighth note (quaver). An engine that emits
+audio one small unit of time at a time.
+
+## Why this exists
+
+- No Rust engine batches or streams speech models. mistral.rs runs LLM-backbone
+  speech models only; Burn and Candle have single-model ports with no scheduler.
+- vLLM's TTS batching degrades latency under concurrency (orpheus-streaming #5,
+  open since Aug 2025), and vLLM still has no native RNNT/TDT streaming.
+- One binary that runs on CUDA, ROCm and CPU, streams first, speaks the OpenAI
+  audio API, and has no Python. On AMD, where CTranslate2's ROCm wheels hurt,
+  CubeCL is the only Rust stack that covers the hardware.
+
+The niche is portability, streaming and no-Python. It is not beating vLLM
+throughput on an H100.
+
+## Locked decisions (kickoff, 2026-11-27)
+
+- Stack: CubeCL for kernels, CubeK reused for GEMM, attention, convolution and
+  quantization, Burn for model code. Only kernels CubeK lacks get written here
+  (transposed conv1d for codec decoders, frame-level multi-codebook sampling,
+  chunk-streaming attention with cached states, paged decode at our block size).
+- Pins at kickoff: cubecl 0.11.x, cubek 0.3.x, burn 0.22.x. CubeCL is alpha and
+  breaks between minor versions. Isolate every dependency behind one `kernel`
+  crate and never bump without a ruling.
+- Targets, in order: AMD gfx1151 (Strix Halo, ROCm 7.2+), CUDA, cubecl-cpu for
+  correctness CI. Metal and Vulkan: compiles and passes tests, nothing more.
+- Four scheduler paradigms in scope for v1: Whisper-class encoder-decoder,
+  LLM-backed autoregressive audio tokens, flow-matching TTS, streaming
+  RNNT/TDT/CTC. Out of scope for v1: tensor and pipeline parallel, MoE,
+  speculative decoding, multi-LoRA hot-swap, disaggregated prefill, real prefix
+  caching.
+- "Any model family" means building-block coverage plus a fixed-shape graph
+  contract per family (`encode -> state`, `step(state) -> frame`,
+  `decode(frames) -> pcm`) plus a conformance harness with golden outputs from
+  the PyTorch reference. It is never enumeration.
+- Repo stays local-only until there is something to show.
+
+## The gate before any engine code
+
+CubeCL HIP bf16 GEMM must reach at least 75 percent of rocBLAS on
+Whisper-large-v3-turbo encoder shapes on gfx1151, measured on the real box. If it
+does not, the STT story is portability, streaming and no-Python rather than
+throughput, and the roadmap is re-planned before a line of engine code is written.
+The protocol and its thresholds live in `spikes/`.
+
+## Layout
+
+- `spikes/NNN-topic/`: throwaway code with a README that ends in a verdict.
+- `notes/`: research and decisions that are not code.
+- `crates/`: engine code, once the gate opens.
+
+## Rules
+
+Workers and agents read `AGENTS.md` before touching anything.

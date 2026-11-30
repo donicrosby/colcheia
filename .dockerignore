@@ -1,0 +1,11 @@
+.git
+.worktrees
+target
+**/target
+.venv
+models
+*.wav
+*.flac
+*.safetensors
+*.onnx
+*.gguf
