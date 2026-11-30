@@ -1555,7 +1555,7 @@ Slice 4 was the configuration sweep — §12.1. Slice 5 was not executed
 | Risk | Likelihood | Impact | Mitigation |
 |------|-----------|--------|------------|
 | The main-branch `sync_cube` is already lighter and (B) does not improve throughput beyond what main already gives | Medium | Medium — M0.1 does not close the gate alone | ~~The grid benchmark measures against the unpatched fork, not 0.11.4. If main's improvement is already substantial, (B) still ships as a correctness/expressiveness primitive and the gate may close on main alone.~~ (CONFIRMED: the landed rule is inert on the grid. The gate is not closed.) |
-| `s_waitcnt lgkmcnt(N)` with non-zero N does not work as expected on gfx1151 (LLVM ignores the count or the hardware hangs) | Low | High | Slice 2 tests this first, before committing to a strategy change. If it fails, fall back to mechanism (A) or a different primitive. |
+| `s_waitcnt lgkmcnt(N)` with non-zero N does not work as expected on gfx1151 (LLVM ignores the count or the hardware hangs) | Low | High | Slice 2 tests this first, before cubek adoption. If it fails, fall back to mechanism (A) or a different primitive. |
 | The cubek `SyncPartialWait` strategy is slower than `Synchronous` due to missed optimization (compiler does not reorder loads/stores correctly across the per-unit wait) | Low | Medium | ~~The benchmark measures it. If slower, the selector falls back to `Synchronous` and the PR still ships the primitive (it remains available for hand-written kernels).~~ (NOT MEASURED — the strategy was not built.) |
 | The C++/RTC backend needs the same change but cannot be tested (spike 005a showed it cannot compile Cmma) | Low | Low | The C++ backend is not the target. The feature is false for C++ in v1. |
 | Upstream rejects the PR (the approach is "not generic enough" or "AMD-specific") | Medium | High | The spec requires the mechanism is generic: the IR op (`LdsWaitOp`) is backend-agnostic, and non-AMD backends lower it to a no-op. The `lds_count_wait` feature is set per architecture. If upstream still rejects, the fork carries the change and we consume it through `[patch.crates-io]`. |
@@ -1715,8 +1715,9 @@ that path.)
 The sweep measured every cell of the 24-cell grid plus 5 reference cells
 (29 cells) against rocBLAS (through `torch.matmul`). Three arms per cell:
 cubek `matmul_auto` (the existing `Strategy::Auto`), the best launchable
-explicit cubek configuration (best of 14 configurations per cell, selected
-by the harness from the race), and rocBLAS. The cubecl baseline is upstream
+explicit cubek configuration (best of the launchable explicit
+configurations per cell — 10 of 12 requested; SimpleVecMat/DoubleVecMat
+unavailable on this GPU), and rocBLAS. The cubecl baseline is upstream
 main @ `d520efeaee` (VERIFIED against `results.json` `metadata.cubecl_sha`),
 not the rule build; the one-plane rule was committed but is inert on every
 grid cell (byte-identical ISA; see §5.4) so the baseline numbers are
@@ -1731,19 +1732,18 @@ also deviates from §6.2's "bf16 throughout" constraint.
 (`crates/cubek-matmul/src/strategy.rs` `launch_auto`; VERIFIED against the
 committed raw: `autotune_performed: false` in all 29 Auto arm records,
 dispatch name "SimpleCyclicCmma (Auto two-step rule, first arm)"). There is
-no runtime autotuning. The harness raced the 14 explicit configurations
-itself per cell, selecting the best by median of 5 repeats. The project's
-earlier "cubek baseline" numbers (including those cited in §5.3) are
-therefore best-of-race figures.
+no runtime autotuning. The harness raced the explicit configurations itself per cell (12 requested,
+10 launchable), selecting the best by median of 5 repeats.
+The project's earlier "cubek baseline" numbers are therefore best-of-race figures.
 
 **Classification rule** (VERIFIED against `spike/009-lds-wait-s4`
 `README.md` "Definitions" and "Classification rule" @ `6635baf`). For
 each of the 29 cells, the per-cell ratio of median times
 (auto_median_t / rocBLAS_median_t) is computed from 5 repeats per arm,
-and the per-cell classification uses three measures from the Auto arm's
-5 repeats: `auto_median` (5 repeats), `best_median` (the best explicit
-configuration's median across its 5 repeats), and `spread` = max−min of
-the Auto arm's last 4 repeats (repeat 1 = warmup, excluded).
+and the per-cell classification uses three measures: `auto_median`
+(Auto arm, 5 repeats), `best_median` (the best explicit configuration's
+median across its 5 repeats), and `spread` = max−min of the Auto arm's
+last 4 repeats (repeat 1 = warmup, excluded).
 `selection_gap` = auto_median − best_median. Priority order:
 
 - **parity**: `best_config ≤ rocBLAS` (best meets or beats rocBLAS).
@@ -1758,7 +1758,7 @@ The G01 rocBLAS median (0.083665 ms) is declared corrupted in the sweep
 data; 0.018876 ms (the minimum rocBLAS repeat on G01) is used in its
 place. Without this substitution the classification is 27 selection / 0
 mechanism / 2 parity and the median auto/rocBLAS ratio is 1.72× (both
-figures are recorded in the sweep README; the corrected 1.75× and 28/0/1
+figures recompute from the committed raw at results commit `286e048`; the corrected 1.75× and 28/0/1
 split depend on it). Each median ratio is computed across the 29 cells
 of the per-cell ratio of median times.
 
@@ -1786,7 +1786,7 @@ configuration closes 44 points of the gap `auto` leaves open).
 
 **Key finding for next-mechanism selection:** the auto-to-explicit gap
 (1.75× → 1.31×) confirms a **selector problem, not a mechanism problem**
-on 28 of 29 cells. Even the best explicit configuration is, on average,
+on 28 of 29 cells. Even the best explicit configuration is, at the median,
 31% behind rocBLAS (best/rocBLAS 1.31×). The best explicit is faster than
 `auto` on all 29 cells (best/auto range 0.51×–0.97× in every cell); the
 28/29 figure is the selection-classification split, not a speed comparison.
