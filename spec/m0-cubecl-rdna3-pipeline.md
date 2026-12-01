@@ -2061,8 +2061,8 @@ here.
 Three evidence sets were audited for co-tenant interference:
 
 - **Grid sweep** (slice-4): 406 configuration records — 29 cells × 14
-  configurations (348 observed, 58 recorded-unavailable) — with two
-  co-tenant snapshots per record. `gpu_busy_percent` was 0–8% at every
+  configurations (348 observed, 58 recorded-unavailable) — with one
+  co-tenant snapshot per record. `gpu_busy_percent` was 0–8% at every
   reading.
 
 - **Burn-main-race**: 29 cell records. Each carries M + C + up to 22
@@ -2070,11 +2070,13 @@ Three evidence sets were audited for co-tenant interference:
   `co_tenants_before` and one `co_tenants_after` snapshot per cell (58
   readings total). These 58 `gpu_busy_percent` readings span 0–100%:
   19 readings exceed 8% (G06 92/100, G07 100/100, G10 100/100, G08
-  100/2, G11 100/2, G17 0/100, G18 100/43, G19 77/2, G14 35/3, G15
+  100/2, G11 100/2, G17 0/100, G18 100/43, G19 77/2, G16 75/3, G14 35/3, G15
   13/83, G13 0/66, G05 1/43, G09 1/97). During part of the race a
-  co-tenant (comfyui) held ~7.3 GiB GPU memory. For every cell with a
-  busy reading above 8%, the min-based ratio reproduces the median; no
-  cell's ratio direction flips under the min.
+  co-tenant (comfyui) held ~7.3 GiB GPU memory. The set-level medians
+  agree on direction (0.93 median-based, 0.955 min-based, both under 1.0);
+  26 of 29 cells keep direction. Three cells flip under the min (G02
+  0.980→1.001, G10 1.102→0.823, G11 1.165→0.978), two of them in the
+  >8% set, none changing the set conclusion.
 
 - **Pin bump** (spike 013): 21 cell records plus one
   `cotenant_before.txt` / `cotenant_after.txt` pair
@@ -2083,12 +2085,13 @@ Three evidence sets were audited for co-tenant interference:
 Per-cell noise floors: the burn-admission README states "the run-to-run
 spread of the race on this GPU is on the order of a few percent." The
 admission re-check set (`spikes/009-cubecl-lds-wait/burn-admission/results/recheck/`,
-11 cells) spans −75% to +11% between committed and re-measured values;
-one cell (S2_b4) re-measures ~4× faster than its committed value — an
-unexplained one-shot drift. Excluding S2_b4 the recheck cells cluster
-within roughly ±15%. Spike 012's same-algorithm control (handshake vs
-`DoubleCyclicCmma` with identical tiling) has median ratio 1.078
-(VERIFIED at `spikes/012-lds-handshake/README.md`).
+4 cells: G01, G04, G13, S2_b4) spans −15.0% to +11.0% between committed
+and re-measured burn-arm values (G01 stock min −15.0%, G13 stock median
++11.0%). The four cells' burn arms all fall within ±15%. G13's rocBLAS
+baseline moves −72.2% (1.1237→0.3120 ms), but this is on the C arm and
+does not reach any burn-side number. Spike 012's same-algorithm control
+(handshake vs `DoubleCyclicCmma` with identical tiling) has median ratio
+1.078 (VERIFIED at `spikes/012-lds-handshake/README.md`).
 
 The rocBLAS window protocol differs between evidence sets: the grid sweep
 measured rocBLAS in a separate container window after each candidate run;
