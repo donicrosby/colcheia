@@ -31,8 +31,7 @@
 
 ## Stack
 
-- Pins: cubecl 0.11.x, cubek 0.3.x, burn 0.22.x. Do not bump without an explicit
-  ruling.
+- Pins: cubecl 0.12.0-pre.2 (`1f933c32852973c052e2eac3ae08eb62235aa725`), cubek 0.4.0-pre.2 (`736edc96064e5a5e8ac3cd19d47dd41dfef842dd`), burn 0.23.0-pre.3 (`b4c723732f2819c5952df1a54b9f587b6a3e477a`). See `spikes/013-pin-bump/README.md` for parity and gate evidence.
 - Cite the exact upstream tag or commit for every API you rely on. "Latest" is
   not a source.
 - Mark every external-behaviour claim in a spec or a result as VERIFIED (source
