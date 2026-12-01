@@ -2048,13 +2048,16 @@ exists. Its promotion into `crates/colcheia-kernel/` is wired behind the
 conv re-time at the bumped pins (spike 014). M0.2 is dispositioned and in
 flight — it is not closed by M0.1.
 
-### 13.10 Next milestone: M1 — the exact-DFT path
+### 13.10 Next milestone: M1 — the Whisper encoder
 
-M1 covers the exact-DFT path — a CubeCL HIP implementation that produces
-bitwise-deterministic complex DFT output (Colcheia column) vs PyTorch
-FP32 reference (torch column), per the protocol established by the
-spike-per-shape parity evidence. No speculation about its design is made
-here.
+M1 builds the first engine code: a Whisper-large-v3-turbo encoder in Burn
+that matches the PyTorch reference, with a full encoder-line RTF
+measurement against the CTranslate2 baseline on this box. It covers the
+encoder module (stock Burn conv1d stem + 32 pre-LN blocks + final LN,
+plus the log-mel frontend on burn-signal's native STFT), the weight loader
+from the safetensors checkpoint, the conformance harness against PyTorch
+fp32 reference, and the RTF measurement with bottleneck breakdown. F16
+throughout. Its design is in `spec/m1-whisper-encoder.md`.
 
 ### 13.11 Contention audit
 
