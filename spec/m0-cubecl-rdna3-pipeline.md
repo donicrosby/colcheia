@@ -1934,7 +1934,7 @@ Burn `main` (`b4c723732`, 0.23.0-pre.3), with cubecl at `1f933c3285`
 (0.12.0-pre.2) and cubek at `736edc9606` (0.4.0-pre.2), races its tile-DSL
 matmul at **0.93× rocBLAS median** (0.955 by minima; host-timed, read as
 parity with rocBLAS on this GPU). Burn main is 26% faster than the best
-explicit multi-level variant at the median (`best(V)/M = 1.260`) and faster
+explicit variant at the median (`best(V)/M = 1.260`) and faster
 on 24 of 29 cells. The multi-level variants are not candidates in the race
 — Burn `main` races tile-DSL routines only.
 (VERIFIED at `spikes/009-cubecl-lds-wait/burn-main-race/README.md`.)
@@ -1972,7 +1972,7 @@ The gate opens on the bumped stack, where the previous pins closed it (min
 ratio 0.784 at batch 4, 0.704 at batch 16). On the stricter ratio of minima
 the batch-4 minimum is 0.756, still above 0.75. Every gate cell is decided
 for the tile-DSL staged matmul (`cube-staged-matmul units=4x4x1 planes=2x4`;
-S2/S3 at both batches add `cubes=m-strips-4`).
+S2_b16, S3_b4 and S3_b16 add `cubes=m-strips-4`).
 (VERIFIED at `spikes/013-pin-bump/README.md` §2–3, Verdict: VALIDATED.)
 
 ### 13.5 M0.1 acceptance
@@ -2003,7 +2003,7 @@ protocol at the stage boundary, regresses on 28 of 29 cells.
 Burn `main` reaches parity with rocBLAS (0.93× median, 0.955 by minima)
 through upstream tile-DSL kernel work — a matmul path that does not go
 through cubek's multi-level pipeline at all. The tile-DSL routines on
-`main` are faster than every launchable cubek multi-level variant on
+`main` are faster than every launchable cubek variant on
 24 of 29 cells (median `best(V)/M = 1.260`).
 
 **Ruling:** no GEMM work at the CubeCL synchronisation or selection level
@@ -2058,18 +2058,38 @@ here.
 
 ### 13.11 Contention audit
 
-All three evidence sets — the grid sweep (378 records across 29 cells × 13
-configurations), the burn-main-race (87 records across 3 arms × 29 cells),
-and the pin bump (63 records across 21 cells) — were audited for co-tenant
-interference, totalling 528 records across the three sets.
-`gpu_busy_percent` was 0–8% at every one of those records; min-based ratios
-reproduce the medians.
+Three evidence sets were audited for co-tenant interference:
 
-Per-cell noise floors: the pinned-stack harness shows ±10–20% between
-processes on the same binary (VERIFIED at the burn-admission re-check
-`results/recheck/G01.json`); spike 012's same-algorithm control (handshake
-vs `DoubleCyclicCmma` with identical tiling) has median ratio 1.078
+- **Grid sweep** (slice-4): 406 configuration records — 29 cells × 14
+  configurations (348 observed, 58 recorded-unavailable) — with two
+  co-tenant snapshots per record. `gpu_busy_percent` was 0–8% at every
+  reading.
+
+- **Burn-main-race**: 29 cell records. Each carries M + C + up to 22
+  variant-timing records (638 total across the set) plus one
+  `co_tenants_before` and one `co_tenants_after` snapshot per cell (58
+  readings total). These 58 `gpu_busy_percent` readings span 0–100%:
+  19 readings exceed 8% (G06 92/100, G07 100/100, G10 100/100, G08
+  100/2, G11 100/2, G17 0/100, G18 100/43, G19 77/2, G14 35/3, G15
+  13/83, G13 0/66, G05 1/43, G09 1/97). During part of the race a
+  co-tenant (comfyui) held ~7.3 GiB GPU memory. For every cell with a
+  busy reading above 8%, the min-based ratio reproduces the median; no
+  cell's ratio direction flips under the min.
+
+- **Pin bump** (spike 013): 21 cell records plus one
+  `cotenant_before.txt` / `cotenant_after.txt` pair
+  (`gpu_busy_percent` 0/0).
+
+Per-cell noise floors: the burn-admission README states "the run-to-run
+spread of the race on this GPU is on the order of a few percent." The
+admission re-check set (`spikes/009-cubecl-lds-wait/burn-admission/results/recheck/`,
+11 cells) spans −75% to +11% between committed and re-measured values;
+one cell (S2_b4) re-measures ~4× faster than its committed value — an
+unexplained one-shot drift. Excluding S2_b4 the recheck cells cluster
+within roughly ±15%. Spike 012's same-algorithm control (handshake vs
+`DoubleCyclicCmma` with identical tiling) has median ratio 1.078
 (VERIFIED at `spikes/012-lds-handshake/README.md`).
+
 The rocBLAS window protocol differs between evidence sets: the grid sweep
 measured rocBLAS in a separate container window after each candidate run;
 the pin-bump gate cells were measured with both sides sharing one kernel
