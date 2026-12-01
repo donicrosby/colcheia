@@ -1,8 +1,17 @@
 # M0.1: generic RDNA 3.x pipeline support in CubeCL — design spec
 
-Pinned versions: cubecl main @ `027e0455ec362bd49d9d02ee5998968b7db11e84`
-(2026-11-28), cubek main @ `62e2c02f` (2026-11-28). Spike evidence
-branches: see Sources cited.
+**Status: Closed 2026-12-01.** The premise — that the rocBLAS gap on
+gfx1151 is a synchronisation or selection problem in cubecl/cubek that a
+mechanism in this project could close — was tested and the answer is no.
+Upstream's tile-DSL kernels on burn `main` reached parity on their own, and
+the project reaches them by a pin bump. The close-out is §13.
+
+Pinned versions at close: burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`
+(0.23.0-pre.3), cubecl `1f933c32852973c052e2eac3ae08eb62235aa725`
+(0.12.0-pre.2), cubek `736edc96064e5a5e8ac3cd19d47dd41dfef842dd`
+(0.4.0-pre.2). Original pins at design time: cubecl main @
+`027e0455ec362bd49d9d02ee5998968b7db11e84` (2026-11-28), cubek main @
+`62e2c02f` (2026-11-28). Spike evidence branches: see Sources cited.
 
 ---
 
@@ -1838,4 +1847,251 @@ already built. No measurement exists.
 
 ---
 
-## Sources cited
+## 13. M0.1 close-out — evaluated 2026-12-01
+
+### 13.1 Mechanism verdicts
+
+**Configuration 1** (tighten `sync_cube` with slack waits):
+**Struck.** On GFX6–11 (gfx1151 is GFX11.5), LLVM's AMDGPU
+execution-synchronisation model states that "there cannot be any outstanding
+memory operations before issuing the `s_barrier` instruction"
+(https://www.llvm.org/docs/AMDGPUExecutionSynchronization.html, read
+2026-11-29). A slack `lgkmcnt(N>0)` before `s_barrier` is illegal on this
+hardware; the full drain is mandatory. The only way to avoid it is to not
+have the barrier — configuration 2. The GFX6–11 barrier rule (§3.1) invalidates
+this configuration; it was never built.
+
+**Configuration 2** (one-plane cube-sync lowering rule):
+**Built, sound, inert on the project's grid.** The rule lowers
+`SyncScope::Cube` to the plane form when the compiled cube's total thread
+count fits in one wavefront (`CubeDim::num_elems() <= plane_dim`). Every
+grid cell and every encoder cell compiles to `cube_dim=(32,8,1)` — eight
+planes — so the rule never fires on the spec grid. The paired timing on the
+five one-plane boundary controls where it fires is a null result (ratio
+spread 0.90–1.02; does not resolve a speedup or a regression).
+(VERIFIED at `spikes/011-one-plane-cube-sync/isa/README.md` and
+`spikes/009-cubecl-lds-wait/slice-3/README.md` §8.)
+
+The rule source is committed at cubecl fork branch
+`feat/one-plane-cube-sync` @ `7ebf97113`
+(`cubecl-llvm/src/shared/polyfill/synchronization.rs`). cubek is unchanged
+at `62e2c02f`.
+
+**Spike 012** (LDS producer/consumer handshake in place of the stage-boundary
+cube barrier):
+**INVALIDATED.** The handshake is correct on all 29 cells (0 flagged, 0
+non-finite) and stress-clean (9 cells × 1000 iterations, 0 mismatches,
+0 hangs), but it gives no gain: median 0.76× against the per-cell best
+static variant, regressing on 28 of 29 cells. cubek's cooperative loading
+makes every compute plane depend on all loading planes, so a per-plane
+handshake degenerates into the rendezvous it replaces. The same-algorithm
+control (handshake vs `DoubleCyclicCmma` with `s_barrier`) has median ratio
+1.078 — the sync-mechanism delta does not resolve above run-to-run noise.
+(VERIFIED at `spikes/012-lds-handshake/README.md`, read 2026-12-01.)
+
+### 13.2 Selection, not mechanism: the grid sweep
+
+The configuration sweep across the 29-cell grid (24 spec + 5 reference) at
+cubek `62e2c02f` classified every cell as **selection** or **parity** —
+zero mechanism cells on the primacy basis:
+
+| Metric | Value |
+|---|---|
+| Auto / rocBLAS median (static `Strategy::Auto`) | 1.75× |
+| Best explicit / rocBLAS median | 1.31× |
+| Best explicit / Auto median | 0.79× |
+| Classification (5-repeat primacy) | 28 selection / 0 mechanism / 1 parity |
+
+`Strategy::Auto` at cubek `62e2c02f` is a static rule, not an autotune
+(VERIFIED: `autotune_performed: false` in all 29 records). The best
+launchable explicit configuration is faster than `Auto` on all 29 cells
+(best/auto range 0.51×–0.97×). Fixing the selector — not a new
+synchronisation primitive — would recover ~44 percentage points at the
+median. The clean classification (28 selection / 0 mechanism) means
+**no CubeCL-level synchronisation work pays on this grid**: the gap
+between `Auto` and the best launchable variant is a selector deficit,
+not a mechanism deficit.
+(VERIFIED at `spikes/009-cubecl-lds-wait/slice-4/README.md` @ `6635baf`,
+results commit `286e048`.)
+
+### 13.3 Production path and the pinned-stack gap
+
+**Production** calls Burn's `MatmulStrategy::Autotune` at burn-cubecl
+`0.22.1`, not cubek's static `Strategy::Auto`. The autotune races explicit
+tile-DSL routines; the tiled cmma routine is gated out for plain operands at
+`0.22.1` and was admitted to the race in a test run, where it moved the
+median time under 1% (B/A = 1.007) and was picked nowhere.
+(VERIFIED at `spikes/009-cubecl-lds-wait/production-path.md` and
+`spikes/009-cubecl-lds-wait/burn-admission/README.md`.)
+
+**Production at the pinned stack** (burn-cubecl `0.22.1`, cubek `0.3.1`):
+Burn's race is 1.22× rocBLAS median on the 29 cells.
+(VERIFIED at `spikes/009-cubecl-lds-wait/burn-admission/README.md` §1.)
+
+### 13.4 Burn main closes the gap: the pin bump
+
+Burn `main` (`b4c723732`, 0.23.0-pre.3), with cubecl at `1f933c3285`
+(0.12.0-pre.2) and cubek at `736edc9606` (0.4.0-pre.2), races its tile-DSL
+matmul at **0.93× rocBLAS median** (0.955 by minima; host-timed, read as
+parity with rocBLAS on this GPU). Burn main is 26% faster than the best
+explicit multi-level variant at the median (`best(V)/M = 1.260`) and faster
+on 24 of 29 cells. The multi-level variants are not candidates in the race
+— Burn `main` races tile-DSL routines only.
+(VERIFIED at `spikes/009-cubecl-lds-wait/burn-main-race/README.md`.)
+
+**The pin bump** (spike 013) re-pins the project's stack to those exact
+three revs:
+
+| Crate set | Revision | Version |
+|---|---|---|
+| `burn`, `burn-cubecl`, `burn-signal` | `b4c723732f2819c5952df1a54b9f587b6a3e477a` | 0.23.0-pre.3 |
+| `cubecl` (+ subcrates) | `1f933c32852973c052e2eac3ae08eb62235aa725` | 0.12.0-pre.2 |
+| `cubek` | `736edc96064e5a5e8ac3cd19d47dd41dfef842dd` | 0.4.0-pre.2 |
+
+The lock resolves exactly one cubecl and one cubek — no version split.
+(VERIFIED: burn's workspace `Cargo.toml` pins `cubecl` at `1f933c3285` and
+`cubek` at `736edc9606`; cubek's `Cargo.toml` pins `cubecl` at `1f933c3285`;
+the harness `Cargo.lock` resolves one version of each.)
+
+**Parity** at the new pins: 21/21 cases pass their tolerances with zero
+non-finite outputs. The 12 GEMM cases (S1/S2/S3 at b1/b4/b8/b16) all have
+RFE 1.66e-3 vs baseline 1.66e-3, tolerance 3.32e-3. The attn and STFT error
+agree with the spike 002/008 figures at the older pins; the bump does not
+move the numerics.
+(VERIFIED at `spikes/013-pin-bump/README.md` §1.)
+
+**Perf gate** (minimum over shapes of the burn/rocBLAS median ratio,
+threshold 0.75 per `spec/perf-gate.md` §0):
+
+| Batch | Min median ratio | Shape | Gate |
+|---|---|---|---|
+| 4 | 0.903 | S2 | OPEN |
+| 16 | 0.903 | S1 | OPEN |
+
+The gate opens on the bumped stack, where the previous pins closed it (min
+ratio 0.784 at batch 4, 0.704 at batch 16). On the stricter ratio of minima
+the batch-4 minimum is 0.756, still above 0.75. Every gate cell is decided
+for the tile-DSL staged matmul (`cube-staged-matmul units=4x4x1 planes=2x4`;
+S2/S3 at both batches add `cubes=m-strips-4`).
+(VERIFIED at `spikes/013-pin-bump/README.md` §2–3, Verdict: VALIDATED.)
+
+### 13.5 M0.1 acceptance
+
+The perf gate's acceptance criterion (quoted from `spec/perf-gate.md` §0):
+"CubeCL HIP bf16 GEMM at or above 75 percent of rocBLAS TFLOPS on the
+Whisper-large-v3-turbo encoder GEMM shapes, at batch 4 and batch 16 windows,
+taking the minimum over shapes of the median ratios."
+
+**MET** by the pin bump. The minimum burn/rocBLAS median ratio is 0.903
+at both batch windows, above the 0.75 threshold. No mechanism built in
+this project contributed: the landed one-plane lowering rule is inert on
+the grid, and no other mechanism was built. The gap was closed by upstream's
+tile-DSL work on burn `main`, reached through a pin bump.
+
+### 13.6 Layer ruling: "GEMM work happens at the CubeCL level" — as tested
+
+The original premise — that the rocBLAS gap on gfx1151 is a synchronisation
+or selection problem in cubecl/cubek that a mechanism in this project could
+close — was tested and the answer is **no**.
+
+The grid sweep classified zero cells as mechanism-limited: on every cell,
+a better selector could pick a faster launchable configuration. The one
+mechanism that was built (the one-plane lowering rule) is inert on every
+grid shape. The LDS handshake, which replaced `s_barrier` with a flag
+protocol at the stage boundary, regresses on 28 of 29 cells.
+
+Burn `main` reaches parity with rocBLAS (0.93× median, 0.955 by minima)
+through upstream tile-DSL kernel work — a matmul path that does not go
+through cubek's multi-level pipeline at all. The tile-DSL routines on
+`main` are faster than every launchable cubek multi-level variant on
+24 of 29 cells (median `best(V)/M = 1.260`).
+
+**Ruling:** no GEMM work at the CubeCL synchronisation or selection level
+pays on this evidence. The remaining difference to rocBLAS at the pinned
+stack (0.93× vs 1.0×) is kernel micro-architecture — upstream's tile-DSL
+work. The project reaches parity through a pin bump, not a mechanism.
+
+### 13.7 What carries forward
+
+Two cubecl fork branches were built and reviewed during M0.1. They are
+contributions to the upstream project, not levers of the Colcheia project;
+nothing in Colcheia depends on them landing.
+
+- `feat/amd-lds-count-wait` @ `feb32ba27`: the `sync_lds_wait` primitive
+  (7 commits, 11 paths in cubecl only). Emits `s_waitcnt` with comptime
+  slack counts on AMDGPU.
+- `feat/one-plane-cube-sync` @ `7ebf97113`: the one-plane cube-sync
+  lowering rule (2 commits in `cubecl-llvm` only). Lowers `SyncScope::Cube`
+  as the plane form on one-plane cubes.
+
+Both are correctness-verified and carry paired timing or ISA evidence.
+
+### 13.8 What is deliberately not carried
+
+- **The `SyncPartialWait` cubek strategy** (§3.1a): designed but not built.
+  It gates on `num_planes == 1`, and no grid cell is one-plane. The
+  strategy would be inert on the project's shapes for the same reason the
+  lowering rule is; the per-plane handshake (spike 012) showed that even a
+  correct rendezvous replacement regresses on the multi-plane grid. Parked.
+- **The barrier-emulation mechanism** (mechanism A, §3.2): designed but not
+  built. It would emulate `OpaqueType::Barrier` and `copy_async` on AMD
+  through LDS atomics and spin-waits. The grid sweep shows no mechanism
+  payoff on any cell, and the tile-DSL path on burn `main` already beats
+  every cubek variant without a barrier. The complexity (concurrent LDS
+  data structure with phase-bit protocol) is not justified by the evidence.
+
+### 13.9 M0.2: dispositioned, not closed
+
+The hand-written conv kernel (spike 007) is INVALIDATED at the 2× line on
+the deep conv and is nonetheless the stem path; no vendor-library route
+exists. Its promotion into `crates/colcheia-kernel/` is wired behind the
+conv re-time at the bumped pins (spike 014). M0.2 is dispositioned and in
+flight — it is not closed by M0.1.
+
+### 13.10 Next milestone: M1 — the exact-DFT path
+
+M1 covers the exact-DFT path — a CubeCL HIP implementation that produces
+bitwise-deterministic complex DFT output (Colcheia column) vs PyTorch
+FP32 reference (torch column), per the protocol established by the
+spike-per-shape parity evidence. No speculation about its design is made
+here.
+
+### 13.11 Contention audit
+
+All three evidence sets — the grid sweep (378 records across 29 cells × 13
+configurations), the burn-main-race (87 records across 3 arms × 29 cells),
+and the pin bump (63 records across 21 cells) — were audited for co-tenant
+interference, totalling 528 records across the three sets.
+`gpu_busy_percent` was 0–8% at every one of those records; min-based ratios
+reproduce the medians.
+
+Per-cell noise floors: the pinned-stack harness shows ±10–20% between
+processes on the same binary (VERIFIED at the burn-admission re-check
+`results/recheck/G01.json`); spike 012's same-algorithm control (handshake
+vs `DoubleCyclicCmma` with identical tiling) has median ratio 1.078
+(VERIFIED at `spikes/012-lds-handshake/README.md`).
+The rocBLAS window protocol differs between evidence sets: the grid sweep
+measured rocBLAS in a separate container window after each candidate run;
+the pin-bump gate cells were measured with both sides sharing one kernel
+driver and one GPU, with named userspace versions (torch
+2.10.0+rocm7.13.0a20260513 vs candidate `cubecl_hip_sys_version`
+7.14.6085002).
+
+---
+
+## Sources cited (additions for close-out)
+
+- Spike 013 (pin bump): `spikes/013-pin-bump/README.md` (this repository,
+  the pin-bump branch; Verdict: VALIDATED, gate opens at
+  0.903/0.903)
+- Spike 012 (LDS handshake): `spikes/012-lds-handshake/README.md` on `main`,
+  Verdict: INVALIDATED (correctness-verified, 24% median regression)
+- Spike 009/slice-4 (grid sweep): `spikes/009-cubecl-lds-wait/slice-4/`
+  on `main`, branch `spike/009-lds-wait-s4` @ `6635baf`, results commit
+  `286e048`
+- Spike 009/burn-admission: `spikes/009-cubecl-lds-wait/burn-admission/`
+  on `main`
+- Spike 009/burn-main-race: `spikes/009-cubecl-lds-wait/burn-main-race/`
+  on `main`
+- Spike 009/production-path: `spikes/009-cubecl-lds-wait/production-path.md`
+  on `main`
