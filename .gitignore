@@ -22,13 +22,18 @@ models/
 *.pt
 *.bin
 
-# Raw benchmark dumps under a spike's results/raw/ stay ignored by default.
-# The committed evidence classes there (per-cell .json.gz and .json, assembly
-# .s dumps, co-tenant .txt captures) are tracked, so un-ignore those classes
-# to keep them visible in `git status`. Regenerable payloads (*.bin, above)
-# stay ignored.
-spikes/*/results/raw/*
-!spikes/*/results/raw/*.json.gz
-!spikes/*/results/raw/*.json
-!spikes/*/results/raw/*.s
-!spikes/*/results/raw/*.txt
+# Raw benchmark dumps under a spike's results/raw/ stay ignored by default,
+# at every depth. The committed evidence classes there (per-cell .json.gz and
+# .json, assembly .s and .s.gz dumps, tuner .log.gz traces, co-tenant .txt
+# captures) are tracked, so un-ignore those classes to keep them visible in
+# `git status`. Regenerable payloads (*.bin, above) stay ignored at every
+# depth. Re-include directories first, or git never descends to match the
+# file patterns below.
+spikes/*/results/raw/**
+!spikes/*/results/raw/**/
+!spikes/*/results/raw/**/*.json.gz
+!spikes/*/results/raw/**/*.json
+!spikes/*/results/raw/**/*.s
+!spikes/*/results/raw/**/*.s.gz
+!spikes/*/results/raw/**/*.log.gz
+!spikes/*/results/raw/**/*.txt
