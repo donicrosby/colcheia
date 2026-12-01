@@ -15,7 +15,7 @@ scoping notes and NPU research of 2026-11-27; the perf gate spec §1-9.
 ## Decisions
 
 Each item below presents the options, one recommendation with reasoning, the
-cost, and what would reverse it. The owner rules on each item.
+cost, and what would reverse it. The decision is recorded with each item.
 
 ---
 
@@ -144,7 +144,7 @@ close the gated gap (M0.4 shows `min_ratio_b4 < 0.75` on S1/S2, or the
 mechanism evidence shows the fixed lowering cannot scale to competitive b4
 throughput), fall back to (c) — route GEMM to rocBLAS through a HIP FFI
 path and keep CubeCL for everything else. The b16 ratio is informational
-per Decision 4 (contingent on the owner's ruling). If the lowering fix
+per Decision 4 (batch 16 is not a v1 gate). If the lowering fix
 closes only part of the gap — measurable improvement but `min_ratio_b4`
 still below 0.75 — evaluate path (a): an owned kernel on the fixed
 lowering, tuned for the two encoder shapes.
@@ -238,8 +238,9 @@ encoder stem at these pins, and not to promote the hand-written kernel or
 add a vendor-library route. The old-pin custom-kernel result misses its
 2×-everywhere criterion on conv2, while the bumped-pin stock path meets its
 recorded criterion on all four cells. Keeping the existing CubeCL/Burn path
-also avoids a new AMD-only FFI seam (**VERIFIED**: `README.md`, Locked
-decisions). The encoder-line breakdown at M1.4 is the reversal measurement:
+also avoids a new AMD-only FFI seam (**VERIFIED**: root `README.md`,
+section "Locked decisions (kickoff, 2026-11-27)"). The encoder-line
+breakdown at M1.4 is the reversal measurement:
 reopen evaluation of a vendor-library route if the stem consumes more than
 1.0% of the 30-second window (more than 300 ms) at batch 1 or batch 16.
 This 1.0% materiality threshold is **ASSUMED**; the actual stem share is
@@ -317,7 +318,7 @@ Reasoning:
 **Cost.** ~1 day: the spike's `rfft_400` is a drop-in for the engine's
 Whisper frontend module; the engine milestone wraps it on burn-signal's
 public ops. The upstream pull request (draft in the spike's UPSTREAM.md)
-opens only on the owner's explicit go. ASSUMED: no new dependency; the
+opens only once approved. ASSUMED: no new dependency; the
 existing burn-signal 0.22.1 dependency suffices.
 
 **What would reverse it.** If the engine's cost check shows the Bluestein
@@ -441,19 +442,23 @@ engine code.
 | M0.1 | CubeCL AMD-lowering fix (upstream) | Decision 1 | 2-4 w | PR to cubecl: partial-wait sync intrinsic + exact-counter waits in AMD lowering for GFX11/RDNA3 |
 | M0.2 | Conv1d stem disposition | Decision 2 | done | `spikes/007-conv1d-kernel/` (INVALIDATED performance hypothesis); stock Burn conv1d at the bumped pins per `spikes/014-conv-retime/` (VALIDATED); no kernel crate promoted |
 | M0.3 | STFT frontend: Bluestein 400-point DFT | Decision 3 | done | `spikes/010-stft-bluestein-400/` VALIDATED; token identity 99.2 %, WER 0.00 Δ; cost measured at M1 |
-| M0.4 | GEMM re-gate (spike 001 re-run) | M0.1 lands, Decision 4 | 1 d | `min_ratio_b4 ≥ 0.75`, `min_ratio_b16` informational per owner ruling on Decision 4; CTranslate2 GEMM baseline alongside |
+| M0.4 | GEMM re-gate (spike 001 re-run) | M0.1 lands, Decision 4 | done | Passed inside the pin bump (merge `d240185`): `min_ratio` medians 0.903 at batch 4 and 0.903 at batch 16 against the 0.75 line, 21/21 numerics; `min_ratio_b16` informational per Decision 4 |
 | M0.5 | NPU N2 (IRON GEMM) | N1 done, NPU window | done | `spikes/102-npu-iron-gemm/` VALIDATED; 5.53 TOPS INT8, kill line PASS |
 
-M0.2 is dispositioned; everything else is done or inside the pin bump. M0.3
+M0.2 is dispositioned; M0.3, M0.4 and M0.5 are done. M0.3
 (STFT frontend) is done — spike 010 VALIDATED, exact 400-point DFT via
 Bluestein.
+M0.4 (GEMM re-gate) passed inside the pin bump (merge `d240185`): `min_ratio`
+medians 0.903 at batch 4 and 0.903 at batch 16 against the 0.75 line, 21/21
+numerics.
 M0.5 (NPU N2) is done (`spikes/102-npu-iron-gemm/`, VALIDATED; 5.53 TOPS
 INT8, kill line PASS). N1 is done (`spikes/101-npu-stack/`, VALIDATED); its
 RTF numbers are in Decision 5. The NPU lane is parked (Decision 5).
 
-**First engine milestone: M0.4 — the GEMM re-gate passes.** No model or
-application code before this. The stem runs on stock Burn `conv1d`; no kernel
-crate is added. Once M0.4 passes, the gate opens and the real build begins.
+**First engine milestone: M0.4 — the GEMM re-gate passed.** No model or
+application code before it. The stem runs on stock Burn `conv1d`; no kernel
+crate is added. With M0.4 passed, the gate opened and the real build could
+begin.
 
 ---
 

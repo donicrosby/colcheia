@@ -21,4 +21,14 @@ models/
 *.onnx
 *.pt
 *.bin
-spikes/*/results/raw/
+
+# Raw benchmark dumps under a spike's results/raw/ stay ignored by default.
+# The committed evidence classes there (per-cell .json.gz and .json, assembly
+# .s dumps, co-tenant .txt captures) are tracked, so un-ignore those classes
+# to keep them visible in `git status`. Regenerable payloads (*.bin, above)
+# stay ignored.
+spikes/*/results/raw/*
+!spikes/*/results/raw/*.json.gz
+!spikes/*/results/raw/*.json
+!spikes/*/results/raw/*.s
+!spikes/*/results/raw/*.txt
