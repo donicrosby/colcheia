@@ -2057,7 +2057,10 @@ encoder module (stock Burn conv1d stem + 32 pre-LN blocks + final LN,
 plus the log-mel frontend on burn-signal's native STFT), the weight loader
 from the safetensors checkpoint, the conformance harness against PyTorch
 fp32 reference, and the RTF measurement with bottleneck breakdown. F16
-throughout. Its design is in `spec/m1-whisper-encoder.md`.
+throughout. Its design is in `spec/m1-whisper-encoder.md`. The
+roadmap's M1 table rows (bf16, wrapping `rfft_400`) predate the spec
+and are superseded by it — the spec's dtype is F16 and the STFT path is
+burn-signal's native Bluestein with a spike-backed fallback condition.
 
 ### 13.11 Contention audit
 

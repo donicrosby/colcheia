@@ -61,7 +61,7 @@ The root `Cargo.toml` workspace:
 members = ["crates/colcheia-whisper"]
 exclude = [
     "spikes/*",
-    "worktree-directories/*",
+    ".checkouts/*",
 ]
 ```
 
@@ -130,10 +130,25 @@ measured comparison arm at M1.4 only.
   implements `CubeElement`, `FloatElement` and `MatmulElement` (VERIFIED —
   `burn-cubecl/src/element.rs:55-62` at `b4c723732`).
 - The cubek attention tile-DSL routines register F16 as a verified query
-  element (VERIFIED — `cubek-attention/src/kernels/tensors.rs:279-283`).
-- The cubek matmul, conv, stft and reduce routines all accept F16 at this
-  pin (ASSUMED — verified for matmul at `cubek-matmul/src/kernels/dense/inputs.rs:29`;
-  the other families share the element-verification pattern).
+  element (VERIFIED — `crates/cubek-attention/src/kernels/tensors.rs:279-283`
+  at the cubek pin `736edc96`).
+- Cubek matmul F16 acceptance is VERIFIED
+  (`crates/cubek-matmul/src/kernels/dense/inputs.rs:29` at the cubek pin
+  `736edc96`).
+- Conv and STFT acceptance at F16 is ASSUMED — conv runs through
+  burn-cubecl's elementwise path, and STFT delegates to `bluestein_dft`
+  whose chirp and kernel tables are computed at the tensor dtype.
+- Reduce accumulation is widened, not at the input dtype: sums, products
+  and means accumulate in f32/i32/u32 (VERIFIED —
+  `crates/cubek-reduce/src/kernels/problem.rs:53-55` at `736edc96`).
+- LayerNorm has no dedicated cubek gate at the pin; it decomposes into
+  reduce + elementwise primitives (VERIFIED —
+  `crates/burn-backend/src/backend/ops/modules/base.rs:1168` at
+  `b4c723732`).
+- Softmax likewise decomposes into reduce + elementwise (ASSUMED — no
+  cubek softmax VERIFIED gate exists).
+- GELU runs through burn-cubecl's elementwise unary path (VERIFIED —
+  `crates/burn-cubecl/src/ops/activation.rs:11-13` at `b4c723732`).
 - The safetensors store reads F16 bytes and maps them to Burn's `DType::F16`
   through the `IdentityAdapter` (VERIFIED — `burn-store/src/bridge.rs`, the
   dtype bridge preserves the stored dtype; ASSUMED the safetensors crate's
@@ -519,18 +534,23 @@ baseline.
 
 ### 6.2 Frontend conformance sub-harness
 
-The same binary runs a separate sub-test for the frontend alone:
+The same binary runs a separate sub-test for the frontend alone, in **f32**
+precision — the frontend's output is cast to f32 before comparison, and both
+sides run against a torch fp32 reference. This is the precision class the
+bluestein spike measured (f32 vs fp64 baseline); the production F16 frontend
+is covered by the encoder-level golden test (§6.1), which uses a per-dtype
+baseline.
 
 - Load the Hann window and mel filterbank from the committed npy.
 - Feed a synthetic 30 s waveform `(1, 480000)` at 16 kHz through
-  `WhisperFrontend`.
-- Compare the log-mel output against torch's `WhisperFeatureExtractor` on
-  the same waveform.
+  `WhisperFrontend` cast to f32.
+- Compare the log-mel output against torch's `WhisperFeatureExtractor`
+  (fp32) on the same waveform.
 
 **The Bluestein oracle.** This is Decision 3's verification:
 
 - The oracle is the bluestein spike's committed numbers
-  (`spikes/010-stft-bluestein-400/README.md`): synthetic-window RFE
+  (`spikes/010-stft-bluestein-400/RESULTS.md`): synthetic-window RFE
   6.86e-8 against a 3.94e-8 baseline; 120-clip median 3.31e-7 against
   1.67e-7.
 - The rule: at most 2× the baseline, no NaN/Inf.
@@ -550,7 +570,7 @@ Three properties, run at batch 1 and batch 16:
 
 1. **Batch invariance.** One window's logits computed at batch 1 against the
    same window inside batch 16. The per-row RFE between the two outputs must
-   be zero to within the dtype's quantization error (ASSIMED — F16
+   be zero to within the dtype's quantization error (ASSUMED — F16
    quantisation noise is ~1e-4 relative; the test reports the exact RFE and
    asserts no NaN/Inf).
 
@@ -599,7 +619,7 @@ baseline (perf-gate §4.3). Above 2×, the decision is ASSESS (§9.4).
 
 The breakdown measures the share of the 30-second window each stage
 consumes. Instrumentation is per-stage timing with `client.sync()` around
-each stage boundary — no `burn-instrument` dependency (ASSIMED — the crate
+each stage boundary — no `burn-instrument` dependency (ASSUMED — the crate
 exists at the pin but its tracing overhead is unmeasured on this GPU; the
 sync-bracketed method is the same as the perf gate's and gives wall-clock
 stage times):
@@ -671,7 +691,7 @@ With:
 
 ## 10. Work packages
 
-The coder implements these as sequential steps; each is independently
+Implementation proceeds in sequential steps; each is independently
 verifiable.
 
 ### Package A: workspace and encoder module (M1.1, ~3 days)
@@ -741,25 +761,55 @@ verifiable.
    not been profiled at these shapes on this device. M1.4 logs the winning
    routine.
 
-4. **The mel filterbank is hardcoded as a constant.** Whisper checkpoints
+4. **The conv and STFT F16 acceptance paths are ASSUMED.** Conv runs
+   through burn-cubecl's elementwise path and STFT delegates to
+   `bluestein_dft` whose chirp and kernel tables are computed at the tensor
+   dtype. Neither has been measured at F16 on HIP at the pin (§3).
+
+5. **The chirp and kernel tables are built on the device at the tensor
+   dtype, not in f64 on the host.** ASSUMED — source path traced through
+   `bluestein_dft` in `fft.rs`; the chirp is computed from `Tensor` ops on
+   the backend but has not been runtime-traced (§4.1).
+
+6. **The `Vec<WhisperEncoderBlock>` index-key format is ASSUMED.** The Burn
+   `Module` derive maps field indices as `.0`, `.1`, … `.31` in the key
+   path, which matches safetensors keys `layers.0.`, `layers.1.`, … The
+   exact format has not been runtime-verified; the loader adapts with a
+   second remap pattern if needed (§5.2).
+
+7. **The batch-invariance quantization bound is ASSUMED.** F16
+   quantisation noise is ~1e-4 relative; the test reports the exact RFE
+   and asserts no NaN/Inf, but the exact bound has not been measured (§6.3).
+
+8. **The measurement images' presence and runnability is ASSUMED.** Both
+   the candidate and baseline container images are assumed still present
+   and runnable on the host; the spec does not re-probe them (out of scope
+   for a design card) (§7.1).
+
+9. **The breakdown-instrument overhead choice is ASSUMED.** The manual
+   `client.sync()` bracketing method has not been compared against
+   `burn-instrument` on this GPU; the sync-bracketed method is the same as
+   the perf gate's (§7.4).
+
+10. **The mel filterbank is hardcoded as a constant.** Whisper checkpoints
    do not ship the filterbank; it is computed from the sampling rate by the
    Hugging Face `WhisperFeatureExtractor`. The spec commits the computed
    numpy array rather than porting the mel computation to Burn in this
    milestone. A later card (M2 frontend hardening) ports the computation.
 
-5. **The frontend's Hann window is hardcoded.** It is a fixed 400-sample
+11. **The frontend's Hann window is hardcoded.** It is a fixed 400-sample
    Hann window, identical for every call. A later card may load it or
    recompute it.
 
-6. **The encoder output is (batch, 1500, 1280).** Whisper's encoder also
+12. **The encoder output is (batch, 1500, 1280).** Whisper's encoder also
    returns `attentions` in training mode. M1 produces the last hidden state
    only, which is what inference needs.
 
-7. **The loader does not verify weight hashes at load time.** The
+13. **The loader does not verify weight hashes at load time.** The
    checkpoint's sha256 is recorded and the conformance harness catches
    wrong weights.
 
-8. **`cargo check` of API shapes passes at the pin** (scratch crate
+14. **`cargo check` of API shapes passes at the pin** (scratch crate
    `m1-api-check`, 2026-12-01). Before: 1.4G (with target), after cleanup:
    212K. Key finding: `Tensor<D>` is backend-erased at this pin (no `B`
    generic); `Linear` and `LayerNorm` are type-erased; `Backend` trait is
@@ -775,23 +825,28 @@ verifiable.
   `main` tip `d9bd8bf`)
 - Pin bump README: `spikes/013-pin-bump/README.md` (verdict VALIDATED)
 - Conv retime README: `spikes/014-conv-retime/README.md` (verdict VALIDATED)
-- Bluestein spike: `spikes/010-stft-bluestein-400/README.md` (verdict VALIDATED)
+- Bluestein spike: `spikes/010-stft-bluestein-400/RESULTS.md` and `README.md`
+  (verdict VALIDATED; precise oracle numbers at RESULTS.md)
 - Roadmap: `notes/roadmap-replan.md` §6 table M1
 - Perf gate: `spec/perf-gate.md` §4, §7, §8-9
 - M0 close-out: `spec/m0-cubecl-rdna3-pipeline.md` §13
 - Charter: `README.md` (locked decisions)
 - Fork clone at `b4c723732`:
-  - `burn-cubecl/src/ops/module.rs:21-28` (conv1d), `:491-510` (attention)
-  - `burn-cubecl/src/kernel/attention/base.rs:22-32` (strategy default)
-  - `burn-cubecl/src/kernel/attention/tile.rs:93-106` (forward_serves)
-  - `burn-cubecl/src/kernel/attention/tune/forward.rs:128-176` (autotune candidates)
-  - `burn-cubecl/src/element.rs:55-62` (f16 impls)
-  - `burn-signal/src/functions/stft.rs:82` (stft signature)
-  - `burn-signal/src/functions/fft.rs` (bluestein_dft path)
-  - `burn-store/src/lib.rs` (SafetensorsStore, KeyRemapper, adapters)
-  - `burn-store/src/bridge.rs` (dtype bridge)
-- Fork clone at `1f933c32`:
-  - `cubek-attention/src/kernels/tensors.rs:279-283` (VERIFIED elements)
+  - `crates/burn-cubecl/src/ops/module.rs:21-28` (conv1d), `:491-510` (attention)
+  - `crates/burn-cubecl/src/kernel/attention/base.rs:22-32` (strategy default)
+  - `crates/burn-cubecl/src/kernel/attention/tile.rs:93-106` (forward_serves)
+  - `crates/burn-cubecl/src/kernel/attention/tune/forward.rs:128-176` (autotune candidates)
+  - `crates/burn-cubecl/src/element.rs:55-62` (f16 impls)
+  - `crates/burn-cubecl/src/ops/activation.rs:11-13` (GELU)
+  - `crates/burn-backend/src/backend/ops/modules/base.rs:1168` (LayerNorm)
+  - `crates/burn-signal/src/functions/stft.rs:82` (stft signature)
+  - `crates/burn-signal/src/functions/fft.rs` (bluestein_dft path)
+  - `crates/burn-store/src/lib.rs` (SafetensorsStore, KeyRemapper, adapters)
+  - `crates/burn-store/src/bridge.rs` (dtype bridge)
+- Fork clone at `736edc96`:
+  - `crates/cubek-attention/src/kernels/tensors.rs:279-283` (VERIFIED elements)
+  - `crates/cubek-matmul/src/kernels/dense/inputs.rs:29` (VERIFIED elements)
+  - `crates/cubek-reduce/src/kernels/problem.rs:53-55` (accumulation)
 - Checkpoint: `model.safetensors` at sha256
   `542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1`,
   header read on disk 2026-12-01 (487 encoder tensors, all F16)

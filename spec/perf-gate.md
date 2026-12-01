@@ -599,8 +599,9 @@ ones.
   this hardware; a correct CubeCL kernel lands near it, while a wrong kernel
   (transposed operands, wrong accumulation, bad tiling) blows past 2×.
 - fp16 in spike 003 uses the same baseline-relative rule (the CTranslate2
-  baseline is fp16; the Burn candidate runs bf16, and the comparison is made
-  against the same fp32 reference on both sides).
+  baseline is fp16; the Burn candidate runs F16, with bf16 as a measured
+  comparison arm; the comparison is made against the same fp32 reference on
+  both sides).
 
 **What counts as numerics failure:** `RFE_candidate > 2 × RFE_baseline`, any
 NaN or Inf in the candidate output, or a missing reference. If the BASELINE
