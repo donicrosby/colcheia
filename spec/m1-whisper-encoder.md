@@ -45,8 +45,8 @@ M1 delivers a verified encoder that matches the PyTorch reference.
 crate.
 
 **Reasoning.** The README lock says "isolate every dependency behind one
-`kernel` crate." The coordinator's reading — confirmed from the README and
-the stem outcome — is that the isolation rule binds cubecl and cubek, which
+`kernel` crate." The reading confirmed from the README and
+the stem outcome is that the isolation rule binds cubecl and cubek, which
 model code never names. A `crates/colcheia-kernel/` is created only when a
 hand-written kernel is promoted, and none is. The model crate depends on
 burn, burn-cubecl, burn-signal and burn-store directly; no kernel crate
@@ -61,7 +61,7 @@ The root `Cargo.toml` workspace:
 members = ["crates/colcheia-whisper"]
 exclude = [
     "spikes/*",
-    ".checkouts/*",
+    "worktree-directories/*",
 ]
 ```
 
@@ -419,7 +419,7 @@ use burn::module::Module;
 use burn_store::{SafetensorsStore, ModuleSnapshot};
 
 let mut store = SafetensorsStore::from_file(
-    "/work/colcheia-scratch/models/whisper-large-v3-turbo/model.safetensors"
+    "<checkpoint-dir>/model.safetensors"
 )
     .with_key_remapping(r"^model\.encoder\.", "");
 
@@ -707,7 +707,7 @@ verifiable.
 ### Package D: implementation review (~1 day)
 
 - Review the module, loader and harness for correctness against this spec.
-- required: any deviation from the module tree key mapping, the dtype
+- Required fix: any deviation from the module tree key mapping, the dtype
   policy, or the k_proj bias handling. The tolerances are verified against
   the committed golden.
 
@@ -795,5 +795,5 @@ verifiable.
 - Checkpoint: `model.safetensors` at sha256
   `542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1`,
   header read on disk 2026-12-01 (487 encoder tensors, all F16)
-- Scratch crate: `/work/board/boards/colcheia/scratch/m1-api-check/`
-  (compiles at pin, 2026-12-01)
+- Scratch crate: a temporary crate outside the repository, built and
+  deleted 2026-12-01 (compiles at pin)
