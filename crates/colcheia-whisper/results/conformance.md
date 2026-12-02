@@ -137,8 +137,9 @@ with the GPU pegged at 100% and the process at ~99% CPU before it was killed,
 with no further kernel-cache writes after the first minute. The short-mel
 `property` run with autotune enabled likewise did not complete in 33 minutes.
 The same sub-tests on the `--no-default-features` build complete in 3.7–38 s.
-The autotune is therefore both the memory eater and a >100× time cost on this
-box at these shapes. The conformance results above are from the
+The autotune is therefore both the memory eater and a large time cost — at
+least ~82× before it was killed (43 minutes against 31.5 seconds), with the
+true total never observed. The conformance results above are from the
 `--no-default-features` build (the smoke test's build); the autotune cost is a
 measured finding for the encoder-line package, not a conformance result.
 
