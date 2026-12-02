@@ -11,6 +11,9 @@ use burn::tensor::{Device, Tensor};
 mod block;
 mod stem;
 
+#[cfg(test)]
+pub(crate) use stem::CONV2_STRIDE;
+
 pub use block::{SelfAttention, WhisperEncoderBlock};
 pub use stem::ConvStem;
 
@@ -84,6 +87,14 @@ impl WhisperEncoder {
 
     /// Run the encoder forward pass (spec §4.5).
     pub fn forward(&self, mel: Tensor<3>) -> Tensor<3> {
+        self.forward_with_observer(mel, |_, output| output.clone())
+    }
+
+    pub(crate) fn forward_with_observer(
+        &self,
+        mel: Tensor<3>,
+        mut observe_block: impl FnMut(usize, &Tensor<3>) -> Tensor<3>,
+    ) -> Tensor<3> {
         // Conv stem: (batch, 128, 3000) -> (batch, 1280, 1500).
         let x = self.stem.forward(mel);
 
@@ -92,11 +103,17 @@ impl WhisperEncoder {
         let x = x.swap_dims(1, 2);
 
         // Add the positional embedding, broadcast over the batch.
-        let positions = self.embed_positions.weight.val().unsqueeze::<3>();
+        let positions = self
+            .embed_positions
+            .weight
+            .val()
+            .narrow(0, 0, x.dims()[1])
+            .unsqueeze::<3>();
         let mut x = x + positions;
 
-        for layer in self.layers.iter() {
+        for (index, layer) in self.layers.iter().enumerate() {
             x = layer.forward(x);
+            x = observe_block(index, &x);
         }
 
         // Final LayerNorm, applied after the 32 blocks (spec §4.5 step 5). The

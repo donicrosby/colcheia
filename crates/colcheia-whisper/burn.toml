@@ -1,0 +1,6 @@
+[cubecl.compilation]
+cache = true
+parallelism = 1
+
+[cubecl.environment]
+path = "global"
