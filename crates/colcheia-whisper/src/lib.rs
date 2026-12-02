@@ -5,7 +5,9 @@
 //! stripped and every remaining key is a module field path (spec
 //! `spec/m1-whisper-encoder.md` §4, §4.6).
 
+mod encoder;
 mod frontend;
 mod loader;
 
+pub use encoder::{ConvStem, SelfAttention, WhisperEncoder, WhisperEncoderBlock};
 pub use frontend::WhisperFrontend;
