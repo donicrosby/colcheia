@@ -10,7 +10,7 @@ encoder module (M1.1), the weight loader (M1.2), the conformance harness
 Pins at design time: burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`
 (0.23.0-pre.3), cubecl `1f933c32852973c052e2eac3ae08eb62235aa725`
 (0.12.0-pre.2), cubek `736edc96064e5a5e8ac3cd19d47dd41dfef842dd`
-(0.4.0-pre.2). Read from `AGENTS.md` at `main` tip `d9bd8bf`, 2026-12-01.
+(0.4.0-pre.2). Read from `AGENTS.md`, 2026-12-01.
 
 ---
 
@@ -198,9 +198,9 @@ internally in f32 and cast to F16 at the output, matching the reference's
 f32/f64 precision.
 
 **Pipeline** (VERIFIED against the pin-bump harness —
-`spikes/013-pin-bump/harness/src/runner.rs` lines 290-304 at `main` tip
-`d9bd8bf`; torch reference parity 4.6e-08 at spike 013 README:113; this is
-the pipeline — the code follows it verbatim):
+`spikes/013-pin-bump/harness/src/runner.rs` lines 290-304 at the pin;
+torch reference parity 4.6e-08 at spike 013 README:113; this is the pipeline —
+the code follows it verbatim):
 
 1. STFT via `burn::signal::stft` with `StftOptions { n_fft: 400,
    hop_length: 160, win_length: Some(400), center: true, onesided: true }`
@@ -238,7 +238,7 @@ the pipeline — the code follows it verbatim):
    `max` of the natural-log tensor, then `mul_scalar(1.0 / LN_10)`, then
    `clamp_min(max / LN_10 - 8.0)`. The max is taken on the natural-log
    values before the LN_10 division, matching the reference (VERIFIED —
-   `spikes/013-pin-bump/harness/src/runner.rs` lines 300-302 at `d9bd8bf`:
+   `spikes/013-pin-bump/harness/src/runner.rs` lines 300-302 at the pin:
    `log.max()` at `:300`, then the division and clamp at `:301-302`).
    The floor 1e-10 in f32 is safe (f32's smallest subnormal is ~1e-45).
 
@@ -912,9 +912,9 @@ verifiable.
 
 ## Sources cited
 
-- Pin bump harness: `spikes/013-pin-bump/harness/Cargo.toml` (this repository,
-  `main` tip `d9bd8bf`); `src/runner.rs` (pipeline at :290-304, attention
-  cell at :220-227)
+- Pin bump harness: `spikes/013-pin-bump/harness/Cargo.toml` (the
+  `colcheia-spikes` repository at the pin named in `README.md`); `src/runner.rs`
+  (pipeline at :290-304, attention cell at :220-227)
 - Pin bump README: `spikes/013-pin-bump/README.md` (verdict VALIDATED; torch
   reference parity 4.6e-08 at :113)
 - Conv retime README: `spikes/014-conv-retime/README.md` (verdict VALIDATED)
