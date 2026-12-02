@@ -106,7 +106,7 @@ impl WhisperEncoder {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use burn::module::ModuleVisitor;
     use burn::nn::conv::Conv1dConfig;
@@ -136,6 +136,19 @@ mod tests {
     fn collect(encoder: &WhisperEncoder) -> Vec<String> {
         let mut visitor = StateNames::default();
         encoder.visit(&mut visitor);
+        let mut names = visitor.names;
+        names.sort();
+        names
+    }
+
+    pub(crate) fn module_state_names_for_loader_test() -> Vec<String> {
+        let device = Device::flex();
+        collect(&toy_encoder(&device))
+    }
+
+    fn collect_attention(attention: &SelfAttention) -> Vec<String> {
+        let mut visitor = StateNames::default();
+        attention.visit(&mut visitor);
         let mut names = visitor.names;
         names.sort();
         names
@@ -183,7 +196,8 @@ mod tests {
         }
     }
 
-    /// The §4.6 checkpoint keys, with `model.encoder.` stripped.
+    /// The §4.6 module field paths, including `stem.`; LayerNorm entries use
+    /// checkpoint `weight`/`bias` spellings for set comparison.
     fn checkpoint_keys() -> Vec<String> {
         let mut keys = vec![
             "stem.conv1.weight".to_owned(),
@@ -271,5 +285,15 @@ mod tests {
             module_names.iter().any(|name| name == test_layer),
             "expected the burn-side norm spelling {test_layer}"
         );
+    }
+
+    #[test]
+    fn production_self_attention_has_no_k_projection_bias() {
+        let device = Device::flex();
+        let attention = SelfAttention::new(&device);
+        let names = collect_attention(&attention);
+
+        assert!(names.iter().any(|name| name == "k_proj.weight"));
+        assert!(!names.iter().any(|name| name == "k_proj.bias"));
     }
 }

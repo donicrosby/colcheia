@@ -177,10 +177,10 @@ not exist. The FloatCastAdapter is re-exported at
 
 ## 4. The module tree
 
-The module tree mirrors the checkpoint key hierarchy so the loader's key
-map is a one-to-one rename. The top-level key prefix `model.encoder.` is
-stripped by the loader (§5); everything underneath corresponds to a module
-field.
+The loader strips `model.encoder.` and maps the names to the module fields one-to-one modulo
+the stem rename and the LayerNorm parameter names: checkpoint `conv1.*`/`conv2.*` become
+`stem.conv1.*`/`stem.conv2.*`, and checkpoint normalization `weight`/`bias` become Burn
+`gamma`/`beta`. Every other field name and layer index is preserved.
 
 ### 4.1 WhisperFrontend
 
@@ -425,7 +425,7 @@ struct WhisperEncoder {
 1. `x = stem(mel)` — mel `(batch, 128, 3000)` → `(batch, 1280, 1500)`
 2. Transpose to `(batch, 1500, 1280)` — Burn's `Linear` expects the feature
    dimension last.
-3. Add positional embedding: `x = x + embed_positions.weight.unsqueeze::<3>(0)`
+3. Add positional embedding: `x = x + embed_positions.weight.unsqueeze::<3>()`
 4. For each `layer` in `layers`: `x = layer(x)`
 5. `x = layer_norm(x)`
 6. Return `(batch, 1500, 1280)`
@@ -448,7 +448,10 @@ checkpoint value is the trained one and MUST be loaded, not recomputed.
 
 ### 4.6 Module tree ↔ checkpoint key mapping
 
-The loader strips `model.encoder.` from every key. The mapping is one-to-one:
+The loader strips `model.encoder.` and maps the names to the module fields one-to-one modulo
+the stem rename and the LayerNorm parameter names: checkpoint `conv1.*`/`conv2.*` become
+`stem.conv1.*`/`stem.conv2.*`, and checkpoint normalization `weight`/`bias` become Burn
+`gamma`/`beta`. Every other field name and layer index is preserved.
 
 | Checkpoint key | Module field |
 |---|---|
@@ -457,10 +460,10 @@ The loader strips `model.encoder.` from every key. The mapping is one-to-one:
 | `model.encoder.conv2.weight` | `stem.conv2.weight` |
 | `model.encoder.conv2.bias` | `stem.conv2.bias` |
 | `model.encoder.embed_positions.weight` | `embed_positions.weight` |
-| `model.encoder.layer_norm.weight` | `layer_norm.weight` |
-| `model.encoder.layer_norm.bias` | `layer_norm.bias` |
-| `model.encoder.layers.{n}.self_attn_layer_norm.weight` | `layers.{n}.self_attn_layer_norm.weight` |
-| `model.encoder.layers.{n}.self_attn_layer_norm.bias` | `layers.{n}.self_attn_layer_norm.bias` |
+| `model.encoder.layer_norm.weight` | `layer_norm.gamma` |
+| `model.encoder.layer_norm.bias` | `layer_norm.beta` |
+| `model.encoder.layers.{n}.self_attn_layer_norm.weight` | `layers.{n}.self_attn_layer_norm.gamma` |
+| `model.encoder.layers.{n}.self_attn_layer_norm.bias` | `layers.{n}.self_attn_layer_norm.beta` |
 | `model.encoder.layers.{n}.self_attn.q_proj.weight` | `layers.{n}.self_attn.q_proj.weight` |
 | `model.encoder.layers.{n}.self_attn.q_proj.bias` | `layers.{n}.self_attn.q_proj.bias` |
 | `model.encoder.layers.{n}.self_attn.k_proj.weight` | `layers.{n}.self_attn.k_proj.weight` |
@@ -468,17 +471,16 @@ The loader strips `model.encoder.` from every key. The mapping is one-to-one:
 | `model.encoder.layers.{n}.self_attn.v_proj.bias` | `layers.{n}.self_attn.v_proj.bias` |
 | `model.encoder.layers.{n}.self_attn.out_proj.weight` | `layers.{n}.self_attn.out_proj.weight` |
 | `model.encoder.layers.{n}.self_attn.out_proj.bias` | `layers.{n}.self_attn.out_proj.bias` |
-| `model.encoder.layers.{n}.final_layer_norm.weight` | `layers.{n}.final_layer_norm.weight` |
-| `model.encoder.layers.{n}.final_layer_norm.bias` | `layers.{n}.final_layer_norm.bias` |
+| `model.encoder.layers.{n}.final_layer_norm.weight` | `layers.{n}.final_layer_norm.gamma` |
+| `model.encoder.layers.{n}.final_layer_norm.bias` | `layers.{n}.final_layer_norm.beta` |
 | `model.encoder.layers.{n}.fc1.weight` | `layers.{n}.fc1.weight` |
 | `model.encoder.layers.{n}.fc1.bias` | `layers.{n}.fc1.bias` |
 | `model.encoder.layers.{n}.fc2.weight` | `layers.{n}.fc2.weight` |
 | `model.encoder.layers.{n}.fc2.bias` | `layers.{n}.fc2.bias` |
 
-The `embed_positions.weight` path is a one-to-one rename of the checkpoint
-key after the `model.encoder.` strip. The `EmbedPositions` wrapper struct
-is required because Burn's `Module` derive only visits fields whose type
-implements `Module`, and `Module for Tensor` has an empty `visit` (VERIFIED —
+The `embed_positions.weight` path remains one-to-one after the `model.encoder.` strip. The
+`EmbedPositions` wrapper struct is required because Burn's `Module` derive only visits fields
+whose type implements `Module`, and `Module for Tensor` has an empty `visit` (VERIFIED —
 `crates/burn-core/src/module/param/constant.rs:98-103` at `b4c723732`).
 `Param<Tensor<2>>` implements `Module` and is visited; `Tensor<2>` alone is
 not. The default `IdentityAdapter` preserves the dtype without conversion
@@ -499,15 +501,31 @@ maps to the encoder's `layer_norm` field applied after the 32 blocks.
 
 ```rust
 use burn::module::Module;
-use burn_store::{SafetensorsStore, ModuleSnapshot};
+use burn::tensor::{Device, FloatDType};
+use burn_store::{
+    KeyRemapper, ModuleSnapshot, PyTorchToBurnAdapter, SafetensorsStore, SafetensorsStoreError,
+};
 
-let mut store = SafetensorsStore::from_file(
-    "<checkpoint-dir>/model.safetensors"
-)
-    .with_key_remapping(r"^model\.encoder\.", "");
+let mut encoder_device = device.clone();
+encoder_device
+    .configure(FloatDType::F16)
+    .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
+let mut store = SafetensorsStore::from_file("<checkpoint-dir>/model.safetensors")
+    .remap(KeyRemapper::from_patterns(vec![
+        (r"^model\.encoder\.", ""),
+        (r"^(conv1|conv2)\.", "stem.$1."),
+        (r"(^|\.)(layer_norm|self_attn_layer_norm|final_layer_norm)\.weight$", "$1$2.gamma"),
+        (r"(^|\.)(layer_norm|self_attn_layer_norm|final_layer_norm)\.bias$", "$1$2.beta"),
+    ])?)
+    .with_from_adapter(PyTorchToBurnAdapter)
+    .allow_partial(true);
 
-let mut encoder = WhisperEncoder::init(&device);
-encoder.load_from(&mut store)?;
+let mut encoder = WhisperEncoder::new(&encoder_device);
+let result = ModuleSnapshot::load_from(&mut encoder, &mut store)?;
+assert!(result.is_success());
+assert!(result.missing.is_empty());
+assert_eq!(result.applied.len(), 487);
+assert_eq!(result.unused.len(), 100);
 ```
 
 VERIFIED — compiles at the pin (scratch crate `m1-api-check`).
@@ -515,25 +533,24 @@ VERIFIED — compiles at the pin (scratch crate `m1-api-check`).
 ### 5.2 What the loader does
 
 1. Opens `model.safetensors` (memory-mapped, zero-copy where the OS allows).
-2. The `KeyRemapper` strips `model.encoder.` from every key — exactly one
-   regex pattern, one rename rule.
-3. `Module::load_from` walks the module tree and matches each `Param` field
+2. `KeyRemapper::from_patterns` applies three ordered rule groups, implemented with four regex
+   patterns: strip `model.encoder.`; rename stem `conv1.*`/`conv2.*` to `stem.conv1.*`/`stem.conv2.*`;
+   and rename LayerNorm `weight`/`bias` to Burn `gamma`/`beta`.
+3. `ModuleSnapshot::load_from` walks the module tree and matches each `Param` field
    name against the remapped safetensors keys. Burn's `Module` derive
    generates the visitor; the key path is the Rust field path (e.g.
    `layers.0.self_attn.q_proj.weight` for `layers[0].self_attn.q_proj.weight`).
-4. The `IdentityAdapter` preserves F16 — no dtype conversion.
-5. 487 encoder tensors are loaded; the remaining 100 tensors (decoder
-   weights) are never read and never touch device memory.
-   `allow_partial(true)` is set so the store does not error on unmatched
-   tensors.
+4. `device.configure(FloatDType::F16)` sets the float default before `WhisperEncoder::new`,
+   so parameters initialize as F16; the checkpoint data is also F16 and is loaded without a dtype
+   cast. The `PyTorchToBurnAdapter` only transposes linear weights; the key remapper renames
+   LayerNorm keys.
+5. 487 encoder tensors are applied; the remaining 100 tensors under `model.decoder.` are unused.
+   `allow_partial(true)` permits unmatched module params (including absent tensors), so the
+   loader checks the apply result for zero missing params/errors, exactly 487 applied params,
+   and exactly 100 decoder tensors unused. The ignored proof test independently verifies the
+   487-key remapping bijection.
 
-**ASSUMED.** The Burn `Module` derive maps `Vec<WhisperEncoderBlock>` field
-indices as `.0`, `.1`, … `.31` in the key path, which matches
-`safetensors` keys `layers.0.`, `layers.1.`, … `layers.31.`. If the derive
-uses a different separator or indexing scheme, the loader adapts with a
-second remap pattern. The scratch crate's `EncoderBlock` compiles with
-`#[derive(Module)]` but the exact key format is not runtime-verified in
-this spec.
+**VERIFIED by the ignored checkpoint-key remapping proof test** (`checkpoint_key_remap_is_bijective_with_module_state_names`): Burn's `Module` derive emits `Vec<WhisperEncoderBlock>` keys as `.0`, `.1`, … `.31`, matching the safetensors layer indices `0`–`31`; no additional Vec-index remap rule is needed.
 
 ### 5.3 The k_proj bias gap
 
@@ -854,11 +871,10 @@ verifiable.
    `bluestein_dft` in `fft.rs`; the chirp is computed from `Tensor` ops on
    the backend but has not been runtime-traced (§4.1).
 
-7. **The `Vec<WhisperEncoderBlock>` index-key format is ASSUMED.** The Burn
-   `Module` derive maps field indices as `.0`, `.1`, … `.31` in the key
-   path, which matches safetensors keys `layers.0.`, `layers.1.`, … The
-   exact format has not been runtime-verified; the loader adapts with a
-   second remap pattern if needed (§5.2).
+7. **The `Vec<WhisperEncoderBlock>` index-key format is VERIFIED.** The ignored
+   Package B proof test derives the 487 checkpoint keys from the safetensors
+   header and proves a bijection after the loader remap against the module state
+   names, including `layers.0.` through `layers.31.` (§5.2).
 
 8. **The batch-invariance quantization bound is ASSUMED.** F16
    quantisation noise is ~1e-4 relative; the test reports the exact RFE
