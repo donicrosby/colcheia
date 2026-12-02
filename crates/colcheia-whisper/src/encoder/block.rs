@@ -67,7 +67,9 @@ impl SelfAttention {
         );
 
         // (batch, heads, seq, dim) -> (batch, seq, d_model).
-        let out: Tensor<3> = out.swap_dims(1, 2).reshape([batch, seq, N_HEADS * HEAD_DIM]);
+        let out: Tensor<3> = out
+            .swap_dims(1, 2)
+            .reshape([batch, seq, N_HEADS * HEAD_DIM]);
         self.out_proj.forward(out)
     }
 }
