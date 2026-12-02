@@ -220,7 +220,7 @@ min_ratio_b4 = min(median(candidate_TFLOPS_b4_s1) / median(baseline_TFLOPS_b4_s1
 For batch=16: same formula.
 
 The ratio is computed as median(candidate TFLOPS) / median(baseline TFLOPS)
-per shape — the task ruling's "minimum over shapes of median ratios" is
+per shape — the protocol's "minimum over shapes of median ratios" is
 implemented here as the ratio of medians; with five repetitions of one fixed
 shape this equals the median of the per-repetition ratios up to measurement
 noise, and this spec pins the ratio-of-medians reading.
@@ -364,7 +364,7 @@ live container; VERIFIED — docker inspect speakeasy, 2026-11-27: volume
 `speakeasy_speakeasy_models` mounted at `/models`).
 
 VERIFIED — the speakeasy image ships CTranslate2 4.8.2 built from source
-against ROCm 10.1 (read from `/work/workspace/speakeasy/Dockerfile.rocm`,
+against ROCm 10.1 (read from the speakeasy ROCm image's `Dockerfile.rocm`,
 lines 75–90).
 
 **Entry point:** `WhisperModel.encode(features)` — encoder-only forward pass.
@@ -804,8 +804,8 @@ into the container:
 - v <persistent target volume>:/workspace/target
 ```
 
-Never mount the shared checkout at `/work/workspace/colcheia` — it is
-the coordinator's, sits on `main` without spike code, and is read-only.
+Never mount the shared checkout — it sits on `main`, carries no spike code,
+and is read-only for workers.
 
 **Fallback (only if the in-container build is impossible):** build in the
 sandbox and copy the binary in, after verifying `rustc --version` runs
@@ -917,7 +917,7 @@ Not run because spike 001 closed the gate. The pinned evidence repository record
 | R3 | Burn's CubeCL backend may not route `Linear` to cubek matmul in all cases. | Instrument the candidate binary to log the kernel selected at runtime. If a shape falls back to a generic path, record the ratio for both paths and note the fallback. | Coder |
 | R4 | cubek attention 0.3.1 may not support unmasked self-attention at batch 16 (sequence 1500, 20 heads, d_k 64). | Test with decreasing batch. If batch 16 fails (OOM or timeout), record batch 8 as the top end and note the limit. | Coder |
 | R5 | CTranslate2 encoder via speakeasy image may not match the live server's exact configuration (e.g., different `intra_threads` / `inter_threads`). | Match the live server's `WhisperModel` constructor arguments. Read them from the live server if accessible (e.g., inspect its environment variables or process args). | Coder |
-| R6 | Whisper encoder weights not cached locally (only CTranslate2 conversion). Burn encoder needs original HuggingFace safetensors. | Download from HuggingFace Hub at `openai/whisper-large-v3-turbo` using `huggingface_hub.snapshot_download()`. The HF cache at `/work/workspace/.hf-cache` is shared. If download bandwidth is limited, pre-fetch and record hash. | Coder |
+| R6 | Whisper encoder weights not cached locally (only CTranslate2 conversion). Burn encoder needs original HuggingFace safetensors. | Download from HuggingFace Hub at `openai/whisper-large-v3-turbo` using `huggingface_hub.snapshot_download()`. The HF cache is shared. If download bandwidth is limited, pre-fetch and record hash. | Coder |
 | R7 | GPU may be memory-constrained with co-tenants, especially for batch=16 encoder shapes. | Run `docker stats --no-stream` before each batch size. If allocation fails, record OOM and continue with smaller batch sizes. | Coder |
 | R8 | `torch.cuda.synchronize()` may not be available in the speakeasy container (the torch there is ROCm 10.1 from pip wheels). | Fall back to `ctypes.CDLL("libamdhip64.so").hipDeviceSynchronize()` or count on CTranslate2's own sync (its encoder call is synchronous). | Coder |
 | R9 | Autotune state may drift between repetitions in the candidate. | Log the selected kernel configuration for every repetition, not just the first. If it changes, record the sequence and use the median of the last three (settled) reps. | Coder |
@@ -961,6 +961,6 @@ a README carrying `Verdict: VALIDATED | PARTIAL | INVALIDATED`.
 - Burn Signal: `crate burn-signal 0.22.1` at <https://docs.rs/burn-signal/0.22.1/>
 - Burn CubeCL: `crate burn-cubecl 0.22.1` at <https://docs.rs/burn-cubecl/0.22.1/>
 - faster-whisper: source at <https://github.com/SYSTRAN/faster-whisper/blob/bced5f04/faster_whisper/transcribe.py>
-- Speakeasy Dockerfile: `/work/workspace/speakeasy/Dockerfile.rocm` (read 2026-11-27)
+- Speakeasy Dockerfile: the speakeasy ROCm image's `Dockerfile.rocm` (read 2026-11-27)
 - PyTorch STFT: <https://pytorch.org/docs/stable/generated/torch.stft.html>
 - Colcheia scoping: `notes/2026-11-27-scoping.md`

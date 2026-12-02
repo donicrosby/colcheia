@@ -200,7 +200,7 @@ requires pausing the live FLM process inside lemonade-server
 (cards ask through the board, never act). N3 (`spikes/103-npu-handoff`) is
 gated on N2's kill line: best full-array GEMM at least 5 TOPS INT8 (10
 percent of the synthetic 51) on S2 or S3 at batch 4 after IRON's autotune.
-One implementation review closes the lane; landing is the coordinator's.
+One implementation review closes the lane; landing on `main` is a separate step after review.
 
 ## Sources
 
