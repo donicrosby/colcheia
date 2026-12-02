@@ -804,9 +804,11 @@ verifiable.
 - Verify with `encoder.load_from(&mut store)` — the module tree must
   accept all 487 encoder tensors with no missing-weight errors other than
   the expected `k_proj.bias` skip.
-- A quick smoke test: load the encoder, feed a zero mel, check the output
-  contains no NaN (the weights alone produce a valid tensor even without
-  real input).
+- A quick smoke test: load the encoder, feed a short zero mel whose sequence
+  length is the minimum that exercises every block, check the output contains
+  no NaN, and run it under the memory-limited container invocation in the
+  crate README. The full-length forward is measured in Package E under the
+  bench protocol with co-tenant snapshots.
 
 ### Package C: conformance harness (M1.3, ~2 days)
 
