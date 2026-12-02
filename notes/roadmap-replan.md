@@ -79,20 +79,20 @@ Reasoning:
    with its cubecl-cpp counterpart for the C++/RTC backend — not in
    cubek-matmul.
 2. **The evidence chain pins the lowering, not the kernel definition.**
-   - Spike 005 (branch `spike/005-gemm-pipeline-fork` @ `f97bac9`,
-     INVALIDATED per review): removing the `buffer_gl0_inv` from the sync
+   - Spike 005 (`spikes/005-gemm-pipeline-fork/README.md`, INVALIDATED):
+     removing the `buffer_gl0_inv` from the sync
      lowering changed the generated kernel as designed and moved no
      throughput — the per-K-step full drain plus barrier is the cost, and
      the LDS operand loads and occupancy are the consequence.
-   - Spike 005a (branch `spike/005a-hip-backend-compare` @ `2cf72aa`,
-     INVALIDATED): the C++/RTC backend cannot compile the Cmma family at
+   - Spike 005a (`spikes/005a-hip-backend-compare/README.md`, INVALIDATED):
+     the C++/RTC backend cannot compile the Cmma family at
      all (rocWMMA bf16 type mismatch under HIP RTC), and on the Mma
      family it is 0.895/0.693 of the LLVM backend on S1/S2 b16 — the
      C++ path is not the shortcut. The instruction mix is essentially the
      same (same 64 `v_wmma`, same 512 `ds_load_u16`, same 4 `s_barrier` +
      4 `buffer_gl0_inv` per K-loop) across both front ends, so the LDS
      shape is a property of the cubek blueprint, not the compiler.
-   - Spike 006 (branch `spike/006-cubecl-gemm` @ `485ba1d`, INVALIDATED):
+   - Spike 006 (`spikes/006-cubecl-gemm/README.md`, INVALIDATED):
      a pure CubeCL GEMM with vector LDS loads (14 × `ds_load_b128`, zero
      `ds_load_u16`, 162 VGPR vs CubeK's 256, 44 K-loop instructions vs
      CubeK's 1080, 2 `s_barrier` + 2 `buffer_gl0_inv` + 5 `s_waitcnt`
@@ -100,7 +100,7 @@ Reasoning:
      not the load width, is the cost. Gate measurement: min_ratio 0.420
      (b4) / 0.358 (b16); cand/CubeK 0.539/0.635. No configuration in the
      tuned grid beats CubeK.
-   - Spike 004 (branch `spike/004-gemm-root-cause` @ `4e2c504`): rocBLAS's
+   - Spike 004 (`spikes/004-gemm-root-cause/README.md`, VALIDATED): rocBLAS's
      Tensile solution on the same shapes uses `MT96x128x64`/`MT128x96x64`,
      DepthU 64, LDS double buffering (LDSB1), prefetch global read 2
      (PGR2), and exact-counter waits — ordinary synchronous kernel
@@ -281,15 +281,15 @@ Reasoning:
    Bluestein's algorithm as a planned follow-up — the change is orchestration
    only (relax the assertions, wrap the existing kernels), not a new kernel.
    VERIFIED
-   (source: `spikes/010-stft-bluestein-400/UPSTREAM.md` @ `17688b8`, read at
-   that commit; quotes the panic from burn-signal 0.22.1 `fft.rs` and
-   `stft.rs`; `spikes/010-stft-bluestein-400/Cargo.lock` @ `17688b8` shows
+   (source: `spikes/010-stft-bluestein-400/UPSTREAM.md`, read at the pin
+   named in `README.md`; quotes the panic from burn-signal 0.22.1 `fft.rs` and
+   `stft.rs`; `spikes/010-stft-bluestein-400/Cargo.lock` shows
    burn-cubecl 0.22.1 → cubek 0.3.1 → `cubek-fft` 0.3.1).
 2. **The Bluestein path composes from public ops.** Two `rfft` plus two
    `irfft` of length 1024 per frame plus elementwise complex multiplies — no
    fork, no dependency change, no new kernel. The chirp and convolution tables
    are built in f64 on the host from `n^2 mod 2N` and cast to f32, so nothing
-   overflows. VERIFIED (source: spike 010 UPSTREAM.md @ `17688b8`; the spike's
+   overflows. VERIFIED (source: spike 010 `UPSTREAM.md` at the repository pin; the spike's
    `rfft_400` was oracle-verified on CPU against a direct O(N²) f64 DFT).
 3. **Numerics are indistinguishable from the checkpoint.** Rust mel versus
    torch's 400-point mel: RFE 3.31e-7 median over 120 LibriSpeech test-clean
@@ -297,9 +297,9 @@ Reasoning:
    1.0 %); synthetic window RFE 6.86e-8 (baseline 3.94e-8, PASS by 13 %); no
    NaN/Inf. Token identity 99.2 % (119/120 — the one differing clip is
    casing/punctuation only), WER delta 0.00 points (both sides 2.08 % over
-   2400 reference words). VERIFIED (source: spike 010 RESULTS.md @ `17688b8`;
-   all numbers recomputed from committed evidence by the spike's review at
-   merge `43b82f6` → fix `17688b8`; PASS on both criteria).
+   2400 reference words). VERIFIED (source: spike 010 `RESULTS.md` at the
+   repository pin; all numbers were recomputed from committed evidence during
+   review; PASS on both criteria).
 4. **Frontend cost is not yet measured.** The GPU was held by the lowering
    work's bench throughout (`gpu_busy_percent` 99–100, GTT 41–49 GB). The
    engine milestone measures it against the padded path at batch 1 and 16
@@ -309,7 +309,8 @@ Reasoning:
 5. **kaldi fbank keeps its pad to 512.** Kaldi itself pads
    (`RoundUpToNearestPowerOfTwo`), so the reference behaviour is the padded
    one by default. VERIFIED (source: kaldi-asr/kaldi
-   `src/feat/feature-window.h` @ `0cc71f1`, `PaddedWindowSize` calls
+   `src/feat/feature-window.h` in `kaldi-asr/kaldi` at
+   `0cc71f19a26f95b798b0141f70c16157270115a6`, `PaddedWindowSize` calls
    `RoundUpToNearestPowerOfTwo` when `round_to_power_of_two` defaults true;
    400 → 512). The two frontends are separate paths — the 400-point
    Bluestein path serves the Whisper frontend only, and the kaldi fbank uses
@@ -326,9 +327,8 @@ frontend share of a 30-second window above 1 %, or token identity drops
 below 95 % on the engine's own run, fall back to (b) — the padded frontend,
 which is verified and acceptable: WER neutral (Δ −0.25 points),
 token identity 86.7 % (104/120), 12 of 16 differing clips
-casing/punctuation only. VERIFIED (source: spike 008,
-`spikes/008-stft-pad-512/` @ `e22bd3f`; read: README, RESULTS;
-numbers identical at landed tip `e8db03a`). If upstream
+casing/punctuation only. VERIFIED (source: `spikes/008-stft-pad-512/README.md`
+and `RESULTS.md` at the repository pin). If upstream
 refuses the Bluestein contribution and maintaining the orchestration locally
 proves untenable, also fall back to (b). Path (c) is the hard reversal if
 neither (a) nor (b) meets the engine's bar.
@@ -395,7 +395,7 @@ earlier than M4, and only on a new owner decision. The direct-kernel path (IRON
 behind our scheduler) stays parked: slower than the iGPU on our workloads
 (1.4–3.0× per N1), heavy toolchain, no verified power win.
 
-- **N1** (stack + baseline, 1 day) is **done** (`spikes/101-npu-stack/` @ `84300f9`,
+- **N1** (stack + baseline, 1 day) is **done** (`spikes/101-npu-stack/README.md`,
   VALIDATED). FLM v1.0.14 Whisper-large-v3-turbo RTF medians: 0.306 / 0.215 /
   0.195 / 0.190 (6 / 30 / 80 / 300 s clips) vs faster-whisper on the iGPU
   0.129 / 0.078 / 0.065 / 0.136 — the NPU is 1.4–3× slower. Package power is
@@ -442,13 +442,13 @@ engine code.
 | M0.1 | CubeCL AMD-lowering fix (upstream) | Decision 1 | 2-4 w | PR to cubecl: partial-wait sync intrinsic + exact-counter waits in AMD lowering for GFX11/RDNA3 |
 | M0.2 | Conv1d stem disposition | Decision 2 | done | `spikes/007-conv1d-kernel/` (INVALIDATED performance hypothesis); stock Burn conv1d at the bumped pins per `spikes/014-conv-retime/` (VALIDATED); no kernel crate promoted |
 | M0.3 | STFT frontend: Bluestein 400-point DFT | Decision 3 | done | `spikes/010-stft-bluestein-400/` VALIDATED; token identity 99.2 %, WER 0.00 Δ; cost measured at M1 |
-| M0.4 | GEMM re-gate (spike 001 re-run) | M0.1 lands, Decision 4 | done | Passed inside the pin bump (merge `d240185`): `min_ratio` medians 0.903 at batch 4 and 0.903 at batch 16 against the 0.75 line, 21/21 numerics; `min_ratio_b16` informational per Decision 4 |
+| M0.4 | GEMM re-gate (spike 001 re-run) | M0.1 lands, Decision 4 | done | Passed inside the pin bump (`spikes/013-pin-bump/README.md`): `min_ratio` medians 0.903 at batch 4 and 0.903 at batch 16 against the 0.75 line, 21/21 numerics; `min_ratio_b16` informational per Decision 4 |
 | M0.5 | NPU N2 (IRON GEMM) | N1 done, NPU window | done | `spikes/102-npu-iron-gemm/` VALIDATED; 5.53 TOPS INT8, kill line PASS |
 
 M0.2 is dispositioned; M0.3, M0.4 and M0.5 are done. M0.3
 (STFT frontend) is done — spike 010 VALIDATED, exact 400-point DFT via
 Bluestein.
-M0.4 (GEMM re-gate) passed inside the pin bump (merge `d240185`): `min_ratio`
+M0.4 (GEMM re-gate) passed inside the pin bump (`spikes/013-pin-bump/README.md`): `min_ratio`
 medians 0.903 at batch 4 and 0.903 at batch 16 against the 0.75 line, 21/21
 numerics.
 M0.5 (NPU N2) is done (`spikes/102-npu-iron-gemm/`, VALIDATED; 5.53 TOPS
@@ -549,18 +549,19 @@ and reversal condition.
 
 - Spike 001: `spikes/001-gemm-parity/README.md` and `RESULTS.md` on `main`
 - Spike 002: `spikes/002-attention-conv-stft-parity/README.md` and `RESULTS.md` on `main`
-- Spike 004: landed on `main` (merge `fe8ea20`, reviewed head `f8123cd`,
-  verdict VALIDATED)
-- Spike 005: branch `spike/005-gemm-pipeline-fork` @ `f97bac9`
-  (reviewed merge `ce0836a`, fix tip `1bc9865`)
-- Spike 005a: branch `spike/005a-hip-backend-compare` @ `2cf72aa`
-- Spike 006: branch `spike/006-cubecl-gemm` @ `485ba1d`
-  (landed merge `714184e`)
-- Spike 008: landed on `main` (merge `942fd27`, tip `e8db03a`,
-  verdict INVALIDATED; padded frontend WER neutral, token identity 86.7 %;
-  the decision reads the reviewed pre-fix tip `e22bd3f`, same numbers)
-- Spike 010: landed on `main` (merge `2aed4ae`, fix tip `17688b8`,
-  verdict VALIDATED; exact 400-point DFT via Bluestein, token identity
+- Spike 004: `spikes/004-gemm-root-cause/README.md` at the repository pin
+  (verdict VALIDATED)
+- Spike 005: `spikes/005-gemm-pipeline-fork/README.md` and `RESULTS.md` at
+  the repository pin (verdict INVALIDATED)
+- Spike 005a: `spikes/005a-hip-backend-compare/README.md` and `RESULTS.md`
+  at the repository pin (verdict INVALIDATED)
+- Spike 006: `spikes/006-cubecl-gemm/README.md` and `RESULTS.md` at the
+  repository pin (verdict INVALIDATED)
+- Spike 008: `spikes/008-stft-pad-512/README.md` and `RESULTS.md` at the
+  repository pin (verdict INVALIDATED; padded frontend WER neutral, token
+  identity 86.7 %)
+- Spike 010: `spikes/010-stft-bluestein-400/README.md` and `RESULTS.md` at
+  the repository pin (verdict VALIDATED; exact 400-point DFT via Bluestein, token identity
   99.2 %, WER 0.00 Δ)
 - Spike 007: `spikes/007-conv1d-kernel/README.md` and `RESULTS.md` on `main`
   (verdict INVALIDATED; the hand-written conv1d is correct on every cell but
@@ -568,7 +569,7 @@ and reversal condition.
 - Spike 014: `spikes/014-conv-retime/README.md`, `RESULTS.md` and
   `results/pairs.json` on `main` (verdict VALIDATED; stock Burn conv1d within
   the recorded 0.5 ratio line on all four stem cells at the bumped pins)
-- Spec: `spec/perf-gate.md` commit `f0b7fa4` on `main`
+- Spec: `spec/perf-gate.md`
 - Scoping: `notes/2026-11-27-scoping.md` on `main`
 - NPU research: `notes/2026-11-27-npu-research.md` on `main`
 - Charter: `README.md` on `main`

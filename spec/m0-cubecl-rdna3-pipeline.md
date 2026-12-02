@@ -1615,14 +1615,14 @@ Slice 4 was the configuration sweep — §12.1. Slice 5 was not executed
   the SHA above, and the v0.11.4 tag is reachable from it)
 - cubek main: `tracel-ai/cubek` @ `62e2c02f`
 - Spike 001: `spikes/001-gemm-parity/README.md` and `RESULTS.md` on `main`
-- Spike 004: `spikes/004-gemm-root-cause/README.md` on `main`, VALIDATED
-  (merge `fe8ea20`)
-- Spike 005: `spikes/005-gemm-pipeline-fork/README.md` on branch
-  `spike/005-gemm-pipeline-fork` @ `f97bac9`, INVALIDATED
-- Spike 005a: `spikes/005a-hip-backend-compare/README.md` on branch
-  `spike/005a-hip-backend-compare` @ `2cf72aa`, INVALIDATED
-- Spike 006: `spikes/006-cubecl-gemm/README.md` on branch
-  `spike/006-cubecl-gemm` @ `485ba1d`, INVALIDATED
+- Spike 004: `spikes/004-gemm-root-cause/README.md` at the repository pin,
+  VALIDATED
+- Spike 005: `spikes/005-gemm-pipeline-fork/README.md` at the repository pin,
+  INVALIDATED
+- Spike 005a: `spikes/005a-hip-backend-compare/README.md` at the repository pin,
+  INVALIDATED
+- Spike 006: `spikes/006-cubecl-gemm/README.md` at the repository pin,
+  INVALIDATED
 - Roadmap re-plan: `notes/roadmap-replan.md` on `main`, decision 1
 - Charter: `README.md` lines 3, 37-46, 50-54
 - LLVM AMDGPUUsage: `https://llvm.org/docs/AMDGPUUsage.html`, read 2026-11-29
@@ -1637,13 +1637,13 @@ Slice 4 was the configuration sweep — §12.1. Slice 5 was not executed
 - Spike 009/slice-3: `spikes/009-cubecl-lds-wait/slice-3/README.md` on `main`
   (VERIFIED: one-plane lowering rule paired timing and ISA)
 - Spike 011: `spikes/011-one-plane-cube-sync/README.md` on `main`, PARTIAL
-  (merge `2797d00`; one-plane cube-sync lowering rule)
+  (one-plane cube-sync lowering rule; read at the repository pin)
 - Spike 011/isa: `spikes/011-one-plane-cube-sync/isa/README.md` on `main`
   (VERIFIED: fence table, byte-identical multi-plane control)
 - Spike 011/correctness: `spikes/011-one-plane-cube-sync/correctness/README.md`
   on `main` (VERIFIED: no grid cell is one-plane, correctness on boundary controls)
-- Configuration sweep (slice 4): `spike/009-lds-wait-s4` @ `6635baf`
-  (VERIFIED against the sweep README and results commit `286e048`; classification
+- Configuration sweep (slice 4): `spikes/009-cubecl-lds-wait/slice-4/README.md`
+  (VERIFIED against the sweep README and `results/results.json` at the repository pin; classification
   28 selection / 0 mechanism / 1 parity)
 
 ---
@@ -1699,9 +1699,10 @@ Slice 4 was the configuration sweep — §12.1. Slice 5 was not executed
    not part of M0.1.
 
 8. **The configuration sweep (slice 4) classification is VERIFIED against
-   the committed evidence at `spike/009-lds-wait-s4` @ `6635baf`.** The split
+   the committed evidence at `spikes/009-cubecl-lds-wait/slice-4/`.** The split
    (28 selection / 0 mechanism / 1 parity) and medians (1.75×/1.31×/0.79×)
-   are reproduced from the raw sweep data (results commit `286e048`). The
+   are reproduced from the raw sweep data in `results/results.json` at the
+   repository pin. The
    next-mechanism options (§12.2) are the author's synthesis from that
    evidence.
 
@@ -1715,7 +1716,8 @@ Slice 4 was the configuration sweep — §12.1. Slice 5 was not executed
 ## 12. Configuration sweep and next-mechanism options
 
 (AMENDED 2026-11-30: New section. The grid sweep evidence is at
-`spike/009-lds-wait-s4` @ `6635baf` (results commit `286e048`). Every
+`spikes/009-cubecl-lds-wait/slice-4/` (README and `results/results.json` at
+the repository pin). Every
 figure in this section is VERIFIED against the committed evidence at
 that path.)
 
@@ -1745,8 +1747,9 @@ no runtime autotuning. The harness raced the explicit configurations itself per 
 10 launchable), selecting the best by median of 5 repeats.
 The project's earlier "cubek baseline" numbers are therefore best-of-race figures.
 
-**Classification rule** (VERIFIED against `spike/009-lds-wait-s4`
-`README.md` "Definitions" and "Classification rule" @ `6635baf`). For
+**Classification rule** (VERIFIED against
+`spikes/009-cubecl-lds-wait/slice-4/README.md` "Definitions" and
+"Classification rule" at the repository pin). For
 each of the 29 cells, the per-cell ratio of median times
 (auto_median_t / rocBLAS_median_t) is computed from 5 repeats per arm,
 and the per-cell classification uses three measures: `auto_median`
@@ -1767,7 +1770,8 @@ The G01 rocBLAS median (0.083665 ms) is declared corrupted in the sweep
 data; 0.018876 ms (the minimum rocBLAS repeat on G01) is used in its
 place. Without this substitution the classification is 27 selection / 0
 mechanism / 2 parity and the median auto/rocBLAS ratio is 1.72× (both
-figures recompute from the committed raw at results commit `286e048`; the corrected 1.75× and 28/0/1
+figures recompute from the committed raw in `results/results.json` at the
+repository pin; the corrected 1.75× and 28/0/1
 split depend on it). Each median ratio is computed across the 29 cells
 of the per-cell ratio of median times.
 
@@ -1784,7 +1788,7 @@ reclassification is driven by the wider spread when repeat 1 is included,
 not by a median tie).
 
 **Medians** (of per-cell ratios of median times; VERIFIED against the
-sweep README @ `6635baf`): auto/rocBLAS = 1.75× (cubek `auto` is 75%
+`spikes/009-cubecl-lds-wait/slice-4/README.md` at the repository pin): auto/rocBLAS = 1.75× (cubek `auto` is 75%
 slower than rocBLAS at the median), best/rocBLAS = 1.31×, best/auto =
 0.79×. Ratio convention: these are time ratios (candidate median time /
 rocBLAS median time, or best median time / auto median time); > 1 means
@@ -1911,8 +1915,8 @@ median. The clean classification (28 selection / 0 mechanism) means
 **no CubeCL-level synchronisation work pays on this grid**: the gap
 between `Auto` and the best launchable variant is a selector deficit,
 not a mechanism deficit.
-(VERIFIED at `spikes/009-cubecl-lds-wait/slice-4/README.md` @ `6635baf`,
-results commit `286e048`.)
+(VERIFIED at `spikes/009-cubecl-lds-wait/slice-4/README.md` and
+`results/results.json` at the repository pin.)
 
 ### 13.3 Production path and the pinned-stack gap
 
@@ -2116,8 +2120,7 @@ driver and one GPU, with named userspace versions (torch
 - Spike 012 (LDS handshake): `spikes/012-lds-handshake/README.md` on `main`,
   Verdict: INVALIDATED (correctness-verified, 24% median regression)
 - Spike 009/slice-4 (grid sweep): `spikes/009-cubecl-lds-wait/slice-4/`
-  on `main`, branch `spike/009-lds-wait-s4` @ `6635baf`, results commit
-  `286e048`
+  on `main` at the repository pin named in `README.md`
 - Spike 009/burn-admission: `spikes/009-cubecl-lds-wait/burn-admission/`
   on `main`
 - Spike 009/burn-main-race: `spikes/009-cubecl-lds-wait/burn-main-race/`
