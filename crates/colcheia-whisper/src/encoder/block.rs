@@ -1,0 +1,112 @@
+//! One pre-LN Whisper encoder block and its self-attention (spec §4.3, §4.4).
+
+use burn::module::Module;
+use burn::nn::{LayerNorm, LayerNormConfig, Linear, LinearConfig};
+use burn::tensor::activation::gelu;
+use burn::tensor::{module::attention, ops::AttentionModuleOptions, Device, Tensor};
+
+use super::{D_MODEL, FFN_DIM, HEAD_DIM, N_HEADS};
+
+/// Multi-head self-attention projections (spec §4.3, §4.4).
+#[derive(Module, Debug)]
+pub struct SelfAttention {
+    pub q_proj: Linear,
+    /// No bias (spec §4.5, §5.3).
+    pub k_proj: Linear,
+    pub v_proj: Linear,
+    pub out_proj: Linear,
+}
+
+impl SelfAttention {
+    pub fn new(device: &Device) -> Self {
+        Self {
+            q_proj: LinearConfig::new(D_MODEL, D_MODEL).init(device),
+            // Whisper's `k_proj` carries no bias: the checkpoint has no
+            // `k_proj.bias` for any layer (spec §4.5, §5.3). The default
+            // `LinearConfig` includes a bias (`crates/burn-nn/src/modules/linear.rs:20-21`
+            // at the pin), so it is disabled explicitly.
+            k_proj: LinearConfig::new(D_MODEL, D_MODEL)
+                .with_bias(false)
+                .init(device),
+            v_proj: LinearConfig::new(D_MODEL, D_MODEL).init(device),
+            out_proj: LinearConfig::new(D_MODEL, D_MODEL).init(device),
+        }
+    }
+
+    /// `(batch, seq, d_model)` -> `(batch, seq, d_model)`.
+    pub fn forward(&self, x: Tensor<3>) -> Tensor<3> {
+        let [batch, seq, _] = x.dims();
+
+        let q = self.q_proj.forward(x.clone());
+        let k = self.k_proj.forward(x.clone());
+        let v = self.v_proj.forward(x);
+
+        // (batch, seq, d_model) -> (batch, heads, seq, dim), the
+        // (batch, heads, seq, dim) layout the attention routine expects
+        // (spec §4.4; VERIFIED layout at
+        // `spikes/013-pin-bump/harness/src/runner.rs:220-227`).
+        let q: Tensor<4> = q.reshape([batch, seq, N_HEADS, HEAD_DIM]).swap_dims(1, 2);
+        let k: Tensor<4> = k.reshape([batch, seq, N_HEADS, HEAD_DIM]).swap_dims(1, 2);
+        let v: Tensor<4> = v.reshape([batch, seq, N_HEADS, HEAD_DIM]).swap_dims(1, 2);
+
+        // `burn::tensor::module::attention` dispatches to `ModuleOps::attention`
+        // (VERIFIED — `crates/burn-cubecl/src/ops/module.rs:491-510` at the pin).
+        // The Whisper encoder is unmasked: no mask, no attention bias, no KV
+        // cache (spec §4.4).
+        let out = attention(
+            q,
+            k,
+            v,
+            None,
+            None,
+            None,
+            AttentionModuleOptions {
+                is_causal: false,
+                ..Default::default()
+            },
+        );
+
+        // (batch, heads, seq, dim) -> (batch, seq, d_model).
+        let out: Tensor<3> = out.reshape([batch, seq, N_HEADS * HEAD_DIM]);
+        self.out_proj.forward(out)
+    }
+}
+
+/// One pre-LN encoder block (spec §4.3).
+#[derive(Module, Debug)]
+pub struct WhisperEncoderBlock {
+    pub self_attn_layer_norm: LayerNorm,
+    pub self_attn: SelfAttention,
+    pub final_layer_norm: LayerNorm,
+    pub fc1: Linear,
+    pub fc2: Linear,
+}
+
+impl WhisperEncoderBlock {
+    pub fn new(device: &Device) -> Self {
+        Self {
+            self_attn_layer_norm: LayerNormConfig::new(D_MODEL).init(device),
+            self_attn: SelfAttention::new(device),
+            final_layer_norm: LayerNormConfig::new(D_MODEL).init(device),
+            fc1: LinearConfig::new(D_MODEL, FFN_DIM).init(device),
+            fc2: LinearConfig::new(FFN_DIM, D_MODEL).init(device),
+        }
+    }
+
+    /// Pre-LN forward, in the spec §4.3 order:
+    /// LN -> attention -> residual, then LN -> fc1 -> GELU -> fc2 -> residual.
+    pub fn forward(&self, x: Tensor<3>) -> Tensor<3> {
+        let residual = x.clone();
+        let x = self.self_attn_layer_norm.forward(x);
+        let x = self.self_attn.forward(x);
+        let x = x + residual;
+
+        let residual = x.clone();
+        let x = self.final_layer_norm.forward(x);
+        // GELU runs through burn-cubecl's elementwise unary path (VERIFIED —
+        // `crates/burn-cubecl/src/ops/activation.rs:11-13` at the pin).
+        let x = gelu(self.fc1.forward(x));
+        let x = self.fc2.forward(x);
+        x + residual
+    }
+}
