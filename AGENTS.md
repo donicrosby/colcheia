@@ -57,6 +57,8 @@
 
 ## Spikes
 
+The spikes live in the `colcheia-spikes` repository, one directory per spike at its root; documents here cite them as `spikes/<rest>` at the pin named in `README.md`.
+
 - One directory per spike under `spikes/NNN-topic/`. Code is throwaway; do not
   clean it up for production.
 - Each spike directory ends with a README carrying `Verdict: VALIDATED | PARTIAL
