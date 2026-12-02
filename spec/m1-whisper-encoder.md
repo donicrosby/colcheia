@@ -143,8 +143,8 @@ avoiding F16 subnormal underflow at the 1e-10 clamp.
 - The CTranslate2 baseline runs `compute_type="float16"`. M1.4 compares at
   the same width.
 - f16 is a fully supported element type in burn-cubecl at the pin: it
-  implements `CubeElement` (:55-62), `FloatElement` (:63-76) and
-  `MatmulElement` (:79) (VERIFIED —
+  implements `CubeElement` (:55), `FloatElement` (:58-62) and
+  `MatmulElement` (:78-79) (VERIFIED —
   `crates/burn-cubecl/src/element.rs:55-79` at `b4c723732`).
 - The cubek attention tile-DSL routines register F16 as a verified query
   element (VERIFIED — `crates/cubek-attention/src/kernels/tensors.rs:279-283`
@@ -167,10 +167,10 @@ avoiding F16 subnormal underflow at the 1e-10 clamp.
 - GELU runs through burn-cubecl's elementwise unary path (VERIFIED —
   `crates/burn-cubecl/src/ops/activation.rs:11-13` at `b4c723732`).
 - The safetensors store reads F16 bytes and maps them to Burn's `DType::F16`
-  through the `IdentityAdapter` (VERIFIED —
-  `crates/burn-store/src/bridge.rs` at `b4c723732`; the dtype bridge preserves
-  the stored dtype; ASSUMED the safetensors crate's `DType` enum includes
-  F16, which is the industry format's native width).
+  through the default `IdentityAdapter` (VERIFIED — default binding at
+  `crates/burn-store/src/safetensors/store.rs:141-142`, adapter struct at
+  `adapter.rs:201-206`, F16 map at `store.rs:1127`; all at `b4c723732`).
+  The `IdentityAdapter` preserves the stored dtype without conversion.
 
 **Conversion at load.** No conversion — the safetensors bytes are F16, Burn
 loads them as f16 through the default identity path. A dtype conversion at
@@ -222,8 +222,8 @@ the pipeline — the code follows it verbatim):
    hop_length: 160, win_length: Some(400), center: true, onesided: true }`
    and a Hann window. center/reflect matches the reference (VERIFIED —
    `crates/burn-signal/src/functions/stft.rs:18` at `b4c723732`).
-   - VERIFIED — `stft.rs:82` at `b4c723732`; the `Default` is
-     `n_fft=400`, matching Whisper's frontend.
+   - VERIFIED — `stft.rs:68-72` at `b4c723732`; the `Default` impl
+     returns `Self::new(400)`, matching Whisper's frontend.
    - The `rfft` call inside `stft` routes to `bluestein_dft` when
      `n_fft` is 400 (non-power-of-two), VERIFIED —
      `crates/burn-signal/src/functions/fft.rs` at `b4c723732`.
@@ -250,17 +250,15 @@ the pipeline — the code follows it verbatim):
    the filterbank; the Hugging Face `WhisperFeatureExtractor` computes it
    from the sampling rate).
 
-5. Log10 via natural log: `clamp_min(1e-10)`, `log()`, then
-   `mul_scalar(1.0 / LN_10)`. The floor 1e-10 in f32 is safe (f32's
-   smallest subnormal is ~1e-45); the spec's previous F16 path would
-   underflow at the same clamp value.
+5. Natural log and max-8 floor: `clamp_min(1e-10)`, `log()`, then take
+   `max` of the natural-log tensor, then `mul_scalar(1.0 / LN_10)`, then
+   `clamp_min(max / LN_10 - 8.0)`. The max is taken on the natural-log
+   values before the LN_10 division, matching the reference (VERIFIED —
+   `spikes/013-pin-bump/harness/src/runner.rs:300-302` at `d9bd8bf`:
+   `log.max()` at `:300`, then the division and clamp at `:301-302`).
+   The floor 1e-10 in f32 is safe (f32's smallest subnormal is ~1e-45).
 
-6. Max-8 floor: compute `max` of the log-mel, then
-   `clamp_min(max / LN_10 - 8.0)`. The reference's
-   `np.maximum(log_spec, log_spec.max() - 8.0)` floors every log-mel bin at
-   8 below the frame's peak.
-
-7. Normalize: `(x + 4.0) / 4.0`. The reference's `(log_spec + 4.0) / 4.0`
+6. Normalize: `(x + 4.0) / 4.0`. The reference's `(log_spec + 4.0) / 4.0`
    maps the log-mel into [0, 1].
 
 All steps — STFT through normalize — compute in f32. The final cast to F16
@@ -425,9 +423,14 @@ available at this pin. M1.4 logs the selected kernel.
 
 ```rust
 #[derive(Module, Debug)]
+struct EmbedPositions {
+    weight: Param<Tensor<2>>,  // (1500, 1280), loaded from checkpoint
+}
+
+#[derive(Module, Debug)]
 struct WhisperEncoder {
     stem: ConvStem,
-    embed_positions: Tensor<2>,  // (1500, 1280), loaded from checkpoint
+    embed_positions: EmbedPositions,
     layer_norm: LayerNorm,       // pre-encoder layer norm
     layers: Vec<WhisperEncoderBlock>,  // 32 blocks
     final_layer_norm: LayerNorm,
@@ -439,14 +442,25 @@ struct WhisperEncoder {
 1. `x = stem(mel)` — mel `(batch, 128, 3000)` → `(batch, 1280, 1500)`
 2. Transpose to `(batch, 1500, 1280)` — Burn's `Linear` expects the feature
    dimension last.
-3. Add positional embedding: `x = x + embed_positions.unsqueeze::<3>(0)`
+3. Add positional embedding: `x = x + embed_positions.weight.unsqueeze::<3>(0)`
 4. `x = layer_norm(x)`
 5. For each `layer` in `layers`: `x = layer(x)`
 6. `x = final_layer_norm(x)`
 7. Return `(batch, 1500, 1280)`
 
-The positional embedding `embed_positions.weight [1500, 1280]` is loaded
-from the checkpoint (VERIFIED — present in the safetensors header). It is
+The positional embedding is wrapped in an `EmbedPositions` struct so the
+`Module` derive visits its `weight` field as `embed_positions.weight` —
+the path the loader receives after stripping `model.encoder.` from the
+checkpoint key (§5.2). Without the wrapper, a bare `Tensor<2>` field
+would be invisible to Burn's module visitor: `Module for Tensor` has an
+empty `visit` and identity `map` (VERIFIED —
+`crates/burn-core/src/module/param/constant.rs:98-103` at `b4c723732`),
+the derive only forwards module fields into the visitor (VERIFIED —
+`crates/burn-derive/src/module/codegen_struct.rs:39-41` at `b4c723732`),
+and `SafetensorsStore` applies store tensors only to visited `Param` paths
+(VERIFIED — `crates/burn-store/src/applier.rs:211,:226` at `b4c723732`).
+The `embed_positions.weight` value `[1500, 1280]` is loaded from the
+checkpoint (VERIFIED — present in the safetensors header). It is
 initialized from sinusoids in the HF source and then trained; the
 checkpoint value is the trained one and MUST be loaded, not recomputed.
 
@@ -460,7 +474,7 @@ The loader strips `model.encoder.` from every key. The mapping is one-to-one:
 | `model.encoder.conv1.bias` | `stem.conv1.bias` |
 | `model.encoder.conv2.weight` | `stem.conv2.weight` |
 | `model.encoder.conv2.bias` | `stem.conv2.bias` |
-| `model.encoder.embed_positions.weight` | `embed_positions` (a bare Tensor param) |
+| `model.encoder.embed_positions.weight` | `embed_positions.weight` |
 | `model.encoder.layer_norm.weight` | `layer_norm.weight` |
 | `model.encoder.layer_norm.bias` | `layer_norm.bias` |
 | `model.encoder.layers.{n}.self_attn_layer_norm.weight` | `layers.{n}.self_attn_layer_norm.weight` |
@@ -481,10 +495,16 @@ The loader strips `model.encoder.` from every key. The mapping is one-to-one:
 | `model.encoder.final_layer_norm.weight` | `final_layer_norm.weight` |
 | `model.encoder.final_layer_norm.bias` | `final_layer_norm.bias` |
 
-The `embed_positions` field is a bare `Tensor<2>` param, not a `Linear` or
-`LayerNorm` — Burn's `Module` derive supports this (VERIFIED — the derive
-macro generates `num_params` and `visit` for bare `Param<Tensor<D>>`
-fields).
+The `embed_positions.weight` path is a one-to-one rename of the checkpoint
+key after the `model.encoder.` strip. The `EmbedPositions` wrapper struct
+is required because Burn's `Module` derive only visits fields whose type
+implements `Module`, and `Module for Tensor` has an empty `visit` (VERIFIED —
+`crates/burn-core/src/module/param/constant.rs:98-103` at `b4c723732`).
+`Param<Tensor<2>>` implements `Module` and is visited; `Tensor<2>` alone is
+not. The default `IdentityAdapter` preserves the dtype without conversion
+(`crates/burn-store/src/safetensors/store.rs:141-142`; struct at
+`adapter.rs:201-206`; F16 map at `store.rs:1127`; apply path at
+`applier.rs:211`; all at `b4c723732`).
 
 Note: the checkpoint keys use `final_layer_norm` inside each layer block
 (`model.encoder.layers.{n}.final_layer_norm.*`) AND at the top level
@@ -724,9 +744,9 @@ Five repetitions per data point after one warm-up; report min and median.
 The perf-gate spec §4 names the old pins (cubecl 0.11.4, cubek 0.3.1, burn
 0.22.1). M1 amends it to the current pins. The amendment:
 
-- **4.2 Candidate definition.** Replace the old dependency block with the
-  current one from `spikes/013-pin-bump/harness/Cargo.toml`: burn
-  `b4c723732` with features `rocm, signal`, burn-cubecl `b4c723732` with
+- **4.2.1 Amendment (2026-12-01).** Add a dated amendment subsection with the
+  current dependency block from `spikes/013-pin-bump/harness/Cargo.toml`:
+  burn `b4c723732` with features `rocm, signal`, burn-cubecl `b4c723732` with
   features `hip, fft`, burn-signal `b4c723732` with feature `rocm`. The
   dtype is F16 (the checkpoint's own dtype; bf16 as a comparison arm).
   The encoder module is `WhisperEncoder` as specified here.
@@ -756,7 +776,10 @@ With:
 > plus the log-mel frontend on burn-signal's native STFT), the weight loader
 > from the safetensors checkpoint, the conformance harness against PyTorch
 > fp32 reference, and the RTF measurement with bottleneck breakdown. F16
-> throughout. Its design is in `spec/m1-whisper-encoder.md`.
+> throughout. Its design is in `spec/m1-whisper-encoder.md`. The
+> roadmap's M1 table rows (bf16, wrapping `rfft_400`) predate the spec
+> and are superseded by it — the spec's dtype is F16 and the STFT path is
+> burn-signal's native Bluestein with a spike-backed fallback condition.
 
 ---
 
@@ -843,55 +866,63 @@ verifiable.
    not been profiled at these shapes on this device. M1.4 logs the winning
    routine.
 
-4. **The conv and STFT F16 acceptance paths are ASSUMED.** Conv runs
+4. **The self-attention head-layout ordering is ASSUMED.** The
+   reshape/swap_dims ordering from `(batch, seq, d_model)` to
+   `(batch, 20, seq, 64)` has not been runtime-verified against the
+   attention routine's layout expectation (§4.4). A transposed head/seq
+   dimension would be caught by the conformance harness (§6.1), whose
+   golden logits test compares every output element against the torch
+   reference.
+
+5. **The conv and STFT F16 acceptance paths are ASSUMED.** Conv runs
    through burn-cubecl's elementwise path and STFT delegates to
    `bluestein_dft` whose chirp and kernel tables are computed at the tensor
    dtype. Neither has been measured at F16 on HIP at the pin (§3).
 
-5. **The chirp and kernel tables are built on the device at the tensor
+6. **The chirp and kernel tables are built on the device at the tensor
    dtype, not in f64 on the host.** ASSUMED — source path traced through
    `bluestein_dft` in `fft.rs`; the chirp is computed from `Tensor` ops on
    the backend but has not been runtime-traced (§4.1).
 
-6. **The `Vec<WhisperEncoderBlock>` index-key format is ASSUMED.** The Burn
+7. **The `Vec<WhisperEncoderBlock>` index-key format is ASSUMED.** The Burn
    `Module` derive maps field indices as `.0`, `.1`, … `.31` in the key
    path, which matches safetensors keys `layers.0.`, `layers.1.`, … The
    exact format has not been runtime-verified; the loader adapts with a
    second remap pattern if needed (§5.2).
 
-7. **The batch-invariance quantization bound is ASSUMED.** F16
+8. **The batch-invariance quantization bound is ASSUMED.** F16
    quantisation noise is ~1e-4 relative; the test reports the exact RFE
    and asserts no NaN/Inf, but the exact bound has not been measured (§6.3).
 
-8. **The measurement images' presence and runnability is ASSUMED.** Both
+9. **The measurement images' presence and runnability is ASSUMED.** Both
    the candidate and baseline container images are assumed still present
    and runnable on the host; the spec does not re-probe them (out of scope
    for a design card) (§7.1).
 
-9. **The breakdown-instrument overhead choice is ASSUMED.** The manual
+10. **The breakdown-instrument overhead choice is ASSUMED.** The manual
    `client.sync()` bracketing method has not been compared against
    `burn-instrument` on this GPU; the sync-bracketed method is the same as
    the perf gate's (§7.4).
 
-10. **The mel filterbank is hardcoded as a constant.** Whisper checkpoints
+11. **The mel filterbank is hardcoded as a constant.** Whisper checkpoints
    do not ship the filterbank; it is computed from the sampling rate by the
    Hugging Face `WhisperFeatureExtractor`. The spec commits the computed
    numpy array rather than porting the mel computation to Burn in this
    milestone. A later card (M2 frontend hardening) ports the computation.
 
-11. **The frontend's Hann window is hardcoded.** It is a fixed 400-sample
+12. **The frontend's Hann window is hardcoded.** It is a fixed 400-sample
    Hann window, identical for every call. A later card may load it or
    recompute it.
 
-12. **The encoder output is (batch, 1500, 1280).** Whisper's encoder also
+13. **The encoder output is (batch, 1500, 1280).** Whisper's encoder also
    returns `attentions` in training mode. M1 produces the last hidden state
    only, which is what inference needs.
 
-13. **The loader does not verify weight hashes at load time.** The
+14. **The loader does not verify weight hashes at load time.** The
    checkpoint's sha256 is recorded and the conformance harness catches
    wrong weights.
 
-14. **`cargo check` of API shapes passes at the pin** (scratch crate
+15. **`cargo check` of API shapes passes at the pin** (scratch crate
    `m1-api-check`, 2026-12-01). Before: 1.4G (with target), after cleanup:
    212K. Key finding: `Tensor<D>` is backend-erased at this pin (no `B`
    generic); `Linear` and `LayerNorm` are type-erased; `Backend` trait is
@@ -899,7 +930,7 @@ verifiable.
    ConvOptions}` is the import path; `burn::signal::{stft, StftOptions}` is
    the frontend import.
 
-15. **The softmax decomposition is ASSUMED.** Burn-cubecl has no softmax
+16. **The softmax decomposition is ASSUMED.** Burn-cubecl has no softmax
    override at the pin; burn-backend's default composes
    `max_dim/sub/exp/sum_dim/div` (VERIFIED —
    `crates/burn-backend/src/backend/ops/activation.rs:235-241` at
@@ -932,11 +963,14 @@ verifiable.
   - `crates/burn-cubecl/src/ops/activation.rs:11-13` (GELU)
   - `crates/burn-backend/src/backend/ops/modules/base.rs:1168` (LayerNorm default)
   - `crates/burn-backend/src/backend/ops/activation.rs:235-241` (softmax decomposition)
-  - `crates/burn-signal/src/functions/stft.rs:18` (center/reflect), `:82` (stft signature)
+  - `crates/burn-core/src/module/param/constant.rs:98-103` (Module for Tensor — empty visit)
+  - `crates/burn-derive/src/module/codegen_struct.rs:39-41` (derive visit — module fields only)
+  - `crates/burn-signal/src/functions/stft.rs:18` (center/reflect), `:68-72` (Default n_fft=400), `:82` (stft signature)
   - `crates/burn-signal/src/functions/fft.rs` (bluestein_dft path)
   - `crates/burn-store/src/lib.rs:95-98` (re-exports)
-  - `crates/burn-store/src/adapter.rs:356-361` (HalfPrecisionAdapter), `:375-403` (FloatCastAdapter)
-  - `crates/burn-store/src/bridge.rs` (dtype bridge)
+  - `crates/burn-store/src/adapter.rs:201-206` (IdentityAdapter), `:356-361` (HalfPrecisionAdapter), `:375-403` (FloatCastAdapter)
+  - `crates/burn-store/src/applier.rs:211,:226` (apply store tensors to visited Param paths)
+  - `crates/burn-store/src/safetensors/store.rs:141-142` (IdentityAdapter default), `:1127` (F16 map)
 - Fork clone at `736edc96`:
   - `crates/cubek-attention/src/kernels/tensors.rs:279-283` (VERIFIED elements)
   - `crates/cubek-matmul/src/kernels/dense/inputs.rs:29` (VERIFIED elements)
