@@ -5,7 +5,7 @@ CubeCL, model code in Burn. The working description is "vLLM for speech, in Rust
 
 Status: perf gate only. Nothing of the engine exists yet. The first question is
 whether CubeCL's HIP kernels are fast enough on the Strix Halo to justify building
-the engine on them at all. See `spikes/`.
+the engine on them at all. See the spike evidence repository.
 
 The name is the Portuguese word for the eighth note (quaver). An engine that emits
 audio one small unit of time at a time.
@@ -51,11 +51,15 @@ CubeCL HIP bf16 GEMM must reach at least 75 percent of rocBLAS on
 Whisper-large-v3-turbo encoder shapes on gfx1151, measured on the real box. If it
 does not, the STT story is portability, streaming and no-Python rather than
 throughput, and the roadmap is re-planned before a line of engine code is written.
-The protocol and its thresholds live in `spikes/`.
+The protocol and its thresholds live in the `colcheia-spikes` repository at commit `4993ee15fd33e2b75a9891c5c8c181a6c12c63ce`.
 
 ## Layout
 
-- `spikes/NNN-topic/`: throwaway code with a README that ends in a verdict.
+- The spikes live in their own repository, `colcheia-spikes`, a sibling
+  repository and project folder in the `colcheia` project.
+  A path written `spikes/<rest>` in this repository's documents means `<rest>`
+  in the `colcheia-spikes` repository at commit
+  `4993ee15fd33e2b75a9891c5c8c181a6c12c63ce`.
 - `notes/`: research and decisions that are not code.
 - `crates/`: engine code, once the gate opens.
 

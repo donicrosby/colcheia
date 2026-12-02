@@ -59,26 +59,10 @@ The root `Cargo.toml` workspace:
 ```toml
 [workspace]
 members = ["crates/colcheia-whisper"]
-exclude = [
-    "spikes",
-    ".worktrees",
-]
 ```
 
-The exclusion rule keeps every `[workspace]`-less spike harness and every
-worktree building standalone against its own committed lock. The bare
-directory names are functional: glob forms (`"spikes/*"`, `"spikes/**"`)
-break every nested `[workspace]`-less package, while the bare names exclude
-the entire tree under each prefix (VERIFIED — `cargo metadata --no-deps
---locked --offline` at cargo 1.98.1; toy layout confirmation run, same
-toolchain). Fourteen
-harnesses carry no `[workspace]` table of their own and resolve through
-this exclusion: 001, 002, 004, 005, 005a, 006, 007, 008, 010,
-009/slice-1/harness, 009/slice-4/runner/hardware,
-011/correctness/harness, 012/runner/hardware, 102-npu-iron-gemm/driver.
-Four others carry their own `[workspace]` table
-(009/burn-admission, 009/burn-main-race, 013, 014) and are their own
-roots regardless. The workspace has one root `Cargo.lock` resolving exactly
+The spike harnesses live in the `colcheia-spikes` repository and never see
+this workspace. The workspace has one root `Cargo.lock` resolving exactly
 one burn, one cubecl and one cubek at the pinned revs.
 
 ### 2.2 `crates/colcheia-whisper/Cargo.toml`
@@ -214,7 +198,7 @@ internally in f32 and cast to F16 at the output, matching the reference's
 f32/f64 precision.
 
 **Pipeline** (VERIFIED against the pin-bump harness —
-`spikes/013-pin-bump/harness/src/runner.rs:290-304` at `main` tip
+`spikes/013-pin-bump/harness/src/runner.rs` lines 290-304 at `main` tip
 `d9bd8bf`; torch reference parity 4.6e-08 at spike 013 README:113; this is
 the pipeline — the code follows it verbatim):
 
@@ -254,7 +238,7 @@ the pipeline — the code follows it verbatim):
    `max` of the natural-log tensor, then `mul_scalar(1.0 / LN_10)`, then
    `clamp_min(max / LN_10 - 8.0)`. The max is taken on the natural-log
    values before the LN_10 division, matching the reference (VERIFIED —
-   `spikes/013-pin-bump/harness/src/runner.rs:300-302` at `d9bd8bf`:
+   `spikes/013-pin-bump/harness/src/runner.rs` lines 300-302 at `d9bd8bf`:
    `log.max()` at `:300`, then the division and clamp at `:301-302`).
    The floor 1e-10 in f32 is safe (f32's smallest subnormal is ~1e-45).
 
@@ -378,7 +362,7 @@ The `reshape + swap_dims` layout from `(batch, seq, d_model)` to
 `(batch, 20, seq, 64)` follows the (batch, heads, seq, dim) convention
 used by the pin-bump harness's attention cell — q/k/v as `Tensor<4>`
 at the same pin (VERIFIED —
-`spikes/013-pin-bump/harness/src/runner.rs:220-227`). ASSUMED — the
+`spikes/013-pin-bump/harness/src/runner.rs` lines 220-227). ASSUMED — the
 reshape/swap_dims ordering has not been runtime-verified against the
 attention routine's layout expectation; a transposed head/seq dimension
 would be caught by the conformance harness (§6.1), whose golden logits
@@ -786,18 +770,9 @@ verifiable.
 ### Package A: workspace and encoder module (M1.1, ~3 days)
 
 - Create `crates/colcheia-whisper/` with the Cargo.toml above.
-- Add it to the root workspace with `exclude = ["spikes", ".worktrees"]`.
-- **Acceptance — workspace exclusion.** On the pinned toolchain (cargo
-  1.98.1), `cargo metadata --no-deps --locked --offline` must succeed in
-  all fourteen `[workspace]`-less harness directories listed in §2.1, each
-  reporting `workspace_root` equal to the harness directory. The same check
-  must pass inside one pre-workspace worktree harness (pick any existing
-  `spikes/*/` tree, copy it into a disposable worktree subdirectory, verify
-  the copy resolves standalone, then delete it). The glob
-  forms `"spikes/*"` and `"spikes/**"` are functionally broken — every
-  `[workspace]`-less harness under them fails `cargo metadata` with
-  "current package believes it's in a workspace when it's not"; only the
-  bare directory names work (VERIFIED — toy layout test, same toolchain).
+- Add it to the root workspace.
+- **Acceptance — workspace package.** `cargo metadata --no-deps --locked`
+  in this repository must list exactly `colcheia-whisper` as a member.
 - Implement `WhisperFrontend`, `ConvStem`, `WhisperEncoderBlock`,
   `WhisperEncoder` as specified.
 - The frontend hardcodes the Hann window and mel filterbank as constants

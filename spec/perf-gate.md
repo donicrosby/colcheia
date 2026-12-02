@@ -866,13 +866,15 @@ checkout. Every command mounts a writable results directory — the containers
 run with `--rm`, so anything written to the container filesystem is lost, and
 the raw results JSON (§8.3) is a deliverable.
 
+The pinned evidence repository is `colcheia-spikes`. The baseline spike source and result directory are `spikes/001-gemm-parity/baseline_gemm.py` and `spikes/001-gemm-parity/results/` in that repository. Mount the repository at `/workspace/spikes` for the commands below.
+
 **Baseline 001/002 (torch):**
 
 ```bash
 docker run --rm --name baseline-001 \
   --device /dev/kfd --device /dev/dri \
-  -v <worktree>:/workspace:ro \
-  -v <worktree>/spikes/001-gemm-parity/results:/results \
+  -v <spikes-repository>:/workspace/spikes \
+  -v <spikes-repository>/001-gemm-parity/results:/results \
   ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main \
   python3 /workspace/spikes/001-gemm-parity/baseline_gemm.py --out /results
 ```
@@ -888,8 +890,9 @@ docker run --rm --name baseline-001 \
 docker run --rm --name candidate-001 \
   --device /dev/kfd --device /dev/dri \
   -v <worktree>:/workspace \
+  -v <spikes-repository>:/workspace/spikes \
   -v <cargo-registry-volume>:/cargo-registry \
-  -v <worktree>/spikes/001-gemm-parity/results:/results \
+  -v <spikes-repository>/001-gemm-parity/results:/results \
   ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main \
   /bin/bash -c '
     export CARGO_HOME=/cargo-registry
@@ -899,17 +902,11 @@ docker run --rm --name candidate-001 \
   '
 ```
 
+Baseline 001/002 use the pinned `colcheia-spikes` checkout at `/workspace/spikes`; their output directory lives inside that checkout. Baseline 003 was never run because spike 001 closed the gate, so its harness and result directory do not exist; this command is retained as a future-run template only.
+
 **Baseline 003 (CTranslate2):**
 
-```bash
-docker run --rm --name baseline-003 \
-  --device /dev/kfd --device /dev/dri \
-  -v <worktree>:/workspace:ro \
-  -v <worktree>/spikes/003-whisper-encoder-line/results:/results \
-  -v speakeasy_speakeasy_models:/models:ro \
-  ghcr.io/donicrosby/speakeasy:rocm \
-  /app/.venv/bin/python3 /workspace/spikes/003-whisper-encoder-line/baseline_encoder.py --out /results
-```
+Not run because spike 001 closed the gate. The pinned evidence repository records the status in `spikes/perf-gate-results.md`; it contains no baseline-003 harness or result directory.
 
 ## 11. Risks and Unknowns
 
@@ -937,8 +934,8 @@ The coder produces:
 2. `spikes/001-gemm-parity/src/main.rs` — CubeCL HIP bf16 candidate
 3. `spikes/002-attention-conv-stft-parity/baseline_attn_conv_stft.py` — torch baselines
 4. `spikes/002-attention-conv-stft-parity/src/main.rs` — CubeCL HIP candidate
-5. `spikes/003-whisper-encoder-line/baseline_encoder.py` — CTranslate2 baseline
-6. `spikes/003-whisper-encoder-line/src/main.rs` — Burn Whisper encoder candidate
+5. **Not produced.** The spike-003 CTranslate2 baseline was not run; see the gate result at `spikes/perf-gate-results.md`.
+6. **Not produced.** The spike-003 Burn encoder candidate was not run; see the gate result at `spikes/perf-gate-results.md`.
 7. `spikes/perf-gate-results.md` — consolidated verdict
 8. Raw results: one JSON object per §8.3 per shape × batch, committed under
    each spike's `results/` directory, plus the fp32 reference files (§7) —
