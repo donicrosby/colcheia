@@ -60,15 +60,26 @@ The root `Cargo.toml` workspace:
 [workspace]
 members = ["crates/colcheia-whisper"]
 exclude = [
-    "spikes/*",
-    ".checkouts/*",
+    "spikes",
+    ".worktrees",
 ]
 ```
 
-The exclusion rule keeps every spike harness directory and every worktree
-building standalone against its own committed lock. The workspace has one
-root `Cargo.lock` resolving exactly one burn, one cubecl and one cubek at
-the pinned revs.
+The exclusion rule keeps every `[workspace]`-less spike harness and every
+worktree building standalone against its own committed lock. The bare
+directory names are functional: glob forms (`"spikes/*"`, `"spikes/**"`)
+break every nested `[workspace]`-less package, while the bare names exclude
+the entire tree under each prefix (VERIFIED — `cargo metadata --no-deps
+--locked --offline` at cargo 1.98.1; toy layout confirmation run, same
+toolchain). Fourteen
+harnesses carry no `[workspace]` table of their own and resolve through
+this exclusion: 001, 002, 004, 005, 005a, 006, 007, 008, 010,
+009/slice-1/harness, 009/slice-4/runner/hardware,
+011/correctness/harness, 012/runner/hardware, 102-npu-iron-gemm/driver.
+Four others carry their own `[workspace]` table
+(009/burn-admission, 009/burn-main-race, 013, 014) and are their own
+roots regardless. The workspace has one root `Cargo.lock` resolving exactly
+one burn, one cubecl and one cubek at the pinned revs.
 
 ### 2.2 `crates/colcheia-whisper/Cargo.toml`
 
@@ -90,8 +101,10 @@ name = "whisper-conform"
 path = "src/bin/conform.rs"
 ```
 
-VERIFIED — the dependency block is exactly the pin-bump harness's
-(`spikes/013-pin-bump/harness/Cargo.toml`), plus `burn-store`.
+VERIFIED — the three burn git dependencies match the pin-bump harness's
+(`spikes/013-pin-bump/harness/Cargo.toml`); the harness also carries
+`half`, `serde_json` and `sha2` which the model crate does not need,
+plus `burn-store` which the model crate adds.
 
 ### 2.3 Source layout
 
@@ -117,7 +130,10 @@ prefix because the crate itself is the model component of the engine.
 ## 3. Dtype policy
 
 **Decision.** The engine runs the checkpoint's own dtype, F16. bf16 is a
-measured comparison arm at M1.4 only.
+measured comparison arm at M1.4 only. The frontend (§4.1) is the sole
+exception: it computes its log-mel pipeline internally in f32 and casts to
+F16 at the output boundary, matching the reference's f32/f64 precision and
+avoiding F16 subnormal underflow at the 1e-10 clamp.
 
 **Evidence.**
 
@@ -127,8 +143,9 @@ measured comparison arm at M1.4 only.
 - The CTranslate2 baseline runs `compute_type="float16"`. M1.4 compares at
   the same width.
 - f16 is a fully supported element type in burn-cubecl at the pin: it
-  implements `CubeElement`, `FloatElement` and `MatmulElement` (VERIFIED —
-  `burn-cubecl/src/element.rs:55-62` at `b4c723732`).
+  implements `CubeElement` (:55-62), `FloatElement` (:63-76) and
+  `MatmulElement` (:79) (VERIFIED —
+  `crates/burn-cubecl/src/element.rs:55-79` at `b4c723732`).
 - The cubek attention tile-DSL routines register F16 as a verified query
   element (VERIFIED — `crates/cubek-attention/src/kernels/tensors.rs:279-283`
   at the cubek pin `736edc96`).
@@ -150,9 +167,10 @@ measured comparison arm at M1.4 only.
 - GELU runs through burn-cubecl's elementwise unary path (VERIFIED —
   `crates/burn-cubecl/src/ops/activation.rs:11-13` at `b4c723732`).
 - The safetensors store reads F16 bytes and maps them to Burn's `DType::F16`
-  through the `IdentityAdapter` (VERIFIED — `burn-store/src/bridge.rs`, the
-  dtype bridge preserves the stored dtype; ASSUMED the safetensors crate's
-  `DType` enum includes F16, which is the industry format's native width).
+  through the `IdentityAdapter` (VERIFIED —
+  `crates/burn-store/src/bridge.rs` at `b4c723732`; the dtype bridge preserves
+  the stored dtype; ASSUMED the safetensors crate's `DType` enum includes
+  F16, which is the industry format's native width).
 
 **Conversion at load.** No conversion — the safetensors bytes are F16, Burn
 loads them as f16 through the default identity path. A dtype conversion at
@@ -160,10 +178,16 @@ load is a decision the spec states; this one states the identity path.
 
 **What M1.4 measures.** The f16 encoder line at batch 1 and 16, plus a bf16
 comparison arm at the same batches. The bf16 arm weights are the same
-safetensors file loaded with a `HalfPrecisionAdapter` that casts F16 to
-BF16 (VERIFIED — `burn-store` exposes
-`HalfPrecisionAdapter` at `burn_store::HalfPrecisionAdapter`, line 97 of
-`lib.rs`).
+safetensors file loaded with `FloatCastAdapter::to(DType::BF16)`, which
+casts every float tensor to BF16 regardless of source dtype (VERIFIED —
+`crates/burn-store/src/adapter.rs:375-403` at `b4c723732`; that doc
+names exactly this use: "BF16 safetensors into an F16 model").
+`HalfPrecisionAdapter` only casts F16↔F32 and passes BF16 through
+unconverted (VERIFIED — `adapter.rs:356-361`: `DType::F16 => DType::F32,
+_ => return tensor`), so loading the F16 checkpoint through the
+HalfPrecisionAdapter yields the F16 arm again — the bf16 arm would silently
+not exist. The FloatCastAdapter is re-exported at
+`crates/burn-store/src/lib.rs:96` (block :95-98).
 
 ---
 
@@ -183,34 +207,66 @@ struct WhisperFrontend {
 }
 ```
 
-**Input:** raw audio waveform `(batch, samples)` at 16 kHz, in F16.
+**Input:** raw audio waveform `(batch, samples)` at 16 kHz.
 
-**Output:** log-mel spectrogram `(batch, 128, 3000)`, in F16.
+**Output:** log-mel spectrogram `(batch, 128, 3000)`, in F16 — computed
+internally in f32 and cast to F16 at the output, matching the reference's
+f32/f64 precision.
 
-**Pipeline:**
+**Pipeline** (VERIFIED against the pin-bump harness —
+`spikes/013-pin-bump/harness/src/runner.rs:290-304` at `main` tip
+`d9bd8bf`; torch reference parity 4.6e-08 at spike 013 README:113; this is
+the pipeline — the code follows it verbatim):
 
 1. STFT via `burn::signal::stft` with `StftOptions { n_fft: 400,
    hop_length: 160, win_length: Some(400), center: true, onesided: true }`
-   and a Hann window.
-   - VERIFIED — `burn-signal/src/functions/stft.rs:82` at `b4c723732`;
-     the `Default` is `n_fft=400`, matching Whisper's frontend.
+   and a Hann window. center/reflect matches the reference (VERIFIED —
+   `crates/burn-signal/src/functions/stft.rs:18` at `b4c723732`).
+   - VERIFIED — `stft.rs:82` at `b4c723732`; the `Default` is
+     `n_fft=400`, matching Whisper's frontend.
    - The `rfft` call inside `stft` routes to `bluestein_dft` when
      `n_fft` is 400 (non-power-of-two), VERIFIED —
-     `burn-signal/src/functions/fft.rs` at `b4c723732`.
+     `crates/burn-signal/src/functions/fft.rs` at `b4c723732`.
    - The chirp and kernel tables are built on the device at the tensor
      dtype, not in f64 on the host. ASSUMED — source path traced through
      `bluestein_dft` in `fft.rs`; the chirp is computed from `Tensor` ops
      on the backend.
 
-2. Magnitude: `sqrt(re² + im²)` from the STFT output `[..., n_frames,
-   n_freqs, 2]`.
+2. Power: `re*re + im*im` from the STFT output `[..., n_frames, n_freqs,
+   2]`. The reference computes power `|X|²` (`power=2.0`; torch path
+   `.abs()**2`), not magnitude. Done inline: extract the real and imaginary
+   slices, square and sum.
 
-3. Mel projection: matrix multiply with the 128×201 mel filterbank, stored
-   as a constant tensor in the frontend (not loaded from the safetensors
-   checkpoint — Whisper checkpoints do not ship the filterbank; the Hugging
-   Face `WhisperFeatureExtractor` computes it from the sampling rate).
+3. Frame drop: take `frames = dims[1] - 1` from the power tensor, then
+   `power.narrow(1, 0, frames)`. For a 30 s input at 16 kHz (480000
+   samples), the STFT with `hop_length=160` and `center=true` produces
+   3001 frames; dropping the last yields 3000 — matching the reference's
+   `log_spec[:, :-1]`.
 
-4. Log: `log10(clamp(magnitudes, min=1e-10))`.
+4. Mel projection: swap dims 1↔2 to get `(batch, n_freqs, 3000)` and matrix
+   multiply with the 128×201 mel filterbank — `mel_filterbank.unsqueeze::<3>()
+   .matmul(power)`. The filterbank is a constant tensor in the frontend (not
+   loaded from the safetensors checkpoint — Whisper checkpoints do not ship
+   the filterbank; the Hugging Face `WhisperFeatureExtractor` computes it
+   from the sampling rate).
+
+5. Log10 via natural log: `clamp_min(1e-10)`, `log()`, then
+   `mul_scalar(1.0 / LN_10)`. The floor 1e-10 in f32 is safe (f32's
+   smallest subnormal is ~1e-45); the spec's previous F16 path would
+   underflow at the same clamp value.
+
+6. Max-8 floor: compute `max` of the log-mel, then
+   `clamp_min(max / LN_10 - 8.0)`. The reference's
+   `np.maximum(log_spec, log_spec.max() - 8.0)` floors every log-mel bin at
+   8 below the frame's peak.
+
+7. Normalize: `(x + 4.0) / 4.0`. The reference's `(log_spec + 4.0) / 4.0`
+   maps the log-mel into [0, 1].
+
+All steps — STFT through normalize — compute in f32. The final cast to F16
+happens at the frontend's output boundary. This is the only pipeline stage
+that internally uses f32; §3 states this as the exception to "F16
+throughout."
 
 **Decision 3 consequence.** The engine calls burn-signal's native STFT with
 `n_fft = 400`. The spike's `rfft_400`
@@ -320,28 +376,41 @@ let out = attention(
 // out: (batch, 20, seq, 64) → reshape to (batch, seq, 1280)
 ```
 
-VERIFIED — compiles at the pin (scratch crate `m1-api-check`).
+The `reshape + swap_dims` layout from `(batch, seq, d_model)` to
+`(batch, 20, seq, 64)` follows the (batch, heads, seq, dim) convention
+used by the pin-bump harness's attention cell — q/k/v as `Tensor<4>`
+at the same pin (VERIFIED —
+`spikes/013-pin-bump/harness/src/runner.rs:220-227`). ASSUMED — the
+reshape/swap_dims ordering has not been runtime-verified against the
+attention routine's layout expectation; a transposed head/seq dimension
+would be caught by the conformance harness (§6.1), whose golden logits
+test compares every output element against the torch reference.
 
 **What the HIP backend dispatches to at the pin:**
 
 1. `burn::tensor::module::attention` calls `ModuleOps::attention` on
-   `CubeBackend` (VERIFIED — `burn-cubecl/src/ops/module.rs:491-510`).
+   `CubeBackend` (VERIFIED —
+   `crates/burn-cubecl/src/ops/module.rs:491-510` at `b4c723732`).
 2. `ModuleOps::attention` calls `kernel::attention::attention(...,
    Default::default())`.
 3. The default `AttentionStrategy` is `Autotune` (VERIFIED —
-   `burn-cubecl/src/kernel/attention/base.rs:22-32`).
+   `crates/burn-cubecl/src/kernel/attention/base.rs:22-32` at
+   `b4c723732`).
 4. `Autotune` checks `forward_serves` — routines take the elements, no
    bias, no masked cache, no softcap, visibility ok (VERIFIED —
-   `burn-cubecl/src/kernel/attention/tile.rs:93-106`).
+   `crates/burn-cubecl/src/kernel/attention/tile.rs:93-106` at
+   `b4c723732`).
 5. Whisper encoder attention passes all checks: F16 is in
    `AttentionTensors::VERIFIED` (VERIFIED —
-   `cubek-attention/src/kernels/tensors.rs:279-283`), unmasked, no bias, no
+   `crates/cubek-attention/src/kernels/tensors.rs:279-283` at
+   `736edc96`), unmasked, no bias, no
    softcap, query heads (20) divide evenly over key heads (20), equal
    sequence lengths.
 6. The autotune races cubek's tile-DSL routines: `CubeStagedAttentionRoutine`,
    `CubeShuffleAttentionRoutine`, four `Hypercube*` variants, with
    `UnitAttentionRoutine` as the floor (VERIFIED —
-   `burn-cubecl/src/kernel/attention/tune/forward.rs:128-176`).
+   `crates/burn-cubecl/src/kernel/attention/tune/forward.rs:128-176` at
+   `b4c723732`).
 7. The old "Stage seq_q must divide problem seq_q" error was from
    `BlackboxAccelerated`, which is NOT in the autotune candidate list at
    this pin (VERIFIED — `forward.rs` lists no `BlackboxAccelerated`).
@@ -602,9 +671,11 @@ does not re-probe them (out of scope for a design card).
 before and after the forward pass. Ten-call warm-up. Five timed repetitions
 at batch 1 and batch 16. Report min and median.
 
-**Baseline (CTranslate2).** `model.encode(features)` timed with wall clock,
-`torch.cuda.synchronize()` barriers before and after. Same warm-up and
-repetition count.
+**Baseline (CTranslate2).** `model.encode(features)` timed with wall clock
+between `torch.cuda.synchronize()` brackets — encode returns a host array
+and syncs on the copy, so the barriers are measurement discipline only
+(matching the candidate's `client.sync()` brackets in purpose, not
+correctness). Same warm-up and repetition count.
 
 The comparison is valid because both sides share one kernel driver and one
 GPU, with named userspace versions in the record (AGENTS.md, Benchmarks).
@@ -697,7 +768,18 @@ verifiable.
 ### Package A: workspace and encoder module (M1.1, ~3 days)
 
 - Create `crates/colcheia-whisper/` with the Cargo.toml above.
-- Add it to the root workspace.
+- Add it to the root workspace with `exclude = ["spikes", ".worktrees"]`.
+- **Acceptance — workspace exclusion.** On the pinned toolchain (cargo
+  1.98.1), `cargo metadata --no-deps --locked --offline` must succeed in
+  all fourteen `[workspace]`-less harness directories listed in §2.1, each
+  reporting `workspace_root` equal to the harness directory. The same check
+  must pass inside one pre-workspace worktree harness (pick any existing
+  `spikes/*/` tree, copy it into a disposable worktree subdirectory, verify
+  the copy resolves standalone, then delete it). The glob
+  forms `"spikes/*"` and `"spikes/**"` are functionally broken — every
+  `[workspace]`-less harness under them fails `cargo metadata` with
+  "current package believes it's in a workspace when it's not"; only the
+  bare directory names work (VERIFIED — toy layout test, same toolchain).
 - Implement `WhisperFrontend`, `ConvStem`, `WhisperEncoderBlock`,
   `WhisperEncoder` as specified.
 - The frontend hardcodes the Hann window and mel filterbank as constants
@@ -817,13 +899,23 @@ verifiable.
    ConvOptions}` is the import path; `burn::signal::{stft, StftOptions}` is
    the frontend import.
 
+15. **The softmax decomposition is ASSUMED.** Burn-cubecl has no softmax
+   override at the pin; burn-backend's default composes
+   `max_dim/sub/exp/sum_dim/div` (VERIFIED —
+   `crates/burn-backend/src/backend/ops/activation.rs:235-241` at
+   `b4c723732`). No cubek softmax gate exists at the pins, so the runtime
+   path on HIP is assumed to decompose into reduce + elementwise primitives
+   (§3).
+
 ---
 
 ## Sources cited
 
 - Pin bump harness: `spikes/013-pin-bump/harness/Cargo.toml` (this repository,
-  `main` tip `d9bd8bf`)
-- Pin bump README: `spikes/013-pin-bump/README.md` (verdict VALIDATED)
+  `main` tip `d9bd8bf`); `src/runner.rs` (pipeline at :290-304, attention
+  cell at :220-227)
+- Pin bump README: `spikes/013-pin-bump/README.md` (verdict VALIDATED; torch
+  reference parity 4.6e-08 at :113)
 - Conv retime README: `spikes/014-conv-retime/README.md` (verdict VALIDATED)
 - Bluestein spike: `spikes/010-stft-bluestein-400/RESULTS.md` and `README.md`
   (verdict VALIDATED; precise oracle numbers at RESULTS.md)
@@ -836,12 +928,14 @@ verifiable.
   - `crates/burn-cubecl/src/kernel/attention/base.rs:22-32` (strategy default)
   - `crates/burn-cubecl/src/kernel/attention/tile.rs:93-106` (forward_serves)
   - `crates/burn-cubecl/src/kernel/attention/tune/forward.rs:128-176` (autotune candidates)
-  - `crates/burn-cubecl/src/element.rs:55-62` (f16 impls)
+  - `crates/burn-cubecl/src/element.rs:55-79` (f16 CubeElement/FloatElement/MatmulElement)
   - `crates/burn-cubecl/src/ops/activation.rs:11-13` (GELU)
-  - `crates/burn-backend/src/backend/ops/modules/base.rs:1168` (LayerNorm)
-  - `crates/burn-signal/src/functions/stft.rs:82` (stft signature)
+  - `crates/burn-backend/src/backend/ops/modules/base.rs:1168` (LayerNorm default)
+  - `crates/burn-backend/src/backend/ops/activation.rs:235-241` (softmax decomposition)
+  - `crates/burn-signal/src/functions/stft.rs:18` (center/reflect), `:82` (stft signature)
   - `crates/burn-signal/src/functions/fft.rs` (bluestein_dft path)
-  - `crates/burn-store/src/lib.rs` (SafetensorsStore, KeyRemapper, adapters)
+  - `crates/burn-store/src/lib.rs:95-98` (re-exports)
+  - `crates/burn-store/src/adapter.rs:356-361` (HalfPrecisionAdapter), `:375-403` (FloatCastAdapter)
   - `crates/burn-store/src/bridge.rs` (dtype bridge)
 - Fork clone at `736edc96`:
   - `crates/cubek-attention/src/kernels/tensors.rs:279-283` (VERIFIED elements)
