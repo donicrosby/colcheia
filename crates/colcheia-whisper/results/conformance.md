@@ -42,35 +42,38 @@ the baseline is the torch F16 output against the same fp32 reference.
 
 | | P50 | P95 | P99 | P100 |
 |---|---|---|---|---|
-| candidate (Burn F16) | 1.2679 | 1.3494 | 1.3709 | 1.4365 |
+| candidate (Burn F16) | 0.009484 | 0.014500 | 0.018037 | 0.032180 |
 | baseline (torch F16) | 0.003914 | 0.005435 | 0.006474 | 0.014483 |
 
-NaN 0, Inf 0. Ratio candidate/baseline **323.9**. Rule `RFE_candidate ≤ 2 ×
-RFE_baseline` → **FAIL** (1.2679 > 0.007828).
+NaN 0, Inf 0. Ratio candidate/baseline **2.423**. Rule `RFE_candidate ≤ 2 ×
+RFE_baseline` → **FAIL** (0.009484 > 0.007828), by a factor of 1.21.
 
-The candidate is not merely imprecise: it is uncorrelated with the reference.
-Over the flattened `(1500, 1280)` output the candidate/reference correlation is
-**0.085** (the torch F16 baseline's is 0.99999), the candidate's standard
-deviation is 0.408 against the reference's 0.476, and its range is
-`[-2.96, 4.08]` against `[-9.74, 11.03]`. Shifting the candidate against the
-reference by ±3 positions does not raise the correlation above 0.015, and no
-candidate row's best-matching reference row is its own (best |corr| ≈ 0.22–0.29
-at unrelated rows), so the output is not a shift or a permutation of the
-reference.
+**The harness found and fixed one defect.** The attention output was reshaped
+from `(batch, heads, seq, dim)` straight to `(batch, seq, d_model)` without the
+inverse `swap_dims(1, 2)`. A `reshape` is a flat reinterpretation, so that
+mapping scrambles the head and sequence axes: the projection that follows saw
+garbage, and the encoder output was uncorrelated with the reference (flattened
+correlation **0.085** against the baseline's 0.99999; candidate standard
+deviation 0.408 against the reference's 0.476; range `[-2.96, 4.08]` against
+`[-9.74, 11.03]`). Shifting the candidate against the reference by ±3 positions
+did not raise the correlation above 0.015, and no candidate row's best-matching
+reference row was its own, so the output was not a shift or a permutation.
 
-The defect is input-independent. Re-running the same sub-test against
-references generated for a **zeros** mel and for a **realistic** log-mel (the
-torch `WhisperFeatureExtractor`'s fp32 output) both fail the same way:
+Inserting the missing `swap_dims(1, 2)` before the reshape (commit
+`fix(encoder): restore the attention output's head and sequence layout`) drops
+the candidate P50 from 1.2679 to 0.009484 — a factor of 134 — and the ratio
+from 323.9 to 2.423. The defect was input-independent: the same sub-test
+against references generated for a **zeros** mel and for a **realistic**
+log-mel (the torch `WhisperFeatureExtractor`'s fp32 output) failed the same way
+before the fix (P50 1.3628 and 1.3812, ratios 92.3 and 99.0).
 
-| input | candidate P50 | baseline P50 | ratio |
-|---|---|---|---|
-| golden random mel | 1.2679 | 0.003914 | 323.9 |
-| zeros mel | 1.3628 | 0.014766 | 92.3 |
-| realistic log-mel | 1.3812 | 0.013957 | 99.0 |
-
-This is a structural defect in the encoder (or in how the loader maps the
-checkpoint onto it), not a numerical-tolerance miss. It is the conformance
-harness doing its job; the module/loader review owns the fix.
+The residual 2.42× is a further finding: the Burn F16 encoder is about 2.4×
+less accurate than torch F16 against the same fp32 reference, above the 2×
+line. The absolute error is small (0.0095 against 0.0039), consistent with a
+different F16 accumulation order rather than a structural defect, but it is not
+isolated here. The candidate is now correlated with the reference, so the
+structural defect is resolved; the tolerance miss is for the encoder-line
+package to diagnose.
 
 ## §6.2 Frontend — **PASS**
 
