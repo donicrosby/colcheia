@@ -431,9 +431,8 @@ struct EmbedPositions {
 struct WhisperEncoder {
     stem: ConvStem,
     embed_positions: EmbedPositions,
-    layer_norm: LayerNorm,       // pre-encoder layer norm
     layers: Vec<WhisperEncoderBlock>,  // 32 blocks
-    final_layer_norm: LayerNorm,
+    layer_norm: LayerNorm,
 }
 ```
 
@@ -443,10 +442,9 @@ struct WhisperEncoder {
 2. Transpose to `(batch, 1500, 1280)` — Burn's `Linear` expects the feature
    dimension last.
 3. Add positional embedding: `x = x + embed_positions.weight.unsqueeze::<3>(0)`
-4. `x = layer_norm(x)`
-5. For each `layer` in `layers`: `x = layer(x)`
-6. `x = final_layer_norm(x)`
-7. Return `(batch, 1500, 1280)`
+4. For each `layer` in `layers`: `x = layer(x)`
+5. `x = layer_norm(x)`
+6. Return `(batch, 1500, 1280)`
 
 The positional embedding is wrapped in an `EmbedPositions` struct so the
 `Module` derive visits its `weight` field as `embed_positions.weight` —
@@ -492,8 +490,6 @@ The loader strips `model.encoder.` from every key. The mapping is one-to-one:
 | `model.encoder.layers.{n}.fc1.bias` | `layers.{n}.fc1.bias` |
 | `model.encoder.layers.{n}.fc2.weight` | `layers.{n}.fc2.weight` |
 | `model.encoder.layers.{n}.fc2.bias` | `layers.{n}.fc2.bias` |
-| `model.encoder.final_layer_norm.weight` | `final_layer_norm.weight` |
-| `model.encoder.final_layer_norm.bias` | `final_layer_norm.bias` |
 
 The `embed_positions.weight` path is a one-to-one rename of the checkpoint
 key after the `model.encoder.` strip. The `EmbedPositions` wrapper struct
@@ -507,10 +503,9 @@ not. The default `IdentityAdapter` preserves the dtype without conversion
 `applier.rs:211`; all at `b4c723732`).
 
 Note: the checkpoint keys use `final_layer_norm` inside each layer block
-(`model.encoder.layers.{n}.final_layer_norm.*`) AND at the top level
-(`model.encoder.final_layer_norm.*`). The module tree mirrors this: each
-block has a `final_layer_norm` field, and the encoder has one after the
-blocks.
+ONLY (`model.encoder.layers.{n}.final_layer_norm.*`), not at the top level.
+The top-level post-blocks LayerNorm is `model.encoder.layer_norm.*`, which
+maps to the encoder's `layer_norm` field applied after the 32 blocks.
 
 ---
 
@@ -715,7 +710,7 @@ exists at the pin but its tracing overhead is unmeasured on this GPU; the
 sync-bracketed method is the same as the perf gate's and gives wall-clock
 stage times):
 
-1. **Frontend** (audio → mel): `stft` + magnitude + mel projection + log.
+1. **Frontend** (audio → mel): `stft` + power (`|X|²`) + mel projection + log.
    Its share is Decision 3's 1 percent reversal line.
 
 2. **Conv stem** (conv1 + GELU + conv2 + GELU): Decision 2's 1.0 percent
