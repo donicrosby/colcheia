@@ -74,3 +74,7 @@ fn key_remapper() -> KeyRemapper {
     ])
     .expect("static Whisper checkpoint key patterns must compile")
 }
+
+#[cfg(test)]
+#[path = "loader/tests.rs"]
+mod tests;
