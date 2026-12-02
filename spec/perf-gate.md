@@ -468,6 +468,26 @@ selected kernel at runtime.
 `client.sync()` before and after. Five repetitions after the ten-call
 untimed warm-up.
 
+#### 4.2.1 Amendment (2026-12-01): pins and dtype for M1
+
+The spike 003 re-run (M1.4) uses the pins from the pin bump, not the old
+pins of the original spec. The dependency block is from
+`spikes/013-pin-bump/harness/Cargo.toml`:
+
+```toml
+burn = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", features = ["rocm", "signal"] }
+burn-cubecl = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", features = ["hip", "fft"] }
+burn-signal = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", features = ["rocm"] }
+```
+
+The candidate dtype is F16 (the checkpoint's own dtype). bf16 is a measured
+comparison arm. The Burn Whisper encoder module is `WhisperEncoder` as
+designed in `spec/m1-whisper-encoder.md`. The CTranslate2 baseline (§4.1,
+§5.5) is unchanged — same speakeasy image, same `compute_type="float16"`.
+
+The encoder module at the new pins takes input `(batch, 128, 3000)` in F16
+and returns `(batch, 1500, 1280)` in F16.
+
 ### 4.3. Pass / Fail
 
 No hard gate. RTF recorded and compared. Findings inform feasibility: RTF
@@ -579,8 +599,9 @@ ones.
   this hardware; a correct CubeCL kernel lands near it, while a wrong kernel
   (transposed operands, wrong accumulation, bad tiling) blows past 2×.
 - fp16 in spike 003 uses the same baseline-relative rule (the CTranslate2
-  baseline is fp16; the Burn candidate runs bf16, and the comparison is made
-  against the same fp32 reference on both sides).
+  baseline is fp16; the Burn candidate runs F16, with bf16 as a measured
+  comparison arm; the comparison is made against the same fp32 reference on
+  both sides).
 
 **What counts as numerics failure:** `RFE_candidate > 2 × RFE_baseline`, any
 NaN or Inf in the candidate output, or a missing reference. If the BASELINE
