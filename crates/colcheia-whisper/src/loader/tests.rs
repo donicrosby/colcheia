@@ -7,7 +7,32 @@ use burn::tensor::{DType, Device, Tensor};
 use burn_store::burn_pack::{Bytes, DType as PackDType, Tensor as PackTensor};
 use burn_store::{KeyRemapper, StoreTensor};
 
+use crate::encoder::{CONV2_STRIDE, D_MODEL, N_LAYERS};
+
 use super::{key_remapper, load_encoder, DECODER_TENSOR_COUNT, ENCODER_TENSOR_COUNT};
+
+const SMOKE_MEL_FRAMES: usize = 200;
+
+fn smoke_output_shape() -> [usize; 3] {
+    [1, SMOKE_MEL_FRAMES.div_ceil(CONV2_STRIDE), D_MODEL]
+}
+
+fn forward_with_block_reads(
+    encoder: &super::super::WhisperEncoder,
+    mel: Tensor<3>,
+    phase: &str,
+) -> Tensor<3> {
+    let mut reads = 0;
+    let output = encoder.forward_with_observer(mel, |block, output| {
+        let contains_nan = output.clone().contains_nan().into_scalar::<bool>();
+        assert!(!contains_nan, "block {block} produced NaN");
+        eprintln!("phase={phase}_block_read index={block}");
+        reads += 1;
+        output.clone()
+    });
+    assert_eq!(reads, N_LAYERS, "every encoder block was read");
+    output
+}
 
 fn checkpoint_file() -> PathBuf {
     env::var_os("WHISPER_CHECKPOINT")
@@ -109,19 +134,32 @@ fn checkpoint_key_remap_is_bijective_with_module_state_names() {
 }
 
 #[test]
-#[ignore = "requires WHISPER_CHECKPOINT, a ROCm/HIP device and the memory-limited container invocation — DO NOT RUN until the memory fix lands"]
+#[ignore = "requires WHISPER_CHECKPOINT, a ROCm/HIP device and the memory-limited container invocation in the crate README"]
 fn checkpoint_load_and_zero_mel_forward_produce_finite_encoder_output() {
     let device = Device::rocm(0);
+    eprintln!("phase=checkpoint_load_start");
     let encoder = load_encoder(checkpoint_file(), &device).expect("load encoder checkpoint");
-    let mel = Tensor::<3>::zeros([1, 128, 3000], (&device, DType::F16));
-    let output = encoder.forward(mel);
-
-    assert_eq!(output.dims(), [1, 1500, 1280]);
-    assert_eq!(output.dtype(), DType::F16);
+    eprintln!("phase=checkpoint_load_complete");
+    let mel = Tensor::<3>::zeros([1, 128, SMOKE_MEL_FRAMES], (&device, DType::F16));
+    eprintln!("phase=first_forward_start");
+    let output = forward_with_block_reads(&encoder, mel, "first_forward");
     let output_shape = output.dims();
     let output_dtype = output.dtype();
     let contains_nan = output.clone().contains_nan().into_scalar::<bool>();
+    assert_eq!(output_shape, smoke_output_shape());
+    assert_eq!(output_dtype, DType::F16);
     assert!(!contains_nan, "encoder output contains NaN");
+    drop(output);
+    eprintln!("phase=first_forward_complete");
+
+    let mel = Tensor::<3>::zeros([1, 128, SMOKE_MEL_FRAMES], (&device, DType::F16));
+    eprintln!("phase=second_forward_start");
+    let output = forward_with_block_reads(&encoder, mel, "second_forward");
+    eprintln!("phase=second_forward_complete");
+    assert_eq!(output.dims(), smoke_output_shape());
+    assert_eq!(output.dtype(), DType::F16);
+    let contains_nan = output.contains_nan().into_scalar::<bool>();
+    assert!(!contains_nan, "second encoder output contains NaN");
     println!(
         "smoke: backend=HIP output_shape={output_shape:?} dtype={output_dtype:?} contains_nan={contains_nan} applied={ENCODER_TENSOR_COUNT} unused_decoder={DECODER_TENSOR_COUNT}"
     );

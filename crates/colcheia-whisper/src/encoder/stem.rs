@@ -8,6 +8,8 @@ use burn::tensor::{Device, Tensor};
 
 use super::{D_MODEL, N_MELS};
 
+pub(crate) const CONV2_STRIDE: usize = 2;
+
 /// Two strided convolutions with GELU: `(batch, 128, 3000)` ->
 /// `(batch, 1280, 1500)` (spec §4.2).
 #[derive(Module, Debug)]
@@ -25,7 +27,7 @@ impl ConvStem {
             .init(device);
         // conv2: Conv1d(1280, 1280, kernel_size=3, stride=2, padding=1).
         let conv2 = Conv1dConfig::new(D_MODEL, D_MODEL, 3)
-            .with_stride(2)
+            .with_stride(CONV2_STRIDE)
             .with_padding(PaddingConfig1d::Explicit(1, 1))
             .init(device);
 
