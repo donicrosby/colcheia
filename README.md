@@ -56,7 +56,7 @@ The protocol and its thresholds live in the `colcheia-spikes` repository at comm
 ## Layout
 
 - The spikes live in their own repository, `colcheia-spikes`, a sibling
-  repository and project folder in the `colcheia` project.
+  repository registered as a project folder in `colcheia`.
   A path written `spikes/<rest>` in this repository's documents means `<rest>`
   in the `colcheia-spikes` repository at commit
   `4174d79bd2e258f933ad2b2d3190861ec711b826`.
