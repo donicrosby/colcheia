@@ -154,6 +154,11 @@ WHISPER_RTF_BINARY=/target/release/whisper-rtf \
 python3 scripts/run_rtf_measurement.py
 ```
 
+The runner's batch-1 RSS watchdog defaults to 10 GiB; the recorded measurement
+used a 3 GiB budget. The documented invocation above uses the current 10 GiB
+default. The batch-16 RSS watchdog is 34 GiB. The autotune-on pre-tune enforces
+a 10 GiB RSS watchdog and a 6 GiB GTT-delta watchdog.
+
 `scripts/autotune_characterization.py` runs one bounded autotune-on forward
 under the documented cgroup and watchdog with `CUBECL_DEBUG_LOG` set, and
 records where the tuner was when its wall cap fired. Both scripts are

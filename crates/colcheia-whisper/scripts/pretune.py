@@ -9,8 +9,9 @@ per cache before a measurement run; a warm cache is then the normal case.
 
 It records the wall time, the log size and line count, the compilation count
 (the ``[END_KERNEL_COMPILATION]`` markers), the cache directory size, the peak
-container RSS and GTT delta, and the co-tenant snapshot. A wall cap bounds each
-session; a session that does not finish is reported by where the log stopped.
+container RSS and GTT delta, and the co-tenant snapshot. A 10 GiB RSS watchdog,
+the GTT-delta watchdog and a wall cap bound each session; a session that does
+not finish is reported by where the log stopped.
 
 Environment (the measured RTF runner's variables, plus the two caps):
 
@@ -27,6 +28,7 @@ Environment (the measured RTF runner's variables, plus the two caps):
 - ``WHISPER_PRETUNE_CGROUP``    cgroup memory limit, no swap (default ``12g``)
 - ``WHISPER_PRETUNE_CAP_SECONDS`` wall cap per batch (default ``5400``)
 - ``WHISPER_PRETUNE_GTT_LIMIT_BYTES`` GTT-delta abort (default ``6`` GiB)
+- The pre-tune RSS abort is fixed at ``10`` GiB.
 
 The runner writes its evidence under ``crates/colcheia-whisper/results/raw/``
 (ignored); the raw CubeCL debug log is kept beside the JSON summary.
@@ -60,6 +62,7 @@ BATCHES = [int(b) for b in os.environ.get("WHISPER_PRETUNE_BATCHES", "1,16").spl
 CGROUP = os.environ.get("WHISPER_PRETUNE_CGROUP", "12g")
 CAP_SECONDS = int(os.environ.get("WHISPER_PRETUNE_CAP_SECONDS", "5400"))
 GTT_LIMIT = int(os.environ.get("WHISPER_PRETUNE_GTT_LIMIT_BYTES", str(6 * 1024**3)))
+RSS_LIMIT = 10 * 1024**3
 HOST_FLOOR = 40 * 1024**3
 GPU_TENANTS = ["comfyui", "lemonade-server", "speakeasy", "insanely-fast-whisper-rocm"]
 SAMPLE_SECONDS = 15.0
@@ -110,6 +113,14 @@ def rss_of(memory):
         return None
     scale = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
     return int(float(match.group(1)) * scale[match.group(2)])
+
+
+def watchdog_reason(rss_bytes, gtt_delta_bytes):
+    if rss_bytes is not None and rss_bytes > RSS_LIMIT:
+        return f"rss>{RSS_LIMIT}"
+    if gtt_delta_bytes > GTT_LIMIT:
+        return f"gtt_delta>{GTT_LIMIT}"
+    return None
 
 
 def snapshot(container, excluded=()):
@@ -172,7 +183,8 @@ def warm_batch(batch):
     summary_path = out / "pretune.json"
     record = {
         "batch": batch, "image": IMAGE, "binary": BINARY, "cgroup": CGROUP,
-        "hard_cap_seconds": CAP_SECONDS, "gtt_limit_bytes": GTT_LIMIT,
+        "hard_cap_seconds": CAP_SECONDS, "rss_limit_bytes": RSS_LIMIT,
+        "gtt_limit_bytes": GTT_LIMIT,
         "cache_bytes_before": cache_bytes(), "samples": [], "events": [],
         "gpu_at_start": snapshot(name, excluded={name}),
         "started_unix": time.time(),
@@ -184,6 +196,7 @@ def warm_batch(batch):
     deadline = time.monotonic() + CAP_SECONDS
     baseline_gtt = integer(GPU_SYSFS / "mem_info_gtt_used")
     peaks = {"rss_bytes": 0, "gtt_delta_bytes": 0}
+    watchdog_abort = {"reason": None}
     stop = threading.Event()
 
     def monitor():
@@ -203,11 +216,15 @@ def warm_batch(batch):
                 sample["tuner_log_tail"] = text[-1000:]
             record["samples"].append(sample)
             summary_path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
-            if delta > GTT_LIMIT:
+            watchdog_abort["reason"] = watchdog_reason(
+                sample["container_rss_bytes"], delta
+            )
+            if watchdog_abort["reason"]:
                 subprocess.run(["docker", "kill", name], capture_output=True, text=True)
                 return
 
     outcome = "no_ready"
+    monitor_thread = None
     try:
         ready_deadline = time.monotonic() + 600
         while time.monotonic() < ready_deadline:
@@ -219,7 +236,8 @@ def warm_batch(batch):
                 outcome = "unknown"
                 break
         if outcome == "unknown":
-            threading.Thread(target=monitor, daemon=True).start()
+            monitor_thread = threading.Thread(target=monitor, daemon=True)
+            monitor_thread.start()
             process.stdin.write(json.dumps({"operation": "warmup", "batch": batch}) + "\n")
             process.stdin.flush()
             record["events"].append({"event": "warmup_requested", "batch": batch,
@@ -246,7 +264,11 @@ def warm_batch(batch):
         except subprocess.TimeoutExpired:
             process.kill()
         stop.set()
+        if monitor_thread is not None:
+            monitor_thread.join(timeout=SAMPLE_SECONDS + 1)
+        outcome = watchdog_abort["reason"] or outcome
         record["outcome"] = outcome
+        record["watchdog_abort"] = watchdog_abort["reason"]
         record["ended_unix"] = time.time()
         record["elapsed_seconds"] = round(record["ended_unix"] - record["started_unix"], 1)
         record["watchdog_peaks"] = peaks
