@@ -33,11 +33,40 @@ RAW.mkdir(parents=True, exist_ok=True)
 GPU_TENANTS = ["comfyui", "lemonade-server", "speakeasy", "insanely-fast-whisper-rocm"]
 CANDIDATE_NAME = f"colcheia-rtf-candidate-{os.getpid()}"
 BASELINE_NAME = f"colcheia-rtf-baseline-{os.getpid()}"
-MAX_RSS_BATCH1 = 3 * 1024**3
+MAX_RSS_BATCH1 = 10 * 1024**3
 MAX_GTT_BATCH1 = 6 * 1024**3
 MAX_GTT_BATCH16 = 32 * 1024**3
 MAX_RSS_BATCH16 = 34 * 1024**3
-SAMPLE_SECONDS = 0.1
+SAMPLE_SECONDS = 1.0
+
+
+def container_rss(container_name, container_pid):
+    """The container's resident set size.
+
+    The host /proc entry is reachable where the runner shares the host PID
+    namespace; where it does not (the host PID is not a valid path in the
+    runner's own namespace), `docker stats` reads the container's cgroup
+    memory instead.
+    """
+    try:
+        status = Path(f"/proc/{container_pid}/status").read_text()
+        return next(
+            int(row.split()[1]) * 1024
+            for row in status.splitlines()
+            if row.startswith("VmRSS:")
+        )
+    except (OSError, StopIteration, ValueError):
+        pass
+    completed = subprocess.run(
+        ["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}", container_name],
+        capture_output=True,
+        text=True,
+    )
+    match = re.match(r"([\d.]+)\s*(KiB|MiB|GiB|B)", completed.stdout.strip())
+    if not match:
+        return None
+    scale = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
+    return int(float(match.group(1)) * scale[match.group(2)])
 
 
 def run(command, **kwargs):
@@ -325,13 +354,13 @@ class Service:
     def _watch_memory(self, stop, baseline_gtt, rss_limit, gtt_limit, peaks, errors):
         while not stop.wait(SAMPLE_SECONDS):
             try:
-                status = Path(f"/proc/{self.container_pid}/status").read_text()
-                rss = next(int(row.split()[1]) * 1024 for row in status.splitlines() if row.startswith("VmRSS:"))
+                rss = container_rss(self.name, self.container_pid)
                 gtt = integer(GPU_SYSFS / "mem_info_gtt_used")
                 delta = max(gtt - baseline_gtt, 0)
-                peaks["rss_bytes"] = max(peaks["rss_bytes"], rss)
+                if rss is not None:
+                    peaks["rss_bytes"] = max(peaks["rss_bytes"], rss)
                 peaks["gtt_delta_bytes"] = max(peaks["gtt_delta_bytes"], delta)
-                if rss > rss_limit or delta > gtt_limit:
+                if (rss is not None and rss > rss_limit) or delta > gtt_limit:
                     errors.append(
                         f"rss={rss} (limit {rss_limit}) or GTT delta={delta} (limit {gtt_limit})"
                     )

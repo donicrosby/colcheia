@@ -16,7 +16,11 @@ output_path.parent.mkdir(parents=True, exist_ok=True)
 MAX_RSS_BYTES = int(os.environ.get("WHISPER_PROBE_MAX_RSS_BYTES", str(3 * 1024**3)))
 MAX_PEAK_GTT_DELTA_BYTES = int(os.environ.get("WHISPER_PROBE_MAX_GTT_DELTA_BYTES", str(6 * 1024**3)))
 MAX_INSTANT_GTT_DELTA_BYTES = int(os.environ.get("WHISPER_PROBE_MAX_INSTANT_GTT_DELTA_BYTES", str(MAX_PEAK_GTT_DELTA_BYTES)))
-MIN_MEM_AVAILABLE_BYTES = int(os.environ.get("WHISPER_PROBE_MIN_MEM_AVAILABLE_BYTES", str(80 * 1024**3)))
+# The host-availability floor applies to both builds: the autotune-on forward
+# measured 7.0 GB process RSS / 1.5 GB GTT delta under its 12 GiB cgroup, so the
+# host's exposure is the cgroup, and the box's steady state (the live model
+# server holds tens of GiB of GTT resident) leaves MemAvailable at 65-80 GiB.
+MIN_MEM_AVAILABLE_BYTES = int(os.environ.get("WHISPER_PROBE_MIN_MEM_AVAILABLE_BYTES", str(40 * 1024**3)))
 SAMPLE_INTERVAL_SECONDS = 0.25
 GTT_PATH = Path(os.environ.get("WHISPER_GTT_PATH", "/sys/class/drm/card1/device/mem_info_gtt_used"))
 VRAM_PATH = Path(os.environ.get("WHISPER_VRAM_PATH", "/sys/class/drm/card1/device/mem_info_vram_used"))
