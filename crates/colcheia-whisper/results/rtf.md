@@ -18,8 +18,10 @@ every timed forward.
 - Baseline: `WhisperModel.encode(features)` with `features` a `(128, 3000)`
   float32 mel — the caller must NOT pre-batch, `encode` adds the batch
   dimension itself — in a throwaway container from
-  `ghcr.io/donicrosby/speakeasy:rocm` (CTranslate2 4.8.2, torch 2.14.0+rocm10.1.0,
-  HIP 7.16.26385) with the models volume mounted read-only, `compute_type="float16"`.
+  `ghcr.io/donicrosby/speakeasy:rocm` (CTranslate2 4.8.2, faster-whisper 1.2.1,
+  torch 2.14.0+rocm10.1.0, HIP 7.16.26385), the model the
+  `mobiuslabsgmbh/faster-whisper-large-v3-turbo` snapshot, with the models
+  volume mounted read-only, `compute_type="float16"`.
   Ten-call warm-up, wall clock between `torch.cuda.synchronize()` brackets.
 - Both arms consume the same committed mel (`golden/mel_input_f16.npy`).
 - Arms interleave candidate, baseline, candidate, baseline … so drift hits
@@ -126,10 +128,13 @@ record is in `results/raw/rtf-host/raw.jsonl`.
 | host `MemAvailable` | 101.2–101.5 GB | 100.9–101.0 GB |
 | host load average (1 min) | 3.36–3.86 | 3.4–3.9 |
 
-The aggregate GTT counter includes the arm's own HIP context: roughly 3.9 GB of
-the batch-1 aggregate is not attributed to any co-tenant. The difference
-between the two batches' aggregate figures is the candidate's batch-16
-activations plus cache growth.
+The aggregate GTT counter includes both arms' own HIP contexts (the arm
+containers are excluded from the per-container attribution): roughly 3.9 GB of
+the batch-1 aggregate is not attributed to any co-tenant. The batch-16
+snapshots were taken after the baseline arm's container closed, so the
+aggregate drops from 13 262 794 752 to 9 373 519 872 bytes (−3.89 GB): the
+difference reflects the released baseline context plus the candidate's batch-16
+activation and cache growth, which pushes the counter back up.
 
 ## Dtype of the comparison
 
@@ -176,6 +181,10 @@ made.
 
 ## Not measured
 
+- The frontend (audio → mel), §7.4's stage 1: this is an encoder-only window
+  that starts at the committed mel input, so the frontend's share of the 30 s
+  window — Decision 3's 1 percent reversal line — is out of this breakdown and
+  is not this window's to measure.
 - Autotune-on RTF or completion time: both bounded attempts hit the 600 s cap.
 - The autotune stall's exact operator and shape: see above.
 - The process-tree RSS of the candidate during the autotune attempts (the
