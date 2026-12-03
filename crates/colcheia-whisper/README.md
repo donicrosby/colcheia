@@ -16,8 +16,10 @@ conformance results record a 1.79 GB process-tree RSS / 1.72 GB GTT-delta peak
 under a 12 GiB cgroup limit.
 The 40 GiB `MemAvailable` floor is a separate host-availability guard, not a
 measure of either cgroup use or GTT growth. The GTT bound is sampled against
-`/sys/class/drm` inside the container. Build the test with
-`--no-default-features` to disable the Burn-CubeCL attention autotuner.
+`/sys/class/drm` inside the container. The probe's default floor is 80 GiB;
+the autotune-off invocation below explicitly overrides it to 40 GiB. Build the
+test with `--no-default-features` to disable the Burn-CubeCL attention
+autotuner.
 `burn.toml` bounds kernel compile parallelism to one and enables the persistent
 CubeCL kernel cache; `XDG_CACHE_HOME` places it under the mounted cache
 directory.
