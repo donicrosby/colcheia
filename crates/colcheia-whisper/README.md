@@ -8,19 +8,25 @@ Run the ignored encoder smoke test in a throwaway ROCm container. Set
 `WHISPER_IMAGE` to the pinned ROCm image. `WHISPER_GPU_GID` is the host group
 that can access `/dev/kfd` and `/dev/dri`.
 
-The container has a 6 GiB memory limit and no swap allowance. The test
-watchdog aborts at 3 GiB process-tree RSS or 6 GiB GTT growth (whichever is
-reached first); the host must have at least 80 GiB `MemAvailable` before and
-during the run. The GTT bound is sampled against `/sys/class/drm` inside the
-container. Build the test with `--no-default-features` to disable the
-Burn-CubeCL attention autotuner. `burn.toml` bounds kernel compile
-parallelism to one and enables the persistent CubeCL kernel cache; `XDG_CACHE_HOME`
-places it under the mounted cache directory.
+The smoke-test container has a 6 GiB memory limit and no swap allowance. Its
+watchdog aborts at the 3 GiB process-tree RSS budget or 6 GiB of GTT growth
+(whichever is reached first); the host must have at least 40 GiB
+`MemAvailable` before and during the autotune-off run. The full-length
+conformance results record a 1.79 GB process-tree RSS / 1.72 GB GTT-delta peak
+under a 12 GiB cgroup limit.
+The 40 GiB `MemAvailable` floor is a separate host-availability guard, not a
+measure of either cgroup use or GTT growth. The GTT bound is sampled against
+`/sys/class/drm` inside the container. Build the test with
+`--no-default-features` to disable the Burn-CubeCL attention autotuner.
+`burn.toml` bounds kernel compile parallelism to one and enables the persistent
+CubeCL kernel cache; `XDG_CACHE_HOME` places it under the mounted cache
+directory.
 
-The forward's footprint scales with sequence length: the 2 s smoke mel peaks
-at 1.8 GiB RSS and 1.5 GiB GTT delta, while the full 30 s mel aborts the 3 GiB
-RSS budget at 3.2 GiB RSS / 4.0 GiB GTT delta. The retention mechanism is not
-isolated. The full-length conformance run needs a larger budget (below).
+The autotuner is the observed memory and time cost: the autotune-on full-length
+forward did not complete within 43 minutes, while the same full-length
+forward with autotuning disabled completed at 1.79 GB RSS and 1.72 GB GTT
+delta under a 12 GiB cgroup. The 40 GiB `MemAvailable` floor is rechecked by
+the watchdog throughout the run.
 
 ```sh
 docker run --rm \
@@ -33,7 +39,7 @@ docker run --rm \
   -e WHISPER_CHECKPOINT=/checkpoint \
   -e WHISPER_PROBE_MAX_RSS_BYTES=3221225472 \
   -e WHISPER_PROBE_MAX_GTT_DELTA_BYTES=6442450944 \
-  -e WHISPER_PROBE_MIN_MEM_AVAILABLE_BYTES=85899345920 \
+  -e WHISPER_PROBE_MIN_MEM_AVAILABLE_BYTES=42949672960 \
   -v "${WHISPER_CHECKPOINT}:/checkpoint:ro" \
   -v "${XDG_CACHE_HOME_HOST}:/cache" \
   -v "${WHISPER_REPO}:/repo:ro" \

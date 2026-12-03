@@ -90,10 +90,29 @@ impl WhisperEncoder {
         self.forward_with_observer(mel, |_, output| output.clone())
     }
 
+    /// Run the forward pass and observe the output of each block.
     pub(crate) fn forward_with_observer(
         &self,
         mel: Tensor<3>,
         mut observe_block: impl FnMut(usize, &Tensor<3>) -> Tensor<3>,
+    ) -> Tensor<3> {
+        self.forward_with_layer_observer(mel, |index, output| {
+            if index == 0 {
+                output.clone()
+            } else {
+                observe_block(index - 1, output)
+            }
+        })
+    }
+
+    /// Run the forward pass and observe the stem output and each block output.
+    ///
+    /// The observer index 0 is the stem output after positional embeddings; indices
+    /// 1 through 32 are outputs of blocks 0 through 31, respectively.
+    pub fn forward_with_layer_observer(
+        &self,
+        mel: Tensor<3>,
+        mut observe_layer: impl FnMut(usize, &Tensor<3>) -> Tensor<3>,
     ) -> Tensor<3> {
         // Conv stem: (batch, 128, 3000) -> (batch, 1280, 1500).
         let x = self.stem.forward(mel);
@@ -110,10 +129,11 @@ impl WhisperEncoder {
             .narrow(0, 0, x.dims()[1])
             .unsqueeze::<3>();
         let mut x = x + positions;
+        x = observe_layer(0, &x);
 
         for (index, layer) in self.layers.iter().enumerate() {
             x = layer.forward(x);
-            x = observe_block(index, &x);
+            x = observe_layer(index + 1, &x);
         }
 
         // Final LayerNorm, applied after the 32 blocks (spec §4.5 step 5). The
