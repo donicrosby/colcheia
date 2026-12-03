@@ -70,10 +70,17 @@ index 0 — the stem output after positional embeddings, before block 0:
 candidate-vs-fp32 RFE 4.50045330e-3, F16-baseline-vs-fp32 RFE 2.59540669e-4,
 ratio 17.3401. The higher layers stayed above 2× but declined towards 2.4–2.5×.
 
-The cause is the stem's convolution accumulation. The reference accumulates the
-convolution products in F32 before storing F16; Burn's F16 `conv1d` accumulates
-in F16 on this backend. Running both `Conv1d` layers in F32 arithmetic and
-narrowing the result back to F16 (`crates/colcheia-whisper/src/encoder/stem.rs`,
+The cause is the stem's convolution accumulation. The fp32 torch reference
+computes the convolution products in F32 before storing F16; the torch F16
+baseline's measured stem per-row RFE of 2.59540669e-4 is evidence that its
+accumulation is not F16-losing. Burn's F16 `conv1d` Direct path — the default
+with autotune disabled and the path used for every conformance number —
+accumulates in F16 (VERIFIED — burn
+`crates/burn-cubecl/src/kernel/conv/base.rs:40-41,82` and
+`crates/burn-cubecl/src/kernel/conv/direct.rs:22,66,75` at `b4c723732`;
+cubek `crates/cubek-convolution/src/kernels/forward/direct.rs:46,78,313`
+at `736edc96`). Running both `Conv1d` layers in F32 arithmetic and narrowing
+the result back to F16 (`crates/colcheia-whisper/src/encoder/stem.rs`,
 `conv_f32`) moves the golden ratio from 2.4232× to **1.0418×** and the stem
 output's per-row RFE from 17.34× the F16 baseline to 1.0006×. The per-layer
 table below is the post-fix run.
@@ -137,24 +144,21 @@ exactly 0.0, so the batch-1 and batch-16 outputs agree bitwise.
 
 Every HIP run used the pinned image, `--device /dev/kfd --device /dev/dri`,
 the host GPU group, `--memory=12g --memory-swap=12g`, a persistent CubeCL
-kernel cache, and the `scripts/whisper_memory_probe.py` watchdog (3 GiB RSS and
-6 GiB GTT-delta budgets). The host `MemAvailable` floor is 40 GiB for
-autotune-off runs and the probe rechecks it throughout.
+kernel cache, and the `scripts/whisper_memory_probe.py` watchdog (RSS budget
+of 3 GiB and GTT-delta budget of 6 GiB). The host `MemAvailable` floor is
+40 GiB for autotune-off runs and the probe rechecks it throughout.
 
-The 40 GiB floor matches the bounded functional run: the 12 GiB cgroup bounds
-process memory and the measured full-length autotune-off peak is 1.79 GiB RSS /
-1.72 GiB GTT delta, so the floor gives more than twice the measured peak plus
-headroom for the resident LLM co-tenant. The post-fix golden run peaked at
-1.79 GiB RSS / 1.72 GiB GTT delta; the observer-enabled candidate forward
-peaked at 1.74 GiB RSS / 1.72 GiB GTT delta. Both are below the watchdog
-budgets.
+The 40 GiB host-availability floor is distinct from cgroup use and GTT growth.
+The post-fix golden run peaked at 1.79 GB RSS / 1.72 GB GTT delta; the
+observer-enabled candidate forward peaked at 1.74 GB RSS / 1.72 GB GTT delta.
+Both are below the watchdog budgets.
 
 Co-tenant snapshot (before the post-fix golden run): `comfyui` 0.49 % CPU /
 1.84 GiB, `lemonade-server` 1.70 % / 457 MiB, `speakeasy` 0.12 % / 170 MiB,
 the live `insanely-fast-whisper-rocm` 0.11 % / 19 MiB; `mem_info_gtt_used`
 7.24 GB, `mem_info_vram_used` 252 MB, `gpu_busy_percent` 0. After the run
-`gpu_busy_percent` was 9. The resident LLM server holds roughly 43 GiB of GTT
-on the host; no live container was stopped, restarted, or reconfigured.
+`gpu_busy_percent` was 9. No live container was stopped, restarted, or
+reconfigured.
 
 | run | build | budget | peak RSS | peak GTT delta | host MemAvailable floor | result |
 |---|---|---|---|---|---|---|
@@ -172,7 +176,7 @@ aborted the RSS watchdog at 6.46 GB, and at 12 GiB it ran 43 and 45 minutes
 with the GPU pegged at 100 % and the process near 99 % CPU before it was
 killed, with no further kernel-cache writes after the first minute. The
 short-mel autotune-on property run likewise did not complete in 33 minutes.
-The autotune-off full-length forward completes at 1.79 GiB RSS / 1.72 GiB GTT
+The autotune-off full-length forward completes at 1.79 GB RSS / 1.72 GB GTT
 delta, so the autotuner is the memory and time cost. Its true completion time
 and peak are not measured. This is a finding for the RTF package; no autotune
 change was made here.

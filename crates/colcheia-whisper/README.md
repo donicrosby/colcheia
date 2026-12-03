@@ -8,13 +8,14 @@ Run the ignored encoder smoke test in a throwaway ROCm container. Set
 `WHISPER_IMAGE` to the pinned ROCm image. `WHISPER_GPU_GID` is the host group
 that can access `/dev/kfd` and `/dev/dri`.
 
-The container has a 6 GiB memory limit and no swap allowance. The test
-watchdog aborts at 3 GiB process-tree RSS or 6 GiB GTT growth (whichever is
-reached first); the host must have at least 40 GiB `MemAvailable` before and
-during the autotune-off run. The run is cgroup-bounded to 6 GiB, while the
-measured full-length autotune-off forward peaks at 1.79 GiB RSS and 1.72 GiB
-GTT delta; the 40 GiB floor leaves more than 2x that measured peak plus room
-for growth in the resident LLM co-tenant. The GTT bound is sampled against
+The smoke-test container has a 6 GiB memory limit and no swap allowance. Its
+watchdog aborts at the 3 GiB process-tree RSS budget or 6 GiB of GTT growth
+(whichever is reached first); the host must have at least 40 GiB
+`MemAvailable` before and during the autotune-off run. The full-length
+conformance results record a 1.79 GB process-tree RSS / 1.72 GB GTT-delta peak
+under a 12 GiB cgroup limit.
+The 40 GiB `MemAvailable` floor is a separate host-availability guard, not a
+measure of either cgroup use or GTT growth. The GTT bound is sampled against
 `/sys/class/drm` inside the container. Build the test with
 `--no-default-features` to disable the Burn-CubeCL attention autotuner.
 `burn.toml` bounds kernel compile parallelism to one and enables the persistent
@@ -23,7 +24,7 @@ directory.
 
 The autotuner is the observed memory and time cost: the autotune-on full-length
 forward did not complete within 43 minutes, while the same full-length
-forward with autotuning disabled completed at 1.79 GiB RSS and 1.72 GiB GTT
+forward with autotuning disabled completed at 1.79 GB RSS and 1.72 GB GTT
 delta under a 12 GiB cgroup. The 40 GiB `MemAvailable` floor is rechecked by
 the watchdog throughout the run.
 
