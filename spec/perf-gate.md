@@ -762,6 +762,25 @@ If 001 fails the gate, Decision is RE-PLAN (roadmap re-planned before any
 engine code). If 001 opens but 003 RTF > 2× baseline, Decision is ASSESS
 (surface bottlenecks, re-planned before committing to Burn backend).
 
+### 9.5. Consolidated verdict (M1.4, 2026-12-03)
+
+With spike 001 open at the bumped pins and spike 003 run, the consolidated
+verdict is:
+
+| Spike | Status | Key Finding |
+|---|---|---|
+| 001 | GATE OPEN | the GEMM ratio met the gate line at the bumped pins (`notes/roadmap-replan.md`, M0.4 row); not re-measured in this record |
+| 002 | COMPLETED | the per-kernel ratios recorded with spike 002 in the evidence repository (§9.2); not re-measured in this record |
+| 003 | RUNS | encoder-line RTF, batch 1: 0.020740 candidate vs 0.007304 baseline, 2.840× by medians; batch 16: candidate 0.312288, baseline not measured (`crates/colcheia-whisper/results/rtf.md`) |
+
+**Decision:** ASSESS
+
+§9.4's rule applies: spike 001 opened the gate and spike 003's batch-1 RTF is
+above 2× the baseline, so the Decision is ASSESS — the bottlenecks are surfaced
+(the stem's share of the forward, attention's share of a block, the batch-16
+gain, the autotuner's compile-bound first run) and the plan is re-planned before
+the backend is committed further.
+
 ## 10. Container Plan
 
 ### 10.1. Baseline Containers

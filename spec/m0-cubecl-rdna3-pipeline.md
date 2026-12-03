@@ -2054,17 +2054,12 @@ flight — it is not closed by M0.1.
 
 ### 13.10 Next milestone: M1 — the Whisper encoder
 
-M1 builds the first engine code: a Whisper-large-v3-turbo encoder in Burn
-that matches the PyTorch reference, with a full encoder-line RTF
-measurement against the CTranslate2 baseline on this box. It covers the
-encoder module (stock Burn conv1d stem + 32 pre-LN blocks + final LN,
-plus the log-mel frontend on burn-signal's native STFT), the weight loader
-from the safetensors checkpoint, the conformance harness against PyTorch
-fp32 reference, and the RTF measurement with bottleneck breakdown. F16
-throughout. Its design is in `spec/m1-whisper-encoder.md`. The
-roadmap's M1 table rows (bf16, wrapping `rfft_400`) predate the spec
-and are superseded by it — the spec's dtype is F16 and the STFT path is
-burn-signal's native Bluestein with a spike-backed fallback condition.
+M1 is built and closed — the Whisper-large-v3-turbo Burn encoder
+(`crates/colcheia-whisper`: stock `conv1d` stem, 32 pre-LN blocks, final
+LayerNorm, F16, log-mel frontend on burn-signal's native Bluestein path)
+passes its PyTorch golden and property conformance tests and carries an
+encoder-line RTF measurement against the CTranslate2 baseline; see
+`spec/m1-whisper-encoder.md`.
 
 ### 13.11 Contention audit
 
