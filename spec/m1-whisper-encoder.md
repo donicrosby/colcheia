@@ -145,11 +145,32 @@ avoiding F16 subnormal underflow at the 1e-10 clamp.
 - LayerNorm has no dedicated cubek gate at the pin; it decomposes into
   reduce + elementwise primitives (VERIFIED —
   `crates/burn-backend/src/backend/ops/modules/base.rs:1168` at
+  `b4c723732`). Burn's LayerNorm implementation widens the input tensor to
+  F32 for the full operation when its accumulation dtype requires it
+  (VERIFIED — `crates/burn-nn/src/modules/norm/layer.rs:forward` at
   `b4c723732`).
-- Softmax likewise decomposes into reduce + elementwise (ASSUMED — no
-  cubek softmax VERIFIED gate exists).
+- Softmax computes in the input tensor dtype, with no explicit widening:
+  the fallback evaluates max/sub/exp/sum/div on the scores tensor (VERIFIED —
+  Burn `b4c723732`, `crates/burn-backend/src/backend/ops/modules/attention.rs`
+  `Softmax::new`, and `crates/burn-backend/src/backend/ops/activation.rs:235-241`).
+  At F16 the scores remain F16 through those operations on this path. The first
+  failing layer is before block 0, so softmax is not the source of that initial
+  mismatch; its F16 numerics remain unverified against the reference.
 - GELU runs through burn-cubecl's elementwise unary path (VERIFIED —
-  `crates/burn-cubecl/src/ops/activation.rs:11-13` at `b4c723732`).
+  `crates/burn-cubecl/src/ops/activation.rs:11-13` at `b4c723732`). At that
+  pin, Burn's exact-erf GELU receives F16 tensors as F16 and returns the same
+  dtype (VERIFIED — `crates/burn-tensor/src/tensor/activation/base.rs`
+  `gelu`, plus `crates/burn-cubecl/src/ops/activation.rs:11-13`, at
+  `b4c723732`). GELU is unchanged: an F32 A/B of all three GELUs moved the
+  golden only from 2.4232× to 2.4117×, so it is not the fix.
+- The stem convolutions are the measured cause of the residual. The reference
+  accumulates the convolution products in F32 before storing F16; Burn's F16
+  `conv1d` accumulates in F16 on this backend. Running both `Conv1d` layers in
+  F32 arithmetic and narrowing the result back to F16 (VERIFIED —
+  `crates/colcheia-whisper/src/encoder/stem.rs`, `conv_f32`) moves the golden
+  ratio from 2.4232× to **1.0418×** (PASS) and the stem output's per-row RFE
+  from 17.34× the F16 baseline to 1.0006×. The measured per-layer and golden
+  numbers are in `crates/colcheia-whisper/results/conformance.md`.
 - The safetensors store reads F16 bytes and maps them to Burn's `DType::F16`
   through the default `IdentityAdapter` (VERIFIED — default binding at
   `crates/burn-store/src/safetensors/store.rs:141-142`, adapter struct at
@@ -279,7 +300,14 @@ struct ConvStem {
 Both use the type-erased `Conv1d` from `burn::nn`. The ops are
 `burn::tensor::module::conv1d(x, w, Some(bias), ConvOptions::<1>::new([stride], [1], [1], 1))`.
 
-VERIFIED — compiles at the pin (scratch crate `m1-api-check`).
+Each convolution runs in F32 arithmetic and narrows its result back to F16
+(`crates/colcheia-whisper/src/encoder/stem.rs`, `conv_f32`). The reference
+accumulates the convolution products in F32 before storing F16; Burn's F16
+`conv1d` accumulates in F16 on this backend, which was the measured 2.42×
+residual (spec §3, `crates/colcheia-whisper/results/conformance.md`).
+
+VERIFIED — compiles at the pin (scratch crate `m1-api-check`); the F32-arithmetic
+stem passes the golden at 1.0418×.
 
 ### 4.3 WhisperEncoderBlock (pre-LN)
 
