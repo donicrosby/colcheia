@@ -247,6 +247,19 @@ This 1.0% materiality threshold is **ASSUMED**; the actual stem share is
 **not measured** until M1.4, and crossing it reopens evaluation rather than
 automatically selecting a vendor route.
 
+**Addendum (2026-12-03): the reversal condition fired.** The encoder-line
+breakdown measures the stem (both `conv1d` layers plus the positional-embedding
+add) at 0.305493 s median at batch 1 and 4.389749 s median at batch 16 — 48.80 %
+and 46.83 % of the forward, or 1.018 % and 14.63 % of the 30-second window
+(`crates/colcheia-whisper/results/rtf.md`, Breakdown). Against the 1.0 % / 300 ms
+line the stem crosses at batch 1 by 1.8 % and at batch 16 by a factor of 14.6,
+so the pre-committed reversal condition has fired and evaluation of a
+vendor-library route for the stem is reopened. This addendum records the
+crossing only: it supersedes the "not measured until M1.4" clause above, and it
+does NOT select a route — whether the stem becomes a kernel lane or takes a
+vendor route is an owner decision, still open, taken up in the performance lane
+that Decision 6 orders ahead of M2.
+
 ---
 
 ### 3. STFT frontend for Whisper
@@ -375,6 +388,15 @@ batch sizes above 8 (e.g., >8 concurrent streams peaking at batch 16 during
 peak load), then batch 16 throughput matters for v1. The scheduler can cap
 batch size and the cap's impact can be measured in production before deciding.
 
+**Measured (2026-12-03).** The encoder-line RTF run measures the candidate at
+batch 16: 9.368637 s median for sixteen windows, or 0.585540 s per window
+against 0.622206 s at batch 1 — 0.941×, a 5.9 % batching gain
+(`crates/colcheia-whisper/results/rtf.md`). The CTranslate2 baseline's batch 16
+is **not measured**: `WhisperModel.encode` takes one unbatched `(128, 3000)`
+mel and adds batch size 1 itself, and the live server invokes no batch-16 entry
+point (VERIFIED — `crates/colcheia-whisper/results/rtf.md`; `spec/perf-gate.md`
+§4.1).
+
 ---
 
 ### 5. NPU lane
@@ -466,13 +488,26 @@ begin.
 
 | ID | Milestone | Depends on | Duration | Deliverable |
 |---|---|---|---|---|
-| M1.1 | Burn Whisper encoder module | M0.2, M0.3, M0.4 | 1 w | Stock Burn `conv1d` at the bumped pins for the conv stem + 32 pre-LN blocks + final LN in Burn, bf16; Whisper log-mel frontend wrapping `rfft_400` on burn-signal's public ops |
-| M1.2 | Weight loader | M1.1 | 3 d | safetensors → Burn record, positional embedding loaded from checkpoint |
-| M1.3 | Encoder conformance harness | M1.2 | 3 d | Golden logits test vs PyTorch fp32/bf16; property tests |
-| M1.4 | Encoder line RTF vs CTranslate2 | M1.3 | 2 d | Spike 003 re-run; RTF comparison and bottleneck breakdown including stock Burn conv1d stem latency and its share of a 30-second window at batch 1 and 16; Bluestein-vs-padded frontend share |
+| M1.1 | Burn Whisper encoder module | M0.2, M0.3, M0.4 | done | `crates/colcheia-whisper`: stock Burn `conv1d` stem with both stem convolutions in F32 arithmetic narrowed to F16, 32 pre-LN blocks and the final LayerNorm, F16, plus the log-mel frontend on burn-signal's native 400-point Bluestein path (no orchestration wrapped). Measured: frontend 1.811× its baseline (`crates/colcheia-whisper/results/conformance.md` §6.2) |
+| M1.2 | Weight loader | M1.1 | done | `crates/colcheia-whisper/`: safetensors → Burn record with the key remap, the positional embedding from the checkpoint, and `k_proj` without bias; a bidirectional key-proof test over the 487 encoder tensors |
+| M1.3 | Encoder conformance harness | M1.2 | done | Golden-logits, frontend and property sub-tests. Measured: golden 1.0418× the torch F16 baseline, frontend 1.811×, properties PASS (`crates/colcheia-whisper/results/conformance.md`) |
+| M1.4 | Encoder line RTF vs CTranslate2 | M1.3 | done | Encoder-line RTF and per-stage breakdown. Measured: batch 1 candidate 0.622206 s vs baseline 0.219122 s → 2.840× (RTF 0.020740 vs 0.007304); batch 16 candidate RTF 0.312288, baseline not measured; decision rule §7.3 → ASSESS (`crates/colcheia-whisper/results/rtf.md`) |
 
-M1 delivers a verified encoder that matches the PyTorch reference. The decoder
-can start in parallel with M1.3-M1.4.
+M1 is closed: the encoder matches the PyTorch reference inside the golden's 2×
+line, and its RTF and breakdown are measured. The M1.1 row's original text
+(bf16, the frontend wrapping `rfft_400`) is now stale — the spec's dtype is F16
+and the frontend runs on burn-signal's native 400-point path, Decision 3's
+"upstream ships the same" condition met and measured at 1.811× its baseline
+(`crates/colcheia-whisper/results/conformance.md` §6.2).
+
+**Ordering (owner, 2026-12-03).** The next lane is decided, not open: a
+performance lane first, then M2.1. The performance lane leads because the
+encoder line measures 2.840× the CTranslate2 baseline at batch 1 with the stem
+at about half the forward — Decision 2's reversal condition, now fired — and
+because the tuned-versus-untuned question for the autotuner is open: the
+measured RTF is the autotune-off build, no autotune-on RTF was obtained, and a
+cold-cache autotune-on forward is compile-bound. M2.1, the decoder module,
+follows the performance lane.
 
 ---
 
