@@ -95,3 +95,38 @@ docker run --rm \
 The default (autotune-on) build of the same sub-test does not complete in
 45 minutes at a 12 GiB budget on this box, and aborts the 6 GiB budget at
 6.46 GB RSS; `results/conformance.md` carries the measured numbers.
+
+## Encoder-line RTF
+
+`whisper-rtf` times a full encoder forward and produces the instrumented
+breakdown; `scripts/run_rtf_measurement.py` drives it against the CTranslate2
+baseline in a throwaway container and writes the raw per-rep evidence under
+`results/raw/rtf-host/`. The measured record is `results/rtf.md`.
+
+Build the candidate binary inside the pinned ROCm image as a release build with
+`--no-default-features` (the autotune-off path every conformance number uses):
+
+```sh
+cargo build --locked --no-default-features --release --bin whisper-rtf
+```
+
+Then run the guarded host runner with the same host variables the smoke test
+uses plus the checkpoint's sha256 sidecar; it starts the candidate and the
+baseline container in turn, interleaves the arms, applies the quiet-window
+predicate and the memory watchdog to every rep, and writes
+`results/raw/rtf-host/raw.jsonl` plus a `timing-summary.json`:
+
+```sh
+WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
+WHISPER_CHECKPOINT_SHA=<checkpoint dir>/<name>.sha256 \
+WHISPER_CACHE_HOST=<persistent cache dir> \
+WHISPER_TARGET_HOST=<cargo target dir> \
+WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
+WHISPER_RTF_BINARY=/target/release/whisper-rtf \
+python3 scripts/run_rtf_measurement.py
+```
+
+`scripts/autotune_characterization.py` runs one bounded autotune-on forward
+under the documented cgroup and watchdog with `CUBECL_DEBUG_LOG` set, and
+records where the tuner was when its wall cap fired. Both scripts are
+development tooling and are not part of the crate's shipped dependency set.
