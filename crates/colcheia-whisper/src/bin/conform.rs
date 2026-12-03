@@ -1,9 +1,629 @@
-//! The conformance harness binary.
+//! The conformance harness binary (spec `spec/m1-whisper-encoder.md` §6).
 //!
-//! This stage prints the crate version only; the golden-logits, frontend
-//! sub-test and property runs are filled in by the conformance-harness package
-//! of the milestone (spec `spec/m1-whisper-encoder.md` §6).
+//! Three subcommands, each printing a JSON summary to stdout, writing its
+//! candidate tensor under `results/raw/<subcommand>/<run-id>/`, and exiting
+//! nonzero on failure:
+//!
+//! * `golden`   — §6.1: the F16 encoder against the torch fp32 reference on the
+//!   committed golden mel, with the torch F16 output as the tolerance baseline.
+//! * `frontend` — §6.2: the f32 log-mel frontend against the torch fp64
+//!   reference, with the torch fp32 output as the baseline.
+//! * `property` — §6.3: determinism, no non-finite values, and batch
+//!   invariance on a short mel.
 
-fn main() {
-    println!("colcheia-whisper {}", env!("CARGO_PKG_VERSION"));
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use burn::tensor::{DType, Device, Tensor, TensorData};
+use colcheia_whisper::{load_encoder, WhisperFrontend};
+
+/// Encoder output rows (positions) and columns (`d_model`), spec §4.5.
+const ENCODER_ROWS: usize = 1500;
+const ENCODER_COLS: usize = 1280;
+/// Frontend output rows (mel bands) and columns (frames), spec §4.1.
+const FRONTEND_ROWS: usize = 128;
+const FRONTEND_COLS: usize = 3000;
+/// The short (2 s) mel used by the property tests: 200 frames -> 100 positions.
+const SHORT_FRAMES: usize = 200;
+const SHORT_POSITIONS: usize = 100;
+const SHORT_BATCH: usize = 16;
+/// The RFE denominator epsilon (spec §6.1).
+const RFE_EPSILON: f64 = 1e-8;
+
+fn main() -> ExitCode {
+    let subcommand = env::args().nth(1).unwrap_or_default();
+    let run_id = run_id();
+    let outcome = match subcommand.as_str() {
+        "golden" => golden(&run_id),
+        "frontend" => frontend(&run_id),
+        "property" => property(&run_id),
+        _ => {
+            eprintln!("usage: whisper-conform <golden|frontend|property>");
+            return ExitCode::from(2);
+        }
+    };
+    match outcome {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// §6.1 — the F16 encoder against the torch fp32 reference.
+fn golden(run_id: &str) -> Result<bool, String> {
+    let device = Device::rocm(0);
+    let encoder = load_encoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+
+    let golden_dir = golden_dir();
+    let mel = Npy::load(&golden_dir.join("mel_input_f16.npy"))?;
+    let reference = Npy::load(&golden_dir.join("encoder_out_fp32.npy"))?;
+    let baseline = Npy::load(&golden_dir.join("encoder_out_f16.npy"))?;
+    mel.expect_shape(&[1, FRONTEND_ROWS, FRONTEND_COLS])?;
+    reference.expect_shape(&[1, ENCODER_ROWS, ENCODER_COLS])?;
+    baseline.expect_shape(&[1, ENCODER_ROWS, ENCODER_COLS])?;
+    let reference = reference.f64_values();
+    let baseline = baseline.f32_values();
+
+    let mel_tensor = Tensor::<3>::from_data(
+        TensorData::from_bytes_vec(
+            mel.bytes.clone(),
+            [1, FRONTEND_ROWS, FRONTEND_COLS],
+            DType::F16,
+        ),
+        (&device, DType::F16),
+    );
+    let output = encoder.forward(mel_tensor);
+    let candidate = output.try_to_vec_as::<f32>().map_err(readback_error)?;
+    let (nan, inf) = nonfinite(&candidate);
+
+    let candidate_rfe = per_row_rfe(&candidate, &reference, ENCODER_ROWS, ENCODER_COLS);
+    let baseline_rfe = per_row_rfe(&baseline, &reference, ENCODER_ROWS, ENCODER_COLS);
+    let candidate_p = percentiles(&candidate_rfe);
+    let baseline_p = percentiles(&baseline_rfe);
+    let pass = candidate_p[0] <= 2.0 * baseline_p[0] && nan == 0 && inf == 0;
+
+    let dir = results_dir("golden", run_id)?;
+    write_npy_f32(
+        &dir.join("candidate.npy"),
+        &candidate,
+        &[1, ENCODER_ROWS, ENCODER_COLS],
+    )?;
+
+    let summary = Json::new()
+        .string("subcommand", "golden")
+        .string("run_id", run_id)
+        .string("device", "rocm:0")
+        .string("checkpoint", "model.safetensors")
+        .nested("candidate", &percentile_json(&candidate_p))
+        .nested("baseline", &percentile_json(&baseline_p))
+        .num("ratio", candidate_p[0] / baseline_p[0])
+        .int("nan", nan)
+        .int("inf", inf)
+        .flag("pass", pass);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    Ok(pass)
+}
+
+/// §6.2 — the f32 log-mel frontend against the torch fp64 reference.
+fn frontend(run_id: &str) -> Result<bool, String> {
+    let device = Device::rocm(0);
+    let golden_dir = golden_dir();
+    let waveform = Npy::load(&golden_dir.join("waveform_f32.npy"))?;
+    let reference = Npy::load(&golden_dir.join("frontend_logmel_fp64.npy"))?;
+    let baseline = Npy::load(&golden_dir.join("frontend_logmel_fp32.npy"))?;
+    waveform.expect_shape(&[1, 480_000])?;
+    reference.expect_shape(&[1, FRONTEND_ROWS, FRONTEND_COLS])?;
+    baseline.expect_shape(&[1, FRONTEND_ROWS, FRONTEND_COLS])?;
+    let reference = reference.f64_values();
+    let baseline = baseline.f32_values();
+
+    let audio = Tensor::<2>::from_data(
+        TensorData::new(waveform.f32_values(), [1, 480_000]),
+        (&device, DType::F32),
+    );
+    let frontend = WhisperFrontend::new(&device);
+    let output = frontend.log_mel_f32(audio);
+    let candidate = output.try_to_vec_as::<f32>().map_err(readback_error)?;
+    let (nan, inf) = nonfinite(&candidate);
+
+    let candidate_rfe = per_row_rfe(&candidate, &reference, FRONTEND_ROWS, FRONTEND_COLS);
+    let baseline_rfe = per_row_rfe(&baseline, &reference, FRONTEND_ROWS, FRONTEND_COLS);
+    let candidate_p = percentiles(&candidate_rfe);
+    let baseline_p = percentiles(&baseline_rfe);
+    let pass = candidate_p[0] <= 2.0 * baseline_p[0] && nan == 0 && inf == 0;
+
+    let dir = results_dir("frontend", run_id)?;
+    write_npy_f32(
+        &dir.join("candidate.npy"),
+        &candidate,
+        &[1, FRONTEND_ROWS, FRONTEND_COLS],
+    )?;
+
+    let summary = Json::new()
+        .string("subcommand", "frontend")
+        .string("run_id", run_id)
+        .string("device", "rocm:0")
+        .nested("candidate", &percentile_json(&candidate_p))
+        .nested("baseline", &percentile_json(&baseline_p))
+        .num("ratio", candidate_p[0] / baseline_p[0])
+        .int("nan", nan)
+        .int("inf", inf)
+        .flag("pass", pass);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    Ok(pass)
+}
+
+/// §6.3 — determinism, no non-finite values, and batch invariance.
+fn property(run_id: &str) -> Result<bool, String> {
+    let device = Device::rocm(0);
+    let encoder = load_encoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+
+    // Determinism: two forwards on the same short window, compared byte for byte.
+    let window = short_window(0);
+    let mel = Tensor::<3>::from_data(
+        TensorData::new(window, [1, FRONTEND_ROWS, SHORT_FRAMES]),
+        (&device, DType::F16),
+    );
+    let first = encoder.forward(mel.clone());
+    let second = encoder.forward(mel);
+    let first_bytes = first.clone().into_data().into_bytes().to_vec();
+    let second_bytes = second.clone().into_data().into_bytes().to_vec();
+    let deterministic = first_bytes == second_bytes;
+    let first_values = first.try_to_vec_as::<f32>().map_err(readback_error)?;
+    let (nan, inf) = nonfinite(&first_values);
+
+    // Batch invariance: each window at batch 1 against the same window inside a
+    // batch of sixteen distinct seeded windows.
+    let windows: Vec<Vec<f32>> = (0..SHORT_BATCH as u64).map(short_window).collect();
+    let batched: Vec<f32> = windows.iter().flatten().copied().collect();
+    let mel_batch = Tensor::<3>::from_data(
+        TensorData::new(batched, [SHORT_BATCH, FRONTEND_ROWS, SHORT_FRAMES]),
+        (&device, DType::F16),
+    );
+    let batch_output = encoder.forward(mel_batch);
+    let batch_values = batch_output
+        .try_to_vec_as::<f32>()
+        .map_err(readback_error)?;
+    let (batch_nan, batch_inf) = nonfinite(&batch_values);
+
+    let mut per_window = Vec::with_capacity(SHORT_BATCH);
+    for (index, window) in windows.into_iter().enumerate() {
+        let start = index * SHORT_POSITIONS * ENCODER_COLS;
+        let end = start + SHORT_POSITIONS * ENCODER_COLS;
+        let reference: Vec<f64> = batch_values[start..end]
+            .iter()
+            .map(|value| *value as f64)
+            .collect();
+        let mel = Tensor::<3>::from_data(
+            TensorData::new(window, [1, FRONTEND_ROWS, SHORT_FRAMES]),
+            (&device, DType::F16),
+        );
+        let output = encoder.forward(mel);
+        let values = output.try_to_vec_as::<f32>().map_err(readback_error)?;
+        let rfe = per_row_rfe(&values, &reference, SHORT_POSITIONS, ENCODER_COLS);
+        per_window.push(rfe.iter().copied().fold(0.0_f64, f64::max));
+    }
+    let batch_max = per_window.iter().copied().fold(0.0_f64, f64::max);
+
+    let pass = deterministic && nan == 0 && inf == 0 && batch_nan == 0 && batch_inf == 0;
+
+    let dir = results_dir("property", run_id)?;
+    write_npy_f32(
+        &dir.join("batch.npy"),
+        &batch_values,
+        &[SHORT_BATCH, SHORT_POSITIONS, ENCODER_COLS],
+    )?;
+
+    let summary = Json::new()
+        .string("subcommand", "property")
+        .string("run_id", run_id)
+        .string("device", "rocm:0")
+        .flag("determinism_bytes_equal", deterministic)
+        .int("nan", nan)
+        .int("inf", inf)
+        .int("batch_nan", batch_nan)
+        .int("batch_inf", batch_inf)
+        .num("batch_max_rfe", batch_max)
+        .nested("batch_per_window_rfe", &number_array(&per_window))
+        .flag("pass", pass);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    Ok(pass)
+}
+
+/// A deterministic short mel window (`[128, 200]`) from a seed.
+///
+/// A splitmix64 stream mapped to `[-1, 1)`; the sixteen windows differ only in
+/// their seed (spec §6.3).
+fn short_window(seed: u64) -> Vec<f32> {
+    let mut state = seed
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(0x1234_5678_9ABC_DEF0);
+    let mut next = || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    };
+    (0..FRONTEND_ROWS * SHORT_FRAMES)
+        .map(|_| ((next() >> 40) as f32 / 16_777_216.0) * 2.0 - 1.0)
+        .collect()
+}
+
+/// Per-row relative Frobenius error (spec §6.1): `||c - r|| / (||r|| + 1e-8)`.
+fn per_row_rfe(candidate: &[f32], reference: &[f64], rows: usize, cols: usize) -> Vec<f64> {
+    (0..rows)
+        .map(|row| {
+            let base = row * cols;
+            let mut numerator = 0.0_f64;
+            let mut denominator = 0.0_f64;
+            for column in 0..cols {
+                let difference = candidate[base + column] as f64 - reference[base + column];
+                numerator += difference * difference;
+                denominator += reference[base + column] * reference[base + column];
+            }
+            numerator.sqrt() / (denominator.sqrt() + RFE_EPSILON)
+        })
+        .collect()
+}
+
+/// `[P50, P95, P99, P100]` with numpy's default linear interpolation.
+fn percentiles(values: &[f64]) -> [f64; 4] {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    [50.0, 95.0, 99.0, 100.0].map(|q| percentile(&sorted, q))
+}
+
+fn percentile(sorted: &[f64], q: f64) -> f64 {
+    if sorted.is_empty() {
+        return f64::NAN;
+    }
+    if sorted.len() == 1 {
+        return sorted[0];
+    }
+    let rank = q / 100.0 * (sorted.len() as f64 - 1.0);
+    let lower = rank.floor() as usize;
+    let upper = rank.ceil() as usize;
+    let fraction = rank - lower as f64;
+    sorted[lower] + fraction * (sorted[upper] - sorted[lower])
+}
+
+/// Count NaN and infinite values.
+fn nonfinite(values: &[f32]) -> (usize, usize) {
+    let mut nan = 0;
+    let mut inf = 0;
+    for value in values {
+        if value.is_nan() {
+            nan += 1;
+        } else if value.is_infinite() {
+            inf += 1;
+        }
+    }
+    (nan, inf)
+}
+
+fn readback_error(error: impl std::fmt::Display) -> String {
+    format!("tensor readback: {error}")
+}
+
+fn checkpoint_file() -> Result<PathBuf, String> {
+    let directory = env::var_os("WHISPER_CHECKPOINT")
+        .map(PathBuf::from)
+        .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
+    Ok(directory.join("model.safetensors"))
+}
+
+fn golden_dir() -> PathBuf {
+    env::var_os("CONFORM_GOLDEN_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("golden"))
+}
+
+fn run_id() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    format!("run-{seconds}-{}", std::process::id())
+}
+
+fn results_dir(subcommand: &str, run_id: &str) -> Result<PathBuf, String> {
+    let base = env::var_os("CONFORM_RESULTS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("results/raw"));
+    let directory = base.join(subcommand).join(run_id);
+    fs::create_dir_all(&directory)
+        .map_err(|error| format!("create {}: {error}", directory.display()))?;
+    Ok(directory)
+}
+
+fn write_summary(directory: &Path, summary: &Json) -> Result<(), String> {
+    let path = directory.join("summary.json");
+    fs::write(&path, summary.render()).map_err(|error| format!("write {}: {error}", path.display()))
+}
+
+fn percentile_json(values: &[f64; 4]) -> Json {
+    Json::new()
+        .num("p50", values[0])
+        .num("p95", values[1])
+        .num("p99", values[2])
+        .num("p100", values[3])
+}
+
+fn number_array(values: &[f64]) -> Json {
+    let body = values
+        .iter()
+        .map(|value| {
+            if value.is_finite() {
+                format!("{value}")
+            } else {
+                "null".to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    Json::raw(format!("[{body}]"))
+}
+
+/// A minimal `.npy` reader for little-endian f16/f32/f64, C order.
+struct Npy {
+    dtype: NpyDtype,
+    shape: Vec<usize>,
+    bytes: Vec<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum NpyDtype {
+    F16,
+    F32,
+    F64,
+}
+
+impl Npy {
+    fn load(path: &Path) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+        if bytes.len() < 10 || &bytes[..6] != b"\x93NUMPY" {
+            return Err(format!("{} is not a .npy file", path.display()));
+        }
+        let major = bytes[6];
+        let (header_offset, header_len) = if major == 1 {
+            (10usize, u16::from_le_bytes([bytes[8], bytes[9]]) as usize)
+        } else {
+            (
+                12,
+                u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize,
+            )
+        };
+        let header = std::str::from_utf8(&bytes[header_offset..header_offset + header_len])
+            .map_err(|error| format!("{} header: {error}", path.display()))?;
+        let dtype = if header.contains("'<f2'") {
+            NpyDtype::F16
+        } else if header.contains("'<f4'") {
+            NpyDtype::F32
+        } else if header.contains("'<f8'") {
+            NpyDtype::F64
+        } else {
+            return Err(format!("{}: unsupported dtype in {header}", path.display()));
+        };
+        if !header.contains("'fortran_order': False") {
+            return Err(format!("{}: only C order is supported", path.display()));
+        }
+        let shape = parse_shape(header)?;
+        let payload = bytes[header_offset + header_len..].to_vec();
+        let count: usize = shape.iter().product();
+        let width = match dtype {
+            NpyDtype::F16 => 2,
+            NpyDtype::F32 => 4,
+            NpyDtype::F64 => 8,
+        };
+        if payload.len() != count * width {
+            return Err(format!(
+                "{}: payload {} bytes does not match {count} elements of {width} bytes",
+                path.display(),
+                payload.len()
+            ));
+        }
+        Ok(Self {
+            dtype,
+            shape,
+            bytes: payload,
+        })
+    }
+
+    fn expect_shape(&self, expected: &[usize]) -> Result<(), String> {
+        if self.shape != expected {
+            return Err(format!(
+                "expected shape {expected:?}, found {:?}",
+                self.shape
+            ));
+        }
+        Ok(())
+    }
+
+    fn f32_values(&self) -> Vec<f32> {
+        match self.dtype {
+            NpyDtype::F16 => self
+                .bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|chunk| f16_to_f32(u16::from_le_bytes(*chunk)))
+                .collect(),
+            NpyDtype::F32 => self
+                .bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| f32::from_le_bytes(*chunk))
+                .collect(),
+            NpyDtype::F64 => self
+                .bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|chunk| f64::from_le_bytes(*chunk) as f32)
+                .collect(),
+        }
+    }
+
+    fn f64_values(&self) -> Vec<f64> {
+        match self.dtype {
+            NpyDtype::F16 => self
+                .bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|chunk| f16_to_f32(u16::from_le_bytes(*chunk)) as f64)
+                .collect(),
+            NpyDtype::F32 => self
+                .bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|chunk| f32::from_le_bytes(*chunk) as f64)
+                .collect(),
+            NpyDtype::F64 => self
+                .bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|chunk| f64::from_le_bytes(*chunk))
+                .collect(),
+        }
+    }
+}
+
+fn parse_shape(header: &str) -> Result<Vec<usize>, String> {
+    let start = header.find("'shape': (").ok_or("npy header has no shape")? + "'shape': (".len();
+    let rest = &header[start..];
+    let end = rest.find(')').ok_or("npy header shape is not closed")?;
+    rest[..end]
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| entry.parse::<usize>().map_err(|error| error.to_string()))
+        .collect()
+}
+
+/// IEEE-754 binary16 to f32.
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = (bits >> 15) & 1;
+    let exponent = (bits >> 10) & 0x1F;
+    let fraction = bits & 0x3FF;
+    let magnitude = if exponent == 0 {
+        (fraction as f32) * 2.0_f32.powi(-24)
+    } else if exponent == 0x1F {
+        if fraction == 0 {
+            f32::INFINITY
+        } else {
+            f32::NAN
+        }
+    } else {
+        (1.0 + fraction as f32 / 1024.0) * 2.0_f32.powi(exponent as i32 - 15)
+    };
+    if sign == 1 {
+        -magnitude
+    } else {
+        magnitude
+    }
+}
+
+/// Write a C-order little-endian f32 `.npy`.
+fn write_npy_f32(path: &Path, values: &[f32], shape: &[usize]) -> Result<(), String> {
+    let shape_text = shape
+        .iter()
+        .map(|dimension| dimension.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut header =
+        format!("{{'descr': '<f4', 'fortran_order': False, 'shape': ({shape_text},), }}");
+    let prefix = 10;
+    let total = prefix + header.len() + 1;
+    let padding = (64 - (total % 64)) % 64;
+    header.push_str(&" ".repeat(padding));
+    header.push('\n');
+
+    let mut out = Vec::with_capacity(prefix + header.len() + values.len() * 4);
+    out.extend_from_slice(b"\x93NUMPY");
+    out.push(1);
+    out.push(0);
+    out.extend_from_slice(&(header.len() as u16).to_le_bytes());
+    out.extend_from_slice(header.as_bytes());
+    for value in values {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    fs::write(path, out).map_err(|error| format!("write {}: {error}", path.display()))
+}
+
+/// A minimal JSON object builder.
+struct Json {
+    fields: Vec<(String, String)>,
+}
+
+impl Json {
+    fn new() -> Self {
+        Self { fields: Vec::new() }
+    }
+
+    fn raw(rendered: String) -> Self {
+        Self {
+            fields: vec![(String::new(), rendered)],
+        }
+    }
+
+    fn push(mut self, key: &str, value: String) -> Self {
+        self.fields.push((key.to_owned(), value));
+        self
+    }
+
+    fn num(self, key: &str, value: f64) -> Self {
+        let rendered = if value.is_finite() {
+            format!("{value}")
+        } else {
+            "null".to_owned()
+        };
+        self.push(key, rendered)
+    }
+
+    fn int(self, key: &str, value: usize) -> Self {
+        self.push(key, value.to_string())
+    }
+
+    fn flag(self, key: &str, value: bool) -> Self {
+        self.push(key, value.to_string())
+    }
+
+    fn string(self, key: &str, value: &str) -> Self {
+        self.push(key, format!("\"{}\"", escape(value)))
+    }
+
+    fn nested(self, key: &str, value: &Json) -> Self {
+        self.push(key, value.render())
+    }
+
+    fn render(&self) -> String {
+        if self.fields.len() == 1 && self.fields[0].0.is_empty() {
+            return self.fields[0].1.clone();
+        }
+        let body = self
+            .fields
+            .iter()
+            .map(|(key, value)| format!("\"{}\":{}", escape(key), value))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("{{{body}}}")
+    }
+}
+
+fn escape(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
 }

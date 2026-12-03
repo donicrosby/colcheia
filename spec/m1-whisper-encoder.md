@@ -620,25 +620,36 @@ baseline.
 ### 6.2 Frontend conformance sub-harness
 
 The same binary runs a separate sub-test for the frontend alone, in **f32**
-precision — the frontend's output is cast to f32 before comparison, and both
-sides run against a torch fp32 reference. This is the precision class the
-bluestein spike measured (f32 vs fp64 baseline); the production F16 frontend
-is covered by the encoder-level golden test (§6.1), which uses a per-dtype
-baseline.
+precision. The candidate is the frontend's f32 log-mel
+(`WhisperFrontend::log_mel_f32`, the pipeline before the F16 boundary cast);
+the reference is the Hugging Face `WhisperFeatureExtractor` evaluated in
+float64; the baseline is the same extractor at fp32 against that fp64
+reference. Candidate and baseline are the same quantity — the whole
+frontend's log-mel — on both sides.
+
+**Amendment (2026-12-02).** The earlier text compared the frontend against a
+torch fp32 reference and named the bluestein spike's STFT-only numbers as the
+oracle. The spike measured the STFT alone (f32 against fp64), a different
+quantity from the whole frontend, so its numbers are recorded as context, not
+used as the pass line. transformers 4.57.3's extractor hardcodes
+`torch.float32` in `_torch_extract_fbank_features`
+(`feature_extraction_whisper.py` lines 143 and 155) and exposes no
+`torch_dtype` argument; the fp64 reference is that same extractor pipeline
+evaluated in float64.
 
 - Load the Hann window and mel filterbank from the committed npy.
-- Feed a synthetic 30 s waveform `(1, 480000)` at 16 kHz through
-  `WhisperFrontend` cast to f32.
-- Compare the log-mel output against torch's `WhisperFeatureExtractor`
-  (fp32) on the same waveform.
+- Feed a synthetic 30 s waveform `(1, 480000)` at 16 kHz through the
+  frontend's f32 pipeline.
+- Compare per-band RFE against the fp64 reference; the baseline is the
+  extractor's fp32 output against the same fp64 reference.
 
-**The Bluestein oracle.** This is Decision 3's verification:
+**The oracle.** This is Decision 3's verification:
 
-- The oracle is the bluestein spike's committed numbers
-  (`spikes/010-stft-bluestein-400/RESULTS.md`): synthetic-window RFE
-  6.86e-8 against a 3.94e-8 baseline; 120-clip median 3.31e-7 against
-  1.67e-7.
-- The rule: at most 2× the baseline, no NaN/Inf.
+- The rule: candidate RFE ≤ 2 × baseline RFE, no NaN/Inf.
+- The bluestein spike's STFT-only numbers
+  (`spikes/010-stft-bluestein-400/RESULTS.md`): synthetic-window RFE 6.86e-8
+  against a 3.94e-8 baseline; 120-clip median 3.31e-7 against 1.67e-7 —
+  recorded for context only.
 - If the native STFT path fails the oracle at the pin, the frontend falls
   back to wrapping the spike's `rfft_400`. NOT VERIFIED — the native path's
   numerics on HIP at the pin have not been measured; the pin bump

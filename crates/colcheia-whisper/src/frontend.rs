@@ -52,6 +52,15 @@ impl WhisperFrontend {
     /// Raw audio `(batch, samples)` at 16 kHz -> log-mel `(batch, 128, 3000)`
     /// in F16 (spec §4.1).
     pub fn forward(&self, audio: Tensor<2>) -> Tensor<3> {
+        self.log_mel_f32(audio).cast(DType::F16)
+    }
+
+    /// Raw audio -> log-mel in f32, before the F16 output cast.
+    ///
+    /// This is the precision class the frontend conformance sub-test compares
+    /// against the torch fp64 reference (spec §6.2); [`Self::forward`] is this
+    /// pipeline followed by the boundary cast to F16 (spec §3).
+    pub fn log_mel_f32(&self, audio: Tensor<2>) -> Tensor<3> {
         let device = audio.device();
 
         // The frontend computes in f32 (spec §3).
@@ -99,9 +108,9 @@ impl WhisperFrontend {
             .mul_scalar(1.0 / std::f32::consts::LN_10)
             .clamp_min(max / std::f32::consts::LN_10 - MAX_LOG_DECIBELS);
 
-        // 6. Normalize into [0, 1], then cast to F16 at the boundary (spec §4.1
-        //    step 6, §3).
-        ((log + 4.0) / 4.0).cast(DType::F16)
+        // 6. Normalize into [0, 1] (spec §4.1 step 6). The F16 boundary cast is
+        //    applied by `forward`, not here (§3).
+        (log + 4.0) / 4.0
     }
 }
 

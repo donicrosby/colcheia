@@ -17,6 +17,11 @@ Burn-CubeCL attention autotuner. `burn.toml` bounds kernel compile
 parallelism to one and enables the persistent CubeCL kernel cache; `XDG_CACHE_HOME`
 places it under the mounted cache directory.
 
+The forward's footprint scales with sequence length: the 2 s smoke mel peaks
+at 1.8 GiB RSS and 1.5 GiB GTT delta, while the full 30 s mel aborts the 3 GiB
+RSS budget at 3.2 GiB RSS / 4.0 GiB GTT delta. The retention mechanism is not
+isolated. The full-length conformance run needs a larger budget (below).
+
 ```sh
 docker run --rm \
   --device /dev/kfd --device /dev/dri \
@@ -46,4 +51,39 @@ The `<test-hash>` binary is produced by `cargo test --locked --no-run`; use the
 matching `colcheia_whisper-*` executable in the target directory. The probe
 record is written under `/tmp` in the container and is not committed. Build
 with `cargo test --locked --no-default-features --no-run --package
-colcheia-whisper`; then enable `--features autotune` only for measurement runs.
+colcheia-whisper`; a measurement build is the default build (the attention
+autotuner is a default feature).
+
+## The full-length conformance run
+
+`whisper-conform` runs the conformance sub-tests (`golden`, `frontend`,
+`property`) on the same container invocation. The full-length `golden` sub-test
+peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on the
+`--no-default-features` build, so it fits the smoke budget. Build it with
+`cargo build --locked --no-default-features --bin whisper-conform` and mount
+the binary at `/conform`; the candidate tensors are written under
+`results/raw/` in the mounted repository.
+
+```sh
+docker run --rm \
+  --device /dev/kfd --device /dev/dri \
+  --group-add video --group-add "${WHISPER_GPU_GID}" \
+  --memory=6g --memory-swap=6g \
+  --workdir /repo/crates/colcheia-whisper \
+  -e XDG_CACHE_HOME=/cache \
+  -e LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib \
+  -e WHISPER_CHECKPOINT=/checkpoint \
+  -e CONFORM_RESULTS_DIR=/out \
+  -v "${WHISPER_CHECKPOINT}:/checkpoint:ro" \
+  -v "${XDG_CACHE_HOME_HOST}:/cache" \
+  -v "${WHISPER_REPO}:/repo:ro" \
+  -v "${WHISPER_TARGET}/debug/whisper-conform:/conform:ro" \
+  -v "${WHISPER_REPO}/crates/colcheia-whisper/results/raw:/out" \
+  "${WHISPER_IMAGE}" sh -c '
+    mkdir -p /cache/cubecl
+    /conform golden'
+```
+
+The default (autotune-on) build of the same sub-test does not complete in
+45 minutes at a 12 GiB budget on this box, and aborts the 6 GiB budget at
+6.46 GB RSS; `results/conformance.md` carries the measured numbers.

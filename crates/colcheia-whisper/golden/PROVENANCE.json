@@ -1,0 +1,27 @@
+{
+  "devices": {
+    "encoder_out_f16.npy": "cpu",
+    "encoder_out_fp32.npy": "cpu",
+    "frontend_logmel_fp32.npy": "cpu",
+    "frontend_logmel_fp64.npy": "cpu",
+    "mel_input_f16.npy": "cpu",
+    "waveform_f32.npy": "cpu"
+  },
+  "image_digest": "sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697",
+  "model_revision": "41f01f3fe87f28c78e2fbf8b568835947dd65ed9",
+  "numpy": "2.2.6",
+  "seeds": {
+    "mel": 20261202,
+    "waveform": 20261202
+  },
+  "sha256": {
+    "encoder_out_f16.npy": "bb2d2ed7d263e0c27a0fd26f21e3f04b24f8a7aeb7f2b5aca209f859f4df4513",
+    "encoder_out_fp32.npy": "9be7df65a924832826d77f63e001f28131290d0c2fb1a7d26ef7271ab4e2f97e",
+    "frontend_logmel_fp32.npy": "42fd93ae4a8bfc1cacfcfc09425382e795a463b90d1c09de7d27ef4b4ac5778c",
+    "frontend_logmel_fp64.npy": "a97449de42750c34be1234361758920c093a7943c08f36a676d8bcbd43b3a02e",
+    "mel_input_f16.npy": "2d50f5e5ed2df9c5607a9b22c284711ab1767d1f5bb4546963f69afdf078378e",
+    "waveform_f32.npy": "81f72d03ed280f4b0d04b0ce0ec2cf434847a7f61bfcf2d3e97fdc6cbd4bc61f"
+  },
+  "torch": "2.10.0+rocm7.13.0a20260513",
+  "transformers": "4.57.3"
+}
