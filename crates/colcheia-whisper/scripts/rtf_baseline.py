@@ -48,6 +48,7 @@ def main():
     emit(
         event="ready",
         ctranslate2=ctranslate2.__version__,
+        faster_whisper=faster_whisper.__version__,
         torch=torch.__version__,
         hip=torch.version.hip,
         cuda_available=torch.cuda.is_available(),

@@ -139,7 +139,12 @@ def snapshot(arm, batch, repetition, excluded=(), wait_seconds=180):
 
 
 def _snapshot_once(arm, batch, repetition, excluded=()):
-    names = list(dict.fromkeys(GPU_TENANTS + [CANDIDATE_NAME, BASELINE_NAME]))
+    holders = gpu_device_holders()
+    # Gate and record every GPU-device holder, not only the known tenants and
+    # the arm's own containers: a stray container granted the GPU nodes — the
+    # exact case the enumerate-all `docker_stats` above exists to catch — must
+    # reach both the CPU gate and the snapshot's `docker_stats` field.
+    names = list(dict.fromkeys(GPU_TENANTS + [CANDIDATE_NAME, BASELINE_NAME] + sorted(holders)))
     stats = docker_stats(names)
     busy = integer(GPU_SYSFS / "gpu_busy_percent")
     clock = gpu_clock()
@@ -149,7 +154,6 @@ def _snapshot_once(arm, batch, repetition, excluded=()):
         for line in Path("/proc/meminfo").read_text().splitlines()
         if line.startswith("MemAvailable:")
     )
-    holders = gpu_device_holders()
     cpu_violations = {
         name: data["cpu_percent"]
         for name, data in stats.items()
@@ -180,14 +184,14 @@ def _snapshot_once(arm, batch, repetition, excluded=()):
         "co_tenants_quiet": not cpu_violations,
         "co_tenant_cpu_violations": cpu_violations,
         "quiet": not cpu_violations,
-        "gpu_device_holders": sorted(gpu_device_holders()),
+        "gpu_device_holders": sorted(holders),
         "device_gtt_by_container": {
             name: drm_process_memory(name)
             for name in holders
-            if name not in {CANDIDATE_NAME, BASELINE_NAME, "lemonade"}
+            if name not in {CANDIDATE_NAME, BASELINE_NAME, "lemonade-server"}
         },
         "resident_llm_gtt_bytes": drm_process_memory("lemonade-server").get("gtt"),
-        "resident_llm_gtt_note": "DRM fdinfo allocations summed over each container PID namespace.",
+        "resident_llm_gtt_note": "DRM fdinfo allocation of the largest single process in the container's PID namespace (the maximum across its matched fdinfo lines), not a sum across processes.",
     }
     return record
 
