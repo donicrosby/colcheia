@@ -1,0 +1,723 @@
+//! Encoder-only timing comparison for the Burn and CTranslate2 Whisper encoders.
+//!
+//! Timed full forwards are separate from the synchronized stage and block
+//! breakdown. Results are written to `results/raw/rtf/<run-id>/`.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use burn::cubecl::{self, Device as CubeDevice};
+use burn::tensor::{DType, Device, Tensor, TensorData};
+use colcheia_whisper::{
+    load_encoder, EncoderBlockStage, EncoderStage, EncoderTimingEvent, WhisperEncoder,
+};
+
+const BATCHES: [usize; 2] = [1, 16];
+const WARMUPS: usize = 10;
+const REPETITIONS: usize = 5;
+
+const FEATURES: usize = 128;
+const OBSERVED_BLOCK: usize = 0;
+const DEFAULT_CHECKPOINT: &str = "model.safetensors";
+const DEFAULT_GOLDEN: &str = "golden/mel_input_f16.npy";
+const DEFAULT_OUTPUT: &str = "results/raw/rtf";
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let mut args = env::args().skip(1);
+    let mode = args.next().unwrap_or_default();
+    if args.next().is_some() || !matches!(mode.as_str(), "run" | "serve") {
+        return Err("usage: whisper-rtf <run|serve>".to_owned());
+    }
+
+    let device = Device::rocm(0);
+    let encoder = load_encoder(checkpoint_path()?, &device).map_err(|error| error.to_string())?;
+    let cube_device = CubeDevice::rocm(0).map_err(|error| error.to_string())?;
+    let client = cube_device.client();
+    let input = Npy::load(&golden_path()?)?;
+    input.expect_shape(&[1, FEATURES, 3000])?;
+
+    if mode == "serve" {
+        return serve(encoder, &client, &input, &device);
+    }
+
+    let mut results = Vec::with_capacity(BATCHES.len());
+    for batch in BATCHES {
+        let mel = mel_for_batch(&input, batch, &device);
+        let timings = time_forward(&encoder, &client, mel.clone())?;
+        let breakdown = time_breakdown(&encoder, &client, mel.clone())?;
+        results.push(BatchResult {
+            batch,
+            timings,
+            breakdown,
+        });
+    }
+
+    let summary = Summary {
+        run_id: run_id(),
+        device: client.name().to_owned(),
+        candidate_build: "Burn autotune-off".to_owned(),
+        timings: results,
+    };
+    let output = output_dir(&summary.run_id)?;
+    fs::write(output.join("summary.json"), summary.json())
+        .map_err(|error| format!("write summary: {error}"))?;
+    let table = summary.markdown();
+    fs::write(output.join("summary.md"), &table)
+        .map_err(|error| format!("write markdown: {error}"))?;
+    println!("{}", summary.json());
+    println!("{table}");
+    Ok(())
+}
+
+fn serve(
+    encoder: WhisperEncoder,
+    client: &cubecl::client::Client,
+    input: &Npy,
+    device: &Device,
+) -> Result<(), String> {
+    use std::io::{self, BufRead, Write};
+
+    let mut batches: Vec<(usize, Tensor<3>)> = Vec::with_capacity(BATCHES.len());
+    let mel_input = input;
+    let mut commands = io::stdin().lock();
+    let mut line = String::new();
+    println!(
+        "{{\"event\":\"ready\",\"device\":{}}}",
+        json_string(client.name())
+    );
+    io::stdout()
+        .flush()
+        .map_err(|error| format!("flush stdout: {error}"))?;
+    loop {
+        line.clear();
+        if commands
+            .read_line(&mut line)
+            .map_err(|error| format!("read command: {error}"))?
+            == 0
+        {
+            return Ok(());
+        }
+        let command: serde_json::Value =
+            serde_json::from_str(&line).map_err(|error| format!("parse command: {error}"))?;
+        let operation = command
+            .get("operation")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "command missing operation".to_owned())?;
+        if operation == "stop" {
+            println!("{{\"event\":\"stopped\"}}");
+            io::stdout()
+                .flush()
+                .map_err(|error| format!("flush stdout: {error}"))?;
+            return Ok(());
+        }
+        let batch = command
+            .get("batch")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or_else(|| "command missing integer batch".to_owned())?;
+        if !BATCHES.contains(&batch) {
+            return Err(format!("unsupported batch {batch}"));
+        }
+        let mel = match batches
+            .iter()
+            .find(|(cached_batch, _)| *cached_batch == batch)
+        {
+            Some((_, mel)) => mel.clone(),
+            None => {
+                let mel = mel_for_batch(mel_input, batch, device);
+                batches.push((batch, mel.clone()));
+                mel
+            }
+        };
+        let response = match operation {
+            "warmup" => {
+                for _ in 0..WARMUPS {
+                    let output = encoder.forward(mel.clone());
+                    sync(client)?;
+                    drop(output);
+                }
+                format!("{{\"event\":\"warmed\",\"batch\":{batch},\"calls\":{WARMUPS}}}")
+            }
+            "measure" => {
+                let elapsed = time_one_forward(&encoder, client, mel)?;
+                format!("{{\"event\":\"sample\",\"batch\":{batch},\"elapsed_seconds\":{elapsed}}}")
+            }
+            "breakdown" => {
+                let breakdown = time_breakdown(&encoder, client, mel.clone())?;
+                format!(
+                    "{{\"event\":\"breakdown\",\"batch\":{batch},\"data\":{}}}",
+                    breakdown.json()
+                )
+            }
+            _ => return Err(format!("unsupported operation {operation}")),
+        };
+        println!("{response}");
+        io::stdout()
+            .flush()
+            .map_err(|error| format!("flush stdout: {error}"))?;
+    }
+}
+
+fn time_one_forward(
+    encoder: &WhisperEncoder,
+    client: &cubecl::client::Client,
+    mel: Tensor<3>,
+) -> Result<f64, String> {
+    sync(client)?;
+    let start = Instant::now();
+    let output = encoder.forward(mel);
+    sync(client)?;
+    let elapsed = start.elapsed().as_secs_f64();
+    drop(output);
+    Ok(elapsed)
+}
+
+fn time_forward(
+    encoder: &WhisperEncoder,
+    client: &cubecl::client::Client,
+    mel: Tensor<3>,
+) -> Result<Vec<f64>, String> {
+    for _ in 0..WARMUPS {
+        let output = encoder.forward(mel.clone());
+        sync(client)?;
+        drop(output);
+    }
+
+    let mut samples = Vec::with_capacity(REPETITIONS);
+    for _ in 0..REPETITIONS {
+        sync(client)?;
+        let start = Instant::now();
+        let output = encoder.forward(mel.clone());
+        sync(client)?;
+        samples.push(start.elapsed().as_secs_f64());
+        drop(output);
+    }
+    Ok(samples)
+}
+
+fn time_breakdown(
+    encoder: &WhisperEncoder,
+    client: &cubecl::client::Client,
+    mel: Tensor<3>,
+) -> Result<Breakdown, String> {
+    let mut stage_samples = Vec::with_capacity(REPETITIONS);
+    let mut branch_samples = Vec::with_capacity(REPETITIONS);
+    let mut instrumented_total_samples = Vec::with_capacity(REPETITIONS);
+    let mut block_samples = vec![Vec::with_capacity(REPETITIONS); encoder.block_count()];
+    for _ in 0..WARMUPS {
+        let output = encoder.forward_with_timing_observer(mel.clone(), OBSERVED_BLOCK, |_| {});
+        sync(client)?;
+        drop(output);
+    }
+
+    for _ in 0..REPETITIONS {
+        sync(client)?;
+        let mut events = Vec::with_capacity(40);
+        let mut sync_error = None;
+        let output = encoder.forward_with_timing_observer(mel.clone(), OBSERVED_BLOCK, |event| {
+            if let Err(error) = sync(client) {
+                sync_error = Some(error);
+            }
+            events.push((Instant::now(), event));
+        });
+        sync(client)?;
+        let instrumented_total = events
+            .first()
+            .zip(events.last())
+            .map(|(start, end)| end.0.duration_since(start.0).as_secs_f64())
+            .ok_or_else(|| "timing observer emitted no events".to_owned())?;
+        if let Some(error) = sync_error {
+            return Err(error);
+        }
+        let mut stage_times = Vec::with_capacity(4);
+        let mut branch_times = Vec::with_capacity(2);
+        let mut stage_started = None;
+        let mut branch_previous = None;
+        let mut block_started = None;
+        let mut block_times = vec![0.0; encoder.block_count()];
+        let mut first_block_index = None;
+        for (at, event) in events {
+            match event {
+                EncoderTimingEvent::Stage(EncoderStage::Start) => stage_started = Some(at),
+                EncoderTimingEvent::Stage(EncoderStage::StemComplete) => {
+                    if let Some(start) = stage_started.replace(at) {
+                        stage_times.push(at.duration_since(start).as_secs_f64());
+                    }
+                }
+                EncoderTimingEvent::Stage(EncoderStage::BlockLoopStart) => {
+                    stage_started = Some(at);
+                    block_started = Some(at);
+                }
+                EncoderTimingEvent::Stage(EncoderStage::BlockLoopComplete) => {
+                    if let Some(start) = stage_started.replace(at) {
+                        stage_times.push(at.duration_since(start).as_secs_f64());
+                    }
+                }
+                EncoderTimingEvent::Stage(EncoderStage::FinalLayerNorm) => {
+                    if let Some(start) = stage_started.take() {
+                        stage_times.push(at.duration_since(start).as_secs_f64());
+                    }
+                }
+                EncoderTimingEvent::Branch(EncoderBlockStage::Start) => {
+                    branch_previous = Some(at);
+                }
+                EncoderTimingEvent::Branch(EncoderBlockStage::Attention) => {
+                    if let Some(start) = branch_previous.replace(at) {
+                        branch_times.push(at.duration_since(start).as_secs_f64());
+                    }
+                }
+                EncoderTimingEvent::Branch(EncoderBlockStage::Mlp) => {
+                    if let Some(start) = branch_previous.take() {
+                        branch_times.push(at.duration_since(start).as_secs_f64());
+                    }
+                }
+                EncoderTimingEvent::BlockComplete(index) => {
+                    if first_block_index.is_none() {
+                        first_block_index = Some(index);
+                    }
+                    if let Some(start) = block_started.replace(at) {
+                        block_times[index] = at.duration_since(start).as_secs_f64();
+                    }
+                }
+                EncoderTimingEvent::FirstBlockStart => {}
+            }
+        }
+        drop(output);
+        if stage_times.len() != 3 || branch_times.len() != 2 || block_times.contains(&0.0) {
+            return Err("timing observer emitted an unexpected boundary count".to_owned());
+        }
+        if first_block_index != Some(0) {
+            return Err("timing observer did not include block zero".to_owned());
+        }
+        instrumented_total_samples.push(instrumented_total);
+        for (samples, elapsed) in block_samples.iter_mut().zip(block_times) {
+            samples.push(elapsed);
+        }
+        stage_samples.push(stage_times);
+        branch_samples.push(branch_times);
+    }
+
+    Ok(Breakdown {
+        instrumented: true,
+        instrumented_total: Statistic::from_values(instrumented_total_samples),
+        stages: summarize_columns(&stage_samples)?,
+        one_block: summarize_columns(&branch_samples)?,
+        blocks: summarize_columns(&block_samples)?,
+        observed_block: OBSERVED_BLOCK,
+    })
+}
+
+fn sync(client: &cubecl::client::Client) -> Result<(), String> {
+    cubecl::future::block_on(client.sync()).map_err(|error| format!("client.sync: {error}"))
+}
+
+fn summarize_columns(samples: &[Vec<f64>]) -> Result<Vec<Statistic>, String> {
+    let Some(width) = samples.first().map(Vec::len) else {
+        return Err("no breakdown samples".to_owned());
+    };
+    if samples.iter().any(|sample| sample.len() != width) {
+        return Err("breakdown sample widths differ".to_owned());
+    }
+    Ok((0..width)
+        .map(|index| {
+            let values: Vec<f64> = samples.iter().map(|sample| sample[index]).collect();
+            Statistic::from_values(values)
+        })
+        .collect())
+}
+
+fn mel_for_batch(input: &Npy, batch: usize, device: &Device) -> Tensor<3> {
+    let mut bytes = Vec::with_capacity(input.bytes.len() * batch);
+    for _ in 0..batch {
+        bytes.extend_from_slice(&input.bytes);
+    }
+    Tensor::from_data(
+        TensorData::from_bytes_vec(bytes, [batch, FEATURES, 3000], DType::F16),
+        (device, DType::F16),
+    )
+}
+
+fn checkpoint_path() -> Result<PathBuf, String> {
+    env::var_os("WHISPER_CHECKPOINT")
+        .map(PathBuf::from)
+        .map(|path| path.join(DEFAULT_CHECKPOINT))
+        .ok_or_else(|| {
+            "set WHISPER_CHECKPOINT to the directory containing model.safetensors".to_owned()
+        })
+}
+
+fn golden_path() -> Result<PathBuf, String> {
+    Ok(env::var_os("WHISPER_GOLDEN_INPUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_GOLDEN)))
+}
+
+fn output_dir(run_id: &str) -> Result<PathBuf, String> {
+    let base = env::var_os("WHISPER_RTF_RESULTS_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_OUTPUT));
+    let directory = base.join(run_id);
+    fs::create_dir_all(&directory).map_err(|error| format!("create output directory: {error}"))?;
+    Ok(directory)
+}
+
+fn run_id() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    format!("run-{seconds}-{}", std::process::id())
+}
+
+struct BatchResult {
+    batch: usize,
+    timings: Vec<f64>,
+    breakdown: Breakdown,
+}
+
+struct Breakdown {
+    instrumented: bool,
+    instrumented_total: Statistic,
+    stages: Vec<Statistic>,
+    blocks: Vec<Statistic>,
+    one_block: Vec<Statistic>,
+    observed_block: usize,
+}
+
+struct Summary {
+    run_id: String,
+    device: String,
+    candidate_build: String,
+    timings: Vec<BatchResult>,
+}
+
+struct Statistic {
+    samples: Vec<f64>,
+    min: f64,
+    median: f64,
+}
+
+impl Statistic {
+    fn from_values(mut samples: Vec<f64>) -> Self {
+        samples.sort_by(f64::total_cmp);
+        let min = samples[0];
+        let middle = samples.len() / 2;
+        let median = if samples.len().is_multiple_of(2) {
+            (samples[middle - 1] + samples[middle]) / 2.0
+        } else {
+            samples[middle]
+        };
+        Self {
+            samples,
+            min,
+            median,
+        }
+    }
+}
+
+impl Summary {
+    fn json(&self) -> String {
+        let batches = self
+            .timings
+            .iter()
+            .map(|result| {
+                let statistic = Statistic::from_values(result.timings.clone());
+                format!(
+                    "\"{}\":{{\"elapsed_seconds\":{{\"min\":{},\"median\":{},\"repetitions\":[{}]}},\"rtf\":{{\"min\":{},\"median\":{}}},\"breakdown\":{}}}",
+                    result.batch,
+                    statistic.min,
+                    statistic.median,
+                    number_list(&statistic.samples),
+                    statistic.min / 30.0,
+                    statistic.median / 30.0,
+                    result.breakdown.json(),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{{\"run_id\":{},\"device\":{},\"candidate_build\":{},\"warmup_calls\":{},\"timed_repetitions\":{},\"instrumented_breakdown\":true,\"batches\":{{{batches}}}}}",
+            json_string(&self.run_id),
+            json_string(&self.device),
+            json_string(&self.candidate_build),
+            WARMUPS,
+            REPETITIONS,
+        )
+    }
+
+    fn markdown(&self) -> String {
+        let mut table = String::from(
+            "| Batch | Min (s) | Median (s) | Min RTF | Median RTF |\n|---:|---:|---:|---:|---:|\n",
+        );
+        for result in &self.timings {
+            let statistic = Statistic::from_values(result.timings.clone());
+            table.push_str(&format!(
+                "| {} | {:.6} | {:.6} | {:.6} | {:.6} |\n",
+                result.batch,
+                statistic.min,
+                statistic.median,
+                statistic.min / 30.0,
+                statistic.median / 30.0,
+            ));
+            table.push_str(&format!(
+                "\nInstrumented breakdown for batch {} (not mixed with the uninstrumented full-forward timings):\n\n{}\n",
+                result.batch,
+                result.breakdown.markdown(),
+            ));
+        }
+        table
+    }
+}
+
+impl Breakdown {
+    fn json(&self) -> String {
+        format!(
+            "{{\"instrumented\":{},\"observed_block\":{},\"instrumented_total\":{},\"stages\":{{\"stem\":{},\"block_loop\":{},\"final_layer_norm\":{}}},\"blocks\":[{}],\"one_block\":{{\"attention\":{},\"mlp\":{}}}}}",
+            self.instrumented,
+            self.observed_block,
+            self.instrumented_total.json(),
+            self.stages[0].json(),
+            self.stages[1].json(),
+            self.stages[2].json(),
+            self.blocks
+                .iter()
+                .map(Statistic::json)
+                .collect::<Vec<_>>()
+                .join(","),
+            self.one_block[0].json(),
+            self.one_block[1].json(),
+        )
+    }
+
+    fn markdown(&self) -> String {
+        let mut output = String::from(
+            "| Instrumented segment | Min (s) | Median (s) | Share of instrumented total |\n|---|---:|---:|---:|\n",
+        );
+        let total = self.instrumented_total.median;
+        let block_loop = &self.stages[1];
+        let block_share = self.blocks.iter().map(|block| block.median).sum::<f64>();
+        let overhead = (block_loop.median - block_share).max(0.0);
+        output.push_str(&format!(
+            "| full forward (sync overhead included) | {:.6} | {:.6} | 100.00% |\n",
+            self.instrumented_total.min, self.instrumented_total.median,
+        ));
+        for (name, stat) in [
+            ("stem + positional embedding", &self.stages[0]),
+            ("block loop", &self.stages[1]),
+            ("final layer norm", &self.stages[2]),
+        ] {
+            output.push_str(&format!(
+                "| {name} | {:.6} | {:.6} | {:.2}% |\n",
+                stat.min,
+                stat.median,
+                stat.median / total * 100.0,
+            ));
+        }
+        output.push_str(&format!(
+            "| block-loop sync overhead | {:.6} | {:.6} | {:.2}% of instrumented total |\n",
+            (block_loop.min - block_share).max(0.0),
+            overhead,
+            overhead / total * 100.0,
+        ));
+        if let Some((index, stat)) = self
+            .blocks
+            .iter()
+            .enumerate()
+            .max_by(|(_, left), (_, right)| left.median.total_cmp(&right.median))
+        {
+            output.push_str(&format!(
+                "| slowest block {index} | {:.6} | {:.6} | {:.2}% of instrumented total |\n",
+                stat.min,
+                stat.median,
+                stat.median / total * 100.0,
+            ));
+        }
+        let block = &self.one_block[0];
+        let mlp = &self.one_block[1];
+        let block_total = block.median + mlp.median;
+        output.push_str(&format!(
+            "| block {} attention | {:.6} | {:.6} | {:.2}% of sampled block |\n| block {} MLP | {:.6} | {:.6} | {:.2}% of sampled block |\n",
+            self.observed_block,
+            block.min,
+            block.median,
+            block.median / block_total * 100.0,
+            self.observed_block,
+            mlp.min,
+            mlp.median,
+            mlp.median / block_total * 100.0,
+        ));
+        output
+    }
+}
+
+impl Statistic {
+    fn json(&self) -> String {
+        format!(
+            "{{\"min\":{},\"median\":{},\"repetitions\":[{}]}}",
+            self.min,
+            self.median,
+            number_list(&self.samples),
+        )
+    }
+}
+
+fn number_list(values: &[f64]) -> String {
+    values
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn json_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"<invalid>\"".to_owned())
+}
+
+/// Minimal `.npy` reader for the committed little-endian F16 fixture.
+struct Npy {
+    shape: Vec<usize>,
+    bytes: Vec<u8>,
+}
+
+impl Npy {
+    fn load(path: &Path) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+        if bytes.len() < 10 || &bytes[..6] != b"\x93NUMPY" {
+            return Err(format!("{} is not an npy file", path.display()));
+        }
+        let (header_offset, header_len) = match bytes[6] {
+            1 => (10usize, u16::from_le_bytes([bytes[8], bytes[9]]) as usize),
+            _ => (
+                12,
+                u32::from_le_bytes(bytes[8..12].try_into().map_err(|_| "invalid npy header")?)
+                    as usize,
+            ),
+        };
+        let header_end = header_offset
+            .checked_add(header_len)
+            .filter(|end| *end <= bytes.len())
+            .ok_or_else(|| "invalid npy header length".to_owned())?;
+        let header = std::str::from_utf8(&bytes[header_offset..header_end])
+            .map_err(|error| format!("invalid npy header text: {error}"))?;
+        if !header.contains("'<f2'") || !header.contains("'fortran_order': False") {
+            return Err(format!(
+                "expected C-order little-endian f16 input, got {header}"
+            ));
+        }
+        let shape = parse_shape(header)?;
+        let payload = bytes[header_end..].to_vec();
+        let elements = shape
+            .iter()
+            .try_fold(1usize, |count, dim| count.checked_mul(*dim))
+            .ok_or_else(|| "npy shape overflows usize".to_owned())?;
+        if elements.checked_mul(2) != Some(payload.len()) {
+            return Err("npy payload byte count does not match shape".to_owned());
+        }
+        Ok(Self {
+            shape,
+            bytes: payload,
+        })
+    }
+
+    fn expect_shape(&self, expected: &[usize]) -> Result<(), String> {
+        if self.shape == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected mel shape {expected:?}, got {:?}",
+                self.shape
+            ))
+        }
+    }
+}
+
+fn parse_shape(header: &str) -> Result<Vec<usize>, String> {
+    let start = header
+        .find("'shape'")
+        .ok_or_else(|| "npy shape missing".to_owned())?;
+    let after = &header[start..];
+    let begin = after
+        .find('(')
+        .ok_or_else(|| "npy shape tuple missing".to_owned())?
+        + 1;
+    let end = after[begin..]
+        .find(')')
+        .map(|offset| begin + offset)
+        .ok_or_else(|| "npy shape tuple unterminated".to_owned())?;
+    after[begin..end]
+        .split(',')
+        .filter(|field| !field.trim().is_empty())
+        .map(|field| {
+            field
+                .trim()
+                .parse::<usize>()
+                .map_err(|error| format!("invalid shape field: {error}"))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timing_statistics_report_minimum_and_middle_sample() {
+        let stats = Statistic::from_values(vec![5.0, 1.0, 3.0, 2.0, 4.0]);
+        assert_eq!(stats.min, 1.0);
+        assert_eq!(stats.median, 3.0);
+    }
+
+    #[test]
+    fn even_sample_median_averages_the_two_middle_values() {
+        let stats = Statistic::from_values(vec![4.0, 1.0, 3.0, 2.0]);
+        assert_eq!(stats.median, 2.5);
+    }
+
+    #[test]
+    fn stage_summary_uses_all_timed_repetitions() {
+        let columns = summarize_columns(&[vec![1.0, 10.0], vec![3.0, 30.0], vec![2.0, 20.0]])
+            .expect("consistent sample width");
+        assert_eq!(columns[0].median, 2.0);
+        assert_eq!(columns[1].median, 20.0);
+    }
+
+    #[test]
+    fn breakdown_records_the_instrumented_full_forward_separately() {
+        let stage_stat = Statistic::from_values(vec![0.1]);
+        let breakdown = Breakdown {
+            instrumented: true,
+            instrumented_total: Statistic::from_values(vec![1.2, 1.0, 1.1]),
+            stages: vec![
+                stage_stat,
+                Statistic::from_values(vec![0.2]),
+                Statistic::from_values(vec![0.3]),
+            ],
+            blocks: vec![Statistic::from_values(vec![0.4])],
+            one_block: vec![
+                Statistic::from_values(vec![0.2]),
+                Statistic::from_values(vec![0.3]),
+            ],
+            observed_block: 0,
+        };
+
+        let json: serde_json::Value =
+            serde_json::from_str(&breakdown.json()).expect("breakdown serializes as JSON");
+        let full_forward = &json["instrumented_total"];
+        assert_eq!(full_forward["min"], 1.0);
+        assert_eq!(full_forward["median"], 1.1);
+        assert_eq!(json["stages"]["stem"]["median"], 0.1);
+    }
+}

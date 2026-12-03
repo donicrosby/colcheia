@@ -74,21 +74,54 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+default = ["autotune"]
+autotune = ["burn/autotune"]
+
 [dependencies]
-burn = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", features = ["rocm", "signal"] }
-burn-cubecl = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", features = ["hip", "fft"] }
-burn-signal = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", features = ["rocm"] }
-burn-store = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a" }
+burn = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["rocm", "signal", "std", "persistence", "cubecl"] }
+burn-cubecl = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["hip", "fft", "std", "persistence"] }
+burn-signal = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["rocm", "std"] }
+burn-store = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["std", "safetensors", "memmap"] }
+serde_json = "=1.0.154"
+
+[dev-dependencies]
+burn = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["flex", "std"] }
 
 [[bin]]
 name = "whisper-conform"
 path = "src/bin/conform.rs"
+
+[[bin]]
+name = "whisper-rtf"
+path = "src/bin/rtf.rs"
 ```
 
 VERIFIED — the three burn git dependencies match the pin-bump harness's
 (`spikes/013-pin-bump/harness/Cargo.toml`); the harness also carries
 `half`, `serde_json` and `sha2` which the model crate does not need,
 plus `burn-store` which the model crate adds.
+
+**Amendment (2026-12-03).** The delivered manifest differs from the block
+above in four deliberate ways, each required by the measured autotune-off
+path or by the CPU tests; the dependency pin and the one-burn /
+one-cubecl / one-cubek lock claims are unchanged (VERIFIED — `Cargo.lock`
+at the pin resolves exactly one `burn`, one `cubecl` and one `cubek`):
+
+- `default-features = false` on `burn`, `burn-cubecl`, `burn-signal` and
+  `burn-store`, with the used features named back (`std`, `persistence` on
+  the first two; `std` on `burn-signal`; `std`, `safetensors`, `memmap` on
+  `burn-store`). Burn's default feature set pulls `burn-dataset`,
+  `burn-train`, `burn-remote` and `burn-router` and their transitive graph,
+  which the model crate does not use.
+- The crate's own `autotune` feature forwards to `burn/autotune` and is the
+  default, so a functional run builds `--no-default-features` and a
+  measurement build keeps the tuner on.
+- `burn` also takes the `cubecl` feature, which the type-erased
+  `Device::rocm` path and `burn::cubecl` need at this pin.
+- `serde_json` is a dependency (the timing harness emits JSON) and `burn`
+  with the `flex` backend is a dev-dependency (the loader's key-proof test
+  builds the encoder without a GPU).
 
 ### 2.3 Source layout
 
@@ -584,8 +617,12 @@ VERIFIED — compiles at the pin (scratch crate `m1-api-check`).
    `layers.0.self_attn.q_proj.weight` for `layers[0].self_attn.q_proj.weight`).
 4. `device.configure(FloatDType::F16)` sets the float default before `WhisperEncoder::new`,
    so parameters initialize as F16; the checkpoint data is also F16 and is loaded without a dtype
-   cast. The `PyTorchToBurnAdapter` only transposes linear weights; the key remapper renames
-   LayerNorm keys.
+   cast. The `PyTorchToBurnAdapter` transposes linear weights and also resolves normalization
+   `weight`/`bias` to Burn `gamma`/`beta` (VERIFIED — burn `b4c723732`,
+   `crates/burn-store/src/adapter.rs:443` documents both, and
+   `pytorch_norm_param_to_burn` at `:511-516` maps `weight` → `gamma`, `bias` → `beta`). That
+   path is inert here because the key remapper renames those keys first, so the adapter sees
+   Burn names and its norm lookup finds nothing to do.
 5. 487 encoder tensors are applied; the remaining 100 tensors under `model.decoder.` are unused.
    `allow_partial(true)` permits unmatched module params (including absent tensors), so the
    loader checks the apply result for zero missing params/errors, exactly 487 applied params,

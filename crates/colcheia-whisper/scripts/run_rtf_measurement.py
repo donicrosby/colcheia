@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+"""Run interleaved, guarded encoder-line RTF measurements on the host."""
+
+import json
+import os
+import queue
+import re
+import select
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+CRATE = ROOT / "crates" / "colcheia-whisper"
+IMAGE_CANDIDATE = os.environ.get(
+    "WHISPER_IMAGE",
+    "ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697",
+)
+IMAGE_BASELINE = os.environ.get("SPEAKEASY_IMAGE", "ghcr.io/donicrosby/speakeasy:rocm")
+CHECKPOINT = Path(os.environ["WHISPER_CHECKPOINT_HOST"]).resolve()
+CACHE = Path(os.environ["WHISPER_CACHE_HOST"]).resolve()
+TARGET = Path(os.environ["WHISPER_TARGET_HOST"]).resolve()
+GPU_GROUP = os.environ["WHISPER_GPU_GID"]
+GPU_SYSFS = Path(os.environ.get("WHISPER_GPU_SYSFS", "/sys/class/drm/card1/device"))
+MEMBERSHIP = os.environ.get("SPEAKEASY_MODELS_VOLUME", "speakeasy_speakeasy_models")
+RTF_BINARY = os.environ.get("WHISPER_RTF_BINARY", "/target/release/whisper-rtf")
+BUILD_PROFILE = os.environ.get("WHISPER_RTF_PROFILE", "release")
+RAW = CRATE / "results" / "raw" / "rtf-host"
+RAW.mkdir(parents=True, exist_ok=True)
+
+GPU_TENANTS = ["comfyui", "lemonade-server", "speakeasy", "insanely-fast-whisper-rocm"]
+CANDIDATE_NAME = f"colcheia-rtf-candidate-{os.getpid()}"
+BASELINE_NAME = f"colcheia-rtf-baseline-{os.getpid()}"
+MAX_RSS_BATCH1 = 3 * 1024**3
+MAX_GTT_BATCH1 = 6 * 1024**3
+MAX_GTT_BATCH16 = 32 * 1024**3
+MAX_RSS_BATCH16 = 34 * 1024**3
+SAMPLE_SECONDS = 0.1
+
+
+def run(command, **kwargs):
+    return subprocess.run(command, check=True, text=True, capture_output=True, **kwargs)
+
+
+def integer(path):
+    return int(Path(path).read_text().strip())
+
+
+def gpu_clock():
+    # The active DPM level marker in pp_dpm_sclk is the reliable load signal on
+    # this APU: idle sits at the low level (~600 MHz) and real work pins the top
+    # level (~2900 MHz). gpu_busy_percent is NOT usable — the CubeCL HIP runtime
+    # keeps a resident server that holds the driver's busy counter at 100 % while
+    # the clock stays idle (see the record's autotune/quiet-window section).
+    record = {"hwmon_freq1_input_hz": None, "pp_dpm_sclk": None, "sclk_current_mhz": None, "sclk_max_mhz": None}
+    paths = sorted(GPU_SYSFS.glob("hwmon/hwmon*/freq1_input"))
+    if paths and paths[0].exists():
+        record["hwmon_freq1_input_hz"] = integer(paths[0])
+    pstate = GPU_SYSFS / "pp_dpm_sclk"
+    if pstate.exists():
+        text = pstate.read_text().strip()
+        record["pp_dpm_sclk"] = text
+        current = max_level = None
+        for line in text.splitlines():
+            match = re.match(r"\s*\d+:\s*(\d+)Mhz\s*(\*?)", line)
+            if match:
+                value = int(match.group(1))
+                if match.group(2) == "*":
+                    current = value
+                max_level = value if max_level is None else max(max_level, value)
+        record["sclk_current_mhz"] = current
+        record["sclk_max_mhz"] = max_level
+    return record
+
+
+def docker_stats(names):
+    # Enumerate every running container rather than naming them: `docker stats`
+    # exits non-zero when any named container is absent, and a named list also
+    # blind-spots a stray container that is not on the tenant list (one such
+    # 100 %-CPU debug container was found this way).
+    completed = run(
+        ["docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}"]
+    )
+    result = {}
+    for row in completed.stdout.splitlines():
+        name, cpu, memory, percent = row.split("\t", 3)
+        if name not in names:
+            continue
+        result[name] = {
+            "cpu_percent": float(cpu.rstrip("%")),
+            "memory": memory,
+            "memory_percent": float(percent.rstrip("%")),
+        }
+    return result
+
+
+def gpu_device_holders():
+    """Enumerate all running containers granted GPU device nodes."""
+    holders = set()
+    for container_id in run(["docker", "ps", "-q"]).stdout.splitlines():
+        inspected = json.loads(run(["docker", "inspect", container_id]).stdout)[0]
+        devices = inspected.get("HostConfig", {}).get("Devices") or []
+        if any(
+            device.get("PathOnHost") in {"/dev/kfd", "/dev/dri"}
+            for device in devices
+        ):
+            holders.add(inspected["Name"].lstrip("/"))
+    return holders
+
+
+def drm_process_memory(container_name):
+    """Read GPU memory allocated by processes inside a container."""
+    command = [
+        "docker", "exec", container_name, "sh", "-c",
+        "for f in /proc/[0-9]*/fdinfo/*; do "
+        "grep -hE '^drm-memory-(gtt|vram):' \"$f\" 2>/dev/null; done",
+    ]
+    completed = subprocess.run(command, text=True, capture_output=True)
+    values = {"gtt": 0, "vram": 0}
+    for line in completed.stdout.splitlines():
+        match = re.match(r"drm-memory-(gtt|vram):\s*(\d+) KiB", line)
+        if match:
+            values[match.group(1)] = max(values[match.group(1)], int(match.group(2)) * 1024)
+    return values if any(values.values()) else {}
+
+def snapshot(arm, batch, repetition, excluded=(), wait_seconds=180):
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        record = _snapshot_once(arm, batch, repetition, excluded)
+        if record["quiet"]:
+            append_jsonl({"kind": "snapshot", **record})
+            return record
+        if time.monotonic() >= deadline:
+            append_jsonl({"kind": "snapshot_refused", **record})
+            raise RuntimeError("quiet-window gate refused measurement: " + json.dumps(record, sort_keys=True))
+        time.sleep(2.0)
+
+
+def _snapshot_once(arm, batch, repetition, excluded=()):
+    holders = gpu_device_holders()
+    # Gate and record every GPU-device holder, not only the known tenants and
+    # the arm's own containers: a stray container granted the GPU nodes — the
+    # exact case the enumerate-all `docker_stats` above exists to catch — must
+    # reach both the CPU gate and the snapshot's `docker_stats` field.
+    names = list(dict.fromkeys(GPU_TENANTS + [CANDIDATE_NAME, BASELINE_NAME] + sorted(holders)))
+    stats = docker_stats(names)
+    busy = integer(GPU_SYSFS / "gpu_busy_percent")
+    clock = gpu_clock()
+    load = os.getloadavg()
+    mem_available = next(
+        int(line.split()[1]) * 1024
+        for line in Path("/proc/meminfo").read_text().splitlines()
+        if line.startswith("MemAvailable:")
+    )
+    cpu_violations = {
+        name: data["cpu_percent"]
+        for name, data in stats.items()
+        if name in holders and name not in excluded and data["cpu_percent"] > 10.0
+    }
+    # The busy counter and clocks are evidence fields, not quiet signals; the
+    # predicate excludes only active GPU-device co-tenants above the CPU
+    # threshold, and the guard assumes no build runs beside the measurement.
+    host_quiet = None
+    mem_quiet = None
+    gpu_quiet = None
+    record = {
+        "arm": arm,
+        "batch": batch,
+        "repetition": repetition,
+        "timestamp_unix": time.time(),
+        "gpu_busy_percent": busy,
+        "gpu_busy_percent_note": "Recorded but not used as the quiet-window gate; the resident HIP context may hold it at 100% while idle.",
+        "mem_info_vram_used_bytes": integer(GPU_SYSFS / "mem_info_vram_used"),
+        "mem_info_gtt_used_bytes": integer(GPU_SYSFS / "mem_info_gtt_used"),
+        "gpu_clock": clock,
+        "host_load_average": load,
+        "host_mem_available_bytes": mem_available,
+        "docker_stats": stats,
+        "gpu_quiet": gpu_quiet,
+        "host_quiet": host_quiet,
+        "mem_quiet": mem_quiet,
+        "co_tenants_quiet": not cpu_violations,
+        "co_tenant_cpu_violations": cpu_violations,
+        "quiet": not cpu_violations,
+        "gpu_device_holders": sorted(holders),
+        "device_gtt_by_container": {
+            name: drm_process_memory(name)
+            for name in holders
+            if name not in {CANDIDATE_NAME, BASELINE_NAME, "lemonade-server"}
+        },
+        "resident_llm_gtt_bytes": drm_process_memory("lemonade-server").get("gtt"),
+        "resident_llm_gtt_note": "DRM fdinfo allocation of the largest single process in the container's PID namespace (the maximum across its matched fdinfo lines), not a sum across processes.",
+    }
+    return record
+
+
+def append_jsonl(value):
+    with (RAW / "raw.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(value, sort_keys=True) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def container_command(name, image, batch_memory, command, candidate, autotune_log=False):
+    docker = [
+        "docker", "run", "--rm", "-i", "--name", name,
+        "--network", "none",
+        "--device", "/dev/kfd", "--device", "/dev/dri",
+        "--group-add", "video", "--group-add", GPU_GROUP,
+        "--memory", batch_memory, "--memory-swap", batch_memory,
+        "--workdir", "/repo/crates/colcheia-whisper",
+        "-v", f"{CHECKPOINT}:/checkpoint:ro",
+        "-v", f"{ROOT}:/repo:ro",
+        "-v", f"{CACHE}:/cache",
+        "-v", f"{TARGET}:/target:ro",
+        "-v", f"{RAW}:/out",
+        "-e", "WHISPER_CHECKPOINT=/checkpoint",
+        "-e", "WHISPER_GOLDEN_INPUT=/repo/crates/colcheia-whisper/golden/mel_input_f16.npy",
+        "-e", "XDG_CACHE_HOME=/cache",
+    ]
+    if candidate:
+        # The candidate needs the ROCm 7.13 userspace on the loader path; the
+        # baseline image already exports its own (the venv's bundled ROCm).
+        docker += ["-e", "LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib"]
+        docker += ["-e", "WHISPER_RTF_RESULTS_DIR=/out"]
+        binary = RTF_BINARY
+        if autotune_log:
+            docker += ["-e", "CUBECL_DEBUG_LOG=/out/cubecl-autotune.log"]
+        runline = f"mkdir -p /cache/cubecl && exec {binary} serve"
+        return docker + [image, "sh", "-c", runline]
+    docker += ["-v", f"{MEMBERSHIP}:/models:ro"]
+    return docker + [image, "/app/.venv/bin/python3", "/repo/crates/colcheia-whisper/scripts/rtf_baseline.py", "serve"]
+
+
+class Service:
+    def __init__(self, name, image, memory, candidate, autotune_log=False):
+        self.name = name
+        command = container_command(name, image, memory, None, candidate, autotune_log)
+        self.process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+        )
+        self.stderr_lines = queue.Queue()
+        self.stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
+        self.stderr_thread.start()
+        self.container_pid = None
+        deadline = time.monotonic() + 600
+        ready = self._readline(deadline)
+        if ready is None:
+            raise RuntimeError(f"{name} did not report ready within ten minutes")
+        self.metadata = json.loads(ready)
+        if self.metadata.get("event") != "ready":
+            raise RuntimeError(f"{name} startup failed: {ready}; stderr={self.stderr_tail()}")
+        pid = run(["docker", "inspect", "--format", "{{.State.Pid}}", self.name]).stdout.strip()
+        self.container_pid = int(pid)
+        append_jsonl({"kind": "service_ready", "container": name, "metadata": self.metadata})
+
+    def _drain_stderr(self):
+        assert self.process.stderr is not None
+        for line in self.process.stderr:
+            self.stderr_lines.put(line.rstrip("\n"))
+
+    def stderr_tail(self):
+        items = []
+        while not self.stderr_lines.empty():
+            items.append(self.stderr_lines.get_nowait())
+        return items[-30:]
+
+    def _readline(self, deadline):
+        assert self.process.stdout is not None
+        fd = self.process.stdout.fileno()
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([fd], [], [], 0.25)
+            if ready:
+                line = self.process.stdout.readline()
+                if line == "":
+                    return None
+                line = line.rstrip("\n")
+                if line:
+                    return line
+            if self.process.poll() is not None:
+                return None
+        return None
+
+    def call(self, operation, batch, memory_budget=None):
+        if self.process.poll() is not None:
+            raise RuntimeError(f"{self.name} exited before {operation}; stderr={self.stderr_tail()}")
+        assert self.process.stdin is not None
+        self.process.stdin.write(json.dumps({"operation": operation, "batch": batch}) + "\n")
+        self.process.stdin.flush()
+        baseline_gtt = integer(GPU_SYSFS / "mem_info_gtt_used")
+        monitor_stop = threading.Event()
+        monitor_error = []
+        peaks = {"rss_bytes": 0, "gtt_delta_bytes": 0}
+        monitor = None
+        if memory_budget:
+            rss_limit, gtt_limit = memory_budget
+            monitor = threading.Thread(
+                target=self._watch_memory,
+                args=(monitor_stop, baseline_gtt, rss_limit, gtt_limit, peaks, monitor_error),
+                daemon=True,
+            )
+            monitor.start()
+        line = self._readline(time.monotonic() + (600 if operation == "autotune" else 1800))
+        if monitor:
+            monitor_stop.set()
+            monitor.join(timeout=2)
+        if line is None:
+            raise RuntimeError(f"{self.name} timed out during {operation}; stderr={self.stderr_tail()}")
+        if monitor_error:
+            raise RuntimeError("memory watchdog: " + monitor_error[0])
+        result = json.loads(line)
+        if result.get("event") in {"error", "not_measured"}:
+            append_jsonl({"kind": "service_event", "container": self.name, **result})
+        if result.get("event") == "sample":
+            result["watchdog_peak"] = peaks
+        return result
+
+    def _watch_memory(self, stop, baseline_gtt, rss_limit, gtt_limit, peaks, errors):
+        while not stop.wait(SAMPLE_SECONDS):
+            try:
+                status = Path(f"/proc/{self.container_pid}/status").read_text()
+                rss = next(int(row.split()[1]) * 1024 for row in status.splitlines() if row.startswith("VmRSS:"))
+                gtt = integer(GPU_SYSFS / "mem_info_gtt_used")
+                delta = max(gtt - baseline_gtt, 0)
+                peaks["rss_bytes"] = max(peaks["rss_bytes"], rss)
+                peaks["gtt_delta_bytes"] = max(peaks["gtt_delta_bytes"], delta)
+                if rss > rss_limit or delta > gtt_limit:
+                    errors.append(
+                        f"rss={rss} (limit {rss_limit}) or GTT delta={delta} (limit {gtt_limit})"
+                    )
+                    subprocess.run(["docker", "kill", self.name], capture_output=True, text=True)
+                    return
+            except (OSError, StopIteration, ValueError):
+                return
+
+    def close(self):
+        if self.process.poll() is not None:
+            return
+        try:
+            assert self.process.stdin is not None
+            self.process.stdin.write('{"operation":"stop"}\n')
+            self.process.stdin.flush()
+            self._readline(time.monotonic() + 15)
+        except (BrokenPipeError, OSError):
+            pass
+        if self.process.poll() is None:
+            subprocess.run(["docker", "kill", self.name], capture_output=True, text=True)
+        self.process.wait(timeout=30)
+        self.stderr_thread.join(timeout=2)
+
+
+def median(values):
+    ordered = sorted(values)
+    n = len(ordered)
+    return ordered[n // 2] if n % 2 else (ordered[n // 2 - 1] + ordered[n // 2]) / 2
+
+
+def render_markdown(result):
+    """The measurement as a markdown table set (the JSON is the machine copy)."""
+    cand = result["candidate"]
+    base = result["baseline"]
+    b16 = result["candidate_batch16"]
+    rows = [
+        "| Arm | Build | Min (s) | Median (s) | RTF (median) | Repetitions (s) |",
+        "| --- | --- | --- | --- | --- | --- |",
+        f"| Burn encoder (autotune off) | {result['run_id']}, batch 1 | {cand['min_seconds']:.4f} | "
+        f"{cand['median_seconds']:.4f} | {cand['rtf_median']:.4f} | "
+        f"{', '.join(f'{v:.4f}' for v in cand['repetitions_seconds'])} |",
+        f"| CTranslate2 {base['ctranslate2']} | {result['run_id']}, batch 1 | {base['min_seconds']:.4f} | "
+        f"{base['median_seconds']:.4f} | {base['rtf_median']:.4f} | "
+        f"{', '.join(f'{v:.4f}' for v in base['repetitions_seconds'])} |",
+        f"| Burn encoder (autotune off) | {result['run_id']}, batch 16 | {b16['min_seconds']:.4f} | "
+        f"{b16['median_seconds']:.4f} | {b16['rtf_median']:.4f} | "
+        f"{', '.join(f'{v:.4f}' for v in b16['repetitions_seconds'])} |",
+    ]
+    ratio = result["batch_1_ratio_candidate_over_baseline"]
+    table = "\n".join(rows)
+    return (
+        f"# RTF timing summary — {result['run_id']}\n\n"
+        f"{table}\n\n"
+        f"Batch-1 ratio candidate/baseline: **{ratio:.3f}x**; decision rule: "
+        f"**{result['decision_rule']}** (< 2.0x is \"worth building\").\n\n"
+        f"Batch 16 baseline: {result['baseline_batch16']}\n"
+    )
+
+
+def main():
+    run_id = f"run-{int(time.time())}-{os.getpid()}"
+    build_record = {
+        "kind": "measurement_setup",
+        "run_id": run_id,
+        "candidate_image": IMAGE_CANDIDATE,
+        "baseline_image": IMAGE_BASELINE,
+        "candidate_checkpoint_sha256": Path(os.environ.get("WHISPER_CHECKPOINT_SHA", "" )).read_text().strip()
+        if os.environ.get("WHISPER_CHECKPOINT_SHA") else None,
+        "candidate_build_profile": BUILD_PROFILE,
+        "baseline_model_input": {"shape": [128, 3000], "dtype": "float32", "prebatched": False},
+        "warmups": 10,
+        "timed_repetitions": 5,
+        "batch_16_baseline_policy": "not measured: WhisperModel.encode receives one (128, 3000) float32 mel and internally adds batch dimension 1; no batch-16 baseline API is invoked.",
+    }
+    append_jsonl(build_record)
+    candidate = None
+    baseline = None
+    try:
+        candidate = Service(CANDIDATE_NAME, IMAGE_CANDIDATE, "12g", True)
+        baseline = Service(BASELINE_NAME, IMAGE_BASELINE, "12g", False)
+        if baseline.metadata.get("input_shape") != [128, 3000] or baseline.metadata.get("input_dtype") != "float32":
+            raise RuntimeError(f"baseline input contract mismatch: {baseline.metadata}")
+        candidate.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        baseline.call("warmup", 1)
+        raw_results = {"run_id": run_id, "batches": {}}
+        for repetition in range(1, 6):
+            candidate_snapshot = snapshot("candidate", 1, repetition, excluded={CANDIDATE_NAME})
+            c = candidate.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            append_jsonl({"kind": "timing", "arm": "candidate", "batch": 1, "repetition": repetition, "elapsed_seconds": c["elapsed_seconds"], "watchdog_peak": c.get("watchdog_peak"), "snapshot": candidate_snapshot})
+            baseline_snapshot = snapshot("baseline", 1, repetition, excluded={BASELINE_NAME})
+            b = baseline.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            append_jsonl({"kind": "timing", "arm": "baseline", "batch": 1, "repetition": repetition, "elapsed_seconds": b["elapsed_seconds"], "watchdog_peak": b.get("watchdog_peak"), "snapshot": baseline_snapshot})
+            raw_results.setdefault("candidate_batch1", []).append(c["elapsed_seconds"])
+            raw_results.setdefault("baseline_batch1", []).append(b["elapsed_seconds"])
+
+        candidate_snapshot = snapshot("candidate_breakdown", 1, 1, excluded={CANDIDATE_NAME})
+        breakdown = candidate.call("breakdown", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        raw_results["breakdown_batch1"] = breakdown["data"]
+        append_jsonl({"kind": "breakdown", "batch": 1, "data": breakdown["data"], "snapshot": candidate_snapshot})
+
+        baseline_versions = {
+            "ctranslate2": baseline.metadata.get("ctranslate2"),
+            "torch": baseline.metadata.get("torch"),
+            "hip": baseline.metadata.get("hip"),
+        }
+        baseline.close()
+        baseline = None
+        candidate.close()
+        candidate = Service(CANDIDATE_NAME, IMAGE_CANDIDATE, "36g", True)
+        candidate.call("warmup", 16, (MAX_RSS_BATCH16, MAX_GTT_BATCH16))
+        candidate_times = []
+        for repetition in range(1, 6):
+            row = snapshot("candidate", 16, repetition, excluded={CANDIDATE_NAME})
+            result = candidate.call("measure", 16, (MAX_RSS_BATCH16, MAX_GTT_BATCH16))
+            candidate_times.append(result["elapsed_seconds"])
+            append_jsonl({"kind": "timing", "arm": "candidate", "batch": 16, "repetition": repetition, "elapsed_seconds": result["elapsed_seconds"], "watchdog_peak": result.get("watchdog_peak"), "snapshot": row})
+        raw_results["candidate_batch16"] = candidate_times
+        row = snapshot("candidate_breakdown", 16, 1, excluded={CANDIDATE_NAME})
+        breakdown = candidate.call("breakdown", 16, (MAX_RSS_BATCH16, MAX_GTT_BATCH16))
+        raw_results["breakdown_batch16"] = breakdown["data"]
+        append_jsonl({"kind": "breakdown", "batch": 16, "data": breakdown["data"], "snapshot": row})
+
+        c1 = raw_results["candidate_batch1"]
+        b1 = raw_results["baseline_batch1"]
+        result = {
+            "run_id": run_id,
+            "candidate": {"image": IMAGE_CANDIDATE, "hip": "7.13.26183", "min_seconds": min(c1), "median_seconds": median(c1), "rtf_median": median(c1) / 30.0, "repetitions_seconds": c1},
+            "baseline": {"image": IMAGE_BASELINE, **baseline_versions, "min_seconds": min(b1), "median_seconds": median(b1), "rtf_median": median(b1) / 30.0, "repetitions_seconds": b1},
+            "batch_1_ratio_candidate_over_baseline": median(c1) / median(b1),
+            "decision_rule": "worth building" if median(c1) / median(b1) < 2.0 else "ASSESS",
+            "candidate_batch16": {"min_seconds": min(candidate_times), "median_seconds": median(candidate_times), "rtf_median": median(candidate_times) / 30.0, "repetitions_seconds": candidate_times},
+            "baseline_batch16": "not measured: WhisperModel.encode takes one (128, 3000) input and internally adds batch size 1; caller must not pre-batch.",
+            "breakdown": {"batch1": raw_results["breakdown_batch1"], "batch16": raw_results["breakdown_batch16"]},
+        }
+
+        (RAW / "timing-summary.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+        (RAW / "timing-summary.md").write_text(render_markdown(result))
+        print(json.dumps(result, sort_keys=True))
+    finally:
+        if candidate is not None:
+            candidate.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        append_jsonl({"kind": "runner_error", "error": str(error)})
+        print(f"measurement stopped: {error}", file=sys.stderr)
+        raise SystemExit(2)

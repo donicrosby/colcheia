@@ -7,6 +7,17 @@ use burn::tensor::{module::attention, ops::AttentionModuleOptions, Device, Tenso
 
 use super::{D_MODEL, FFN_DIM, HEAD_DIM, N_HEADS};
 
+/// Boundary in one encoder block's attention and MLP branches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EncoderBlockStage {
+    /// Immediately before the observed block starts.
+    Start,
+    /// After attention and its residual connection.
+    Attention,
+    /// After the MLP and its residual connection.
+    Mlp,
+}
+
 /// Multi-head self-attention projections (spec §4.3, §4.4).
 #[derive(Module, Debug)]
 pub struct SelfAttention {
@@ -98,10 +109,20 @@ impl WhisperEncoderBlock {
     /// Pre-LN forward, in the spec §4.3 order:
     /// LN -> attention -> residual, then LN -> fc1 -> GELU -> fc2 -> residual.
     pub fn forward(&self, x: Tensor<3>) -> Tensor<3> {
+        self.forward_with_branch_observer(x, |_| {})
+    }
+
+    pub(super) fn forward_with_branch_observer(
+        &self,
+        x: Tensor<3>,
+        mut observe_branch: impl FnMut(EncoderBlockStage),
+    ) -> Tensor<3> {
+        observe_branch(EncoderBlockStage::Start);
         let residual = x.clone();
         let x = self.self_attn_layer_norm.forward(x);
         let x = self.self_attn.forward(x);
         let x = x + residual;
+        observe_branch(EncoderBlockStage::Attention);
 
         let residual = x.clone();
         let x = self.final_layer_norm.forward(x);
@@ -109,6 +130,8 @@ impl WhisperEncoderBlock {
         // `crates/burn-cubecl/src/ops/activation.rs:11-13` at the pin).
         let x = gelu(self.fc1.forward(x));
         let x = self.fc2.forward(x);
-        x + residual
+        let x = x + residual;
+        observe_branch(EncoderBlockStage::Mlp);
+        x
     }
 }

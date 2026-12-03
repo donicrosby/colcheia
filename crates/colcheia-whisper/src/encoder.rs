@@ -14,8 +14,36 @@ mod stem;
 #[cfg(test)]
 pub(crate) use stem::CONV2_STRIDE;
 
-pub use block::{SelfAttention, WhisperEncoderBlock};
+pub use block::{EncoderBlockStage, SelfAttention, WhisperEncoderBlock};
 pub use stem::ConvStem;
+
+/// Encoder forward-pass boundary observed by the timing harness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EncoderStage {
+    /// Before the full encoder begins.
+    Start,
+    /// After the stem and positional embedding setup complete.
+    StemComplete,
+    /// Before the block loop starts.
+    BlockLoopStart,
+    /// Between the block loop and final LayerNorm.
+    BlockLoopComplete,
+    /// After the final layer normalization completes.
+    FinalLayerNorm,
+}
+
+/// One observable timing boundary in the encoder forward pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EncoderTimingEvent {
+    /// A stage boundary.
+    Stage(EncoderStage),
+    /// A branch boundary in the selected block.
+    Branch(EncoderBlockStage),
+    /// Completion of an encoder block.
+    BlockComplete(usize),
+    /// First computation in the encoder block loop.
+    FirstBlockStart,
+}
 
 /// Hidden size (`d_model`).
 pub(crate) const D_MODEL: usize = 1280;
@@ -112,16 +140,40 @@ impl WhisperEncoder {
     pub fn forward_with_layer_observer(
         &self,
         mel: Tensor<3>,
-        mut observe_layer: impl FnMut(usize, &Tensor<3>) -> Tensor<3>,
+        observe_layer: impl FnMut(usize, &Tensor<3>) -> Tensor<3>,
     ) -> Tensor<3> {
-        // Conv stem: (batch, 128, 3000) -> (batch, 1280, 1500).
-        let x = self.stem.forward(mel);
+        self.forward_observed(mel, observe_layer, None, |_| {})
+    }
 
-        // (batch, 1280, 1500) -> (batch, 1500, 1280): `Linear` expects the
-        // feature dimension last (spec §4.5 forward step 2).
-        let x = x.swap_dims(1, 2);
+    /// Run a forward pass with stage, block, and one block's branch observations.
+    ///
+    /// The callbacks do not alter the forward values. Synchronizing inside them
+    /// gives an instrumented breakdown separate from the regular forward timing.
+    pub fn forward_with_timing_observer(
+        &self,
+        mel: Tensor<3>,
+        observed_block: usize,
+        observe: impl FnMut(EncoderTimingEvent),
+    ) -> Tensor<3> {
+        self.forward_observed(
+            mel,
+            |_, output| output.clone(),
+            Some(observed_block),
+            observe,
+        )
+    }
 
-        // Add the positional embedding, broadcast over the batch.
+    fn forward_observed(
+        &self,
+        mel: Tensor<3>,
+        mut observe_layer: impl FnMut(usize, &Tensor<3>) -> Tensor<3>,
+        observed_block: Option<usize>,
+        mut observe: impl FnMut(EncoderTimingEvent),
+    ) -> Tensor<3> {
+        observe(EncoderTimingEvent::Stage(EncoderStage::Start));
+
+        let stem = self.stem.forward(mel);
+        let x = stem.swap_dims(1, 2);
         let positions = self
             .embed_positions
             .weight
@@ -129,16 +181,34 @@ impl WhisperEncoder {
             .narrow(0, 0, x.dims()[1])
             .unsqueeze::<3>();
         let mut x = x + positions;
+        observe(EncoderTimingEvent::Stage(EncoderStage::StemComplete));
         x = observe_layer(0, &x);
 
+        observe(EncoderTimingEvent::Stage(EncoderStage::BlockLoopStart));
         for (index, layer) in self.layers.iter().enumerate() {
-            x = layer.forward(x);
+            if index == 0 {
+                observe(EncoderTimingEvent::FirstBlockStart);
+            }
+            x = if observed_block == Some(index) {
+                layer.forward_with_branch_observer(x, |event| {
+                    observe(EncoderTimingEvent::Branch(event));
+                })
+            } else {
+                layer.forward(x)
+            };
             x = observe_layer(index + 1, &x);
+            observe(EncoderTimingEvent::BlockComplete(index));
         }
+        observe(EncoderTimingEvent::Stage(EncoderStage::BlockLoopComplete));
 
-        // Final LayerNorm, applied after the 32 blocks (spec §4.5 step 5). The
-        // top-level checkpoint key is `model.encoder.layer_norm.*`.
-        self.layer_norm.forward(x)
+        let x = self.layer_norm.forward(x);
+        observe(EncoderTimingEvent::Stage(EncoderStage::FinalLayerNorm));
+        x
+    }
+
+    /// Number of encoder blocks in the loop.
+    pub fn block_count(&self) -> usize {
+        self.layers.len()
     }
 }
 

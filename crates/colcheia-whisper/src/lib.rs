@@ -9,6 +9,9 @@ mod encoder;
 mod frontend;
 mod loader;
 
-pub use encoder::{ConvStem, SelfAttention, WhisperEncoder, WhisperEncoderBlock};
+pub use encoder::{
+    ConvStem, EncoderBlockStage, EncoderStage, EncoderTimingEvent, SelfAttention, WhisperEncoder,
+    WhisperEncoderBlock,
+};
 pub use frontend::WhisperFrontend;
 pub use loader::load_encoder;

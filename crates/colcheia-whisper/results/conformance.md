@@ -146,7 +146,8 @@ Every HIP run used the pinned image, `--device /dev/kfd --device /dev/dri`,
 the host GPU group, `--memory=12g --memory-swap=12g`, a persistent CubeCL
 kernel cache, and the `scripts/whisper_memory_probe.py` watchdog (RSS budget
 of 3 GiB and GTT-delta budget of 6 GiB). The host `MemAvailable` floor is
-40 GiB for autotune-off runs and the probe rechecks it throughout.
+40 GiB for autotune-off runs and the probe rechecks it throughout. The probe's
+default floor is 80 GiB; these runs explicitly override it to 40 GiB.
 
 The 40 GiB host-availability floor is distinct from cgroup use and GTT growth.
 The post-fix golden run peaked at 1.79 GB RSS / 1.72 GB GTT delta; the
