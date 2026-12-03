@@ -4,7 +4,7 @@ use burn::module::Module;
 use burn::nn::conv::{Conv1d, Conv1dConfig};
 use burn::nn::PaddingConfig1d;
 use burn::tensor::activation::gelu;
-use burn::tensor::{Device, Tensor};
+use burn::tensor::{module::conv1d, ops::ConvOptions, Device, FloatDType, Tensor};
 
 use super::{D_MODEL, N_MELS};
 
@@ -36,7 +36,33 @@ impl ConvStem {
 
     /// Both stages run on stock Burn `conv1d` followed by GELU (spec §4.2).
     pub fn forward(&self, mel: Tensor<3>) -> Tensor<3> {
-        let x = gelu(self.conv1.forward(mel));
-        gelu(self.conv2.forward(x))
+        let x = gelu(conv_f32(&self.conv1, mel));
+        gelu(conv_f32(&self.conv2, x))
+    }
+}
+
+/// Run a `Conv1d` in F32 arithmetic and narrow the result back to the input's
+/// dtype.
+///
+/// The checkpoint's convolutions are F16, but the reference accumulates their
+/// products in F32 before storing F16. Running the convolution in F16 on this
+/// backend accumulates the products in F16, the measured source of the stem's
+/// error (spec §3, §4.2).
+fn conv_f32(conv: &Conv1d, input: Tensor<3>) -> Tensor<3> {
+    let options =
+        ConvOptions::new_with_padding([conv.stride], [(1, 1)], [conv.dilation], conv.groups);
+    let narrow = input.dtype() != burn::tensor::DType::F32;
+    let output = conv1d(
+        input.cast(FloatDType::F32),
+        conv.weight.val().cast(FloatDType::F32),
+        conv.bias
+            .as_ref()
+            .map(|bias| bias.val().cast(FloatDType::F32)),
+        options,
+    );
+    if narrow {
+        output.cast(FloatDType::F16)
+    } else {
+        output
     }
 }
