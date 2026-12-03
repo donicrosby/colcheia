@@ -27,18 +27,22 @@ revision, the seeds, the per-tensor device and the sha256 of every array.
 
 Usage::
 
-    WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py [--out DIR]
+    WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py [--out DIR] [--layers DIR]
 
 ``--out`` defaults to ``crates/colcheia-whisper/golden/``.
+``--layers`` defaults to ``$CONFORM_LAYERS_DIR`` and must be outside the crate;
+it stores per-layer arrays that are intentionally not committed.
 """
 
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import json
 import os
 import types
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -83,6 +87,47 @@ def save(out_dir: str, name: str, array: np.ndarray) -> str:
     path = os.path.join(out_dir, name)
     np.save(path, array)
     return sha256_file(path)
+
+
+def capture_layer_outputs(encoder, mel: torch.Tensor, output_dir: str, dtype_name: str) -> dict[str, str]:
+    """Save the stem output, each block output and final encoder output."""
+    dtype_dir = Path(output_dir) / dtype_name
+    dtype_dir.mkdir(parents=True, exist_ok=True)
+    hashes: dict[str, str] = {}
+
+    def write(name: str, tensor: torch.Tensor) -> None:
+        filename = f"{name}.npy"
+        hashes[filename] = save(str(dtype_dir), filename, tensor.detach().cpu().numpy())
+
+    def save_initial(_module, args) -> None:
+        write("hidden_00", args[0])
+
+    def save_block(index: int):
+        def hook(_module, _args, output) -> None:
+            write(f"hidden_{index + 1:02d}", output[0])
+
+        return hook
+
+    handles = [encoder.layers[0].register_forward_pre_hook(save_initial)]
+    handles.extend(
+        layer.register_forward_hook(save_block(index))
+        for index, layer in enumerate(encoder.layers)
+    )
+    try:
+        with torch.no_grad():
+            output = encoder(mel, output_hidden_states=True)
+        write("last_hidden_state", output.last_hidden_state)
+        del output
+        gc.collect()
+    finally:
+        for handle in handles:
+            handle.remove()
+
+    expected = {f"hidden_{index:02d}.npy" for index in range(len(encoder.layers) + 1)}
+    expected.add("last_hidden_state.npy")
+    if hashes.keys() != expected:
+        raise RuntimeError(f"encoder layer capture incomplete: {sorted(hashes)}")
+    return hashes
 
 
 def build_mel(seed: int) -> torch.Tensor:
@@ -149,6 +194,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default=DEFAULT_OUT)
     parser.add_argument(
+        "--layers",
+        default=os.environ.get("CONFORM_LAYERS_DIR"),
+        help="write non-committed per-layer arrays under this directory (default: $CONFORM_LAYERS_DIR)",
+    )
+
+    parser.add_argument(
         "--checkpoint",
         default=os.environ.get("WHISPER_CHECKPOINT"),
         help="checkpoint directory (default: $WHISPER_CHECKPOINT)",
@@ -156,8 +207,14 @@ def main() -> None:
     args = parser.parse_args()
     if not args.checkpoint:
         raise SystemExit("set WHISPER_CHECKPOINT to the checkpoint directory")
-    os.makedirs(args.out, exist_ok=True)
+    if args.layers:
+        layer_path = Path(args.layers).resolve()
+        crate_path = Path(CRATE_ROOT).resolve()
+        if layer_path == crate_path or crate_path in layer_path.parents:
+            raise SystemExit("--layers must be outside the crate")
+        layer_path.mkdir(parents=True, exist_ok=True)
 
+    os.makedirs(args.out, exist_ok=True)
     torch.use_deterministic_algorithms(True)
 
     # 1. The synthetic mel, in F16. The reference consumes this exact array.
@@ -167,14 +224,35 @@ def main() -> None:
 
     # 2. The fp32 reference and 3. the F16 baseline, both on the loaded bytes.
     encoder_fp32 = load_encoder(args.checkpoint, torch.float32)
-    with torch.no_grad():
-        reference = encoder_fp32(mel_loaded.float()).last_hidden_state.numpy()
-    hashes["encoder_out_fp32.npy"] = save(args.out, "encoder_out_fp32.npy", reference)
+    layer_hashes: dict[str, dict[str, str]] = {}
+    if args.layers:
+        layer_hashes["fp32"] = capture_layer_outputs(
+            encoder_fp32, mel_loaded.float(), args.layers, "fp32"
+        )
+        reference = np.load(os.path.join(args.layers, "fp32", "last_hidden_state.npy"))
+    else:
+        with torch.no_grad():
+            reference = encoder_fp32(mel_loaded.float()).last_hidden_state.numpy()
+    hashes["encoder_out_fp32.npy"] = save(
+        args.out, "encoder_out_fp32.npy", reference
+    )
+    del encoder_fp32
+    gc.collect()
 
     encoder_f16 = load_encoder(args.checkpoint, torch.float16)
-    with torch.no_grad():
-        baseline = encoder_f16(mel_loaded.half()).last_hidden_state.numpy()
-    hashes["encoder_out_f16.npy"] = save(args.out, "encoder_out_f16.npy", baseline)
+    if args.layers:
+        layer_hashes["f16"] = capture_layer_outputs(
+            encoder_f16, mel_loaded.half(), args.layers, "f16"
+        )
+        baseline = np.load(os.path.join(args.layers, "f16", "last_hidden_state.npy"))
+    else:
+        with torch.no_grad():
+            baseline = encoder_f16(mel_loaded.half()).last_hidden_state.numpy()
+    hashes["encoder_out_f16.npy"] = save(
+        args.out, "encoder_out_f16.npy", baseline
+    )
+    del encoder_f16
+    gc.collect()
 
     # 4. The synthetic waveform and 5-6. the frontend reference and baseline.
     waveform = build_waveform(WAVEFORM_SEED)
@@ -202,6 +280,49 @@ def main() -> None:
         "devices": {name: "cpu" for name in TENSORS},
         "sha256": hashes,
     }
+
+    if args.layers:
+        layer_provenance = {
+            "torch": torch.__version__,
+            "transformers": transformers.__version__,
+            "numpy": np.__version__,
+            "image_digest": IMAGE_DIGEST,
+            "model_revision": MODEL_REVISION,
+            "input_sha256": hashes["mel_input_f16.npy"],
+            "generation_command": "WHISPER_CHECKPOINT=<checkpoint> "
+            "CONFORM_LAYERS_DIR=<host-scratch-dir> "
+            "python3 scripts/make_golden.py --layers <host-scratch-dir>",
+            "sha256": layer_hashes,
+        }
+        layer_provenance_path = os.path.join(args.layers, "PROVENANCE.json")
+        if os.path.exists(layer_provenance_path):
+            with open(layer_provenance_path, encoding="utf-8") as handle:
+                recorded_layers = json.load(handle)
+            keys = (
+                "torch",
+                "transformers",
+                "numpy",
+                "image_digest",
+                "model_revision",
+                "input_sha256",
+                "generation_command",
+            )
+            for key in keys:
+                if recorded_layers.get(key) != layer_provenance[key]:
+                    raise SystemExit(
+                        f"regeneration changed layer {key}: {layer_provenance[key]!r} != {recorded_layers.get(key)!r}"
+                    )
+            if recorded_layers.get("sha256") != layer_hashes:
+                raise SystemExit("regeneration changed one or more per-layer sha256 values")
+            print("regeneration reproduced every per-layer sha256")
+        else:
+            with open(layer_provenance_path, "w", encoding="utf-8") as handle:
+                json.dump(layer_provenance, handle, indent=2, sort_keys=True)
+                handle.write("\n")
+        for dtype_name, tensors in layer_hashes.items():
+            for name, digest in tensors.items():
+                print(f"{dtype_name}/{name} {digest}")
+
 
     provenance_path = os.path.join(args.out, "PROVENANCE.json")
     if os.path.exists(provenance_path):

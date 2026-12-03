@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use burn::tensor::{DType, Device, Tensor, TensorData};
+use burn::tensor::{DType, Device, FloatDType, Tensor, TensorData};
 use colcheia_whisper::{load_encoder, WhisperFrontend};
 
 /// Encoder output rows (positions) and columns (`d_model`), spec §4.5.
@@ -34,10 +34,30 @@ const SHORT_BATCH: usize = 16;
 const RFE_EPSILON: f64 = 1e-8;
 
 fn main() -> ExitCode {
-    let subcommand = env::args().nth(1).unwrap_or_default();
+    let mut args = env::args().skip(1);
+    let subcommand = args.next().unwrap_or_default();
+    let layers_dir = match (subcommand.as_str(), args.next()) {
+        ("golden", Some(flag)) if flag == "--layers" => match args.next() {
+            Some(path) if args.next().is_none() => Some(PathBuf::from(path)),
+            _ => {
+                eprintln!("usage: whisper-conform golden [--layers DIR]");
+                return ExitCode::from(2);
+            }
+        },
+        ("golden", None) => None,
+        ("golden", Some(_)) => {
+            eprintln!("usage: whisper-conform golden [--layers DIR]");
+            return ExitCode::from(2);
+        }
+        (_, None) => None,
+        _ => {
+            eprintln!("usage: whisper-conform <golden|frontend|property>");
+            return ExitCode::from(2);
+        }
+    };
     let run_id = run_id();
     let outcome = match subcommand.as_str() {
-        "golden" => golden(&run_id),
+        "golden" => golden(&run_id, layers_dir.as_deref()),
         "frontend" => frontend(&run_id),
         "property" => property(&run_id),
         _ => {
@@ -56,7 +76,7 @@ fn main() -> ExitCode {
 }
 
 /// §6.1 — the F16 encoder against the torch fp32 reference.
-fn golden(run_id: &str) -> Result<bool, String> {
+fn golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
     let device = Device::rocm(0);
     let encoder = load_encoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
 
@@ -78,7 +98,33 @@ fn golden(run_id: &str) -> Result<bool, String> {
         ),
         (&device, DType::F16),
     );
-    let output = encoder.forward(mel_tensor);
+    if let Some(directory) = layers_dir {
+        fs::create_dir_all(directory)
+            .map_err(|error| format!("create {}: {error}", directory.display()))?;
+    }
+    let mut layer_error = None;
+    let output = encoder.forward_with_layer_observer(mel_tensor, |index, hidden| {
+        if let Some(directory) = layers_dir {
+            if layer_error.is_none() {
+                match hidden.clone().cast(FloatDType::F32).try_to_vec_as::<f32>() {
+                    Ok(values) => {
+                        if let Err(error) = write_npy_f32(
+                            &directory.join(format!("candidate_{index:02}.npy")),
+                            &values,
+                            &[1, ENCODER_ROWS, ENCODER_COLS],
+                        ) {
+                            layer_error = Some(error);
+                        }
+                    }
+                    Err(error) => layer_error = Some(readback_error(error)),
+                }
+            }
+        }
+        hidden.clone()
+    });
+    if let Some(error) = layer_error {
+        return Err(error);
+    }
     let candidate = output.try_to_vec_as::<f32>().map_err(readback_error)?;
     let (nan, inf) = nonfinite(&candidate);
 
@@ -108,7 +154,43 @@ fn golden(run_id: &str) -> Result<bool, String> {
         .flag("pass", pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
+    if let Some(directory) = layers_dir {
+        print_layer_table(directory)?;
+    }
     Ok(pass)
+}
+
+fn print_layer_table(directory: &Path) -> Result<(), String> {
+    println!("layer  candidate_vs_fp32_rfe  f16_vs_fp32_rfe  ratio");
+    for index in 0..=32 {
+        let name = format!("hidden_{index:02}.npy");
+        let candidate = Npy::load(&directory.join(format!("candidate_{index:02}.npy")))?;
+        let reference = Npy::load(&directory.join("fp32").join(&name))?;
+        let baseline = Npy::load(&directory.join("f16").join(&name))?;
+        for tensor in [&candidate, &reference, &baseline] {
+            tensor.expect_shape(&[1, ENCODER_ROWS, ENCODER_COLS])?;
+        }
+        let candidate = candidate.f32_values();
+        let reference = reference.f64_values();
+        let baseline = baseline.f32_values();
+        let candidate_rfe = percentiles(&per_row_rfe(
+            &candidate,
+            &reference,
+            ENCODER_ROWS,
+            ENCODER_COLS,
+        ))[0];
+        let baseline_rfe = percentiles(&per_row_rfe(
+            &baseline,
+            &reference,
+            ENCODER_ROWS,
+            ENCODER_COLS,
+        ))[0];
+        println!(
+            "{index:02}     {candidate_rfe:.8e}          {baseline_rfe:.8e}     {:.4}",
+            candidate_rfe / baseline_rfe
+        );
+    }
+    Ok(())
 }
 
 /// §6.2 — the f32 log-mel frontend against the torch fp64 reference.
@@ -379,6 +461,7 @@ struct Npy {
     dtype: NpyDtype,
     shape: Vec<usize>,
     bytes: Vec<u8>,
+    fortran_order: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -414,9 +497,10 @@ impl Npy {
         } else {
             return Err(format!("{}: unsupported dtype in {header}", path.display()));
         };
-        if !header.contains("'fortran_order': False") {
-            return Err(format!("{}: only C order is supported", path.display()));
+        if !header.contains("'fortran_order': False") && !header.contains("'fortran_order': True") {
+            return Err(format!("{}: unsupported order in {header}", path.display()));
         }
+        let fortran_order = header.contains("'fortran_order': True");
         let shape = parse_shape(header)?;
         let payload = bytes[header_offset + header_len..].to_vec();
         let count: usize = shape.iter().product();
@@ -436,6 +520,7 @@ impl Npy {
             dtype,
             shape,
             bytes: payload,
+            fortran_order,
         })
     }
 
@@ -450,7 +535,7 @@ impl Npy {
     }
 
     fn f32_values(&self) -> Vec<f32> {
-        match self.dtype {
+        let values = match self.dtype {
             NpyDtype::F16 => self
                 .bytes
                 .as_chunks::<2>()
@@ -472,11 +557,12 @@ impl Npy {
                 .iter()
                 .map(|chunk| f64::from_le_bytes(*chunk) as f32)
                 .collect(),
-        }
+        };
+        self.logical_order(values)
     }
 
     fn f64_values(&self) -> Vec<f64> {
-        match self.dtype {
+        let values = match self.dtype {
             NpyDtype::F16 => self
                 .bytes
                 .as_chunks::<2>()
@@ -498,7 +584,33 @@ impl Npy {
                 .iter()
                 .map(|chunk| f64::from_le_bytes(*chunk))
                 .collect(),
+        };
+        self.logical_order(values)
+    }
+
+    fn logical_order<T: Copy>(&self, values: Vec<T>) -> Vec<T> {
+        if !self.fortran_order || self.shape.len() < 2 {
+            return values;
         }
+
+        if values.is_empty() {
+            return values;
+        }
+        let mut logical = vec![values[0]; values.len()];
+        let mut indices = vec![0; self.shape.len()];
+        for (flat, value) in values.into_iter().enumerate() {
+            let mut remainder = flat;
+            for (index, dimension) in indices.iter_mut().zip(&self.shape) {
+                *index = remainder % dimension;
+                remainder /= dimension;
+            }
+            let mut c_offset = 0;
+            for (index, dimension) in indices.iter().zip(&self.shape) {
+                c_offset = c_offset * dimension + index;
+            }
+            logical[c_offset] = value;
+        }
+        logical
     }
 }
 
