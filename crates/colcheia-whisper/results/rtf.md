@@ -6,6 +6,12 @@ container, with a per-stage breakdown. One session, interleaved arms, five
 timed repetitions after a ten-call warm-up, `client.sync()` before and after
 every timed forward.
 
+The autotune-off tables are the landed measurement. This record also carries
+the autotune-on pre-tune: a warm-cache autotune-on comparison was attempted
+under the pre-tune budget and the pre-tune did not complete, so the tuned number
+does not exist — see [Autotune on, warm cache](#autotune-on-warm-cache) and
+[Pre-tune (autotune on)](#pre-tune-autotune-on).
+
 ## Protocol
 
 - Candidate: `whisper-rtf` from the pinned ROCm image
@@ -58,6 +64,26 @@ Per window, batch 16 costs 0.585540 s against batch 1's 0.622206 s — 0.941×,
 a 5.9 % batching gain. Batch 16 for the baseline is not measured because
 `WhisperModel.encode` accepts one unbatched `(128, 3000)` mel and adds batch
 size 1 itself; no batch-16 entry point is invoked.
+
+## Autotune on, warm cache
+
+The autotuner is a default feature of the crate (`autotune = ["burn/autotune"]`).
+The tuned number this section would carry — the candidate's time with the
+autotuner on and a warm kernel cache, with the ratio against the autotune-off
+candidate's median above — **was not produced**. The pre-tune that fills that
+cache did not complete: two bounded attempts, batch 1, each under the 12 GiB
+cgroup, the 6 GiB GTT-delta watchdog and a 90-minute wall cap, ended at the cap
+with the attention autotune still compiling its candidate kernels. The cost and
+the evidence are in [Pre-tune](#pre-tune-autotune-on); the table cannot be
+shown beside the autotune-off one and no ratio between the two candidate
+numbers exists.
+
+What the attempts did measure is the shape of the cost. Every operator the
+encoder reaches before the attention op is tuned and committed — two `conv1d`,
+the matmul family, the final LayerNorm reduction: 6 tunes in the store — and the
+attention autotune is the binding cost, at roughly 2–16 minutes of in-process
+compilation per candidate kernel on this device. [Cache stability](#cache-stability)
+shows that the cache those tunes write is reused exactly by a fresh container.
 
 ## Breakdown
 
@@ -143,41 +169,92 @@ candidate is the autotune-off build, which is the path every conformance
 number was taken on. A bf16 comparison arm is named in the design spec
 (§3, M1.4) but is **not measured** here.
 
-## Autotune characterization (no fix attempted)
+## Pre-tune (autotune on)
 
-The knob is `CUBECL_DEBUG_LOG=<path>` at the pin
+The autotuner keys on shapes, so a batch-1 cache does not serve batch 16 and
+the cache is warmed once per shape before a measurement run. `scripts/pretune.py`
+drives the harness's warm-up path at each batch under the documented
+invocation, the persistent CubeCL cache mounted, with the tuner log on. The
+knob is `CUBECL_DEBUG_LOG=<path>` at the pin
 (`1f933c32852973c052e2eac3ae08eb62235aa725`): `cubecl-runtime`'s
-`src/config/env.rs` reads it at `:14` and, for a value that is not
-`stdout`/`stderr`/`1`/`true`/`0`/`false`, routes the debug sink to that file
-(`:128-140`), while `DebugLevels::DEBUG` sets the compilation and autotune log
-levels to `Full` (`:195-200`), so the tuner records each candidate step and
-the winner. Two bounded attempts, both under a 12 GiB cgroup, the 3 GiB RSS /
-6 GiB GTT watchdog and a hard 600 s wall cap:
+`src/config/env.rs` reads it at `:14`, routes the debug sink to that file for a
+value that is not `stdout`/`stderr`/`1`/`true`/`0`/`false` (`:128-140`), and
+`DebugLevels::DEBUG` sets the compilation and autotune log levels to `Full`
+(`:195-200`), so the tuner records every candidate step. All sessions run under
+the 12 GiB cgroup with no swap; peak RSS is the container's cgroup memory from
+`docker stats`, the GTT delta the amdgpu sysfs counter.
 
-- **Cold cache (fresh empty cache directory).** 137 767 log lines, 78 kernel
-  compilations in the window. The last compilation begun was
-  `burn_cubecl::ops::numeric::fill_device_dtype::FullKernel` — a fill kernel,
-  not an attention matmul — and it had not reached its `[END_KERNEL_COMPILATION]`
-  marker when the attempt was stopped at 420 s of its 600 s window (the outer
-  tool limit, not the cap and not a watchdog abort). GTT delta stayed under
-  40 MB and the RSS watchdog never fired (the process-tree RSS read is a
-  host-namespace read of a container-scoped PID and returned null, see the
-  not-measured list). The GPU sat at `gpu_busy_percent` 100 with `sclk` at
-  2900 MHz for the whole window.
-- **Warm cache (the cache left by the first attempt, same caps).** The cap
-  fired at 608 s with the tuner still working: the log sink held 5 lines
-  (most compilations were already cached) while the recorded last tuner
-  activity was a lookup of `AttentionKey` — F16 query/key/value, 20 heads,
-  head dim 64, queries and keys 2048, batch 1, unknown mask — reported as a
-  cache `Miss`. GTT delta stayed at or below 0.11 GB, GPU busy 100, `sclk`
-  2900 MHz.
+| Session | Cache at start (bytes) | Cap (s) | Elapsed (s) | Kernels compiled | Cache after (bytes) | Peak RSS (GB) | GTT delta (GB) | Outcome |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| Attempt 1, batch 1 | 0 | — | 1100.3 | 79 | 3 213 564 | 5.71 | 1.89 | stopped while the first attention candidate compiled |
+| Attempt 2, batch 1 | 3 213 564 | 5400 | 5401.6 | 37 | 9 378 668 | 5.87 | 1.84 | wall cap fired, attention autotune still compiling |
+| Warm-cache check, batch 1 | 9 378 668 | 180 | 180.9 | 0 | 9 378 668 | — | — | cap fired, no compilation (see below) |
 
-So the suspect operator is the one the warmed run was last seen on, but the
-**stall shape is not observed**: the cold attempt is compile-bound and never
-reaches a tuner verdict, and the warm attempt's cap fires while the tuner is
-still working on the attention family. No completion time and no peak
-footprint for an autotune-on forward were obtained, and no tuning change was
-made.
+An earlier characterization, under a 600 s cap, had already reached the same
+point: a cold session was compile-bound and stopped after 420 s on a
+`burn_cubecl::ops::numeric::fill_device_dtype::FullKernel` compilation, and a
+warm session's cap fired at 608 s with the log holding 5 lines and the last
+tuner activity a lookup of `AttentionKey` reported as a `Miss`. The two bounded
+attempts extended the bound to 90 minutes and the stall did not move: both
+ended with the attention autotune compiling.
+
+The binding cost is that compilation. In attempt 1 the first attention
+candidate — `cubek_attention::kernels::routines::cube::staged::kernel::CubeStagedAttentionKernel`,
+cube dim `(32, 2, 1)` — held the process for about 16.5 minutes of in-process
+userspace work (one core at 100 %, the GPU clock pinned at 2900 MHz) with no
+log flush, then wrote a 182 442-line IR dump; its `[START_KERNEL_COMPILATION]`
+and `[END_KERNEL_COMPILATION]` markers landed together, which is why the
+session reads as silent in between. Attempt 2 compiled 37 further attention
+candidates in its 90 minutes — roughly 2.4 minutes each once the store had
+warmed — and the tune still had not reached a decision when the cap fired. On
+the evidence of the two attempts the attention autotune does not complete
+within 2 × 90 minutes on this device, so the autotune-on RTF cannot be measured
+through it.
+
+Attempt 2's window was not perfectly quiet: 8 of 303 samples recorded a live
+GPU-holding co-tenant above the 10 % CPU predicate (`speakeasy` in 7,
+`lemonade-server` in 1, each a brief 14–15 %), and no bench or build of ours ran
+beside it. It does not change the finding — no attention tune committed a
+winner — but the tuner selects on timing, so the pre-tune's per-candidate
+numbers are not a selection of record.
+
+## Cache stability
+
+A tune is stored under a table and an entry. `TuneTableName` names the table
+`autotune/<version>/layout-v2/<hardware>/<tuner>` (`cubecl-runtime`'s
+`src/tune/cache/table.rs:93-115` at the pin, the hardware segment the device's
+`HardwareIdentity`), and the entry is `TuneEntry { key, checksum }`, the
+checksum that of the candidate list the key was tuned under (`table.rs:27-33`).
+Both are functions of the running binary and the device, so a second process
+with the same binary reuses every committed tune.
+
+A fresh container against the warmed cache wrote five lines in total and no
+kernel compilation, and left the cache directory byte-identical
+(9 378 668 bytes before and after):
+
+```text
+look up key=ConvAutotuneKey { kernel_size: [3], stride: [1], padding: [(1, 1)], dilation: [1], groups: 1, in_channels: 128, out_channels: 2048, shape: [4096], batch_size: 1, has_bias: true, dtype: F32, lhs_shape_align: 0, lhs_stride_align: 0, rhs_shape_align: 0, rhs_stride_align: 0 }, checksum=11a67f968cd835c2bd1a6ee20e561d72: Hit { winner_index: 8 }
+look up key=ConvAutotuneKey { kernel_size: [3], stride: [2], padding: [(1, 1)], dilation: [1], groups: 1, in_channels: 2048, out_channels: 2048, shape: [4096], batch_size: 1, has_bias: true, dtype: F32, lhs_shape_align: 4, lhs_stride_align: 10, rhs_shape_align: 0, rhs_stride_align: 0 }, checksum=11a67f968cd835c2bd1a6ee20e561d72: Hit { winner_index: 8 }
+look up key=ReduceKey - Elements: ReduceElements { input: Float(F32), accumulator: Float(F32), out: Float(F32) }, Indices: None, Operation: Mean, LinesAlong: Dimension(1), InputLaneCount: 64, OutLaneCount: 4, RowValueCount: 4096, RowCount: 4096, Scratch: true, checksum=4c19aaeb50fe47b3d093a83bbc0ebc68: Hit { winner_index: 3 }
+look up key=MatmulTuneKey - Elem: Float(F16), K: 1280, N: 1280, M: 2048, Batches: 1, Lhs: OperandKey { kind: Float, layout: K, batching: Shared }, Rhs: OperandKey { kind: Float, layout: N, batching: Shared }, checksum=1bb17e45df2f0040033dd2b982a4539: Hit { winner_index: 0 }
+look up key=AttentionKey - Elements: AttentionKeyElements { query: Float(F16), key: Float(F16), value: Float(F16) }, Heads: 20, KvHeads: 20, HeadDim: 64, Queries: 2048, Keys: 2048, Batch: 1, Visibility: Attended, Scale: Standard(0.125), PageSize: None, Masked: false, PackedQueries: false, checksum=b194a1d5e96832d4014a343080c3791e: Miss
+```
+
+The cache is stable across containers: every committed tune is a `Hit` with
+the checksum it was stored under, no candidate selection runs and nothing
+compiles.
+
+The `AttentionKey` `Miss` is not instability. The key and its checksum are
+character-identical across every session, and the key's components are the same
+in each — F16 query, key and value; 20 query heads over 20 key heads (no GQA);
+head dim 64; queries and keys 2048, the power-of-two bucket at or above the
+call's 1500 positions (`AttentionKey::positions_bucket`, `cubek-attention`'s
+`src/kernels/key.rs:113-115`; the struct at `:72-108`); batch 1; visibility
+`Attended`; scale `Standard(0.125)`; no page size; `Masked: false`;
+`PackedQueries: false`. The entry is absent because no attention tune has ever
+reached a decision — every session ended while the autotune was still
+compiling candidates — so the lookup correctly reports a miss and re-tunes.
+
 
 ## Not measured
 
@@ -185,10 +262,17 @@ made.
   that starts at the committed mel input, so the frontend's share of the 30 s
   window — Decision 3's 1 percent reversal line — is out of this breakdown and
   is not this window's to measure.
-- Autotune-on RTF or completion time: both bounded attempts hit the 600 s cap.
-- The autotune stall's exact operator and shape: see above.
-- The process-tree RSS of the candidate during the autotune attempts (the
-  probe read a container-namespace PID from the host and returned null).
+- Autotune-on RTF: the pre-tune did not complete (see [Pre-tune](#pre-tune-autotune-on)),
+  so no candidate or baseline number with the autotuner on exists and the
+  tuned table has no rows.
+- The batch-16 pre-tune: batch 16's shapes were never warmed, so the
+  autotune-on batch-16 forward is out of reach for the same reason, and its
+  pre-tune cost was not measured.
+- The attention autotune's candidate count, its per-candidate times and its
+  winner: no attention tune reached a decision.
+- A separate process-tree RSS read of the candidate: the RSS figures are the
+  container's cgroup memory (`docker stats`), because the runner's namespace
+  does not expose the host PID of the container it started.
 - The baseline's batch-16 time: `WhisperModel.encode` takes one unbatched
   `(128, 3000)` mel and adds batch size 1 internally; no batch-16 API is
   invoked by the live server either.
@@ -215,6 +299,13 @@ made.
 - Batch 1 and batch 16 run in different cgroup sizes (12 GiB and 36 GiB); the
   batch-16 figure is therefore comparable within itself, and the batch-1
   candidate/baseline ratio is the same-cgroup, same-session comparison.
+- Only batch 1 was pre-tuned: the pre-tune budget was spent on batch 1's
+  attention autotune, so batch 16's shapes were never warmed and the
+  autotune-on batch-16 comparison does not exist.
+- The pre-tune window was not perfectly quiet: 8 of 303 samples of the second
+  attempt recorded a live GPU-holding co-tenant above the 10 % CPU predicate.
+  No bench or build of ours ran beside it, and no attention tune committed a
+  winner.
 - The runner and the autotune probe are Python scripts under
   `crates/colcheia-whisper/scripts/`; they are development tooling, not part
   of the crate's shipped dependency set.

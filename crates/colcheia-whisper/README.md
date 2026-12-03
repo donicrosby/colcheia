@@ -11,13 +11,16 @@ that can access `/dev/kfd` and `/dev/dri`.
 The smoke-test container has a 6 GiB memory limit and no swap allowance. Its
 watchdog aborts at the 3 GiB process-tree RSS budget or 6 GiB of GTT growth
 (whichever is reached first); the host must have at least 40 GiB
-`MemAvailable` before and during the autotune-off run. The full-length
-conformance results record a 1.79 GB process-tree RSS / 1.72 GB GTT-delta peak
-under a 12 GiB cgroup limit.
+`MemAvailable` before and during the run. The full-length conformance results
+record a 1.79 GB process-tree RSS / 1.72 GB GTT-delta peak under a 12 GiB
+cgroup limit.
 The 40 GiB `MemAvailable` floor is a separate host-availability guard, not a
-measure of either cgroup use or GTT growth. The GTT bound is sampled against
-`/sys/class/drm` inside the container. The probe's default floor is 80 GiB;
-the autotune-off invocation below explicitly overrides it to 40 GiB. Build the
+measure of either cgroup use or GTT growth, and it is the probe's default for
+both builds. The autotune-on forward measured 7.0 GB process-tree RSS / 1.5 GB
+GTT delta under its 12 GiB cgroup, so the host's exposure is the cgroup; a
+higher floor is unmeetable in the box's steady state, where the live model
+server holds tens of GiB of GTT resident. The GTT bound is sampled against
+`/sys/class/drm` inside the container. Build the
 test with `--no-default-features` to disable the Burn-CubeCL attention
 autotuner.
 `burn.toml` bounds kernel compile parallelism to one and enables the persistent
@@ -41,7 +44,6 @@ docker run --rm \
   -e WHISPER_CHECKPOINT=/checkpoint \
   -e WHISPER_PROBE_MAX_RSS_BYTES=3221225472 \
   -e WHISPER_PROBE_MAX_GTT_DELTA_BYTES=6442450944 \
-  -e WHISPER_PROBE_MIN_MEM_AVAILABLE_BYTES=42949672960 \
   -v "${WHISPER_CHECKPOINT}:/checkpoint:ro" \
   -v "${XDG_CACHE_HOME_HOST}:/cache" \
   -v "${WHISPER_REPO}:/repo:ro" \
@@ -95,6 +97,32 @@ docker run --rm \
 The default (autotune-on) build of the same sub-test does not complete in
 45 minutes at a 12 GiB budget on this box, and aborts the 6 GiB budget at
 6.46 GB RSS; `results/conformance.md` carries the measured numbers.
+
+## Pre-tuning the autotuner
+
+The autotuner keys on shapes, so its persistent cache is warmed once per shape
+before a measurement run: `scripts/pretune.py` starts the autotune-on build in
+its `serve` mode inside a throwaway container with the cache mounted and
+`CUBECL_DEBUG_LOG` on, and drives the harness's warm-up path at each batch. The
+autotune-off build needs no pre-tune. The cache lives under
+`$XDG_CACHE_HOME/cubecl` (`burn.toml` sets `cache = true` and the container
+mounts the cache directory at `/cache`), so a mounted host cache directory
+makes a warm cache the normal case.
+
+On this box the pre-tune does not complete for the batch-1 shapes within an
+hour and a half: the attention autotune compiles its candidate kernels at
+roughly two to sixteen minutes each in-process, and a 90-minute attempt
+compiled 37 of them without the tune reaching a decision. The measurement
+record carries the full cost table (`results/rtf.md`, "Pre-tune (autotune on)").
+
+```sh
+WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
+WHISPER_CACHE_HOST=<persistent cache dir> \
+WHISPER_TARGET_HOST=<cargo target dir with release/whisper-rtf> \
+WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
+WHISPER_PRETUNE_BATCHES=1,16 \
+python3 scripts/pretune.py
+```
 
 ## Encoder-line RTF
 
