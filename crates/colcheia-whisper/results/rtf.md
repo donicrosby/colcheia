@@ -334,17 +334,23 @@ conditions plus a stated residue:
   123 kernel compilations across the decoder runs, and the decoder sub-tests
   ran within minutes of each other (raw run ids 31–112 s apart), so the 52.285 s
   run saw a partially populated cache; the record does not state that run's cache
-  state.
+  state. The two warm figures come from different conditions: the protocol's
+  12.737 ms/step is the RTF harness's decode arm — five timed reps whose
+  integrated runner polls the candidate's cgroup memory with `docker stats`
+  inside every timed rep — while this pair's 7.472 ms/step is the standalone
+  release `whisper-conform` binary under the external `/proc`-and-sysfs probe, a
+  single run. Why the same warmed loop yields the two different figures is not
+  yet measured; the in-window `docker stats` polling is the candidate
+  explanation, not an established cause.
 - The step syncs once per step and is launch-bound, so its wall follows the
   device's per-kernel time. The reps here ran at 2866–2900 MHz; the
   conformance record does not carry its run's device clock.
 
 What remains unmeasured is the dev-profile binary's warm figure for this
-sub-test (no warm dev run exists) and the 52.285 s run's device clock. With
-the profile and the first-contact compilation named, the residual is those two
-quantities, not an unattributed remainder. The design estimate (spec §8.2:
-~10 ms/step) matches the warmed measurement (12.737 ms/step); the single
-un-timed run is the outlier.
+sub-test (no warm dev run exists), the 52.285 s run's device clock, and the
+cause of the harness-versus-conform warm gap, which no named condition yet
+accounts for. The design estimate (spec §8.2: ~10 ms/step) matches the
+protocol figure (12.737 ms/step); the single un-timed run is the outlier.
 
 ### Peaks
 
