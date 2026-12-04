@@ -74,6 +74,9 @@ impl WhisperDecoder {
     }
 
     /// Run one teacher-forced or incremental decoder forward pass.
+    ///
+    /// When `cache` is present, this writes the current token's self-attention K/V at `cache.len()`.
+    /// Call [`KVCache::advance`] after the full decoder forward succeeds.
     pub fn forward(
         &self,
         input_ids: Tensor<2, burn::tensor::Int>,
