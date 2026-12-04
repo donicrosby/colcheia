@@ -232,20 +232,20 @@ decode loop.
   against the baseline measured in the same session on the same GPU.
 - Quiet window: no GPU-device-holding container other than the arm's own above
   10 % CPU, and no other bench or build. Every rep passed it
-  (`co_tenant_cpu_violations` empty); the clock read 2829–2900 MHz across the
+  (`co_tenant_cpu_violations` empty); the clock read 2866–2900 MHz across the
   reps.
 
 ### RTF, batch 1 (encoder + greedy decoder)
 
 | Arm | Min (s) | Median (s) | RTF (median) = median / 30 | Repetitions (s) |
 |---|---:|---:|---:|---|
-| Burn encoder + greedy decoder, autotune off, F16 | 5.673327 | 5.725288 | 0.190843 | 5.707447, 5.725288, 5.673327, 8.189773, 5.745965 |
-| CTranslate2 4.8.2, greedy (`beam_size=1`), float16 | 1.022342 | 1.025312 | 0.034177 | 1.025312, 1.025862, 1.022342, 1.023262, 1.038743 |
+| Burn encoder + greedy decoder, autotune off, F16 | 5.822075 | 5.993635 | 0.199788 | 6.726099, 6.430426, 5.993635, 5.822075, 5.827483 |
+| CTranslate2 4.8.2, greedy (`beam_size=1`), float16 | 1.101261 | 1.136068 | 0.037869 | 1.146911, 1.102800, 1.210176, 1.136068, 1.101261 |
 
-Ratio candidate / baseline, medians: **5.584×**; by minima: 5.549×. Decision
+Ratio candidate / baseline, medians: **5.276×**; by minima: 5.287×. Decision
 rule §8.3 — below 2× is "worth building", at or above is ASSESS → **ASSESS**.
-The fourth candidate rep (8.190 s against 5.673–5.746 s) is the one outlier;
-min and median agree on the ratio.
+The first candidate rep (6.726 s against 5.822–5.994 s) is the slowest of the
+five; min and median agree on the ratio.
 
 ### Breakdown
 
@@ -254,16 +254,16 @@ baseline's `generate` measures encode + decode as one call.
 
 | Quantity | Value |
 |---|---|
-| Encoder median | 0.358876 s (min 0.355164) |
-| Decoder median (444 generated tokens) | 5.365316 s (min 5.317435) |
-| Per-step mean (decoder median / 444) | 12.084 ms |
-| Tokens per second (444 / decoder median) | 82.75 |
-| End-to-end median | 5.725288 s |
-| RTF, end to end (median / 30) | 0.190843 |
+| Encoder median | 0.342473 s (min 0.336733) |
+| Decoder median (444 generated tokens) | 5.655289 s (min 5.455924) |
+| Per-step mean (decoder median / 444) | 12.737 ms |
+| Tokens per second (444 / decoder median) | 78.51 |
+| End-to-end median | 5.993635 s |
+| RTF, end to end (median / 30) | 0.199788 |
 
-The decoder is the whole window: 93.7 % of the end-to-end median; the encoder
-is 6.3 %. The encoder re-measure is 0.358876 s median against the encoder
-line's recorded 0.326819 s (1.098×) — the same build and binary, measured in
+The decoder is the whole window: 94.4 % of the end-to-end median; the encoder
+is 5.7 %. The encoder re-measure is 0.342473 s median against the encoder
+line's recorded 0.326819 s (1.048×) — the same build and binary, measured in
 the same session.
 
 ### Launch accounting (measured, not estimated)
@@ -278,8 +278,8 @@ build — so the count comes from the observer.
 
 447 forwards (the 3 prefix-prefill forwards plus 444 generated) issued
 **169 877** kernel dispatches → **380.0 per forward**, i.e. per step. The
-protocol's decoder median (5.365316 s for 444 steps) is 12.084 ms per step →
-**31.8 µs per launch** — arithmetic over the un-timed logging run, not a timed
+protocol's decoder median (5.655289 s for 444 steps) is 12.737 ms per step →
+**33.5 µs per launch** — arithmetic over the un-timed logging run, not a timed
 figure.
 
 By op family over the run: elemwise binary 54 538; cast 23 244; matmul 21 908
@@ -293,7 +293,7 @@ attention calls and 4 LayerNorms per layer, but the attention op is burn's
 composed fallback (a matmul, a scalar multiply, the seven-kernel softmax, a
 matmul over two attention calls per layer) and each LayerNorm is nine composed
 kernels, so the per-step launch count is what the composed graph issues, not
-the op count. The step is launch-bound at 380 launches of 31.8 µs each.
+the op count. The step is launch-bound at 380 launches of 33.5 µs each.
 
 ### The step against the conformance record
 
@@ -322,14 +322,14 @@ warmed measurement (12.084 ms/step); the single-run figure is the outlier.
 
 ### Peaks
 
-- Process-tree RSS peak **1.430 GiB (1.536 GB)**, GTT-delta peak
-  **1.930 GiB (2.072 GB)**, under the documented 12 GiB cgroup with a 10 GiB
-  RSS / 6 GiB GTT-delta probe budget (probe record
+- Process-tree RSS peak **1.084 GiB (1.164 GB)**, GTT-delta peak
+  **1.930 GiB (2.072 GB)**, under the documented 12 GiB cgroup with the
+  probe's default 3 GiB RSS / 6 GiB GTT-delta budgets (probe record
   `results/raw/rtf-host/decode-probe.jsonl`, return 0). The decoder's own
   footprint (spec §9.1: ~343.8 MB parameters plus the batch-1 cache) sits
   inside the whole-model figure; the cache is allocated at batch 1.
 - The integrated runner's per-rep watchdog read the candidate's cgroup memory
-  (`docker stats`) at a 0.31 GB peak and a GTT delta of 0 against its per-call
+  (`docker stats`) at a 0.47 GB peak and a GTT delta of 0 against its per-call
   baseline — the model loads at service start, before the timed calls, so the
   per-call GTT delta is zero and the whole-run probe above is the figure.
 
@@ -340,14 +340,14 @@ candidate and five baseline reps:
 
 | Field | Range |
 |---|---|
-| `docker stats --no-stream`, GPU holders | comfyui 0.53–0.87 %, insanely-fast-whisper-rocm 0.10–0.17 %, lemonade 0.01–5.85 %, lemonade-server 3.70–5.87 %, speakeasy 0.07–0.14 % |
+| `docker stats --no-stream`, GPU holders | comfyui 0.45–0.67 %, insanely-fast-whisper-rocm 0.08–0.18 %, lemonade 0.01–5.69 %, lemonade-server 0.17–1.89 %, speakeasy 0.06–0.18 % |
 | co-tenant CPU violations (> 10 %) | none |
-| `gpu_busy_percent` (recorded, not gated) | 100 |
-| `pp_dpm_sclk` active level | 2829–2900 MHz |
-| `mem_info_gtt_used` | 24 158 425 088 bytes (constant) |
-| `mem_info_vram_used` | 452 591 616 bytes (constant) |
-| host `MemAvailable` | 90.7–91.0 GB |
-| host load average (1 min) | 5.41–6.88 |
+| `gpu_busy_percent` (recorded, not gated) | 99–100 |
+| `pp_dpm_sclk` active level | 2866–2900 MHz |
+| `mem_info_gtt_used` | 82 726 907 904 bytes (constant) |
+| `mem_info_vram_used` | 533 168 128–533 172 224 bytes |
+| host `MemAvailable` | 16.2–17.2 GB |
+| host load average (1 min) | 6.38–7.79 |
 
 ### Not measured (decoder line)
 
@@ -356,7 +356,7 @@ candidate and five baseline reps:
 - The autotune-on decoder line: no tuned decoder number exists for the same
   reason the encoder line has none (the pre-tune does not complete).
 - An isolated per-launch floor (a trivial kernel's cost on this box): the
-  31.8 µs per-launch figure is the step time divided by the measured launch
+  33.5 µs per-launch figure is the step time divided by the measured launch
   count, not an isolated launch measurement.
 - The decoder's own isolated footprint: the probe is whole-process.
 - The exact split of the conformance record's 52.285 s (see above).
@@ -374,10 +374,10 @@ candidate and five baseline reps:
 - The per-launch count is measured through the runtime's execution observer,
   not through `CUBECL_DEBUG_LOG`: the debug log sets the compilation and
   autotune log levels only, and neither runs in this autotune-off build.
-- The candidate's encoder time (0.358876 s median) is a same-session
-  re-measure, 1.098× the encoder line's recorded 0.326819 s.
-- The candidate's fourth rep (8.190 s) is an outlier; the median is unaffected
-  and min and median agree.
+- The candidate's encoder time (0.342473 s median) is a same-session
+  re-measure, 1.048× the encoder line's recorded 0.326819 s.
+- The candidate's first rep (6.726 s) is the slowest of the five; the median is
+  unaffected and min and median agree.
 
 ## Autotune on, warm cache
 

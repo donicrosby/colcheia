@@ -176,7 +176,7 @@ routine (`spec/m1-whisper-encoder.md` §4.4, build attribution, 2026-12-04).
 `whisper-rtf decode` measures the decoder line: the same window's encoder
 forward plus the production greedy decode of the fixture's 444 tokens against
 CTranslate2 `Whisper.generate(beam_size=1)` on the same mel, one interleaved
-session. Its tables — the end-to-end RTF and ratio (5.584×, ASSESS), the
+session. Its tables — the end-to-end RTF and ratio (5.276×, ASSESS), the
 encoder/decoder breakdown and the measured 380 kernel launches per step — are
 the "Decoder line (greedy, autotune off)" section of the same
 `results/rtf.md`.

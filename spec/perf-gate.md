@@ -831,18 +831,18 @@ off)".
 
 | Arm | Median (s) | RTF (median) = median / 30 |
 |---|---:|---:|
-| Burn encoder + greedy decoder (444 tokens, autotune off) | 5.725288 | 0.190843 |
-| CTranslate2 4.8.2, greedy (`beam_size=1`) | 1.025312 | 0.034177 |
+| Burn encoder + greedy decoder (444 tokens, autotune off) | 5.993635 | 0.199788 |
+| CTranslate2 4.8.2, greedy (`beam_size=1`) | 1.136068 | 0.037869 |
 
-Ratio: **5.584×** by medians (5.549× by minima). §9.4's rule → **ASSESS**
-(above 2×). The decoder is the whole window (93.7 %; the encoder is 6.3 %):
-444 generated steps at 12.084 ms each, and 380 measured kernel launches per
+Ratio: **5.276×** by medians (5.287× by minima). §9.4's rule → **ASSESS**
+(above 2×). The decoder is the whole window (94.4 %; the encoder is 5.7 %):
+444 generated steps at 12.737 ms each, and 380 measured kernel launches per
 step (the runtime's execution observer; §8.2's ~80-per-step estimate is 4.75×
 low because the attention op is burn's composed fallback and LayerNorm is nine
 composed kernels). The conformance record's 117.8 ms/step for the same loop is
 a single un-timed run; the protocol's warmed reps and a re-run of the same
 sub-test both land near 12–26 ms/step, and the residual is recorded as not
-attributable. Probe peaks at batch 1: **1.430 GiB (1.536 GB)** process-tree
+attributable. Probe peaks at batch 1: **1.084 GiB (1.164 GB)** process-tree
 RSS, **1.930 GiB (2.072 GB)** GTT delta.
 
 ## 10. Container Plan
