@@ -209,10 +209,8 @@ fn loader_check() -> Result<bool, String> {
     let checkpoint = checkpoint_file()?;
     let encoder = load_encoder(&checkpoint, &device).map_err(|error| error.to_string())?;
     let decoder = load_decoder(&checkpoint, &device).map_err(|error| error.to_string())?;
-    let mut encoder_names = collect_module_names(&encoder);
-    let mut decoder_names = collect_module_names(&decoder);
-    encoder_names.sort();
-    decoder_names.sort();
+    let encoder_names = collect_module_names(&encoder);
+    let decoder_names = collect_module_names(&decoder);
     if encoder_names.len() != 487 || decoder_names.len() != 100 {
         return Err(format!(
             "loader check mismatch: encoder_module_paths={}, decoder_module_paths={}",
