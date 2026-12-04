@@ -91,8 +91,8 @@ peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on the
 `--no-default-features` build (1.70 GB / 1.80 GB with the stem as an F32
 unfold + GEMM), so it fits the smoke budget; the decoder sub-tests peak at
 1.7 GB process-tree RSS and 2.06 GiB (2.21 GB) GTT delta; the decoder line's
-decode run (encoder + greedy decode of the golden mel) peaks at 1.43 GiB
-(1.54 GB) process-tree RSS and 1.93 GiB (2.07 GB) GTT delta. Build it with
+decode run (encoder + greedy decode of the golden mel) peaks at 1.084 GiB
+(1.164 GB) process-tree RSS and 1.930 GiB (2.072 GB) GTT delta. Build it with
 `cargo build --locked --no-default-features --bin whisper-conform` and mount
 the binary at `/conform`; the candidate tensors are written under
 `results/raw/` in the mounted repository.
