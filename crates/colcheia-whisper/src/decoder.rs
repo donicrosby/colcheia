@@ -89,7 +89,7 @@ impl WhisperDecoder {
         let capacity = cache
             .as_ref()
             .map_or(MAX_TARGET_POSITIONS, |cache| cache.capacity());
-        let end = offset
+        offset
             .checked_add(seq)
             .filter(|end| *end <= capacity)
             .ok_or(CacheError::CapacityExceeded { capacity })?;
@@ -111,7 +111,6 @@ impl WhisperDecoder {
             )?;
         }
         let hidden = self.layer_norm.forward(hidden);
-        let _ = end;
         Ok(hidden)
     }
 
