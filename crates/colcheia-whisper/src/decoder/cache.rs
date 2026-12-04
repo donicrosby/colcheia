@@ -90,6 +90,27 @@ impl KVCache {
         Ok(())
     }
 
+    /// Overwrite every self-attention slot at or beyond `len` with `value`.
+    ///
+    /// The attention read window is `[0, len + 1)`; the cache-length invariance property
+    /// asserts that unfilled slots cannot leak into attention, so its test fills them with a
+    /// non-zero value and requires the result to stay bitwise identical to a clean run. A
+    /// zero fill does not discriminate — a zero key rounds quiet in F16.
+    pub fn fill_unfilled_self_slots(&mut self, value: f32) -> Result<(), CacheError> {
+        let start = self.len;
+        let capacity = self.capacity;
+        if start >= capacity {
+            return Ok(());
+        }
+        for keys in &mut self.self_keys {
+            *keys = fill_tail(keys, start, capacity, value);
+        }
+        for values in &mut self.self_values {
+            *values = fill_tail(values, start, capacity, value);
+        }
+        Ok(())
+    }
+
     pub(super) fn write_self(
         &mut self,
         layer: usize,
@@ -162,6 +183,20 @@ impl KVCache {
         *cross_value = Some(value);
         Ok(())
     }
+}
+
+/// Fill every position at or beyond `start` with `value`.
+fn fill_tail(tensor: &Tensor<4>, start: usize, capacity: usize, value: f32) -> Tensor<4> {
+    let [batch, heads, _, head_dim] = tensor.dims();
+    let device = tensor.device();
+    let fill: Tensor<4> = Tensor::full(
+        [batch, heads, capacity - start, head_dim],
+        value,
+        (&device, DType::F16),
+    );
+    tensor
+        .clone()
+        .slice_assign([0..batch, 0..heads, start..capacity, 0..head_dim], fill)
 }
 
 /// Failure to access or advance a decoder cache.

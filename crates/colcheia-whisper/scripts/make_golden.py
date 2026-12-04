@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Generate the committed Whisper conformance golden fixture under `golden/`.
 
-The fixture is the reference side of the encoder conformance harness (spec
-`spec/m1-whisper-encoder.md` §6). It is generated once from the pinned
-reference stack and committed; this script regenerates it byte-for-byte and
-asserts every recorded sha256 on every run, so a drift in the environment or
-the code is caught here rather than in the harness.
+The fixture is the reference side of the conformance harness (spec
+`spec/m1-whisper-encoder.md` §6 and `spec/m2.1-whisper-decoder.md` §6). It is
+generated once from the pinned reference stack and committed; this script
+regenerates it byte-for-byte and asserts every recorded sha256 on every run, so a
+drift in the environment or the code is caught here rather than in the harness.
 
 Tensors written (all little-endian, C order, `.npy`):
 
@@ -21,9 +21,19 @@ Tensors written (all little-endian, C order, `.npy`):
   waveform; the frontend baseline.
 * ``frontend_logmel_fp64.npy`` — the same extractor evaluated in float64; the
   frontend reference.
+* ``decoder_input_ids.npy``   — the forced prefix plus the first ten reference
+  greedy tokens, ``(1, 14)`` int64; the teacher-forced decoder input.
+* ``decoder_logits_fp32.npy`` — ``proj_out(decoder.last_hidden_state)`` at fp32
+  on the forced token sequence, ``(1, 14, 51866)``; the reference.
+* ``decoder_logits_f16.npy``  — the same at F16; the tolerance baseline.
+* ``decoder_greedy_fp32.npy`` — the reference greedy tokens after the prefix at
+  fp32 on the golden mel; the token-identity reference.
+* ``decoder_greedy_f16.npy``  — the same at F16, reported beside the fp32 run
+  and never gated.
 
-``PROVENANCE.json`` records the versions, the image digest, the model
-revision, the seeds, the per-tensor device and the sha256 of every array.
+``PROVENANCE.json`` records the versions, the image digest, the model revision,
+the seeds, the per-tensor device, the sha256 of every array, and the decoder's
+forced prefix, suppression lists and greedy lengths.
 
 Usage::
 
@@ -61,6 +71,16 @@ N_FRAMES = 3000
 N_SAMPLES = 480000
 ENCODER_POSITIONS = 1500
 D_MODEL = 1280
+DECODER_VOCAB = 51866
+
+# Forced English transcription without timestamps (spec m2.1 §7.1): <|startoftranscript|>,
+# <|en|>, <|transcribe|>, <|notimestamps|>. Asserted against the reference's own
+# generate output, whose first four tokens are these prefix tokens.
+DECODER_PREFIX = [50258, 50259, 50360, 50364]
+DECODER_TARGET_TOKENS = 10
+DECODER_MAX_POSITIONS = 448
+DECODER_EOS = 50257
+DECODER_CHECK_TOKENS = 32
 
 CRATE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OUT = os.path.join(CRATE_ROOT, "golden")
@@ -72,6 +92,11 @@ TENSORS = (
     "waveform_f32.npy",
     "frontend_logmel_fp32.npy",
     "frontend_logmel_fp64.npy",
+    "decoder_input_ids.npy",
+    "decoder_logits_fp32.npy",
+    "decoder_logits_f16.npy",
+    "decoder_greedy_fp32.npy",
+    "decoder_greedy_f16.npy",
 )
 
 
@@ -142,10 +167,14 @@ def build_waveform(seed: int) -> np.ndarray:
     return rng.standard_normal((1, N_SAMPLES)).astype(np.float32)
 
 
+def load_model(checkpoint_dir: str, dtype: torch.dtype):
+    """The full HF model at ``dtype`` (its decoder and tied output head)."""
+    return AutoModelForSpeechSeq2Seq.from_pretrained(checkpoint_dir, dtype=dtype)
+
+
 def load_encoder(checkpoint_dir: str, dtype: torch.dtype):
     """The HF encoder at ``dtype`` (spec §6.1; ``get_encoder`` at 4.57.3)."""
-    model = AutoModelForSpeechSeq2Seq.from_pretrained(checkpoint_dir, dtype=dtype)
-    return model.get_encoder()
+    return load_model(checkpoint_dir, dtype).get_encoder()
 
 
 def _torch_extract_fbank_features_f64(self, waveform: np.ndarray, device: str = "cpu") -> np.ndarray:
@@ -188,6 +217,179 @@ def extract_logmel_fp64(extractor: WhisperFeatureExtractor, waveform: np.ndarray
     )
     features = extractor(waveform, sampling_rate=16000, return_tensors="np")
     return features["input_features"]
+
+
+def suppression_lists(model) -> tuple[list[int], list[int]]:
+    """The reference's effective suppression lists (spec §7.1)."""
+    generation = model.generation_config
+    return (
+        sorted(set(int(token) for token in generation.suppress_tokens)),
+        [int(token) for token in generation.begin_suppress_tokens],
+    )
+
+
+def greedy_decode(model, encoder_hidden_states: torch.Tensor) -> list[int]:
+    """The reference greedy decode with its own suppression rules (spec §7.1).
+
+    Each step is the model's decoder forward over one token through its KV cache,
+    then the reference's suppression (always ``suppress_tokens``; ``begin_suppress_tokens``
+    at the first step) and an argmax. This is the rule ``generate`` applies for
+    short-form transcription without timestamps, asserted against ``generate`` in
+    :func:`decoder_golden`.
+    """
+    suppress, begin_suppress = suppression_lists(model)
+    past = None
+
+    def step(ids: list[int], past):
+        output = model.model.decoder(
+            input_ids=torch.tensor([ids], dtype=torch.long),
+            encoder_hidden_states=encoder_hidden_states,
+            past_key_values=past,
+            use_cache=True,
+        )
+        return model.proj_out(output.last_hidden_state)[:, -1, :], output.past_key_values
+
+    def pick(logits, first: bool) -> int:
+        for token in suppress:
+            logits[0, token] = float("-inf")
+        if first:
+            for token in begin_suppress:
+                logits[0, token] = float("-inf")
+        return int(torch.argmax(logits[0]).item())
+
+    with torch.no_grad():
+        logits, past = step(DECODER_PREFIX, None)
+        generated = [pick(logits, True)]
+        while generated[-1] != DECODER_EOS and len(generated) + len(DECODER_PREFIX) < DECODER_MAX_POSITIONS:
+            logits, past = step([generated[-1]], past)
+            generated.append(pick(logits, False))
+    return generated
+
+
+def capture_decoder_layers(model, input_ids: torch.Tensor, encoder_hidden_states, output_dir: str, dtype_name: str) -> dict[str, str]:
+    """Save the decoder embedding output and each decoder block's output."""
+    dtype_dir = Path(output_dir) / dtype_name
+    dtype_dir.mkdir(parents=True, exist_ok=True)
+    hashes: dict[str, str] = {}
+
+    def write(name: str, tensor: torch.Tensor) -> None:
+        filename = f"{name}.npy"
+        hashes[filename] = save(str(dtype_dir), filename, tensor.detach().cpu().numpy())
+
+    layers = model.model.decoder.layers
+    handles = [
+        layers[0].register_forward_pre_hook(
+            lambda _module, args: write("decoder_hidden_00", args[0])
+        )
+    ]
+    handles.extend(
+        layer.register_forward_hook(
+            lambda _module, _args, output, index=index: write(
+                f"decoder_hidden_{index + 1:02d}", output[0]
+            )
+        )
+        for index, layer in enumerate(layers)
+    )
+    try:
+        with torch.no_grad():
+            model.model.decoder(
+                input_ids=input_ids, encoder_hidden_states=encoder_hidden_states, use_cache=False
+            )
+    finally:
+        for handle in handles:
+            handle.remove()
+    return hashes
+
+
+def decoder_golden(checkpoint: str, out_dir: str, layers_dir: str | None) -> tuple[dict[str, str], dict, dict[str, dict[str, str]]]:
+    """Produce the decoder golden tensors and the recorded decoder facts."""
+    encoder_fp32 = np.load(os.path.join(out_dir, "encoder_out_fp32.npy"))
+    encoder_f16 = np.load(os.path.join(out_dir, "encoder_out_f16.npy"))
+    layer_hashes: dict[str, dict[str, str]] = {}
+
+    model_fp32 = load_model(checkpoint, torch.float32)
+    enc_fp32 = torch.from_numpy(encoder_fp32).to(torch.float32)
+    generated_fp32 = greedy_decode(model_fp32, enc_fp32)
+
+    # The prefix is the reference's own; assert it against generate's returned sequence,
+    # which includes the decoder input ids (return_dict_in_generate=True).
+    features = torch.from_numpy(
+        np.load(os.path.join(out_dir, "mel_input_f16.npy"))
+    ).to(torch.float32)
+    checked = model_fp32.generate(
+        features,
+        language="en",
+        task="transcribe",
+        return_timestamps=False,
+        do_sample=False,
+        max_new_tokens=DECODER_CHECK_TOKENS,
+        return_dict_in_generate=True,
+    ).sequences[0].tolist()
+    if checked[: len(DECODER_PREFIX)] != DECODER_PREFIX:
+        raise SystemExit(
+            f"reference prefix differ: {checked[: len(DECODER_PREFIX)]} != {DECODER_PREFIX}"
+        )
+    generated_check = checked[len(DECODER_PREFIX):]
+    matches = generated_check == generated_fp32[: len(generated_check)]
+
+    input_ids = DECODER_PREFIX + generated_fp32[:DECODER_TARGET_TOKENS]
+    input_ids_tensor = torch.tensor([input_ids], dtype=torch.long)
+    with torch.no_grad():
+        hidden_fp32 = model_fp32.model.decoder(
+            input_ids=input_ids_tensor, encoder_hidden_states=enc_fp32, use_cache=False
+        ).last_hidden_state
+        logits_fp32 = model_fp32.proj_out(hidden_fp32).float().numpy()
+    if layers_dir:
+        layer_hashes["fp32"] = capture_decoder_layers(
+            model_fp32, input_ids_tensor, enc_fp32, layers_dir, "fp32"
+        )
+    del model_fp32
+    gc.collect()
+
+    model_f16 = load_model(checkpoint, torch.float16)
+    enc_f16 = torch.from_numpy(encoder_f16).to(torch.float16)
+    generated_f16 = greedy_decode(model_f16, enc_f16)
+    with torch.no_grad():
+        hidden_f16 = model_f16.model.decoder(
+            input_ids=input_ids_tensor, encoder_hidden_states=enc_f16, use_cache=False
+        ).last_hidden_state
+        logits_f16 = model_f16.proj_out(hidden_f16).float().numpy()
+    if layers_dir:
+        layer_hashes["f16"] = capture_decoder_layers(
+            model_f16, input_ids_tensor, enc_f16, layers_dir, "f16"
+        )
+    suppress, begin_suppress = suppression_lists(model_f16)
+    del model_f16
+    gc.collect()
+
+    hashes = {
+        "decoder_input_ids.npy": save(
+            out_dir, "decoder_input_ids.npy", np.asarray([input_ids], dtype=np.int64)
+        ),
+        "decoder_logits_fp32.npy": save(
+            out_dir, "decoder_logits_fp32.npy", logits_fp32.astype(np.float32)
+        ),
+        "decoder_logits_f16.npy": save(
+            out_dir, "decoder_logits_f16.npy", logits_f16.astype(np.float16)
+        ),
+        "decoder_greedy_fp32.npy": save(
+            out_dir, "decoder_greedy_fp32.npy", np.asarray(generated_fp32, dtype=np.int64)
+        ),
+        "decoder_greedy_f16.npy": save(
+            out_dir, "decoder_greedy_f16.npy", np.asarray(generated_f16, dtype=np.int64)
+        ),
+    }
+    meta = {
+        "forced_prefix": DECODER_PREFIX,
+        "target_tokens": DECODER_TARGET_TOKENS,
+        "suppress_tokens": suppress,
+        "begin_suppress_tokens": begin_suppress,
+        "greedy_fp32_len": len(generated_fp32) + len(DECODER_PREFIX),
+        "greedy_f16_len": len(generated_f16) + len(DECODER_PREFIX),
+        "generate_matches_manual_prefix": bool(matches),
+        "f16_matches_fp32": bool(generated_f16 == generated_fp32),
+    }
+    return hashes, meta, layer_hashes
 
 
 def main() -> None:
@@ -270,6 +472,15 @@ def main() -> None:
         args.out, "frontend_logmel_fp64.npy", frontend_fp64
     )
 
+    # 7. The decoder goldens: the forced token sequence, the teacher-forced logits and
+    # the reference greedy output.
+    decoder_hashes, decoder_meta, decoder_layer_hashes = decoder_golden(
+        args.checkpoint, args.out, args.layers
+    )
+    hashes.update(decoder_hashes)
+    for kind, tensors in decoder_layer_hashes.items():
+        layer_hashes.setdefault(kind, {}).update(tensors)
+
     provenance = {
         "torch": torch.__version__,
         "transformers": transformers.__version__,
@@ -278,6 +489,7 @@ def main() -> None:
         "model_revision": MODEL_REVISION,
         "seeds": {"mel": MEL_SEED, "waveform": WAVEFORM_SEED},
         "devices": {name: "cpu" for name in TENSORS},
+        "decoder": decoder_meta,
         "sha256": hashes,
     }
 
@@ -323,12 +535,11 @@ def main() -> None:
             for name, digest in tensors.items():
                 print(f"{dtype_name}/{name} {digest}")
 
-
     provenance_path = os.path.join(args.out, "PROVENANCE.json")
     if os.path.exists(provenance_path):
         with open(provenance_path, encoding="utf-8") as handle:
             recorded = json.load(handle)
-        for key in ("torch", "transformers", "numpy", "image_digest", "model_revision"):
+        for key in ("torch", "transformers", "numpy", "image_digest", "model_revision", "decoder"):
             if recorded.get(key) != provenance[key]:
                 raise SystemExit(
                     f"regeneration changed {key}: {provenance[key]!r} != {recorded.get(key)!r}"

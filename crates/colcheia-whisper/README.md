@@ -34,6 +34,21 @@ forward with autotuning disabled completed at 1.79 GB RSS and 1.72 GB GTT
 delta under a 12 GiB cgroup. The 40 GiB `MemAvailable` floor is rechecked by
 the watchdog throughout the run.
 
+Both commands run with autotuning disabled (`--no-default-features`). The
+checkpoint tests are split so no two share a process: the header, key-proof and
+host `flex` loader tests run together on the host, and the device smoke test
+runs alone in the container (a sibling `flex` test would lock the process-wide
+default float dtype before the F16 load configuration). First, every
+non-device checkpoint test in one host command:
+
+```sh
+WHISPER_CHECKPOINT=<checkpoint dir> \
+  cargo test --locked -p colcheia-whisper --no-default-features -- \
+  --ignored --skip zero_mel_forward_produces_finite_encoder_output
+```
+
+Then the device smoke test alone, in the throwaway ROCm container:
+
 ```sh
 docker run --rm \
   --device /dev/kfd --device /dev/dri \
@@ -53,25 +68,29 @@ docker run --rm \
     mkdir -p /cache/cubecl
     python3 scripts/whisper_memory_probe.py \
       /tmp/whisper-memory.jsonl -- \
-      /test-bin/colcheia_whisper-<test-hash> \
-      loader::tests::checkpoint_load_and_zero_mel_forward_produce_finite_encoder_output \
+      /test-bin/device_smoke-<test-hash> \
+      zero_mel_forward_produces_finite_encoder_output \
       --exact --ignored --test-threads=1'
 ```
 
-The `<test-hash>` binary is produced by `cargo test --locked --no-run`; use the
-matching `colcheia_whisper-*` executable in the target directory. The probe
-record is written under `/tmp` in the container and is not committed. Build
-with `cargo test --locked --no-default-features --no-run --package
-colcheia-whisper`; a measurement build is the default build (the attention
-autotuner is a default feature).
+The `<test-hash>` binary is produced by
+`cargo test --locked --no-default-features --no-run --test device_smoke --package
+colcheia-whisper`; use the matching `device_smoke-*` executable in the target
+directory. The probe record is written under `/tmp` in the container and is not
+committed. A measurement build is the default build (the attention autotuner is
+a default feature).
+
 
 ## The full-length conformance run
 
 `whisper-conform` runs the conformance sub-tests (`golden`, `frontend`,
-`property`) on the same container invocation. The full-length `golden` sub-test
+`property`, and the decoder set `decoder-golden`, `decoder-cache-identity`,
+`decoder-greedy`, `decoder-batch-invariance`) on the same container
+invocation. The full-length `golden` sub-test
 peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on the
 `--no-default-features` build (1.70 GB / 1.80 GB with the stem as an F32
-unfold + GEMM), so it fits the smoke budget. Build it with
+unfold + GEMM), so it fits the smoke budget; the decoder sub-tests peak at
+1.7 GB process-tree RSS and 2.3 GB GTT delta. Build it with
 `cargo build --locked --no-default-features --bin whisper-conform` and mount
 the binary at `/conform`; the candidate tensors are written under
 `results/raw/` in the mounted repository.
@@ -99,6 +118,13 @@ docker run --rm \
 The default (autotune-on) build of the same sub-test does not complete in
 45 minutes at a 12 GiB budget on this box, and aborts the 6 GiB budget at
 6.46 GB RSS; `results/conformance.md` carries the measured numbers.
+
+Substitute any sub-test name for `golden` in the same invocation. Run each
+device sub-test alone on the GPU, with a co-tenant snapshot before and after
+(`docker stats --no-stream` plus `mem_info_vram_used`, `mem_info_gtt_used`
+and `gpu_busy_percent` under `/sys/class/drm/card*/device`): the GTT limit
+is measured against the whole box, so a co-tenant's own GTT swing can abort
+a run that is nowhere near the budget.
 
 ## Pre-tuning the autotuner
 
