@@ -84,16 +84,22 @@ a default feature).
 ## The full-length conformance run
 
 `whisper-conform` runs the conformance sub-tests (`golden`, `frontend`,
-`property`, and the decoder set `decoder-golden`, `decoder-cache-identity`,
-`decoder-greedy`, `decoder-batch-invariance`) on the same container
-invocation. The full-length `golden` sub-test
+`property`, and the decoder set `decoder-golden`, `decoder-golden-incremental`,
+`decoder-cache-identity`, `decoder-greedy`, `decoder-batch-invariance`) on the
+same container invocation. The full-length `golden` sub-test
 peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on the
 `--no-default-features` build (1.70 GB / 1.80 GB with the stem as an F32
 unfold + GEMM), so it fits the smoke budget; the decoder sub-tests peak at
-1.7 GB process-tree RSS and 2.3 GB GTT delta. Build it with
+1.7 GB process-tree RSS and 2.06 GiB (2.21 GB) GTT delta. Build it with
 `cargo build --locked --no-default-features --bin whisper-conform` and mount
 the binary at `/conform`; the candidate tensors are written under
 `results/raw/` in the mounted repository.
+
+Token-ID-to-text decoding uses the checkpoint's `tokenizer/tokenizer.json`
+(committed under `crates/colcheia-whisper/tokenizer/`, sha256
+`297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd`), parsed
+with `serde_json`: the byte-level vocabulary the file defines, special tokens
+dropped as `decode(skip_special_tokens=True)` does, no tokenizer dependency.
 
 ```sh
 docker run --rm \

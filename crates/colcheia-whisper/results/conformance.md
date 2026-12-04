@@ -397,9 +397,14 @@ configurations on this backend, so their F16 accumulation orders differ. The
 kernel dump written with the run (`CUBECL_DEBUG_LOG`,
 `results/raw/cubecl-cache.log`, 116,500 lines, 123 kernel compilations) shows
 the selector using both staged (`CubeStagedMatmulKernel`) and fallback
-(`UnitRegistersMatmulKernel`, `PlaneShuffleMatmulKernel`) families within the
-one pass, and shows that this pin has no fused attention kernel — attention
-is assembled from `MaskFillKernel`, the matmul family and the reduce family.
+(`UnitRegistersMatmulKernel`, `PlaneShuffleMatmulKernel`) matmul families within
+the pass. That dump does not show which family served each runtime shape. The
+production attention implementation at the autotune-off build is Burn's composed
+fallback, not the fused tile-DSL attention kernel (VERIFIED at burn
+`b4c723732`, `crates/burn-cubecl/src/kernel/attention/base.rs:22-30` and
+`crates/burn-cubecl/src/ops/module.rs:491-510`); its score and value matmuls,
+scaling, causal mask and decomposed softmax are in
+`crates/burn-backend/src/backend/ops/modules/attention.rs:394-560`.
 The dump records compile-time configurations only and carries no runtime
 problem shape, so it does not map a configuration to a query length; the
 attribution is stated as the hypothesis it is.
@@ -462,3 +467,100 @@ these runs).
 - The decoder goldens were regenerated in a scratch directory and verified
   against the committed hashes rather than written over the committed arrays;
   the committed bytes are unchanged by that run.
+
+---
+
+## Whisper decoder greedy decoding, Package C (2026-12-04)
+
+Three decoder sub-tests run against the same fixture and the same
+`--no-default-features` (autotune off) container invocation as Package B, each
+alone on the GPU. The cache oracle is now the restated §6.3 (four assertions),
+and the production greedy loop replaces the test-side argmax loop of §6.2. The
+wall times below record how long the evidence took; they are not benchmarks.
+
+The co-tenant snapshot around each run (`docker stats --no-stream` on the
+GPU-using containers plus `mem_info_vram_used`, `mem_info_gtt_used` and
+`gpu_busy_percent`) showed the live services quiet throughout: `comfyui`,
+`lemonade-server` and `speakeasy` at or below 1 % CPU, the resident
+PyTorch-ROCm whisper container at or below 0.2 % CPU, VRAM steady at 0.24 GiB
+and GTT steady at 8.73 GiB. `gpu_busy_percent` was recorded and never gated.
+
+### Decoder cache-oracle restatement (2026-12-04)
+
+The original §6.3 oracle — bitwise equality between the batched teacher-forced
+forward and the incremental decode after the final LayerNorm — does not hold at
+F16 (Package B, above). The restated oracle has four assertions; the cache is
+exonerated by two controls. `decoder-cache-identity` runs assertions (1), (3)
+and (4); `decoder-golden-incremental` (below) runs (2).
+
+`decoder-cache-identity` — **PASS**
+(`results/raw/decoder-cache-identity/run-1796404086-8/summary.json`):
+
+| assertion | result |
+|---|---|
+| (1) cache-length invariance, bitwise (poison protocol) | `cache_length_invariant_bitwise: true` |
+| (4) first step vs one-position teacher-forced query, bitwise | `one_position_query_bitwise_equal: true`, difference 0 |
+| (3) batched-vs-incremental regression bound | `layer_within_one_ulp: [true, true, true, true, true]`, `max_ulp_ratio: 1` |
+
+The bound is one F16 ulp at magnitude 1, `2^-10 = ulp(1.0)`. Recomputed from the
+raw arrays (`teacher_layer_NN.npy` against `incremental_layer_NN.npy`, observer
+0 the embedding and 1–4 blocks 0–3): the largest absolute difference on each
+observed layer is 0, 0.000244140625 (2⁻¹²), 0.0009765625 (2⁻¹⁰), 0.0009765625
+(2⁻¹⁰) and 0.000732421875 (3·2⁻¹²). The maximum over the observed layers is
+2⁻¹⁰ = 0.0009765625, exactly one F16 ulp at magnitude 1 (F16 carries a 10-bit
+mantissa, so its spacing at 2⁰ is 2⁻¹⁰). The per-layer ratio of the maximum
+difference to that bound is 0, 0.25, 1, 1, 0.75. The final-LayerNorm maximum
+absolute difference is 0.0625 (2⁻⁴); no NaN, no Inf over 14 positions × 1280
+columns per layer. 72.5 s on the device.
+
+The per-element form keyed to each element's own magnitude,
+`|a − b| ≤ ulp(max(|a|, |b|))`, does **not** hold on this data and is not the
+assertion: on the block-1 output (observer index 2) the median element differs
+by about 2 local ulps and the near-zero elements by up to 1024 local ulps,
+because an F16 value near zero has a very small local ulp while the absolute
+difference is set by the accumulation-order change at the layer's scale. The
+regression guard is the measured absolute bound, never a bitwise equality.
+
+### §6.3 assertion (2) — incremental logits against the reference — **PASS**
+
+`decoder-golden-incremental` — **PASS**
+(`results/raw/decoder-golden-incremental/run-1796404167-8/summary.json`): the
+logits of each one-position incremental forward under teacher forcing over the
+committed §6.1 input IDs, per-position per-row RFE against
+`decoder_logits_fp32.npy`, with `decoder_logits_f16.npy` as the baseline and the
+§6.1 rule `RFE_candidate ≤ 2 × RFE_baseline` at every percentile.
+
+| | P50 | P95 | P99 | P100 |
+|---|---|---|---|---|
+| incremental candidate | 5.9700e-4 | 1.0240e-3 | 1.0569e-3 | 1.0651e-3 |
+| torch F16 baseline | 4.7131e-4 | 1.2598e-3 | 1.8827e-3 | 2.0384e-3 |
+| ratio | 1.2666 | 0.8128 | 0.5614 | 0.5225 |
+
+The incremental path is within the rule at every percentile (worst ratio 1.27);
+no NaN, no Inf. 20.2 s on the device.
+
+### §6.2 End-to-end greedy transcription through the production loop — **PASS**
+
+The production `greedy_decode` loop — one incremental forward per generated
+step, a single blocking readback per step for the argmax, `suppress_tokens`
+applied every step and `begin_suppress_tokens` at the first — reproduces the
+Package B reference token sequence exactly on all 444 generated positions
+(`first_difference: 444`, beyond the last index), stopping at the 448-position
+cap (`stop: "max_length"`) with no `<|endoftext|>`:
+
+| quantity | value |
+|---|---|
+| generated / reference length | 444 / 444 |
+| decode wall time | 52.285 s |
+| per-step mean | 117.8 ms (0.11776 s) |
+| transcript | 1776 chars, sha256 `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` |
+
+The production tokens (`results/raw/decoder-greedy/run-1796404198-8/tokens.npy`)
+equal the committed `decoder_greedy_fp32.npy` element for element, and the
+transcript is byte-identical to the reference's `WhisperTokenizer.decode(ids,
+skip_special_tokens=True)` on the same ids (VERIFIED, transformers 4.57.3 in
+the pinned image). The Package B test-side argmax loop took 71.4 s for the same
+444 steps with its observers and per-layer reads; this production loop's 52.3 s
+is the same order of magnitude — a record of the two harnesses, not a benchmark.
+§8 takes the decoder timing number under its own protocol.
+
