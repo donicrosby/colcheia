@@ -70,20 +70,19 @@ index 0 — the stem output after positional embeddings, before block 0:
 candidate-vs-fp32 RFE 4.50045330e-3, F16-baseline-vs-fp32 RFE 2.59540669e-4,
 ratio 17.3401. The higher layers stayed above 2× but declined towards 2.4–2.5×.
 
-The cause is the stem's convolution accumulation. The fp32 torch reference
+The cause was the stem's convolution accumulation. The fp32 torch reference
 computes the convolution products in F32 before storing F16; the torch F16
 baseline's measured stem per-row RFE of 2.59540669e-4 is evidence that its
 accumulation is not F16-losing. Burn's F16 `conv1d` Direct path — the default
-with autotune disabled and the path used for every conformance number —
-accumulates in F16 (VERIFIED — burn
+with autotune disabled — accumulated in F16 (VERIFIED — burn
 `crates/burn-cubecl/src/kernel/conv/base.rs:40-41,82` and
 `crates/burn-cubecl/src/kernel/conv/direct.rs:22,66,75` at `b4c723732`;
 cubek `crates/cubek-convolution/src/kernels/forward/direct.rs:46,78,313`
 at `736edc96`). Running both `Conv1d` layers in F32 arithmetic and narrowing
-the result back to F16 (`crates/colcheia-whisper/src/encoder/stem.rs`,
-`conv_f32`) moves the golden ratio from 2.4232× to **1.0418×** and the stem
-output's per-row RFE from 17.34× the F16 baseline to 1.0006×. The per-layer
-table below is the post-fix run.
+the result back to F16 took the golden ratio from 2.4232× to **1.0418×** and
+the stem output's per-row RFE from 17.34× the F16 baseline to 1.0006×. The
+stem now computes that F32 arithmetic as an unfold plus one matmul, not a
+convolution (§4.2; see "Stem as F32 unfold + GEMM" below).
 
 | layer | candidate_vs_fp32_rfe | f16_vs_fp32_rfe | ratio |
 |---:|---:|---:|---:|
@@ -105,8 +104,48 @@ table below is the post-fix run.
   alone is not enough.
 - Casting both stem convolutions to F32 (the landed fix) gives 1.0418×.
 
-The GELU and conv1-only casts were reverted; the landed change is the stem's
-`conv_f32` helper.
+The GELU and conv1-only casts were reverted; the landed change ran the stem's
+two convolutions in F32 arithmetic.
+
+### Stem as F32 unfold + GEMM (2026-12-04)
+
+The stem now runs each convolution as an F32 unfold plus one matmul instead
+of Burn's stock `conv1d` (spec §4.2; the construction is
+`crates/colcheia-whisper/src/encoder/stem.rs`, `conv_f32_unfold_matmul`). The
+module tree, the 487-name state map and the loader proof are unchanged.
+
+Method as §6.1: the F16 encoder on `mel_input_f16.npy`, per-row RFE against
+the committed fp32 reference, the committed torch F16 output as the baseline.
+The autotune-off build (`--no-default-features`), the documented guarded
+container invocation, the 12 GiB cgroup and the 3 GiB RSS / 6 GiB
+GTT-delta watchdog. The run peaked at 1.70 GB process-tree RSS / 1.80 GB
+GTT delta (probe record `results/raw/golden-layers-probe-2.jsonl`).
+
+| | P50 | P95 | P99 | P100 |
+|---|---:|---:|---:|---:|
+| candidate (Burn F16, stem as unfold + GEMM) | 0.0041064 | 0.0055343 | 0.0063183 | 0.0099931 |
+| baseline (torch F16) | 0.0039139 | 0.0054348 | 0.0064739 | 0.0144833 |
+
+NaN 0, Inf 0. Candidate/baseline ratio **1.0492**. Rule `RFE_candidate ≤ 2 ×
+RFE_baseline` → **PASS**. Against the earlier stock-`conv1d` record the ratio
+moved from 1.0418 to 1.0492 (+0.7 %), inside the run-to-run spread of this
+harness.
+
+The stem's per-layer ratio (observer index 0, the stem output after the
+positional-embedding add) is **1.0003** — candidate-vs-fp32 RFE
+2.59630133e-4 against the F16 baseline's 2.59540669e-4 — against the
+stock-`conv1d` record's 1.0006. The F32 matmul's accumulation is F32
+(VERIFIED — cubek `crates/cubek-matmul/src/definition/elems.rs:29-48` at
+`736edc96`: a floating-point matmul output selects an F32 accumulator), so
+the reconstruction adds no error over the F32 convolution it replaces.
+
+The full 33-row per-layer table of this run is in the probe record
+(`results/raw/golden-layers-probe-2.jsonl`); every layer is between 1.0003×
+and 1.1099×, as with the stock-`conv1d` run.
+
+**Properties.** `whisper-conform property` PASS: determinism byte-equal,
+NaN 0 / Inf 0 on the candidate and the batch-16 output, and all sixteen
+per-window RFEs exactly 0.0 (probe record `results/raw/property-probe.jsonl`).
 
 ## §6.2 Frontend — **PASS**
 
@@ -171,6 +210,8 @@ reconfigured.
 | `golden` (post-fix) | `--no-default-features` | 12 GiB | 1.79 GB | 1.72 GB | 110 GiB | **PASS: 1.0418×** |
 | `frontend` (post-fix) | `--no-default-features` | 12 GiB | 0.46 GB | 0.29 GB | 110 GiB | PASS: 1.811× |
 | `property` (post-fix) | `--no-default-features` | 12 GiB | 1.72 GB | 1.56 GB | 110 GiB | PASS |
+| `golden --layers` (stem as unfold + GEMM) | `--no-default-features` | 12 GiB | 1.70 GB | 1.80 GB | 62 GiB | **PASS: 1.0492×**; stem ratio 1.0003× |
+| `property` (stem as unfold + GEMM) | `--no-default-features` | 6 GiB | 1.52 GB | 1.72 GB | 61 GiB | PASS |
 
 **Autotune.** The autotune-on full-length forward did not complete: at 6 GiB it
 aborted the RSS watchdog at 6.46 GB, and at 12 GiB it ran 43 and 45 minutes
@@ -199,6 +240,12 @@ change was made here.
   transcendental: it runs the two stem `Conv1d` layers in F32 arithmetic and
   narrows the result to F16. The module tree, the 487-name state map, and the
   loader proof are unchanged; no parameter was added.
+- The stem's F32 arithmetic is the unfold + GEMM construction, not Burn's
+  stock `conv1d`. The construction requires symmetric explicit padding,
+  `groups = 1` and `dilation = 1`; the helper rejects any other
+  `PaddingConfig1d` with a clear message rather than mis-padding, and
+  `ConvStem::new` builds the symmetric explicit padding the two stem layers
+  use.
 - The `--layers` capture and the per-layer table were added for localization;
   the output-only golden is the pass/fail result.
 - The CPU reference arrays and candidate layer arrays were scratch-only; no

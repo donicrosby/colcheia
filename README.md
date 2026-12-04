@@ -51,7 +51,7 @@ CubeCL HIP bf16 GEMM must reach at least 75 percent of rocBLAS on
 Whisper-large-v3-turbo encoder shapes on gfx1151, measured on the real box. If it
 does not, the STT story is portability, streaming and no-Python rather than
 throughput, and the roadmap is re-planned before a line of engine code is written.
-The protocol and its thresholds live in the `colcheia-spikes` repository at commit `4174d79bd2e258f933ad2b2d3190861ec711b826`.
+The protocol and its thresholds live in the `colcheia-spikes` repository at commit `802229aa2c0c3087b303fb36e3dfd46c8bfbdd24`.
 
 ## Layout
 
@@ -59,7 +59,7 @@ The protocol and its thresholds live in the `colcheia-spikes` repository at comm
   repository registered as a project folder in `colcheia`.
   A path written `spikes/<rest>` in this repository's documents means `<rest>`
   in the `colcheia-spikes` repository at commit
-  `4174d79bd2e258f933ad2b2d3190861ec711b826`.
+  `802229aa2c0c3087b303fb36e3dfd46c8bfbdd24`.
 - `notes/`: research and decisions that are not code.
 - `crates/`: engine code, once the gate opens.
 

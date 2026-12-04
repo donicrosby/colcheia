@@ -8,11 +8,11 @@ written as not measured.
 ## What was built
 
 `crates/colcheia-whisper` holds the first engine code: a Whisper-large-v3-turbo
-encoder in Burn — the stock `conv1d` stem, 32 pre-LN blocks and the final
+encoder in Burn — the F32 unfold + GEMM stem, 32 pre-LN blocks and the final
 LayerNorm, F16 throughout — with the log-mel frontend on burn-signal's native
 400-point Bluestein path, a safetensors weight loader, and a conformance
-harness. The stem's two convolutions run in F32 arithmetic and narrow to F16;
-the rest is the checkpoint's own F16.
+harness. The stem's two convolutions run in F32 arithmetic (as an unfold plus
+one matmul, spec §4.2) and narrow to F16; the rest is the checkpoint's own F16.
 
 ## Conformance
 
@@ -62,11 +62,35 @@ The CTranslate2 baseline's batch 16 is not measured because
 1 itself (VERIFIED — `crates/colcheia-whisper/results/rtf.md`;
 `spec/perf-gate.md` §4.1).
 
+### With the stem as an F32 unfold + GEMM
+
+The performance lane replaced the stem's stock `conv1d` with an F32 unfold plus
+one matmul (spec §4.2) and re-measured the encoder line in one interleaved
+session on the same protocol:
+
+| Arm | Batch | Min (s) | Median (s) | RTF (median) |
+|---|---:|---:|---:|---:|
+| Burn encoder, autotune off, F16 | 1 | 0.321252 | 0.326819 | 0.010894 |
+| CTranslate2 4.8.2, float16 | 1 | 0.220058 | 0.224673 | 0.007489 |
+| Burn encoder, autotune off, F16 | 16 | 5.780469 | 5.813290 | 0.193776 |
+| CTranslate2 4.8.2, float16 | 16 | not measured | not measured | not measured |
+
+Candidate over baseline at batch 1 is now **1.455×** by medians (1.460× by
+minima), below the 2× line, so the decision rule is **worth building**
+(`crates/colcheia-whisper/results/rtf.md`, "Stem as unfold + GEMM (autotune
+off)"). The stem stage falls from 0.305493 s (48.80 % of the forward) to
+0.011649 s (3.34 %) at batch 1 and from 4.389749 s (46.83 %) to 0.293782 s
+(3.96 %) at batch 16, so Decision 2's 1.0 % / 300 ms reversal line is no longer
+crossed at batch 1. The golden holds: 1.0492× the torch F16 baseline with the
+stem per-layer ratio at 1.0003 (`crates/colcheia-whisper/results/conformance.md`).
+
 ## Levers the breakdown surfaces
 
-- **The stem is about half the forward** — 48.80 % at batch 1 and 46.83 % at
-  batch 16, with the positional-embedding add counted inside it. That is the
-  crossing of Decision 2's 1.0 % / 300 ms reversal line.
+- **The stem was about half the forward** — 48.80 % at batch 1 and 46.83 % at
+  batch 16 with the stock `conv1d` stem, with the positional-embedding add
+  counted inside it; that was the crossing of Decision 2's 1.0 % / 300 ms
+  reversal line. With the stem as an F32 unfold + GEMM the stage is 3.34 % and
+  3.96 % of the forward, and the line is no longer crossed at batch 1.
 - **Attention is about four fifths of a block** — 82.0 % of the sampled block
   at batch 1 and 78.3 % at batch 16; the block loop is the other half of the
   forward.
@@ -89,11 +113,14 @@ The CTranslate2 baseline's batch 16 is not measured because
 
 ## The next lane
 
-The ordering is decided (owner, 2026-12-03): a performance lane first, then
-M2.1. The performance lane leads because the encoder line is 2.840× the
-CTranslate2 baseline at batch 1 with the stem about half the forward —
-Decision 2's reversal condition, already fired — and because the
-tuned-versus-untuned question for the autotuner is open: the measured RTF is
-the autotune-off build, no autotune-on RTF was obtained, and a cold-cache
-autotune-on forward is compile-bound. M2.1, the decoder module, follows the
-performance lane.
+The ordering was decided (2026-12-03): a performance lane first, then M2.1.
+The performance lane answered both of its questions and is complete. No tuned
+RTF exists at the pins, because the attention tuner's candidates never finish
+compiling, so autotune-off is the production path
+(`crates/colcheia-whisper/results/rtf.md`, "Pre-tune (autotune on)"); and the
+stem's route is settled — the in-tree F32 unfold + GEMM construction
+(`notes/roadmap-replan.md`, Decision 2 addendum, 2026-12-04), which took the
+encoder line from 2.840× to 1.455× the CTranslate2 baseline at batch 1 and
+moved the decision rule from ASSESS to "worth building". The next lane is
+**M2.1, the decoder module** (cross-attention decoder with KV cache and token
+sampling).

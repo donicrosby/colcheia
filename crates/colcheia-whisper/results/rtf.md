@@ -66,6 +66,138 @@ a 5.9 % batching gain. Batch 16 for the baseline is not measured because
 `WhisperModel.encode` accepts one unbatched `(128, 3000)` mel and adds batch
 size 1 itself; no batch-16 entry point is invoked.
 
+## Stem as unfold + GEMM (autotune off)
+
+The stem now runs each convolution as an F32 unfold plus one matmul (spec
+§4.2) in place of Burn's stock `conv1d`. Same protocol, same binary flags and
+the same session discipline as the tables above: one interleaved session,
+ten-call warm-up per arm, five timed repetitions with `client.sync()` before
+and after every forward, the CTranslate2 baseline re-measured in the same
+session and interleaved, and a co-tenant snapshot on every rep.
+
+| Arm | Min (s) | Median (s) | RTF (median) = median / 30 | Repetitions (s) |
+|---|---:|---:|---:|---|
+| Burn encoder, autotune off, F16, stem as unfold + GEMM | 0.321252 | 0.326819 | 0.010894 | 0.326819, 0.321252, 0.330165, 0.326650, 0.339177 |
+| CTranslate2 4.8.2, float16 | 0.220058 | 0.224673 | 0.007489 | 0.222989, 0.224673, 0.220058, 0.229845, 0.228603 |
+
+Ratio candidate / baseline in this session, medians: **1.455×**; by minima:
+1.460×. Decision rule §7.3 — below 2× is "worth building", above is ASSESS →
+**worth building**. Against the previous record's 2.840× this is 0.512× the
+ratio; against the previous record's own candidate median (0.622206 s) the
+new median is 0.525×.
+
+Batch 16:
+
+| Arm | Min (s) | Median (s) | RTF (median) | Repetitions (s) |
+|---|---:|---:|---:|---|
+| Burn encoder, autotune off, F16, stem as unfold + GEMM | 5.780469 | 5.813290 | 0.193776 | 5.986649, 5.806873, 5.813290, 5.780469, 5.842234 |
+| CTranslate2 4.8.2, float16 | not measured | not measured | not measured | — |
+
+Against the previous record's batch-16 candidate median (9.368637 s) the new
+median is 0.620×. Per window, batch 16 costs 0.363331 s against batch 1's
+0.326819 s — 1.112×, an 11.2 % batching penalty; the batching gain the stock
+stem showed (0.941×) does not survive the stem's removal from the window.
+
+### Breakdown
+
+Instrumented run, `client.sync()` at every observer boundary, five
+repetitions after ten instrumented warm-ups; the uninstrumented min/median
+above are the RTF numbers.
+
+Batch 1 — instrumented total 0.348891 s median (uninstrumented median
+0.326819 s, so the sync overhead is 6.8 %):
+
+| Instrumented segment | Min (s) | Median (s) | Share of instrumented total | Share of the 30 s window |
+|---|---:|---:|---:|---:|
+| full forward (sync overhead included) | 0.342652 | 0.348891 | 100.00 % | 1.163 % |
+| stem + positional embedding | 0.011070 | 0.011649 | 3.34 % | 0.039 % |
+| block loop (32 blocks) | 0.330614 | 0.336018 | 96.31 % | 1.120 % |
+| final layer norm | 0.000357 | 0.000380 | 0.11 % | 0.001 % |
+| block 0 attention | 0.008695 | 0.008992 | 81.4 % of the sampled block | — |
+| block 0 MLP | 0.002040 | 0.002052 | 18.6 % of the sampled block | — |
+
+Batch 16 — instrumented total 7.427062 s median (uninstrumented median
+5.813290 s, 27.8 %; the instrumented batch-16 spread is wide — 5.819770 s to
+10.814936 s — so the instrumented total is reported for the shares only):
+
+| Instrumented segment | Min (s) | Median (s) | Share of instrumented total | Share of the 30 s window |
+|---|---:|---:|---:|---:|
+| full forward (sync overhead included) | 5.819770 | 7.427062 | 100.00 % | 24.76 % |
+| stem + positional embedding | 0.285876 | 0.293782 | 3.96 % | 0.979 % |
+| block loop (32 blocks) | 5.508982 | 7.124782 | 95.93 % | 23.75 % |
+| final layer norm | 0.009845 | 0.010186 | 0.14 % | 0.034 % |
+| block 0 attention | 0.135721 | 0.156239 | 80.4 % of the sampled block | — |
+| block 0 MLP | 0.036426 | 0.038201 | 19.6 % of the sampled block | — |
+
+Reading: the stem's share collapses. The stock-`conv1d` stem measured
+0.305493 s median at batch 1 (48.80 % of the forward) and 4.389749 s at
+batch 16 (46.83 %); the unfold + GEMM stem measures 0.011649 s (3.34 %) and
+0.293782 s (3.96 %). The block loop is now essentially the whole forward. The
+stem stage is also at the spike's own isolated figure: 0.011649 s against the
+spike's 11.716 ms for the two stem cells (spec §7.4's stem reversal line is
+300 ms, 1.0 % of the 30 s window; the stem is now 0.039 % and 0.979 % of it,
+so the reversal condition that reopened the vendor-route evaluation is no
+longer crossed at batch 1 and is at the line at batch 16).
+
+### Projection check
+
+The spike projected the whole encoder at 359.780 ms = 1.642× the baseline on
+arithmetic alone (its isolated stem medians added to the engine record's
+batch-1 breakdown). The measured batch-1 median is **0.326819 s**, 32.96 ms
+below the projection (0.909×). The difference is the stock stem figure the
+arithmetic used: the spike's isolated stock-`conv1d` stem measured
+274.143 ms, while the engine's own breakdown recorded 305.493 ms. Substituting
+the engine's own stage (0.622206 − 0.305493 + 0.011716 = 0.328429 s) leaves
+the projection within 1.6 ms of the measured median. The projection is
+arithmetic, not a re-measurement, and the measurement is the record.
+
+### Peaks
+
+The unfold materializes a `(batch, 3 · channels, output_length)` F32 tensor
+per cell before the matmul — for conv2 at batch 16 that is
+16 × 3840 × 1500 × 4 B ≈ 369 MB — so the footprint is measured, not assumed.
+
+- Batch 1, a single documented guarded forward (`whisper-rtf serve`, one
+  warm-up, one measure) under the 12 GiB cgroup: peak process-tree RSS
+  **1.646 GB**, peak GTT delta **1.804 GB** (probe record
+  `results/raw/footprint-probe.jsonl`, return 0).
+- Batch 16 under the runner's own 36 GiB cgroup and 34 GiB RSS / 32 GiB
+  GTT-delta budgets: the integrated runner completed all five reps with no
+  watchdog abort; its per-rep RSS peak was 0.467 GB. A separate single
+  batch-16 forward under the crate README's documented 6 GiB GTT-delta
+  watchdog **refused**: the probe aborted at a GTT delta of 6.875 GB, and a
+  retry with the limit raised to 18 GB aborted again at 18.758 GB (records
+  `results/raw/footprint16-probe.jsonl`,
+  `results/raw/footprint16-probe-retry.jsonl`). The batch-16 exact peak GTT
+  delta is therefore **not measured** — it sits above the 18 GB abort point
+  and below the 32 GiB budget under which the integrated run completed — and
+  the retry's window carried a live co-tenant at 50 % CPU
+  (`lemonade-server`), so the delta is not cleanly attributable.
+
+### Co-tenant snapshots per rep
+
+Every timed rep of the session carried the bench-rule snapshot. Values are
+recorded to precision in `results/raw/rtf-host/raw.jsonl`; the ranges across
+the five batch-1 and five batch-16 reps:
+
+| Field | Batch 1 (5 reps) | Batch 16 (5 reps) |
+|---|---|---|
+| `docker stats --no-stream`, GPU holders | comfyui 0.48–0.58 %, insanely-fast-whisper-rocm 0.07–0.15 %, lemonade 0.01–5.60 %, lemonade-server 0.16–5.23 %, speakeasy 0.07–4.94 % | comfyui 0.44–0.53 %, insanely-fast-whisper-rocm 0.07–0.14 %, lemonade 0.01–5.69 %, lemonade-server 0.19–0.52 %, speakeasy 0.05–8.08 % |
+| co-tenant CPU violations (> 10 %) | none | none |
+| `gpu_busy_percent` (recorded, not gated) | 100 | 100 |
+| `pp_dpm_sclk` active level | 2725–2893 MHz | 2885–2897 MHz |
+| `mem_info_gtt_used` | 23 884 107 776 – 52 501 291 008 bytes | 55 487 037 440 bytes |
+| `mem_info_vram_used` | 328 441 856 – 499 458 048 bytes | 502 091 776 bytes |
+| host `MemAvailable` | 62.8–92.4 GB | 61.7–61.9 GB |
+| host load average (1 min) | 4.47–5.49 | 7.30–8.12 |
+
+The batch-1 GTT counter steps from 23 884 107 776 to 52 501 291 008 bytes
+between reps 4 and 5 with no bench of ours in between (the runner's own arms
+are excluded from the attribution): a co-tenant grew GTT during the session,
+which is why the batch-1 snapshots carry a range and why the runner's own
+per-rep GTT-delta watchdog read zero against its per-call baseline. The
+batch-16 snapshots sit at a single value across all five reps.
+
 ## Autotune on, warm cache
 
 The autotuner is a default feature of the crate (`autotune = ["burn/autotune"]`).
@@ -290,6 +422,16 @@ candidate compiled before its cap.
 - The bf16 comparison arm the design spec names for M1.4.
 - Any numerics comparison in this record: the encoder's numerics are the
   conformance record's (`results/conformance.md`), not re-run here.
+- The batch-16 exact peak GTT delta of the stem-as-unfold+GEMM forward: a
+  single batch-16 forward aborted the probe at 18.758 GB with the limit
+  raised to 18 GB (and at 6.875 GB under the documented 6 GiB budget), and
+  the integrated batch-16 run completed under the 32 GiB GTT-delta budget, so
+  the peak sits between those bounds and is not measured.
+- A quiet window for the stem-as-unfold+GEMM session's batch-1 counter step:
+  a co-tenant grew GTT between reps 4 and 5 of the batch-1 arm, so the
+  aggregate GTT figures are a range rather than one value. The quiet
+  predicate (no GPU-holding co-tenant above 10 % CPU, no other bench or
+  build) passed on all ten batch-1 and all five batch-16 reps.
 
 ## Deviations
 
