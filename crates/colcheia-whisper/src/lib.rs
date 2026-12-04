@@ -5,13 +5,19 @@
 //! names: it strips `model.encoder.` and remaps these names into module paths (spec
 //! `spec/m1-whisper-encoder.md` §4, §4.6).
 
+pub mod decoder;
 mod encoder;
 mod frontend;
 mod loader;
+
+pub use decoder::{
+    CacheError, DecoderPositions, KVCache, MultiHeadAttention, WhisperDecoder, WhisperDecoderBlock,
+    EOS_TOKEN, MAX_TARGET_POSITIONS, N_DECODER_LAYERS, SOT_TOKEN, VOCAB_SIZE,
+};
 
 pub use encoder::{
     ConvStem, EncoderBlockStage, EncoderStage, EncoderTimingEvent, SelfAttention, WhisperEncoder,
     WhisperEncoderBlock,
 };
 pub use frontend::WhisperFrontend;
-pub use loader::load_encoder;
+pub use loader::{load_decoder, load_encoder};

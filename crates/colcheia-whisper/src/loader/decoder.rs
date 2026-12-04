@@ -1,0 +1,232 @@
+//! Load the Whisper checkpoint's decoder parameters into the decoder module.
+
+use std::path::Path;
+
+use burn::tensor::{Device, FloatDType};
+use burn_store::{
+    KeyRemapper, ModuleSnapshot, PyTorchToBurnAdapter, SafetensorsStore, SafetensorsStoreError,
+};
+
+use crate::decoder::WhisperDecoder;
+
+const DECODER_TENSOR_COUNT: usize = 100;
+const ENCODER_TENSOR_COUNT: usize = 487;
+
+/// Load the decoder parameters from a full Whisper safetensors checkpoint.
+pub fn load_decoder(
+    path: impl AsRef<Path>,
+    device: &Device,
+) -> Result<WhisperDecoder, SafetensorsStoreError> {
+    let mut decoder_device = device.clone();
+    if decoder_device.settings().float_dtype != FloatDType::F16 {
+        decoder_device
+            .configure(FloatDType::F16)
+            .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
+    }
+    let mut store = SafetensorsStore::from_file(path.as_ref().to_path_buf())
+        .remap(key_remapper())
+        .with_from_adapter(PyTorchToBurnAdapter)
+        .allow_partial(true);
+    let mut decoder = WhisperDecoder::new(&decoder_device);
+    let result = ModuleSnapshot::load_from(&mut decoder, &mut store)?;
+    if !result.errors.is_empty()
+        || !result.missing.is_empty()
+        || result.applied.len() != DECODER_TENSOR_COUNT
+        || result.unused.len() != ENCODER_TENSOR_COUNT
+        || result
+            .unused
+            .iter()
+            .any(|name| !name.starts_with("model.encoder."))
+    {
+        return Err(SafetensorsStoreError::ValidationFailed(format!(
+            "decoder checkpoint application mismatch: applied={}, missing={}, unused={}, errors={:?}",
+            result.applied.len(),
+            result.missing.len(),
+            result.unused.len(),
+            result.errors,
+        )));
+    }
+    Ok(decoder)
+}
+
+fn key_remapper() -> KeyRemapper {
+    KeyRemapper::from_patterns(vec![
+        (r"^model\.decoder\.", ""),
+        (
+            r"(^|\.)(layer_norm|self_attn_layer_norm|encoder_attn_layer_norm|final_layer_norm)\.weight$",
+            "$1$2.gamma",
+        ),
+        (
+            r"(^|\.)(layer_norm|self_attn_layer_norm|encoder_attn_layer_norm|final_layer_norm)\.bias$",
+            "$1$2.beta",
+        ),
+    ])
+    .expect("static Whisper decoder key patterns must compile")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    use burn_store::burn_pack::{Bytes, DType as PackDType, Tensor as PackTensor};
+    use burn_store::StoreTensor;
+
+    use super::{key_remapper, DECODER_TENSOR_COUNT};
+
+    fn header_keys() -> Vec<String> {
+        let checkpoint = std::env::var_os("WHISPER_CHECKPOINT")
+            .map(PathBuf::from)
+            .expect("set WHISPER_CHECKPOINT to the checkpoint directory")
+            .join("model.safetensors");
+        let helper = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/print_decoder_keys.py");
+        let output = Command::new("python3")
+            .arg(helper)
+            .arg(checkpoint)
+            .output()
+            .expect("run the decoder header helper");
+        assert!(
+            output.status.success(),
+            "header helper failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .expect("decoder header keys are UTF-8")
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn remapped_names(source_keys: &[String]) -> Vec<String> {
+        let tensors: Vec<StoreTensor> = source_keys
+            .iter()
+            .map(|name| {
+                StoreTensor::from(PackTensor::new(
+                    name.clone(),
+                    PackDType::F16,
+                    [0],
+                    None,
+                    Bytes::from_bytes_vec(Vec::new()),
+                ))
+            })
+            .collect();
+        key_remapper()
+            .remap(tensors)
+            .0
+            .into_iter()
+            .map(|tensor| tensor.name().to_owned())
+            .collect()
+    }
+
+    fn module_names() -> Vec<String> {
+        crate::decoder::tests::module_state_names_for_loader_test()
+    }
+
+    fn assert_bijection(source_keys: &[String], names: &[String]) {
+        let remapped = remapped_names(source_keys);
+        let name_set: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+        let mut image_counts = BTreeMap::<String, usize>::new();
+        for name in &remapped {
+            *image_counts.entry(name.clone()).or_default() += 1;
+        }
+        assert_eq!(
+            source_keys.len(),
+            remapped.len(),
+            "every source key must be remapped"
+        );
+        assert_eq!(
+            remapped.len(),
+            names.len(),
+            "source and module counts must agree"
+        );
+        assert_eq!(name_set.len(), names.len(), "module paths must be unique");
+        assert_eq!(
+            image_counts.len(),
+            remapped.len(),
+            "source image must be unique"
+        );
+        if source_keys.len() > 1 {
+            assert_eq!(source_keys.len(), DECODER_TENSOR_COUNT);
+            assert_eq!(names.len(), DECODER_TENSOR_COUNT);
+        }
+        for name in &remapped {
+            assert!(
+                name_set.contains(name.as_str()),
+                "unexpected remapped source path: {name}"
+            );
+        }
+        for name in names {
+            assert_eq!(
+                image_counts.get(name),
+                Some(&1),
+                "module path needs one source key: {name}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires WHISPER_CHECKPOINT; reads only the safetensors header"]
+    fn decoder_key_remap_is_bijective_with_module_state_names() {
+        let source_keys = header_keys();
+        assert!(source_keys
+            .iter()
+            .all(|name| name.starts_with("model.decoder.")));
+        let names = module_names();
+        assert_bijection(&source_keys, &names);
+        println!(
+            "proof: decoder_source_keys={}, module_paths={}, source_to_module={}, module_to_source={}",
+            source_keys.len(),
+            names.len(),
+            source_keys.len(),
+            names.len(),
+        );
+    }
+
+    #[test]
+    #[ignore = "requires WHISPER_CHECKPOINT; reads only the safetensors header"]
+    fn decoder_key_proof_rejects_k_projection_bias_mutation() {
+        let source_keys = header_keys();
+        let mut names = module_names();
+        names.push("layers.0.self_attn.k_proj.bias".to_owned());
+        let result = std::panic::catch_unwind(|| assert_bijection(&source_keys, &names));
+        assert!(
+            result.is_err(),
+            "a synthetic k_proj bias must break the proof"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires WHISPER_CHECKPOINT; reads only the safetensors header"]
+    fn decoder_key_proof_rejects_source_key_rename_mutation() {
+        let mut source_keys = header_keys();
+        let source = source_keys
+            .iter_mut()
+            .find(|name| name.ends_with("embed_positions.weight"))
+            .expect("position embedding source key exists");
+        *source = source.replace("embed_positions", "renamed_positions");
+        let names = module_names();
+        let result = std::panic::catch_unwind(|| assert_bijection(&source_keys, &names));
+        assert!(
+            result.is_err(),
+            "a renamed checkpoint key must break the proof"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires WHISPER_CHECKPOINT; reads only the safetensors header"]
+    fn decoder_key_proof_rejects_module_field_rename_mutation() {
+        let source_keys = header_keys();
+        let mut names = module_names();
+        let module_path = names
+            .iter_mut()
+            .find(|name| name.ends_with("embed_positions.weight"))
+            .expect("position embedding module path exists");
+        *module_path = module_path.replace("embed_positions", "renamed_positions");
+        let result = std::panic::catch_unwind(|| assert_bijection(&source_keys, &names));
+        assert!(
+            result.is_err(),
+            "a renamed module field must break the proof"
+        );
+    }
+}

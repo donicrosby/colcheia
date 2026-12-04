@@ -1,15 +1,14 @@
 //! The conformance harness binary (spec `spec/m1-whisper-encoder.md` §6).
 //!
-//! Three subcommands, each printing a JSON summary to stdout, writing its
-//! candidate tensor under `results/raw/<subcommand>/<run-id>/`, and exiting
-//! nonzero on failure:
+//! Conformance subcommands print a JSON summary to stdout, write their candidate tensor under
+//! `results/raw/<subcommand>/<run-id>/`, and exit nonzero on failure:
 //!
 //! * `golden`   — §6.1: the F16 encoder against the torch fp32 reference on the
 //!   committed golden mel, with the torch F16 output as the tolerance baseline.
 //! * `frontend` — §6.2: the f32 log-mel frontend against the torch fp64
 //!   reference, with the torch fp32 output as the baseline.
-//! * `property` — §6.3: determinism, no non-finite values, and batch
-//!   invariance on a short mel.
+//! * `property` — §6.3: determinism, no non-finite values, and batch invariance on a short mel.
+//! * `loader --check-all-keys` — proves both loader passes account for all checkpoint tensors.
 
 use std::env;
 use std::fs;
@@ -18,7 +17,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use burn::tensor::{DType, Device, FloatDType, Tensor, TensorData};
-use colcheia_whisper::{load_encoder, WhisperFrontend};
+use colcheia_whisper::{load_decoder, load_encoder, WhisperFrontend};
 
 /// Encoder output rows (positions) and columns (`d_model`), spec §4.5.
 const ENCODER_ROWS: usize = 1500;
@@ -33,37 +32,49 @@ const SHORT_BATCH: usize = 16;
 /// The RFE denominator epsilon (spec §6.1).
 const RFE_EPSILON: f64 = 1e-8;
 
+enum ConformMode {
+    Golden(Option<PathBuf>),
+    Frontend,
+    Property,
+    Loader,
+}
+
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let subcommand = args.next().unwrap_or_default();
-    let layers_dir = match (subcommand.as_str(), args.next()) {
-        ("golden", Some(flag)) if flag == "--layers" => match args.next() {
-            Some(path) if args.next().is_none() => Some(PathBuf::from(path)),
-            _ => {
+    let mode = match subcommand.as_str() {
+        "golden" => match args.next() {
+            Some(flag) if flag == "--layers" => match args.next() {
+                Some(path) if args.next().is_none() => {
+                    ConformMode::Golden(Some(PathBuf::from(path)))
+                }
+                _ => {
+                    eprintln!("usage: whisper-conform golden [--layers DIR]");
+                    return ExitCode::from(2);
+                }
+            },
+            None => ConformMode::Golden(None),
+            Some(_) => {
                 eprintln!("usage: whisper-conform golden [--layers DIR]");
                 return ExitCode::from(2);
             }
         },
-        ("golden", None) => None,
-        ("golden", Some(_)) => {
-            eprintln!("usage: whisper-conform golden [--layers DIR]");
-            return ExitCode::from(2);
+        "frontend" if args.next().is_none() => ConformMode::Frontend,
+        "property" if args.next().is_none() => ConformMode::Property,
+        "loader" if args.next().as_deref() == Some("--check-all-keys") && args.next().is_none() => {
+            ConformMode::Loader
         }
-        (_, None) => None,
         _ => {
-            eprintln!("usage: whisper-conform <golden|frontend|property>");
+            eprintln!("usage: whisper-conform <golden|frontend|property|loader --check-all-keys>");
             return ExitCode::from(2);
         }
     };
     let run_id = run_id();
-    let outcome = match subcommand.as_str() {
-        "golden" => golden(&run_id, layers_dir.as_deref()),
-        "frontend" => frontend(&run_id),
-        "property" => property(&run_id),
-        _ => {
-            eprintln!("usage: whisper-conform <golden|frontend|property>");
-            return ExitCode::from(2);
-        }
+    let outcome = match mode {
+        ConformMode::Golden(layers_dir) => golden(&run_id, layers_dir.as_deref()),
+        ConformMode::Frontend => frontend(&run_id),
+        ConformMode::Property => property(&run_id),
+        ConformMode::Loader => loader_check(),
     };
     match outcome {
         Ok(true) => ExitCode::SUCCESS,
@@ -191,6 +202,58 @@ fn print_layer_table(directory: &Path) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+fn loader_check() -> Result<bool, String> {
+    let device = Device::rocm(0);
+    let checkpoint = checkpoint_file()?;
+    let encoder = load_encoder(&checkpoint, &device).map_err(|error| error.to_string())?;
+    let decoder = load_decoder(&checkpoint, &device).map_err(|error| error.to_string())?;
+    let mut encoder_names = collect_module_names(&encoder);
+    let mut decoder_names = collect_module_names(&decoder);
+    encoder_names.sort();
+    decoder_names.sort();
+    if encoder_names.len() != 487 || decoder_names.len() != 100 {
+        return Err(format!(
+            "loader check mismatch: encoder_module_paths={}, decoder_module_paths={}",
+            encoder_names.len(),
+            decoder_names.len()
+        ));
+    }
+    let summary = Json::new()
+        .string("subcommand", "loader")
+        .int("applied", encoder_names.len() + decoder_names.len())
+        .int("unused", 0)
+        .int("missing", 0)
+        .flag("check_all_keys", true);
+    println!("{}", summary.render());
+    Ok(true)
+}
+
+fn collect_module_names(module: &impl burn::module::Module) -> Vec<String> {
+    #[derive(Default)]
+    struct Visitor {
+        path: Vec<String>,
+        names: Vec<String>,
+    }
+
+    impl burn::module::ModuleVisitor for Visitor {
+        fn visit_float<const D: usize>(&mut self, _param: &burn::module::Param<Tensor<D>>) {
+            self.names.push(self.path.join("."));
+        }
+
+        fn enter_module(&mut self, name: &str, _container: &str) {
+            self.path.push(name.to_owned());
+        }
+
+        fn exit_module(&mut self, _name: &str, _container: &str) {
+            self.path.pop();
+        }
+    }
+
+    let mut visitor = Visitor::default();
+    module.visit(&mut visitor);
+    visitor.names
 }
 
 /// §6.2 — the f32 log-mel frontend against the torch fp64 reference.

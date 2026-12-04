@@ -1,0 +1,120 @@
+//! Multi-head self- and cross-attention for the decoder.
+
+use burn::nn::{Linear, LinearConfig};
+use burn::tensor::module::attention;
+use burn::tensor::ops::{AttentionModuleOptions, CausalAlignment};
+use burn::tensor::{Device, Tensor};
+
+use crate::encoder::{D_MODEL, N_HEADS};
+
+use super::cache::{CacheError, KVCache};
+
+/// Attention projections shared by decoder self-attention and cross-attention.
+#[derive(burn::module::Module, Debug)]
+pub struct MultiHeadAttention {
+    /// Query projection, with bias.
+    pub q_proj: Linear,
+    /// Key projection, without bias in the Whisper checkpoint.
+    pub k_proj: Linear,
+    /// Value projection, with bias.
+    pub v_proj: Linear,
+    /// Attention output projection, with bias.
+    pub out_proj: Linear,
+    heads: usize,
+    head_dim: usize,
+}
+
+impl MultiHeadAttention {
+    /// Initialize attention projections with the requested hidden and head sizes.
+    pub fn new(device: &Device) -> Self {
+        Self::with_dimensions(device, D_MODEL, N_HEADS)
+    }
+
+    pub(super) fn with_dimensions(device: &Device, d_model: usize, heads: usize) -> Self {
+        let head_dim = d_model / heads;
+        Self {
+            q_proj: LinearConfig::new(d_model, d_model).init(device),
+            k_proj: LinearConfig::new(d_model, d_model)
+                .with_bias(false)
+                .init(device),
+            v_proj: LinearConfig::new(d_model, d_model).init(device),
+            out_proj: LinearConfig::new(d_model, d_model).init(device),
+            heads,
+            head_dim,
+        }
+    }
+
+    /// Apply attention to `input`, optionally reading K/V from a separate context.
+    pub(super) fn forward(
+        &self,
+        input: Tensor<3>,
+        context: Option<Tensor<3>>,
+        mut cache: Option<&mut KVCache>,
+        layer: usize,
+        causal: bool,
+    ) -> Result<Tensor<3>, CacheError> {
+        let [batch, seq_q, _] = input.dims();
+        let q = self.q_proj.forward(input.clone());
+        // Whisper scales Q before layout conversion; Burn's internal scale is set to 1.0 below.
+        let q = q.mul_scalar(1.0 / (self.head_dim as f64).sqrt());
+        let q: Tensor<4> = q
+            .reshape([batch, seq_q, self.heads, self.head_dim])
+            .swap_dims(1, 2);
+
+        let (key, value) = match context {
+            Some(context) => match cache.as_deref_mut() {
+                Some(cache) => match cache.cross(layer)? {
+                    Some(cached) => cached,
+                    None => {
+                        let (key, value) = project_key_value(self, context);
+                        cache.store_cross(layer, key.clone(), value.clone())?;
+                        (key, value)
+                    }
+                },
+                None => project_key_value(self, context),
+            },
+            None => {
+                let (key, value) = project_key_value(self, input);
+                match cache {
+                    Some(cache) => cache.write_self(layer, key, value)?,
+                    None => (key, value),
+                }
+            }
+        };
+
+        let output = attention(
+            q,
+            key,
+            value,
+            None,
+            None,
+            None,
+            AttentionModuleOptions {
+                scale: Some(1.0),
+                is_causal: causal,
+                causal_alignment: CausalAlignment::BottomRight,
+                ..Default::default()
+            },
+        );
+        let output: Tensor<3> =
+            output
+                .swap_dims(1, 2)
+                .reshape([batch, seq_q, self.heads * self.head_dim]);
+        Ok(self.out_proj.forward(output))
+    }
+}
+
+fn project_key_value(attention: &MultiHeadAttention, input: Tensor<3>) -> (Tensor<4>, Tensor<4>) {
+    let [batch, seq, _] = input.dims();
+    let key = attention
+        .k_proj
+        .forward(input.clone())
+        .reshape([batch, seq, attention.heads, attention.head_dim])
+        .swap_dims(1, 2);
+    let value = attention
+        .v_proj
+        .forward(input)
+        .reshape([batch, seq, attention.heads, attention.head_dim])
+        .swap_dims(1, 2);
+    (key, value)
+}
