@@ -3,16 +3,20 @@
 //! Timed full forwards are separate from the synchronized stage and block
 //! breakdown. Results are written to `results/raw/rtf/<run-id>/`.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, ExecutionObserver};
 use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use colcheia_whisper::{
-    load_encoder, EncoderBlockStage, EncoderStage, EncoderTimingEvent, WhisperEncoder,
+    greedy_decode, load_decoder, load_encoder, whisper_tokenizer, EncoderBlockStage, EncoderStage,
+    EncoderTimingEvent, WhisperDecoder, WhisperEncoder, EOS_TOKEN, MAX_TARGET_POSITIONS,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
@@ -24,6 +28,10 @@ const OBSERVED_BLOCK: usize = 0;
 const DEFAULT_CHECKPOINT: &str = "model.safetensors";
 const DEFAULT_GOLDEN: &str = "golden/mel_input_f16.npy";
 const DEFAULT_OUTPUT: &str = "results/raw/rtf";
+
+/// The forced decoder prefix the greedy loop is primed with: start-of-transcript,
+/// English, transcribe, no-timestamps (spec §7.1).
+const DECODER_PREFIX: [u32; 4] = [50_258, 50_259, 50_360, 50_364];
 
 fn main() -> ExitCode {
     match run() {
@@ -38,10 +46,29 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
     let mode = args.next().unwrap_or_default();
-    if args.next().is_some() || !matches!(mode.as_str(), "run" | "serve") {
-        return Err("usage: whisper-rtf <run|serve>".to_owned());
-    }
+    let rest: Vec<String> = args.collect();
 
+    match mode.as_str() {
+        "run" | "serve" => {
+            if !rest.is_empty() {
+                return Err("usage: whisper-rtf <run|serve>".to_owned());
+            }
+            run_encoder(&mode)
+        }
+        "decode" | "decode-serve" => {
+            let config = DecodeConfig::parse(&rest)?;
+            if mode == "decode-serve" {
+                decode_serve(&config)
+            } else {
+                decode_once_shot(&config)
+            }
+        }
+        _ => Err("usage: whisper-rtf <run|serve|decode|decode-serve>".to_owned()),
+    }
+}
+
+/// The encoder-only line: one timed full forward per batch, plus the breakdown.
+fn run_encoder(mode: &str) -> Result<(), String> {
     let device = Device::rocm(0);
     let encoder = load_encoder(checkpoint_path()?, &device).map_err(|error| error.to_string())?;
     let cube_device = CubeDevice::rocm(0).map_err(|error| error.to_string())?;
@@ -667,6 +694,331 @@ fn parse_shape(header: &str) -> Result<Vec<usize>, String> {
                 .map_err(|error| format!("invalid shape field: {error}"))
         })
         .collect()
+}
+
+// --- Decoder line (greedy) ------------------------------------------------
+
+/// Where a decode sub-command takes its inputs.
+struct DecodeConfig {
+    checkpoint: PathBuf,
+    mel: PathBuf,
+    steps: Option<usize>,
+    launch_count: bool,
+}
+
+impl DecodeConfig {
+    /// Parse `[--checkpoint <dir>] [--clips <dir>] [--steps <n>] [--launch-count]`.
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let mut checkpoint = None;
+        let mut clips = None;
+        let mut steps = None;
+        let mut launch_count = false;
+        let mut index = 0;
+        while index < args.len() {
+            match args[index].as_str() {
+                "--checkpoint" => {
+                    index += 1;
+                    checkpoint = Some(PathBuf::from(
+                        args.get(index).ok_or("--checkpoint needs a directory")?,
+                    ));
+                }
+                "--clips" => {
+                    index += 1;
+                    clips = Some(PathBuf::from(
+                        args.get(index).ok_or("--clips needs a directory")?,
+                    ));
+                }
+                "--steps" => {
+                    index += 1;
+                    steps = Some(
+                        args.get(index)
+                            .ok_or("--steps needs a count")?
+                            .parse::<usize>()
+                            .map_err(|error| format!("invalid --steps: {error}"))?,
+                    );
+                }
+                "--launch-count" => launch_count = true,
+                other => return Err(format!("unknown decode argument {other}")),
+            }
+            index += 1;
+        }
+        let checkpoint = match checkpoint {
+            Some(dir) => dir.join(DEFAULT_CHECKPOINT),
+            None => checkpoint_path()?,
+        };
+        let mel = match clips {
+            Some(dir) => dir.join("mel_input_f16.npy"),
+            None => golden_path()?,
+        };
+        Ok(Self {
+            checkpoint,
+            mel,
+            steps,
+            launch_count,
+        })
+    }
+}
+
+/// The loaded encoder, decoder, fixture mel and client the decode line runs on.
+struct DecodeRunner {
+    encoder: WhisperEncoder,
+    decoder: WhisperDecoder,
+    mel: Tensor<3>,
+    client: cubecl::client::Client,
+    #[allow(dead_code)]
+    device: Device,
+}
+
+/// One end-to-end greedy decode: the encoder forward and the decode loop, timed apart.
+struct DecodeSample {
+    encoder_seconds: f64,
+    decoder_seconds: f64,
+    generated: usize,
+    transcript: String,
+    stop: &'static str,
+}
+
+impl DecodeRunner {
+    fn load(config: &DecodeConfig) -> Result<Self, String> {
+        let device = Device::rocm(0);
+        let encoder =
+            load_encoder(&config.checkpoint, &device).map_err(|error| error.to_string())?;
+        let decoder =
+            load_decoder(&config.checkpoint, &device).map_err(|error| error.to_string())?;
+        let cube_device = CubeDevice::rocm(0).map_err(|error| error.to_string())?;
+        let client = cube_device.client();
+        let input = Npy::load(&config.mel)?;
+        input.expect_shape(&[1, FEATURES, 3000])?;
+        let mel = Tensor::from_data(
+            TensorData::from_bytes_vec(input.bytes.clone(), [1, FEATURES, 3000], DType::F16),
+            (&device, DType::F16),
+        );
+        Ok(Self {
+            encoder,
+            decoder,
+            mel,
+            client,
+            device,
+        })
+    }
+
+    /// Run one encoder forward and one greedy decode, timing each between sync brackets.
+    fn decode_once(&self) -> Result<DecodeSample, String> {
+        sync(&self.client)?;
+        let started = Instant::now();
+        let hidden = self.encoder.forward(self.mel.clone());
+        sync(&self.client)?;
+        let encoder_seconds = started.elapsed().as_secs_f64();
+
+        sync(&self.client)?;
+        let started = Instant::now();
+        let tokens = greedy_decode(&self.decoder, hidden, &DECODER_PREFIX, MAX_TARGET_POSITIONS)?;
+        sync(&self.client)?;
+        let decoder_seconds = started.elapsed().as_secs_f64();
+
+        let generated = &tokens[DECODER_PREFIX.len()..];
+        let transcript = whisper_tokenizer()?.decode(generated)?;
+        let stop = if generated.last() == Some(&EOS_TOKEN) {
+            "eos"
+        } else if tokens.len() == MAX_TARGET_POSITIONS {
+            "max_length"
+        } else {
+            "other"
+        };
+        Ok(DecodeSample {
+            encoder_seconds,
+            decoder_seconds,
+            generated: generated.len(),
+            transcript,
+            stop,
+        })
+    }
+
+    /// Encode once and run the greedy loop to `max_length` without timing.
+    fn generate(&self, max_length: usize) -> Result<Vec<u32>, String> {
+        let hidden = self.encoder.forward(self.mel.clone());
+        let tokens = greedy_decode(&self.decoder, hidden, &DECODER_PREFIX, max_length)?;
+        sync(&self.client)?;
+        Ok(tokens)
+    }
+
+    /// Count kernel dispatches issued by one production decode, by kernel name.
+    ///
+    /// The executions are observed through the runtime's execution observer
+    /// (`burn::cubecl::logging`), not through `CUBECL_DEBUG_LOG`: the debug log
+    /// sets the compilation and autotune levels only, and no compilation or tune
+    /// runs in an autotune-off build, so it records no per-launch dispatch.
+    fn launch_count(&self, steps: Option<usize>, warm: bool) -> Result<LaunchReport, String> {
+        if warm {
+            // One untracked decode compiles every kernel the pass reaches.
+            let _ = self.generate(MAX_TARGET_POSITIONS)?;
+        }
+        let max_length = match steps {
+            Some(count) => DECODER_PREFIX.len() + count,
+            None => MAX_TARGET_POSITIONS,
+        };
+        let counts = Arc::new(KernelCounts::default());
+        let tokens = {
+            let hidden = self.encoder.forward(self.mel.clone());
+            sync(&self.client)?;
+            let _observation = ExecutionObservation::new(counts.clone());
+            let tokens = greedy_decode(&self.decoder, hidden, &DECODER_PREFIX, max_length)?;
+            sync(&self.client)?;
+            tokens
+        };
+        let counts = counts.snapshot();
+        Ok(LaunchReport {
+            generated: tokens.len() - DECODER_PREFIX.len(),
+            prefix_forwards: DECODER_PREFIX.len() - 1,
+            total: counts.values().sum(),
+            counts,
+        })
+    }
+}
+
+/// Kernel dispatch counts keyed by the runtime's kernel name.
+#[derive(Default)]
+struct KernelCounts {
+    counts: Mutex<BTreeMap<String, u64>>,
+}
+
+impl KernelCounts {
+    fn snapshot(&self) -> BTreeMap<String, u64> {
+        self.counts
+            .lock()
+            .map(|counts| counts.clone())
+            .unwrap_or_default()
+    }
+}
+
+impl ExecutionObserver for KernelCounts {
+    fn observe(&self, execution: &Execution) {
+        if let ExecutionKind::Kernel { name, .. } = execution.kind {
+            if let Ok(mut counts) = self.counts.lock() {
+                *counts.entry(name.to_owned()).or_default() += 1;
+            }
+        }
+    }
+}
+
+struct LaunchReport {
+    generated: usize,
+    prefix_forwards: usize,
+    total: u64,
+    counts: BTreeMap<String, u64>,
+}
+
+impl LaunchReport {
+    fn json(&self) -> String {
+        let counts = self
+            .counts
+            .iter()
+            .map(|(name, count)| format!("{}:{}", json_string(name), count))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{{\"event\":\"launch_count\",\"generated\":{},\"prefix_forwards\":{},\"forwards\":{},\"total_launches\":{},\"counts\":{{{counts}}}}}",
+            self.generated,
+            self.prefix_forwards,
+            self.generated + self.prefix_forwards,
+            self.total,
+        )
+    }
+}
+
+impl DecodeSample {
+    fn json(&self) -> String {
+        let total = self.encoder_seconds + self.decoder_seconds;
+        let per_step = self.decoder_seconds / self.generated.max(1) as f64;
+        let tokens_per_second = self.generated as f64 / self.decoder_seconds.max(f64::MIN_POSITIVE);
+        format!(
+            "{{\"event\":\"decode_sample\",\"encoder_seconds\":{},\"decoder_seconds\":{},\"total_seconds\":{},\"generated\":{},\"per_step_seconds\":{},\"tokens_per_second\":{},\"stop\":{},\"transcript\":{}}}",
+            self.encoder_seconds,
+            self.decoder_seconds,
+            total,
+            self.generated,
+            per_step,
+            tokens_per_second,
+            json_string(self.stop),
+            json_string(&self.transcript),
+        )
+    }
+}
+
+/// One-shot `whisper-rtf decode`: one timed decode, and optionally the launch count.
+fn decode_once_shot(config: &DecodeConfig) -> Result<(), String> {
+    let runner = DecodeRunner::load(config)?;
+    // A warm-up decode so the timed one runs on compiled kernels.
+    let _ = runner.decode_once()?;
+    if config.launch_count {
+        let report = runner.launch_count(config.steps, false)?;
+        println!("{}", report.json());
+    }
+    let sample = runner.decode_once()?;
+    println!("{}", sample.json());
+    Ok(())
+}
+
+/// The stdin-driven decode line the guarded runner interleaves with the baseline.
+fn decode_serve(config: &DecodeConfig) -> Result<(), String> {
+    use std::io::{self, BufRead, Write};
+
+    let runner = DecodeRunner::load(config)?;
+    let mut commands = io::stdin().lock();
+    let mut line = String::new();
+    println!(
+        "{{\"event\":\"ready\",\"device\":{}}}",
+        json_string(runner.client.name())
+    );
+    io::stdout()
+        .flush()
+        .map_err(|error| format!("flush stdout: {error}"))?;
+    loop {
+        line.clear();
+        if commands
+            .read_line(&mut line)
+            .map_err(|error| format!("read command: {error}"))?
+            == 0
+        {
+            return Ok(());
+        }
+        let command: serde_json::Value =
+            serde_json::from_str(&line).map_err(|error| format!("parse command: {error}"))?;
+        let operation = command
+            .get("operation")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "command missing operation".to_owned())?;
+        let response = match operation {
+            "stop" => {
+                println!("{{\"event\":\"stopped\"}}");
+                io::stdout()
+                    .flush()
+                    .map_err(|error| format!("flush stdout: {error}"))?;
+                return Ok(());
+            }
+            "warmup" => {
+                for _ in 0..WARMUPS {
+                    let _ = runner.decode_once()?;
+                }
+                format!("{{\"event\":\"warmed\",\"calls\":{WARMUPS}}}")
+            }
+            "decode" => runner.decode_once()?.json(),
+            "launchcount" => {
+                let steps = command
+                    .get("steps")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| usize::try_from(value).ok());
+                // The runner sends a warm-up before any launch count, so the
+                // kernels are already compiled here.
+                runner.launch_count(steps, false)?.json()
+            }
+            other => return Err(format!("unsupported operation {other}")),
+        };
+        println!("{response}");
+        io::stdout()
+            .flush()
+            .map_err(|error| format!("flush stdout: {error}"))?;
+    }
 }
 
 #[cfg(test)]

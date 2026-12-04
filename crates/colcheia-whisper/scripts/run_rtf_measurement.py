@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run interleaved, guarded encoder-line RTF measurements on the host."""
 
+import argparse
 import json
 import os
 import queue
@@ -232,7 +233,7 @@ def append_jsonl(value):
         os.fsync(handle.fileno())
 
 
-def container_command(name, image, batch_memory, command, candidate, autotune_log=False):
+def container_command(name, image, batch_memory, command, candidate, autotune_log=False, line="encoder"):
     docker = [
         "docker", "run", "--rm", "-i", "--name", name,
         "--network", "none",
@@ -257,16 +258,20 @@ def container_command(name, image, batch_memory, command, candidate, autotune_lo
         binary = RTF_BINARY
         if autotune_log:
             docker += ["-e", "CUBECL_DEBUG_LOG=/out/cubecl-autotune.log"]
-        runline = f"mkdir -p /cache/cubecl && exec {binary} serve"
+        mode = "decode-serve" if line == "decode" else "serve"
+        runline = f"mkdir -p /cache/cubecl && exec {binary} {mode}"
         return docker + [image, "sh", "-c", runline]
     docker += ["-v", f"{MEMBERSHIP}:/models:ro"]
-    return docker + [image, "/app/.venv/bin/python3", "/repo/crates/colcheia-whisper/scripts/rtf_baseline.py", "serve"]
+    baseline = ["/app/.venv/bin/python3", "/repo/crates/colcheia-whisper/scripts/rtf_baseline.py", "serve"]
+    if line == "decode":
+        baseline += ["--decode", "greedy"]
+    return docker + [image] + baseline
 
 
 class Service:
-    def __init__(self, name, image, memory, candidate, autotune_log=False):
+    def __init__(self, name, image, memory, candidate, autotune_log=False, line="encoder"):
         self.name = name
-        command = container_command(name, image, memory, None, candidate, autotune_log)
+        command = container_command(name, image, memory, None, candidate, autotune_log, line)
         self.process = subprocess.Popen(
             command,
             stdin=subprocess.PIPE,
@@ -347,7 +352,7 @@ class Service:
         result = json.loads(line)
         if result.get("event") in {"error", "not_measured"}:
             append_jsonl({"kind": "service_event", "container": self.name, **result})
-        if result.get("event") == "sample":
+        if memory_budget:
             result["watchdog_peak"] = peaks
         return result
 
@@ -420,7 +425,7 @@ def render_markdown(result):
     )
 
 
-def main():
+def main_encoder():
     run_id = f"run-{int(time.time())}-{os.getpid()}"
     build_record = {
         "kind": "measurement_setup",
@@ -502,6 +507,108 @@ def main():
     finally:
         if candidate is not None:
             candidate.close()
+
+
+def main_decode(line):
+    """The decoder line: the candidate (encoder + greedy decoder) against the
+    CTranslate2 greedy transcription of the same mel, interleaved, one session."""
+    run_id = f"run-{int(time.time())}-{os.getpid()}"
+    build_record = {
+        "kind": "measurement_setup",
+        "line": "decode",
+        "run_id": run_id,
+        "candidate_image": IMAGE_CANDIDATE,
+        "baseline_image": IMAGE_BASELINE,
+        "candidate_checkpoint_sha256": Path(os.environ.get("WHISPER_CHECKPOINT_SHA", "")).read_text().strip()
+        if os.environ.get("WHISPER_CHECKPOINT_SHA") else None,
+        "candidate_build_profile": BUILD_PROFILE,
+        "baseline_decode": "greedy (beam_size=1)",
+        "baseline_prompt_policy": "the candidate's forced prefix (sot, language, task, no-timestamps), read from faster_whisper.tokenizer.Tokenizer",
+        "warmups": 10,
+        "timed_repetitions": 5,
+    }
+    append_jsonl(build_record)
+    candidate = None
+    baseline = None
+    try:
+        candidate = Service(CANDIDATE_NAME, IMAGE_CANDIDATE, "12g", True, line=line)
+        baseline = Service(BASELINE_NAME, IMAGE_BASELINE, "12g", False, line=line)
+        if baseline.metadata.get("decode") != "greedy":
+            raise RuntimeError(f"baseline decode contract mismatch: {baseline.metadata}")
+        candidate.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        baseline.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+
+        candidate_totals, candidate_encoder, candidate_decoder = [], [], []
+        baseline_totals = []
+        for repetition in range(1, 6):
+            candidate_snapshot = snapshot("candidate", 1, repetition, excluded={CANDIDATE_NAME})
+            c = candidate.call("decode", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            append_jsonl({"kind": "timing", "arm": "candidate", "line": "decode", "batch": 1, "repetition": repetition,
+                          "encoder_seconds": c["encoder_seconds"], "decoder_seconds": c["decoder_seconds"],
+                          "total_seconds": c["total_seconds"], "generated": c["generated"],
+                          "watchdog_peak": c.get("watchdog_peak"), "snapshot": candidate_snapshot})
+            candidate_totals.append(c["total_seconds"])
+            candidate_encoder.append(c["encoder_seconds"])
+            candidate_decoder.append(c["decoder_seconds"])
+
+            baseline_snapshot = snapshot("baseline", 1, repetition, excluded={BASELINE_NAME})
+            b = baseline.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            append_jsonl({"kind": "timing", "arm": "baseline", "line": "decode", "batch": 1, "repetition": repetition,
+                          "elapsed_seconds": b["elapsed_seconds"], "generated": b.get("generated"),
+                          "watchdog_peak": b.get("watchdog_peak"), "snapshot": baseline_snapshot})
+            baseline_totals.append(b["elapsed_seconds"])
+
+        launch_snapshot = snapshot("candidate_launchcount", 1, 1, excluded={CANDIDATE_NAME})
+        launch = candidate.call("launchcount", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        append_jsonl({"kind": "launch_count", "data": launch, "snapshot": launch_snapshot})
+
+        baseline_versions = {
+            "ctranslate2": baseline.metadata.get("ctranslate2"),
+            "faster_whisper": baseline.metadata.get("faster_whisper"),
+            "torch": baseline.metadata.get("torch"),
+            "hip": baseline.metadata.get("hip"),
+            "prompt": baseline.metadata.get("prompt"),
+        }
+        baseline.close()
+        baseline = None
+
+        ratio = median(candidate_totals) / median(baseline_totals)
+        result = {
+            "run_id": run_id,
+            "line": "decode",
+            "candidate": {
+                "image": IMAGE_CANDIDATE,
+                "hip": "7.13.26183",
+                "total_seconds": {"min": min(candidate_totals), "median": median(candidate_totals), "repetitions": candidate_totals},
+                "encoder_seconds": {"min": min(candidate_encoder), "median": median(candidate_encoder), "repetitions": candidate_encoder},
+                "decoder_seconds": {"min": min(candidate_decoder), "median": median(candidate_decoder), "repetitions": candidate_decoder},
+                "rtf_median": median(candidate_totals) / 30.0,
+            },
+            "baseline": {"image": IMAGE_BASELINE, **baseline_versions,
+                         "min_seconds": min(baseline_totals), "median_seconds": median(baseline_totals),
+                         "rtf_median": median(baseline_totals) / 30.0, "repetitions_seconds": baseline_totals},
+            "ratio_candidate_over_baseline": ratio,
+            "ratio_by_minima": min(candidate_totals) / min(baseline_totals),
+            "decision_rule": "worth building" if ratio < 2.0 else "ASSESS",
+            "launch_count": launch,
+        }
+        (RAW / "decode-timing-summary.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+        print(json.dumps(result, sort_keys=True))
+    finally:
+        if candidate is not None:
+            candidate.close()
+        if baseline is not None:
+            baseline.close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--line", choices=["encoder", "decode"], default="encoder")
+    args = parser.parse_args()
+    if args.line == "decode":
+        main_decode(args.line)
+    else:
+        main_encoder()
 
 
 if __name__ == "__main__":
