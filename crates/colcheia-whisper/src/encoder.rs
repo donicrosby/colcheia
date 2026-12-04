@@ -11,9 +11,6 @@ use burn::tensor::{Device, Tensor};
 mod block;
 mod stem;
 
-#[cfg(test)]
-pub(crate) use stem::CONV2_STRIDE;
-
 pub use block::{EncoderBlockStage, SelfAttention, WhisperEncoderBlock};
 pub use stem::ConvStem;
 
@@ -246,11 +243,6 @@ pub(crate) mod tests {
         let mut names = visitor.names;
         names.sort();
         names
-    }
-
-    pub(crate) fn module_state_names_for_loader_test() -> Vec<String> {
-        let device = Device::flex();
-        collect(&toy_encoder(&device))
     }
 
     fn collect_attention(attention: &SelfAttention) -> Vec<String> {

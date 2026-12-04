@@ -34,6 +34,21 @@ forward with autotuning disabled completed at 1.79 GB RSS and 1.72 GB GTT
 delta under a 12 GiB cgroup. The 40 GiB `MemAvailable` floor is rechecked by
 the watchdog throughout the run.
 
+Both commands run with autotuning disabled (`--no-default-features`). The
+checkpoint tests are split so no two share a process: the header, key-proof and
+host `flex` loader tests run together on the host, and the device smoke test
+runs alone in the container (a sibling `flex` test would lock the process-wide
+default float dtype before the F16 load configuration). First, every
+non-device checkpoint test in one host command:
+
+```sh
+WHISPER_CHECKPOINT=<checkpoint dir> \
+  cargo test --locked -p colcheia-whisper --no-default-features -- \
+  --ignored --skip zero_mel_forward_produces_finite_encoder_output
+```
+
+Then the device smoke test alone, in the throwaway ROCm container:
+
 ```sh
 docker run --rm \
   --device /dev/kfd --device /dev/dri \
@@ -53,17 +68,18 @@ docker run --rm \
     mkdir -p /cache/cubecl
     python3 scripts/whisper_memory_probe.py \
       /tmp/whisper-memory.jsonl -- \
-      /test-bin/colcheia_whisper-<test-hash> \
-      loader::tests::checkpoint_load_and_zero_mel_forward_produce_finite_encoder_output \
+      /test-bin/device_smoke-<test-hash> \
+      zero_mel_forward_produces_finite_encoder_output \
       --exact --ignored --test-threads=1'
 ```
 
-The `<test-hash>` binary is produced by `cargo test --locked --no-run`; use the
-matching `colcheia_whisper-*` executable in the target directory. The probe
-record is written under `/tmp` in the container and is not committed. Build
-with `cargo test --locked --no-default-features --no-run --package
-colcheia-whisper`; a measurement build is the default build (the attention
-autotuner is a default feature).
+The `<test-hash>` binary is produced by
+`cargo test --locked --no-default-features --no-run --test device_smoke --package
+colcheia-whisper`; use the matching `device_smoke-*` executable in the target
+directory. The probe record is written under `/tmp` in the container and is not
+committed. A measurement build is the default build (the attention autotuner is
+a default feature).
+
 
 ## The full-length conformance run
 
