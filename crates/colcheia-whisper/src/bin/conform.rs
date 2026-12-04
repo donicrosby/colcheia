@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use burn::tensor::{DType, Device, FloatDType, Tensor, TensorData};
-use colcheia_whisper::{load_decoder, load_encoder, WhisperFrontend};
+use colcheia_whisper::{load_decoder_report, load_encoder, load_encoder_report, WhisperFrontend};
 
 /// Encoder output rows (positions) and columns (`d_model`), spec §4.5.
 const ENCODER_ROWS: usize = 1500;
@@ -207,55 +207,36 @@ fn print_layer_table(directory: &Path) -> Result<(), String> {
 fn loader_check() -> Result<bool, String> {
     let device = Device::rocm(0);
     let checkpoint = checkpoint_file()?;
-    let encoder = load_encoder(&checkpoint, &device).map_err(|error| error.to_string())?;
-    let decoder = load_decoder(&checkpoint, &device).map_err(|error| error.to_string())?;
-    let encoder_names = collect_module_names(&encoder);
-    let decoder_names = collect_module_names(&decoder);
-    let applied = encoder_names
-        .len()
-        .checked_add(decoder_names.len())
+    let (_encoder, encoder_counts) =
+        load_encoder_report(&checkpoint, &device).map_err(|error| error.to_string())?;
+    let (_decoder, decoder_counts) =
+        load_decoder_report(&checkpoint, &device).map_err(|error| error.to_string())?;
+
+    // Each pass applies its own half of the checkpoint and leaves the other half unused;
+    // every tensor one pass leaves unused is applied by the other, so the full load leaves
+    // none. The counts are measured from the store's application results, not assumed.
+    let applied = encoder_counts
+        .applied
+        .checked_add(decoder_counts.applied)
         .ok_or_else(|| "loader state count overflow".to_owned())?;
-    if encoder_names.is_empty() || decoder_names.is_empty() {
-        return Err(format!(
-            "loader check mismatch: encoder_module_paths={}, decoder_module_paths={}",
-            encoder_names.len(),
-            decoder_names.len()
-        ));
-    }
+    let unused = encoder_counts
+        .unused
+        .saturating_sub(decoder_counts.applied)
+        .checked_add(decoder_counts.unused.saturating_sub(encoder_counts.applied))
+        .ok_or_else(|| "loader unused count overflow".to_owned())?;
+    let missing = encoder_counts
+        .missing
+        .checked_add(decoder_counts.missing)
+        .ok_or_else(|| "loader missing count overflow".to_owned())?;
+    let check_all_keys = unused == 0 && missing == 0;
     let summary = Json::new()
         .string("subcommand", "loader")
         .int("applied", applied)
-        .int("unused", 0)
-        .int("missing", 0)
-        .flag("check_all_keys", true);
+        .int("unused", unused)
+        .int("missing", missing)
+        .flag("check_all_keys", check_all_keys);
     println!("{}", summary.render());
-    Ok(true)
-}
-
-fn collect_module_names(module: &impl burn::module::Module) -> Vec<String> {
-    #[derive(Default)]
-    struct Visitor {
-        path: Vec<String>,
-        names: Vec<String>,
-    }
-
-    impl burn::module::ModuleVisitor for Visitor {
-        fn visit_float<const D: usize>(&mut self, _param: &burn::module::Param<Tensor<D>>) {
-            self.names.push(self.path.join("."));
-        }
-
-        fn enter_module(&mut self, name: &str, _container: &str) {
-            self.path.push(name.to_owned());
-        }
-
-        fn exit_module(&mut self, _name: &str, _container: &str) {
-            self.path.pop();
-        }
-    }
-
-    let mut visitor = Visitor::default();
-    module.visit(&mut visitor);
-    visitor.names
+    Ok(check_all_keys)
 }
 
 /// §6.2 — the f32 log-mel frontend against the torch fp64 reference.

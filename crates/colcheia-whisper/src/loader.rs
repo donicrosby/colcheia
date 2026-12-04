@@ -12,6 +12,17 @@ use crate::encoder::WhisperEncoder;
 const ENCODER_TENSOR_COUNT: usize = 487;
 const DECODER_TENSOR_COUNT: usize = 100;
 
+/// Counts reported by one checkpoint application pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadCounts {
+    /// Checkpoint tensors applied to module parameters.
+    pub applied: usize,
+    /// Module parameters left at their initialization because the checkpoint had no source.
+    pub missing: usize,
+    /// Checkpoint tensors no module parameter consumed.
+    pub unused: usize,
+}
+
 /// Load the full checkpoint's `model.safetensors` file onto `device`.
 ///
 /// The path must name the safetensors file, not its containing directory. The device is
@@ -23,6 +34,17 @@ pub fn load_encoder(
     path: impl AsRef<Path>,
     device: &Device,
 ) -> Result<WhisperEncoder, SafetensorsStoreError> {
+    load_encoder_report(path, device).map(|(encoder, _)| encoder)
+}
+
+/// Load the encoder and report the applied, missing and unused tensor counts.
+///
+/// The reported counts come from the store's own application result, so a caller can
+/// assert what the load measured rather than restating the loader's expectations.
+pub fn load_encoder_report(
+    path: impl AsRef<Path>,
+    device: &Device,
+) -> Result<(WhisperEncoder, LoadCounts), SafetensorsStoreError> {
     let mut encoder_device = device.clone();
     if encoder_device.settings().float_dtype != FloatDType::F16 {
         encoder_device
@@ -54,7 +76,14 @@ pub fn load_encoder(
         )));
     }
 
-    Ok(encoder)
+    Ok((
+        encoder,
+        LoadCounts {
+            applied: result.applied.len(),
+            missing: result.missing.len(),
+            unused: result.unused.len(),
+        },
+    ))
 }
 
 fn key_remapper() -> KeyRemapper {
@@ -77,4 +106,4 @@ fn key_remapper() -> KeyRemapper {
 
 mod decoder;
 
-pub use decoder::load_decoder;
+pub use decoder::{load_decoder, load_decoder_report};

@@ -8,6 +8,7 @@ use burn_store::{
 };
 
 use crate::decoder::WhisperDecoder;
+use crate::loader::LoadCounts;
 
 const DECODER_TENSOR_COUNT: usize = 100;
 const ENCODER_TENSOR_COUNT: usize = 487;
@@ -17,6 +18,17 @@ pub fn load_decoder(
     path: impl AsRef<Path>,
     device: &Device,
 ) -> Result<WhisperDecoder, SafetensorsStoreError> {
+    load_decoder_report(path, device).map(|(decoder, _)| decoder)
+}
+
+/// Load the decoder and report the applied, missing and unused tensor counts.
+///
+/// The reported counts come from the store's own application result, so a caller can
+/// assert what the load measured rather than restating the loader's expectations.
+pub fn load_decoder_report(
+    path: impl AsRef<Path>,
+    device: &Device,
+) -> Result<(WhisperDecoder, LoadCounts), SafetensorsStoreError> {
     let mut decoder_device = device.clone();
     if decoder_device.settings().float_dtype != FloatDType::F16 {
         decoder_device
@@ -47,7 +59,14 @@ pub fn load_decoder(
             result.errors,
         )));
     }
-    Ok(decoder)
+    Ok((
+        decoder,
+        LoadCounts {
+            applied: result.applied.len(),
+            missing: result.missing.len(),
+            unused: result.unused.len(),
+        },
+    ))
 }
 
 fn key_remapper() -> KeyRemapper {

@@ -20,4 +20,6 @@ pub use encoder::{
     WhisperEncoderBlock,
 };
 pub use frontend::WhisperFrontend;
-pub use loader::{load_decoder, load_encoder};
+pub use loader::{
+    load_decoder, load_decoder_report, load_encoder, load_encoder_report, LoadCounts,
+};
