@@ -78,3 +78,7 @@ fn key_remapper() -> KeyRemapper {
 #[cfg(test)]
 #[path = "loader/tests.rs"]
 mod tests;
+
+mod decoder;
+
+pub use decoder::load_decoder;
