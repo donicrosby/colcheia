@@ -351,7 +351,7 @@ un-timed run is the outlier.
   footprint (spec §9.1: ~343.8 MB parameters plus the batch-1 cache) sits
   inside the whole-model figure; the cache is allocated at batch 1.
 - The integrated runner's per-rep watchdog read the candidate's cgroup memory
-  (`docker stats`) at a 0.47 GB peak and a GTT delta of 0 against its per-call
+  (`docker stats`) at a 0.47 GiB (0.51 GB) peak and a GTT delta of 0 against its per-call
   baseline — the model loads at service start, before the timed calls, so the
   per-call GTT delta is zero and the whole-run probe above is the figure.
 
