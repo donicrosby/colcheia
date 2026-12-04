@@ -79,7 +79,33 @@ impl WhisperDecoder {
         &self,
         input_ids: Tensor<2, burn::tensor::Int>,
         encoder_hidden_states: Tensor<3>,
+        cache: Option<&mut KVCache>,
+    ) -> Result<Tensor<3>, CacheError> {
+        self.forward_observed(input_ids, encoder_hidden_states, cache, |_, _| {})
+    }
+
+    /// Run a forward pass and observe the embedding output and each block's output.
+    ///
+    /// Observer index 0 is the token-and-position embedding sum; indices 1 through
+    /// [`N_DECODER_LAYERS`] are the outputs of blocks 0 through 3. The final `layer_norm`
+    /// runs after the last observation, as in the encoder. `cache` follows [`Self::forward`]:
+    /// `None` is the teacher-forced pass, `Some` the incremental step at `cache.len()`.
+    pub fn forward_with_layer_observer(
+        &self,
+        input_ids: Tensor<2, burn::tensor::Int>,
+        encoder_hidden_states: Tensor<3>,
+        cache: Option<&mut KVCache>,
+        observe_layer: impl FnMut(usize, &Tensor<3>),
+    ) -> Result<Tensor<3>, CacheError> {
+        self.forward_observed(input_ids, encoder_hidden_states, cache, observe_layer)
+    }
+
+    fn forward_observed(
+        &self,
+        input_ids: Tensor<2, burn::tensor::Int>,
+        encoder_hidden_states: Tensor<3>,
         mut cache: Option<&mut KVCache>,
+        mut observe_layer: impl FnMut(usize, &Tensor<3>),
     ) -> Result<Tensor<3>, CacheError> {
         let [_, seq] = input_ids.dims();
         if seq == 0 {
@@ -102,6 +128,7 @@ impl WhisperDecoder {
             .narrow(0, offset, seq)
             .unsqueeze::<3>();
         let mut hidden = token_embeddings + positions;
+        observe_layer(0, &hidden);
         for (layer_index, layer) in self.layers.iter().enumerate() {
             hidden = layer.forward(
                 hidden,
@@ -109,9 +136,9 @@ impl WhisperDecoder {
                 cache.as_deref_mut(),
                 layer_index,
             )?;
+            observe_layer(layer_index + 1, &hidden);
         }
-        let hidden = self.layer_norm.forward(hidden);
-        Ok(hidden)
+        Ok(self.layer_norm.forward(hidden))
     }
 
     /// Project hidden states to vocabulary logits using the tied token table.
