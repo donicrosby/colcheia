@@ -192,7 +192,8 @@ Then run the guarded host runner with the same host variables the smoke test
 uses plus the checkpoint's sha256 sidecar; it starts the candidate and the
 baseline container in turn, interleaves the arms, applies the quiet-window
 predicate and the memory watchdog to every rep, and writes
-`results/raw/rtf-host/raw.jsonl` plus a `timing-summary.json`:
+`results/raw/rtf-host/raw.jsonl` plus a summary JSON — `timing-summary.json`
+on the encoder line, `decode-timing-summary.json` on the decode line:
 
 ```sh
 WHISPER_CHECKPOINT_HOST=<checkpoint dir> \

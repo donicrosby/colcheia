@@ -227,6 +227,9 @@ decode loop.
   `[50258, 50259, 50360, 50364]` (the tokenizer's `sot_sequence` plus
   `no_timestamps`), `max_length=448`. Wall clock between
   `torch.cuda.synchronize()` brackets around the whole encode + decode call.
+  VERIFIED — `beam_size=1` is greedy (the installed CTranslate2 4.8.2
+  `Whisper.generate` pybind docstring: "beam_size: Beam size (1 for greedy
+  search)"), and `prompts` is a required argument of the installed signature.
 - Both arms consume the same committed mel (`golden/mel_input_f16.npy`).
 - Arms interleave candidate, baseline, candidate, baseline …; every ratio is
   against the baseline measured in the same session on the same GPU.
@@ -294,6 +297,11 @@ composed fallback (a matmul, a scalar multiply, the seven-kernel softmax, a
 matmul over two attention calls per layer) and each LayerNorm is nine composed
 kernels, so the per-step launch count is what the composed graph issues, not
 the op count. The step is launch-bound at 380 launches of 33.5 µs each.
+VERIFIED — the fallback is the autotune-off default at burn `b4c723732`
+(`crates/burn-cubecl/src/kernel/attention/base.rs:22-30`,
+`crates/burn-cubecl/src/ops/module.rs:491-510`), its decomposition is in
+`crates/burn-backend/src/backend/ops/modules/attention.rs`, and LayerNorm is
+`layer_norm` at `crates/burn-backend/src/backend/ops/modules/base.rs:1168`.
 
 ### The step against the conformance record
 
