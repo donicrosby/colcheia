@@ -781,6 +781,45 @@ above 2× the baseline, so the Decision is ASSESS — the bottlenecks are surfac
 gain, the autotuner's compile-bound first run) and the plan is re-planned before
 the backend is committed further.
 
+### 9.6. Addendum (2026-12-04): encoder-line RTF with the stem as F32 unfold + GEMM
+
+Spike 003 is re-measured after the stem moved from Burn's stock `conv1d` to an
+F32 unfold plus one matmul (spec §4.2; the construction and its VERIFIED line
+are in `spec/m1-whisper-encoder.md`). Same protocol as §9.5: one interleaved
+session, ten-call warm-up, five timed repetitions, `client.sync()` brackets,
+the CTranslate2 baseline re-measured in the same session, and a co-tenant
+snapshot on every rep. VERIFIED — `crates/colcheia-whisper/results/rtf.md`,
+"Stem as unfold + GEMM (autotune off)".
+
+| Spike | Status | Key Finding |
+|---|---|---|
+| 001 | GATE OPEN | unchanged; not re-measured in this record |
+| 002 | COMPLETED | unchanged; not re-measured in this record |
+| 003 | RUNS | encoder-line RTF, batch 1: 0.010894 candidate vs 0.007489 baseline, **1.455×** by medians (1.460× by minima); batch 16: candidate 0.193776, baseline not measured (`crates/colcheia-whisper/results/rtf.md`) |
+
+**Decision:** BUILD (worth building)
+
+§9.4's rule read for the measured ratio: spike 001 opened the gate and spike
+003's batch-1 RTF is now **below 2×** the baseline (1.455× by medians, 1.460×
+by minima), so the decision is "worth building" rather than ASSESS. The
+bottleneck the earlier ASSESS surfaced — the stem at about half the forward —
+is closed: the stem stage now measures 0.011649 s at batch 1 (3.34 % of the
+forward, 0.039 % of the 30 s window) and 0.293782 s at batch 16 (3.96 %,
+0.979 %), against the stock stem's 0.305493 s (48.80 %) and 4.389749 s
+(46.83 %). The block loop is now essentially the whole forward, and inside a
+block the attention branch is about four fifths. The batch-16 candidate is not
+compared with a batch-16 baseline: `WhisperModel.encode` takes one unbatched
+`(128, 3000)` mel and adds batch size 1 itself, so no batch-16 entry point is
+invoked (VERIFIED — `crates/colcheia-whisper/results/rtf.md`).
+
+ASSUMED — both reference images are still present and runnable on the host.
+The record names the two userspace stacks it compared: the candidate is
+`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm` (torch
+2.10.0+rocm7.13.0a20260513, HIP 7.13.26183) and the baseline is
+`ghcr.io/donicrosby/speakeasy:rocm` (CTranslate2 4.8.2, faster-whisper 1.2.1,
+torch 2.14.0+rocm10.1.0, HIP 7.16.26385); the comparison holds because they
+share one kernel driver and one GPU.
+
 ## 10. Container Plan
 
 ### 10.1. Baseline Containers

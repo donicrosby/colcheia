@@ -260,6 +260,23 @@ does NOT select a route — whether the stem becomes a kernel lane or takes a
 vendor route is an owner decision, still open, taken up in the performance lane
 that Decision 6 orders ahead of M2.
 
+**Addendum (2026-12-04): the vendor-route evaluation is closed; the in-tree F32
+unfold + GEMM is the stem's route.** The performance lane's stem spike measured
+the two stem cells as an F32 unfold plus one matmul at 11.716 ms against
+274.143 ms for stock Burn `conv1d` (0.043×), its error at or below stock's own,
+and the vendor F32 convolution at 6.868 ms — a 1.706× gap, inside the 2× that
+made the vendor route moot. The construction has since landed in the crate and
+the encoder line re-measured: batch 1 at 1.455× the CTranslate2 baseline (from
+2.840×), the stem stage at 0.011649 s (3.34 % of the forward) against the stock
+stem's 0.305493 s (48.80 %) (`crates/colcheia-whisper/results/rtf.md`, "Stem as
+unfold + GEMM (autotune off)"). The stem no longer crosses Decision 2's
+1.0 % / 300 ms reversal line at batch 1. The F16 comparison the spike recorded
+(both F16 arms failing the baseline-relative numerics rule) selects nothing, so
+the F16 stem stays off under the current numerics rule. This addendum closes the
+evaluation the 2026-12-03 addendum reopened and selects the in-tree
+construction; a vendor route would be reopened only by a new materiality
+crossing, not by the earlier one.
+
 ---
 
 ### 3. STFT frontend for Whisper
@@ -491,7 +508,7 @@ begin.
 | M1.1 | Burn Whisper encoder module | M0.2, M0.3, M0.4 | done | `crates/colcheia-whisper`: stock Burn `conv1d` stem with both stem convolutions in F32 arithmetic narrowed to F16, 32 pre-LN blocks and the final LayerNorm, F16, plus the log-mel frontend on burn-signal's native 400-point Bluestein path (no orchestration wrapped). Measured: frontend 1.811× its baseline (`crates/colcheia-whisper/results/conformance.md` §6.2) |
 | M1.2 | Weight loader | M1.1 | done | `crates/colcheia-whisper/`: safetensors → Burn record with the key remap, the positional embedding from the checkpoint, and `k_proj` without bias; a bidirectional key-proof test over the 487 encoder tensors |
 | M1.3 | Encoder conformance harness | M1.2 | done | Golden-logits, frontend and property sub-tests. Measured: golden 1.0418× the torch F16 baseline, frontend 1.811×, properties PASS (`crates/colcheia-whisper/results/conformance.md`) |
-| M1.4 | Encoder line RTF vs CTranslate2 | M1.3 | done | Encoder-line RTF and per-stage breakdown. Measured: batch 1 candidate 0.622206 s vs baseline 0.219122 s → 2.840× (RTF 0.020740 vs 0.007304); batch 16 candidate RTF 0.312288, baseline not measured; decision rule §7.3 → ASSESS (`crates/colcheia-whisper/results/rtf.md`) |
+| M1.4 | Encoder line RTF vs CTranslate2 | M1.3 | done | Encoder-line RTF and per-stage breakdown. Measured: batch 1 candidate 0.622206 s vs baseline 0.219122 s → 2.840× (RTF 0.020740 vs 0.007304); batch 16 candidate RTF 0.312288, baseline not measured; decision rule §7.3 → ASSESS (`crates/colcheia-whisper/results/rtf.md`). Re-measured with the stem as an F32 unfold + GEMM: batch 1 candidate 0.326819 s vs baseline 0.224673 s → **1.455×** (RTF 0.010894 vs 0.007489); batch 16 candidate RTF 0.193776, baseline not measured; decision rule §7.3 → **worth building**; stem stage 0.011649 s (3.34 % of the forward) at batch 1 (`crates/colcheia-whisper/results/rtf.md`, "Stem as unfold + GEMM (autotune off)") |
 
 M1 is closed: the encoder matches the PyTorch reference inside the golden's 2×
 line, and its RTF and breakdown are measured. The M1.1 row's original text

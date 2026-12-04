@@ -200,17 +200,19 @@ avoiding F16 subnormal underflow at the 1e-10 clamp.
   reference computes the convolution products in F32 before storing F16; the
   torch F16 baseline's measured stem per-row RFE of 2.59540669e-4 is evidence
   that its accumulation is not F16-losing (conformance.md §6.1). Burn's F16 `conv1d`
-  Direct path — the default with autotune disabled and the path used for every
-  conformance number — accumulates in F16 (VERIFIED — burn
+  Direct path — the default with autotune disabled — accumulated in F16
+  (VERIFIED — burn
   `crates/burn-cubecl/src/kernel/conv/base.rs:40-41,82` and
   `crates/burn-cubecl/src/kernel/conv/direct.rs:22,66,75` at `b4c723732`;
   cubek `crates/cubek-convolution/src/kernels/forward/direct.rs:46,78,313`
   at `736edc96`). Running both `Conv1d` layers in F32 arithmetic and narrowing
-  the result back to F16 (VERIFIED —
-  `crates/colcheia-whisper/src/encoder/stem.rs`, `conv_f32`) moves the golden
-  ratio from 2.4232× to **1.0418×** (PASS) and the stem output's per-row RFE
-  from 17.34× the F16 baseline to 1.0006×. The measured per-layer and golden
-  numbers are in `crates/colcheia-whisper/results/conformance.md`.
+  the result back to F16 moved the golden ratio from 2.4232× to **1.0418×**
+  (PASS) and the stem output's per-row RFE from 17.34× the F16 baseline to
+  1.0006×. The stem computes that F32 arithmetic as an unfold plus one matmul
+  (§4.2; VERIFIED — `crates/colcheia-whisper/src/encoder/stem.rs`,
+  `conv_f32_unfold_matmul`), which passes the golden at 1.0492× with the stem
+  per-layer ratio at 1.0003×. The measured per-layer and golden numbers are in
+  `crates/colcheia-whisper/results/conformance.md`.
 - The safetensors store reads F16 bytes and maps them to Burn's `DType::F16`
   through the default `IdentityAdapter` (VERIFIED — default binding at
   `crates/burn-store/src/safetensors/store.rs:141-142`, adapter struct at
@@ -337,24 +339,42 @@ struct ConvStem {
 
 **conv2:** `Conv1d(1280, 1280, kernel_size=3, stride=2, padding=1)` → GELU.
 
-Both use the type-erased `Conv1d` from `burn::nn`. The ops are
-`burn::tensor::module::conv1d(x, w, Some(bias), ConvOptions::<1>::new([stride], [1], [1], 1))`.
+Both use the type-erased `Conv1d` from `burn::nn` for their parameters and
+state names. The forward does not call `burn::tensor::module::conv1d`: it
+computes each convolution as an unfold plus one matmul.
 
 Each convolution runs in F32 arithmetic and narrows its result back to F16
-(`crates/colcheia-whisper/src/encoder/stem.rs`, `conv_f32`). The fp32 torch
+(`crates/colcheia-whisper/src/encoder/stem.rs`, `conv_f32_unfold_matmul`),
+computed as an unfold plus one matmul rather than a convolution: pad the
+input by the module's symmetric explicit padding, take one
+`narrow(2, k, sampled_span)` + `slice(s![.., .., ..; stride])` window per
+kernel tap `k`, concatenate the windows along the channel axis, transpose to
+`(batch, output_length, kernel · channels)`, multiply once in F32 against the
+weight transposed and reshaped to `(kernel · channels, outputs)`, transpose
+back, add the bias, and narrow. The construction serves symmetric explicit
+padding, `groups = 1` and `dilation = 1` only; the helper rejects any other
+`PaddingConfig1d` with a clear message rather than mis-padding. The fp32 torch
 reference computes the convolution products in F32 before storing F16; the
 torch F16 baseline's measured stem per-row RFE of 2.59540669e-4 is evidence
 that its accumulation is not F16-losing (conformance.md §6.1). Burn's F16 `conv1d`
-Direct path — the default with autotune disabled and the path used for every
-conformance number — accumulates in F16 (VERIFIED — burn
+Direct path — the default with autotune disabled — accumulated in F16
+(VERIFIED — burn
 `crates/burn-cubecl/src/kernel/conv/base.rs:40-41,82` and
 `crates/burn-cubecl/src/kernel/conv/direct.rs:22,66,75` at `b4c723732`;
 cubek `crates/cubek-convolution/src/kernels/forward/direct.rs:46,78,313`
-at `736edc96`). This was the measured 2.42× residual (spec §3,
+at `736edc96`). That was the measured 2.42× residual (spec §3,
 `crates/colcheia-whisper/results/conformance.md`).
 
-VERIFIED — compiles at the pin (scratch crate `m1-api-check`); the F32-arithmetic
-stem passes the golden at 1.0418×.
+VERIFIED — the construction compiles at the pin, its value test reproduces a
+host-side convolution for stride 1 and stride 2 at batch 2, and the
+F32-arithmetic stem passes the golden at **1.0492×** with the stem per-layer
+ratio at 1.0003× (`crates/colcheia-whisper/results/conformance.md`, "Stem as
+F32 unfold + GEMM"). The burn ops it uses are pinned at
+`b4c723732f2819c5952df1a54b9f587b6a3e477a` (`narrow`, `cat` and `slice` in
+`burn-tensor/src/tensor/api/base.rs`; `matmul` in
+`burn-tensor/src/tensor/api/numeric.rs`), and the F32 matmul accumulation at
+cubek `736edc96064e5a5e8ac3cd19d47dd41dfef842dd`,
+`crates/cubek-matmul/src/definition/elems.rs:29-48`.
 
 ### 4.3 WhisperEncoderBlock (pre-LN)
 

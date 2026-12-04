@@ -13,7 +13,8 @@ watchdog aborts at the 3 GiB process-tree RSS budget or 6 GiB of GTT growth
 (whichever is reached first); the host must have at least 40 GiB
 `MemAvailable` before and during the run. The full-length conformance results
 record a 1.79 GB process-tree RSS / 1.72 GB GTT-delta peak under a 12 GiB
-cgroup limit.
+cgroup limit; with the stem as an F32 unfold + GEMM (spec §4.2) the same
+sub-test peaks at 1.70 GB RSS / 1.80 GB GTT delta.
 The 40 GiB `MemAvailable` floor is a separate host-availability guard, not a
 measure of either cgroup use or GTT growth, and it is the probe's default for
 both builds. The autotune-on forward measured 7.0 GB process-tree RSS / 1.5 GB
@@ -69,7 +70,8 @@ autotuner is a default feature).
 `whisper-conform` runs the conformance sub-tests (`golden`, `frontend`,
 `property`) on the same container invocation. The full-length `golden` sub-test
 peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on the
-`--no-default-features` build, so it fits the smoke budget. Build it with
+`--no-default-features` build (1.70 GB / 1.80 GB with the stem as an F32
+unfold + GEMM), so it fits the smoke budget. Build it with
 `cargo build --locked --no-default-features --bin whisper-conform` and mount
 the binary at `/conform`; the candidate tensors are written under
 `results/raw/` in the mounted repository.
@@ -129,7 +131,9 @@ python3 scripts/pretune.py
 `whisper-rtf` times a full encoder forward and produces the instrumented
 breakdown; `scripts/run_rtf_measurement.py` drives it against the CTranslate2
 baseline in a throwaway container and writes the raw per-rep evidence under
-`results/raw/rtf-host/`. The measured record is `results/rtf.md`.
+`results/raw/rtf-host/`. The measured record is `results/rtf.md`; the stem
+runs as an F32 unfold + GEMM (spec §4.2) and the record carries the batch-1
+and batch-16 tables, the breakdown and the peaks.
 
 Build the candidate binary inside the pinned ROCm image as a release build with
 `--no-default-features` (the autotune-off path every conformance number uses):
