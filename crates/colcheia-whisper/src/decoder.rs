@@ -3,10 +3,14 @@
 mod attention;
 mod block;
 mod cache;
+mod generate;
+mod tokenizer;
 
 pub use attention::MultiHeadAttention;
 pub use block::WhisperDecoderBlock;
 pub use cache::{CacheError, KVCache};
+pub use generate::greedy_decode;
+pub use tokenizer::{whisper_tokenizer, WhisperTokenizer};
 
 use burn::module::{Module, Param};
 use burn::nn::{Embedding, EmbeddingConfig, LayerNorm, LayerNormConfig};
