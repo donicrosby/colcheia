@@ -165,7 +165,11 @@ breakdown; `scripts/run_rtf_measurement.py` drives it against the CTranslate2
 baseline in a throwaway container and writes the raw per-rep evidence under
 `results/raw/rtf-host/`. The measured record is `results/rtf.md`; the stem
 runs as an F32 unfold + GEMM (spec §4.2) and the record carries the batch-1
-and batch-16 tables, the breakdown and the peaks.
+and batch-16 tables, the breakdown and the peaks. Every attention figure in
+the record is the composed fallback's: with the Burn-CubeCL attention
+autotuner disabled (`--no-default-features`), the default attention strategy
+is the fallback, which materializes the scores, not the fused tile-DSL
+routine (`spec/m1-whisper-encoder.md` §4.4, build attribution, 2026-12-04).
 
 Build the candidate binary inside the pinned ROCm image as a release build with
 `--no-default-features` (the autotune-off path every conformance number uses):

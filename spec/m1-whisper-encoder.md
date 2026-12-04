@@ -498,6 +498,30 @@ seq=1500 and 20 heads of dim 64 is not measured. The spike 002 ratios
 `Unit(BlueprintStrategy::Inferred(()))`, not on the tile-DSL routines
 available at this pin. M1.4 logs the selected kernel.
 
+**Build attribution (2026-12-04).** The default above is the
+feature-on default. Every M1 figure — the conformance record and the RTF
+record alike — was taken on the autotune-off build
+(`--no-default-features`), where the same `Default` impl returns `Fallback`
+(`crates/burn-cubecl/src/kernel/attention/base.rs` at `b4c723732`: the
+`Autotune` arm sits behind `#[cfg(feature = "autotune")]`), and
+`ModuleOps::attention` passes that default (`crates/burn-cubecl/src/ops/module.rs:491-510`).
+The fallback materializes the attention scores — a matmul, a scalar
+multiply, a seven-kernel softmax and a matmul
+(`crates/burn-backend/src/backend/ops/modules/attention.rs:94-111`) — so
+the encoder's attention in every M1 number is the composed fallback, not a
+tile-DSL routine. LayerNorm is likewise nine composed kernels
+(`crates/burn-backend/src/backend/ops/modules/base.rs`, `layer_norm`). No
+build of this crate compiles `burn-fusion`:
+`cargo tree --locked --no-default-features -e features -i burn-cubecl --depth 0 -f '{p} [{f}]'`
+reads `[fft,hip,persistence,std]`, and the resolved package list carries no
+`fusion` crate. Whether the tile-DSL routines were ever timed on this
+device: a search of the spikes and the records
+(`git grep -n -i attention -- spikes notes crates/colcheia-whisper/results`)
+finds no engine run of them. The only attention timing on this device is
+spike 002's standalone cubek `launch_ref` cells (0.79-0.81 of torch SDPA,
+the `Unit` routine, at the older pins), which are not this build's
+dispatch; no engine number other than the fallback's exists.
+
 ### 4.5 WhisperEncoder (top-level)
 
 ```rust
@@ -963,7 +987,11 @@ verifiable.
    routines on gfx1151 is ASSUMED.** The source shows the path exists and
    the forward_serves check passes, but the actual runtime selection has
    not been profiled at these shapes on this device. M1.4 logs the winning
-   routine.
+   routine. **(2026-12-04.)** Resolved by the build, not by profiling: with
+   the autotune feature off, the strategy is `Fallback` and the tile-DSL
+   path is never reached (dispatch list, §4.4), so no M1 run selected a
+   tile-DSL attention routine. The only attention timing on this device is
+   spike 002's standalone cubek cells at the older pins.
 
 4. **The self-attention head-layout ordering is ASSUMED.** The
    reshape/swap_dims ordering from `(batch, seq, d_model)` to

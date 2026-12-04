@@ -526,6 +526,13 @@ measured RTF is the autotune-off build, no autotune-on RTF was obtained, and a
 cold-cache autotune-on forward is compile-bound. M2.1, the decoder module,
 follows the performance lane.
 
+**Attention attribution (2026-12-04).** The M1 figures' attention is burn's
+composed fallback: with the autotune feature off, the default
+`AttentionStrategy` is `Fallback`, which materializes the scores, not the
+fused tile-DSL routine the autotuner would race
+(`spec/m1-whisper-encoder.md` §4.4, build attribution). No M1 run selected a
+tile-DSL attention routine.
+
 ---
 
 #### M2: Whisper STT server (Weeks 8-14)
