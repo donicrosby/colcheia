@@ -94,8 +94,10 @@ stem per-layer ratio at 1.0003 (`crates/colcheia-whisper/results/conformance.md`
 - **Attention is about four fifths of a block** — 81.4 % of the sampled block
   at batch 1 and 80.4 % at batch 16; the block loop is 96.31 % of the
   instrumented forward at batch 1 and 95.93 % at batch 16.
-- **Batching gains 5.9 % at batch 16** — 0.585540 s per window against
-  0.622206 s at batch 1, 0.941×.
+- **Batching is an 11.2 % penalty at batch 16** — 0.363331 s per window
+  against 0.326819 s at batch 1, 1.112×; the stock `conv1d` stem's 5.9 % gain
+  (0.585540 s against 0.622206 s, 0.941×) does not survive the stem's removal
+  from the window (`crates/colcheia-whisper/results/rtf.md`).
 - **The autotuner's first run is compile-bound.** A cold-cache autotune-on
   forward never reached a tuner verdict inside the run's 600 s cap (78 kernel
   compilations in the window), and the warm-cache attempt's cap fired while the
