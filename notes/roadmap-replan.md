@@ -539,7 +539,7 @@ tile-DSL attention routine.
 
 | ID | Milestone | Depends on | Duration | Deliverable |
 |---|---|---|---|---|
-| M2.1 | Decoder module + beam/greedy | M1.1 | 1 w | Cross-attention decoder with KV cache, token sampling |
+| M2.1 | Decoder module + beam/greedy | M1.1 | 1 w | Cross-attention decoder with KV cache, token sampling. Measured: the decoder line — encoder + greedy decode of the golden mel, 444 tokens — is 5.725288 s median against CTranslate2 greedy's 1.025312 s → **5.584×**, ASSESS (`crates/colcheia-whisper/results/rtf.md`, "Decoder line (greedy, autotune off)") |
 | M2.2 | VAD-chunked long-form streaming | M2.1 | 1 w | Silero VAD port, chunk assembly, timestamp alignment |
 | M2.3 | OpenAI audio API | M2.2 | 1 w | `/v1/audio/transcriptions` endpoint, streaming response |
 | M2.4 | INT8 quantization | M2.1 | 1 w | cubek INT8 matmul + attention, weight quantization, accuracy validation |

@@ -90,7 +90,9 @@ same container invocation. The full-length `golden` sub-test
 peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on the
 `--no-default-features` build (1.70 GB / 1.80 GB with the stem as an F32
 unfold + GEMM), so it fits the smoke budget; the decoder sub-tests peak at
-1.7 GB process-tree RSS and 2.06 GiB (2.21 GB) GTT delta. Build it with
+1.7 GB process-tree RSS and 2.06 GiB (2.21 GB) GTT delta; the decoder line's
+decode run (encoder + greedy decode of the golden mel) peaks at 1.43 GiB
+(1.54 GB) process-tree RSS and 1.93 GiB (2.07 GB) GTT delta. Build it with
 `cargo build --locked --no-default-features --bin whisper-conform` and mount
 the binary at `/conform`; the candidate tensors are written under
 `results/raw/` in the mounted repository.
@@ -170,6 +172,14 @@ the record is the composed fallback's: with the Burn-CubeCL attention
 autotuner disabled (`--no-default-features`), the default attention strategy
 is the fallback, which materializes the scores, not the fused tile-DSL
 routine (`spec/m1-whisper-encoder.md` §4.4, build attribution, 2026-12-04).
+
+`whisper-rtf decode` measures the decoder line: the same window's encoder
+forward plus the production greedy decode of the fixture's 444 tokens against
+CTranslate2 `Whisper.generate(beam_size=1)` on the same mel, one interleaved
+session. Its tables — the end-to-end RTF and ratio (5.584×, ASSESS), the
+encoder/decoder breakdown and the measured 380 kernel launches per step — are
+the "Decoder line (greedy, autotune off)" section of the same
+`results/rtf.md`.
 
 Build the candidate binary inside the pinned ROCm image as a release build with
 `--no-default-features` (the autotune-off path every conformance number uses):

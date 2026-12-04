@@ -202,6 +202,183 @@ which is why the batch-1 snapshots carry a range and why the runner's own
 per-rep GTT-delta watchdog read zero against its per-call baseline. The
 batch-16 snapshots sit at a single value across all five reps.
 
+## Decoder line (greedy, autotune off)
+
+End-to-end timing for the conformant Burn encoder plus the production greedy
+decode loop (`WhisperEncoder` + `greedy_decode`, F16, autotune off) against
+CTranslate2 greedy transcription of the same mel, in a throwaway container.
+One session, interleaved arms, five timed repetitions after a ten-call
+warm-up, `client.sync()` before and after the encoder forward and around the
+decode loop.
+
+- Candidate: `whisper-rtf decode` from the pinned ROCm image
+  (`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c38750…b3f697`,
+  HIP 7.13.26183), built `--no-default-features`. The encoder forward is the
+  same window as the encoder line; the decoder is the production
+  `greedy_decode` loop over the fixture's 444 generated tokens (a run to the
+  448-position length cap — the fixture emits no end-of-text token, so this is
+  the worst case for a 30-second window, not a typical one). The KV cache is
+  allocated at batch 1 (spec §9.1).
+- Baseline: CTranslate2 4.8.2 `Whisper.generate` with `beam_size=1` (greedy
+  search) through the speakeasy image
+  (`ghcr.io/donicrosby/speakeasy:rocm`, CTranslate2 4.8.2, faster-whisper
+  1.2.1, torch 2.14.0+rocm10.1.0, HIP 7.16.26385), on the same
+  `(1, 128, 3000)` mel, primed with the same forced prefix
+  `[50258, 50259, 50360, 50364]` (the tokenizer's `sot_sequence` plus
+  `no_timestamps`), `max_length=448`. Wall clock between
+  `torch.cuda.synchronize()` brackets around the whole encode + decode call.
+- Both arms consume the same committed mel (`golden/mel_input_f16.npy`).
+- Arms interleave candidate, baseline, candidate, baseline …; every ratio is
+  against the baseline measured in the same session on the same GPU.
+- Quiet window: no GPU-device-holding container other than the arm's own above
+  10 % CPU, and no other bench or build. Every rep passed it
+  (`co_tenant_cpu_violations` empty); the clock read 2829–2900 MHz across the
+  reps.
+
+### RTF, batch 1 (encoder + greedy decoder)
+
+| Arm | Min (s) | Median (s) | RTF (median) = median / 30 | Repetitions (s) |
+|---|---:|---:|---:|---|
+| Burn encoder + greedy decoder, autotune off, F16 | 5.673327 | 5.725288 | 0.190843 | 5.707447, 5.725288, 5.673327, 8.189773, 5.745965 |
+| CTranslate2 4.8.2, greedy (`beam_size=1`), float16 | 1.022342 | 1.025312 | 0.034177 | 1.025312, 1.025862, 1.022342, 1.023262, 1.038743 |
+
+Ratio candidate / baseline, medians: **5.584×**; by minima: 5.549×. Decision
+rule §8.3 — below 2× is "worth building", at or above is ASSESS → **ASSESS**.
+The fourth candidate rep (8.190 s against 5.673–5.746 s) is the one outlier;
+min and median agree on the ratio.
+
+### Breakdown
+
+The candidate's encoder and decoder are timed apart in the same rep; the
+baseline's `generate` measures encode + decode as one call.
+
+| Quantity | Value |
+|---|---|
+| Encoder median | 0.358876 s (min 0.355164) |
+| Decoder median (444 generated tokens) | 5.365316 s (min 5.317435) |
+| Per-step mean (decoder median / 444) | 12.084 ms |
+| Tokens per second (444 / decoder median) | 82.75 |
+| End-to-end median | 5.725288 s |
+| RTF, end to end (median / 30) | 0.190843 |
+
+The decoder is the whole window: 93.7 % of the end-to-end median; the encoder
+is 6.3 %. The encoder re-measure is 0.358876 s median against the encoder
+line's recorded 0.326819 s (1.098×) — the same build and binary, measured in
+the same session.
+
+### Launch accounting (measured, not estimated)
+
+One production decode was run with the runtime's execution observer installed
+(`burn::cubecl::logging`, `ExecutionKind::Kernel`), outside the timed reps and
+after the warm-up. The runtime's `CUBECL_DEBUG_LOG` does **not** record
+per-launch dispatches — it sets the compilation and autotune log levels only
+(`crates/cubecl-runtime/src/config/env.rs` at the pin: `with_debug_log` calls
+`with_debug_levels(DebugLevels::DEBUG)`), and neither runs in an autotune-off
+build — so the count comes from the observer.
+
+447 forwards (the 3 prefix-prefill forwards plus 444 generated) issued
+**169 877** kernel dispatches → **380.0 per forward**, i.e. per step. The
+protocol's decoder median (5.365316 s for 444 steps) is 12.084 ms per step →
+**31.8 µs per launch** — arithmetic over the un-timed logging run, not a timed
+figure.
+
+By op family over the run: elemwise binary 54 538; cast 23 244; matmul 21 908
+(`CubeStagedMatmulKernel` 7 160 + `PlaneShuffleMatmulKernel` 14 748); reduce
+18 774; elemwise-scalar 14 751; unary-float 11 175; comparison 8 940;
+mask-fill 8 940; slice-assign 3 576; copy 3 576; select 447; fill 8.
+
+Spec §8.2 estimated ~20 launches per step per layer (4 layers → ~80 per step).
+The measured 380 per step is 4.75× that estimate: the estimate counted 2
+attention calls and 4 LayerNorms per layer, but the attention op is burn's
+composed fallback (a matmul, a scalar multiply, the seven-kernel softmax, a
+matmul over two attention calls per layer) and each LayerNorm is nine composed
+kernels, so the per-step launch count is what the composed graph issues, not
+the op count. The step is launch-bound at 380 launches of 31.8 µs each.
+
+### The step against the conformance record
+
+`results/conformance.md` records the same production loop at 117.8 ms per step
+(52.285 s for 444 steps, a single un-timed run). The protocol's timed reps
+measure 12.084 ms per step — the same quantity, 9.8× apart. The loop is
+unchanged between the two. Three measurements bound the difference:
+
+- The protocol's ten warm-ups compile and warm every kernel the decode reaches
+  before any timed rep; the conformance figure is a single un-timed run whose
+  kernels were cold. A cold-cache first decode measures 13.0 s of decoder wall
+  (29 ms/step) against 5.9 s warm (13 ms/step), so first-use compilation adds
+  about 7 s to a single run — part of the 52.285 s, not all of it.
+- The same sub-test (`whisper-conform decoder-greedy`) re-run on this box now
+  reports 11.565 s (26.0 ms/step), 4.5× below the recorded 52.285 s, with no
+  code change.
+- The step syncs once per step and is launch-bound, so its wall follows the
+  device's per-kernel time. The reps here ran at 2829–2900 MHz; the
+  conformance record does not carry its run's device clock.
+
+The part of the 52.285 s that neither cold compilation nor a clock record
+accounts for is **not attributable** from the available evidence — the
+conformance run traced neither — so it is recorded as not attributable rather
+than backfilled. The design estimate (spec §8.2: ~10 ms/step) matches the
+warmed measurement (12.084 ms/step); the single-run figure is the outlier.
+
+### Peaks
+
+- Process-tree RSS peak **1.430 GiB (1.536 GB)**, GTT-delta peak
+  **1.930 GiB (2.072 GB)**, under the documented 12 GiB cgroup with a 10 GiB
+  RSS / 6 GiB GTT-delta probe budget (probe record
+  `results/raw/rtf-host/decode-probe.jsonl`, return 0). The decoder's own
+  footprint (spec §9.1: ~343.8 MB parameters plus the batch-1 cache) sits
+  inside the whole-model figure; the cache is allocated at batch 1.
+- The integrated runner's per-rep watchdog read the candidate's cgroup memory
+  (`docker stats`) at a 0.31 GB peak and a GTT delta of 0 against its per-call
+  baseline — the model loads at service start, before the timed calls, so the
+  per-call GTT delta is zero and the whole-run probe above is the figure.
+
+### Co-tenant snapshots per rep
+
+Every timed rep carried the bench-rule snapshot; the ranges across the five
+candidate and five baseline reps:
+
+| Field | Range |
+|---|---|
+| `docker stats --no-stream`, GPU holders | comfyui 0.53–0.87 %, insanely-fast-whisper-rocm 0.10–0.17 %, lemonade 0.01–5.85 %, lemonade-server 3.70–5.87 %, speakeasy 0.07–0.14 % |
+| co-tenant CPU violations (> 10 %) | none |
+| `gpu_busy_percent` (recorded, not gated) | 100 |
+| `pp_dpm_sclk` active level | 2829–2900 MHz |
+| `mem_info_gtt_used` | 24 158 425 088 bytes (constant) |
+| `mem_info_vram_used` | 452 591 616 bytes (constant) |
+| host `MemAvailable` | 90.7–91.0 GB |
+| host load average (1 min) | 5.41–6.88 |
+
+### Not measured (decoder line)
+
+- The frontend (audio → mel), §7.4's stage 1: this window starts at the
+  committed mel input, as the encoder line's does.
+- The autotune-on decoder line: no tuned decoder number exists for the same
+  reason the encoder line has none (the pre-tune does not complete).
+- An isolated per-launch floor (a trivial kernel's cost on this box): the
+  31.8 µs per-launch figure is the step time divided by the measured launch
+  count, not an isolated launch measurement.
+- The decoder's own isolated footprint: the probe is whole-process.
+- The exact split of the conformance record's 52.285 s (see above).
+- The decode line at batch > 1.
+
+### Deviations (decoder line)
+
+- The conformance loop's 117.8 ms/step and the protocol's 12.084 ms/step are
+  the same quantity, 9.8× apart; the explanation and its bounds are above, and
+  the residual is recorded as not attributable.
+- Spec §8.1 names the baseline call as `model.generate(features, max_length=448,
+  beam_size=1, return_scores=False)`; `prompts` is a required argument at the
+  pin and is filled here with the tokenizer's `sot_sequence` plus
+  `no_timestamps` — the same forced prefix the candidate decodes from.
+- The per-launch count is measured through the runtime's execution observer,
+  not through `CUBECL_DEBUG_LOG`: the debug log sets the compilation and
+  autotune log levels only, and neither runs in this autotune-off build.
+- The candidate's encoder time (0.358876 s median) is a same-session
+  re-measure, 1.098× the encoder line's recorded 0.326819 s.
+- The candidate's fourth rep (8.190 s) is an outlier; the median is unaffected
+  and min and median agree.
+
 ## Autotune on, warm cache
 
 The autotuner is a default feature of the crate (`autotune = ["burn/autotune"]`).

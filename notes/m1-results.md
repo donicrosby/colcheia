@@ -128,4 +128,9 @@ stem's route is settled — the in-tree F32 unfold + GEMM construction
 encoder line from 2.840× to 1.455× the CTranslate2 baseline at batch 1 and
 moved the decision rule from ASSESS to "worth building". The next lane is
 **M2.1, the decoder module** (cross-attention decoder with KV cache and token
-sampling).
+sampling). The decoder line is measured: the encoder plus the production
+greedy decode of the golden mel runs to the 448-position cap — 444 generated
+steps at 12.084 ms each — for a 5.725288 s median against CTranslate2 greedy's
+1.025312 s, a **5.584×** ratio and an ASSESS decision
+(`crates/colcheia-whisper/results/rtf.md`, "Decoder line (greedy, autotune
+off)"). The step is launch-bound at 380 measured kernel launches per step.
