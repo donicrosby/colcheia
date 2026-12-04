@@ -10,7 +10,7 @@ pub use cache::{CacheError, KVCache};
 
 use burn::module::{Module, Param};
 use burn::nn::{Embedding, EmbeddingConfig, LayerNorm, LayerNormConfig};
-use burn::tensor::{DType, Device, Tensor};
+use burn::tensor::{DType, Device, DeviceError, Tensor};
 
 use crate::encoder::D_MODEL;
 
@@ -51,14 +51,12 @@ pub struct DecoderPositions {
 
 impl WhisperDecoder {
     /// Initialize decoder modules on `device` with F16 parameters.
-    pub fn new(device: &Device) -> Self {
+    pub fn new(device: &Device) -> Result<Self, DeviceError> {
         let mut decoder_device = device.clone();
         if decoder_device.settings().float_dtype != burn::tensor::FloatDType::F16 {
-            decoder_device
-                .configure(burn::tensor::FloatDType::F16)
-                .expect("decoder device must support F16");
+            decoder_device.configure(burn::tensor::FloatDType::F16)?;
         }
-        Self {
+        Ok(Self {
             embed_tokens: EmbeddingConfig::new(VOCAB_SIZE, D_MODEL).init(&decoder_device),
             embed_positions: DecoderPositions {
                 weight: Param::from_tensor(Tensor::zeros(
@@ -70,7 +68,7 @@ impl WhisperDecoder {
                 .map(|_| WhisperDecoderBlock::new(&decoder_device))
                 .collect(),
             layer_norm: LayerNormConfig::new(D_MODEL).init(&decoder_device),
-        }
+        })
     }
 
     /// Run one teacher-forced or incremental decoder forward pass.

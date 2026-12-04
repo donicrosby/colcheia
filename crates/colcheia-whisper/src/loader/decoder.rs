@@ -27,7 +27,8 @@ pub fn load_decoder(
         .remap(key_remapper())
         .with_from_adapter(PyTorchToBurnAdapter)
         .allow_partial(true);
-    let mut decoder = WhisperDecoder::new(&decoder_device);
+    let mut decoder = WhisperDecoder::new(&decoder_device)
+        .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
     let result = ModuleSnapshot::load_from(&mut decoder, &mut store)?;
     if !result.errors.is_empty()
         || !result.missing.is_empty()
