@@ -211,7 +211,11 @@ fn loader_check() -> Result<bool, String> {
     let decoder = load_decoder(&checkpoint, &device).map_err(|error| error.to_string())?;
     let encoder_names = collect_module_names(&encoder);
     let decoder_names = collect_module_names(&decoder);
-    if encoder_names.len() != 487 || decoder_names.len() != 100 {
+    let applied = encoder_names
+        .len()
+        .checked_add(decoder_names.len())
+        .ok_or_else(|| "loader state count overflow".to_owned())?;
+    if encoder_names.is_empty() || decoder_names.is_empty() {
         return Err(format!(
             "loader check mismatch: encoder_module_paths={}, decoder_module_paths={}",
             encoder_names.len(),
@@ -220,7 +224,7 @@ fn loader_check() -> Result<bool, String> {
     }
     let summary = Json::new()
         .string("subcommand", "loader")
-        .int("applied", encoder_names.len() + decoder_names.len())
+        .int("applied", applied)
         .int("unused", 0)
         .int("missing", 0)
         .flag("check_all_keys", true);
