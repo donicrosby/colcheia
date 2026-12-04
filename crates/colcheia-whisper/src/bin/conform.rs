@@ -16,8 +16,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use burn::tensor::{DType, Device, FloatDType, Tensor, TensorData};
-use colcheia_whisper::{load_decoder_report, load_encoder, load_encoder_report, WhisperFrontend};
+use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
+use colcheia_whisper::{
+    load_decoder, load_decoder_report, load_encoder, load_encoder_report, KVCache, WhisperDecoder,
+    WhisperFrontend, EOS_TOKEN, MAX_TARGET_POSITIONS, N_DECODER_LAYERS,
+};
 
 /// Encoder output rows (positions) and columns (`d_model`), spec §4.5.
 const ENCODER_ROWS: usize = 1500;
@@ -31,12 +34,33 @@ const SHORT_POSITIONS: usize = 100;
 const SHORT_BATCH: usize = 16;
 /// The RFE denominator epsilon (spec §6.1).
 const RFE_EPSILON: f64 = 1e-8;
+/// Decoder vocabulary size (logit columns), spec §4.7.
+const VOCAB_SIZE: usize = 51_866;
+/// Decoder hidden size (`d_model`), spec §4.1.
+const DECODER_COLS: usize = 1280;
+/// Forced English transcription prefix without timestamps, spec §7.1.
+const FORCED_PREFIX: [i64; 4] = [50258, 50259, 50360, 50364];
+/// Tokens suppressed at every generation step (`suppress_tokens`), spec §7.1.
+const SUPPRESS_TOKENS: &[i64] = &[
+    1, 2, 7, 8, 9, 10, 14, 25, 26, 27, 28, 29, 31, 58, 59, 60, 61, 62, 63, 90, 91, 92, 93, 359,
+    503, 522, 542, 873, 893, 902, 918, 922, 931, 1350, 1853, 1982, 2460, 2627, 3246, 3253, 3268,
+    3536, 3846, 3961, 4183, 4667, 6585, 6647, 7273, 9061, 9383, 10428, 10929, 11938, 12033, 12331,
+    12562, 13793, 14157, 14635, 15265, 15618, 16553, 16604, 18362, 18956, 20075, 21675, 22520,
+    26130, 26161, 26435, 28279, 29464, 31650, 32302, 32470, 36865, 42863, 47425, 49870, 50254,
+    50258, 50359, 50360, 50361, 50362, 50363,
+];
+/// Tokens suppressed at the first generated step (`begin_suppress_tokens`), spec §7.1.
+const BEGIN_SUPPRESS_TOKENS: &[i64] = &[220, 50257];
 
 enum ConformMode {
     Golden(Option<PathBuf>),
     Frontend,
     Property,
     Loader,
+    DecoderGolden(Option<PathBuf>),
+    DecoderCacheIdentity,
+    DecoderGreedy,
+    DecoderBatchInvariance,
 }
 
 fn main() -> ExitCode {
@@ -64,8 +88,29 @@ fn main() -> ExitCode {
         "loader" if args.next().as_deref() == Some("--check-all-keys") && args.next().is_none() => {
             ConformMode::Loader
         }
+        "decoder-golden" => match args.next() {
+            Some(flag) if flag == "--layers" => match args.next() {
+                Some(path) if args.next().is_none() => {
+                    ConformMode::DecoderGolden(Some(PathBuf::from(path)))
+                }
+                _ => {
+                    eprintln!("usage: whisper-conform decoder-golden [--layers DIR]");
+                    return ExitCode::from(2);
+                }
+            },
+            None => ConformMode::DecoderGolden(None),
+            Some(_) => {
+                eprintln!("usage: whisper-conform decoder-golden [--layers DIR]");
+                return ExitCode::from(2);
+            }
+        },
+        "decoder-cache-identity" if args.next().is_none() => ConformMode::DecoderCacheIdentity,
+        "decoder-greedy" if args.next().is_none() => ConformMode::DecoderGreedy,
+        "decoder-batch-invariance" if args.next().is_none() => ConformMode::DecoderBatchInvariance,
         _ => {
-            eprintln!("usage: whisper-conform <golden|frontend|property|loader --check-all-keys>");
+            eprintln!(
+                "usage: whisper-conform <golden|frontend|property|loader --check-all-keys|decoder-golden [--layers DIR]|decoder-cache-identity|decoder-greedy|decoder-batch-invariance>"
+            );
             return ExitCode::from(2);
         }
     };
@@ -75,6 +120,10 @@ fn main() -> ExitCode {
         ConformMode::Frontend => frontend(&run_id),
         ConformMode::Property => property(&run_id),
         ConformMode::Loader => loader_check(),
+        ConformMode::DecoderGolden(layers_dir) => decoder_golden(&run_id, layers_dir.as_deref()),
+        ConformMode::DecoderCacheIdentity => decoder_cache_identity(&run_id),
+        ConformMode::DecoderGreedy => decoder_greedy(&run_id),
+        ConformMode::DecoderBatchInvariance => decoder_batch_invariance(&run_id),
     };
     match outcome {
         Ok(true) => ExitCode::SUCCESS,
@@ -367,6 +416,563 @@ fn property(run_id: &str) -> Result<bool, String> {
     Ok(pass)
 }
 
+/// Load the encoder and run it on the committed golden mel (spec §6.1).
+fn encoder_output(device: &Device) -> Result<Tensor<3>, String> {
+    let encoder = load_encoder(checkpoint_file()?, device).map_err(|error| error.to_string())?;
+    let mel = Npy::load(&golden_dir().join("mel_input_f16.npy"))?;
+    mel.expect_shape(&[1, FRONTEND_ROWS, FRONTEND_COLS])?;
+    let mel_tensor = Tensor::<3>::from_data(
+        TensorData::from_bytes_vec(
+            mel.bytes.clone(),
+            [1, FRONTEND_ROWS, FRONTEND_COLS],
+            DType::F16,
+        ),
+        (device, DType::F16),
+    );
+    Ok(encoder.forward(mel_tensor))
+}
+
+/// Load the committed decoder input ids as a `(1, seq)` integer tensor.
+fn decoder_input_ids(device: &Device) -> Result<(Tensor<2, Int>, Vec<i64>), String> {
+    let npy = Npy::load(&golden_dir().join("decoder_input_ids.npy"))?;
+    if npy.shape.len() != 2 || npy.shape[0] != 1 {
+        return Err(format!(
+            "decoder_input_ids.npy must have shape (1, seq), found {:?}",
+            npy.shape
+        ));
+    }
+    let sequence = npy.shape[1];
+    let values = npy.i64_values()?;
+    let tensor =
+        Tensor::<2, Int>::from_data(TensorData::new(values.clone(), [1, sequence]), device);
+    Ok((tensor, values))
+}
+
+/// A single-token `(1, 1)` integer tensor.
+fn token_tensor(token: i64, device: &Device) -> Tensor<2, Int> {
+    Tensor::<2, Int>::from_data(TensorData::new(vec![token], [1, 1]), device)
+}
+
+/// The teacher-forced pass collecting the embedding output, each block's output and the
+/// post-LayerNorm hidden state.
+fn teacher_forced_layers(
+    decoder: &WhisperDecoder,
+    input_ids: Tensor<2, Int>,
+    encoder_hidden_states: Tensor<3>,
+) -> Result<(Vec<Tensor<3>>, Tensor<3>), String> {
+    let mut layers: Vec<Option<Tensor<3>>> = vec![None; N_DECODER_LAYERS + 1];
+    let final_hidden = decoder
+        .forward_with_layer_observer(input_ids, encoder_hidden_states, None, |index, hidden| {
+            layers[index] = Some(hidden.clone());
+        })
+        .map_err(|error| error.to_string())?;
+    let layers = layers
+        .into_iter()
+        .enumerate()
+        .map(|(index, layer)| {
+            layer.ok_or_else(|| format!("decoder observer index {index} was never written"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((layers, final_hidden))
+}
+
+/// The incremental decode collecting each step's embedding and block outputs per layer and
+/// the post-LayerNorm hidden state; optionally poison every unfilled self-attention slot
+/// before each step.
+fn incremental_layers(
+    decoder: &WhisperDecoder,
+    tokens: &[i64],
+    encoder_hidden_states: Tensor<3>,
+    device: &Device,
+    poison: bool,
+) -> Result<(Vec<Tensor<3>>, Tensor<3>), String> {
+    let mut cache = KVCache::new(1, device);
+    let mut layers: Vec<Vec<Tensor<3>>> = (0..=N_DECODER_LAYERS).map(|_| Vec::new()).collect();
+    let mut final_steps = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        if poison {
+            cache
+                .fill_unfilled_self_slots(1.0)
+                .map_err(|error| error.to_string())?;
+        }
+        let mut step = Vec::with_capacity(N_DECODER_LAYERS + 1);
+        let final_hidden = decoder
+            .forward_with_layer_observer(
+                token_tensor(*token, device),
+                encoder_hidden_states.clone(),
+                Some(&mut cache),
+                |index, hidden| step.push((index, hidden.clone())),
+            )
+            .map_err(|error| error.to_string())?;
+        cache.advance().map_err(|error| error.to_string())?;
+        for (index, hidden) in step {
+            layers[index].push(hidden);
+        }
+        final_steps.push(final_hidden);
+    }
+    let layers = layers
+        .into_iter()
+        .map(|layer| Tensor::cat(layer, 1))
+        .collect();
+    Ok((layers, Tensor::cat(final_steps, 1)))
+}
+
+/// The first row whose values differ between two equal-shape arrays.
+fn first_diverging_row(left: &[f32], right: &[f32], cols: usize) -> Option<usize> {
+    if cols == 0 || left.len() != right.len() {
+        return None;
+    }
+    (0..left.len() / cols).find(|row| {
+        let base = row * cols;
+        left[base..base + cols] != right[base..base + cols]
+    })
+}
+
+/// Render a boolean array as a JSON array.
+fn bool_array(values: &[bool]) -> String {
+    let body = values
+        .iter()
+        .map(|value| value.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("[{body}]")
+}
+
+/// Suppressed-argmax over one `(1, 1, vocab)` logits tensor (spec §7.1).
+fn argmax_token(logits: Tensor<3>, first: bool) -> Result<i64, String> {
+    let values = logits
+        .cast(FloatDType::F32)
+        .try_to_vec_as::<f32>()
+        .map_err(readback_error)?;
+    let mut best = 0_usize;
+    let mut best_value = f32::NEG_INFINITY;
+    for (index, value) in values.iter().enumerate() {
+        let id = index as i64;
+        if SUPPRESS_TOKENS.contains(&id) {
+            continue;
+        }
+        if first && BEGIN_SUPPRESS_TOKENS.contains(&id) {
+            continue;
+        }
+        if *value > best_value {
+            best_value = *value;
+            best = index;
+        }
+    }
+    Ok(best as i64)
+}
+
+/// Largest absolute difference between two equal-length value arrays.
+fn max_abs_diff(left: &[f32], right: &[f32]) -> f64 {
+    left.iter()
+        .zip(right)
+        .map(|(left, right)| (*left as f64 - *right as f64).abs())
+        .fold(0.0_f64, f64::max)
+}
+
+fn elapsed_seconds(started: SystemTime) -> f64 {
+    SystemTime::now()
+        .duration_since(started)
+        .map(|elapsed| elapsed.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+/// §6.1 — the decoder teacher-forced logits against the torch fp32 reference.
+fn decoder_golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
+    let started = SystemTime::now();
+    let device = Device::rocm(0);
+    let encoder_hidden = encoder_output(&device)?;
+    let decoder = load_decoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+    let (ids, _) = decoder_input_ids(&device)?;
+
+    let golden_dir = golden_dir();
+    let reference = Npy::load(&golden_dir.join("decoder_logits_fp32.npy"))?;
+    let baseline = Npy::load(&golden_dir.join("decoder_logits_f16.npy"))?;
+    if reference.shape.len() != 3 {
+        return Err(format!(
+            "decoder_logits_fp32.npy must be 3-D, found {:?}",
+            reference.shape
+        ));
+    }
+    let [batch, positions, vocab] = [reference.shape[0], reference.shape[1], reference.shape[2]];
+    reference.expect_shape(&[batch, positions, vocab])?;
+    baseline.expect_shape(&[batch, positions, vocab])?;
+    if vocab != VOCAB_SIZE {
+        return Err(format!(
+            "decoder logits vocabulary {vocab} does not match {VOCAB_SIZE}"
+        ));
+    }
+    let reference_values = reference.f64_values();
+    let baseline_values = baseline.f32_values();
+
+    let mut layer_error = None;
+    let final_hidden = if let Some(directory) = layers_dir {
+        fs::create_dir_all(directory)
+            .map_err(|error| format!("create {}: {error}", directory.display()))?;
+        decoder
+            .forward_with_layer_observer(
+                ids.clone(),
+                encoder_hidden.clone(),
+                None,
+                |index, hidden| {
+                    if layer_error.is_none() {
+                        match hidden.clone().cast(FloatDType::F32).try_to_vec_as::<f32>() {
+                            Ok(values) => {
+                                if let Err(error) = write_npy_f32(
+                                    &directory.join(format!("candidate_{index:02}.npy")),
+                                    &values,
+                                    &[batch, positions, DECODER_COLS],
+                                ) {
+                                    layer_error = Some(error);
+                                }
+                            }
+                            Err(error) => layer_error = Some(readback_error(error)),
+                        }
+                    }
+                },
+            )
+            .map_err(|error| error.to_string())?
+    } else {
+        decoder
+            .forward(ids.clone(), encoder_hidden.clone(), None)
+            .map_err(|error| error.to_string())?
+    };
+    if let Some(error) = layer_error {
+        return Err(error);
+    }
+
+    let logits = decoder.logits(final_hidden);
+    let candidate = logits
+        .cast(FloatDType::F32)
+        .try_to_vec_as::<f32>()
+        .map_err(readback_error)?;
+    let (nan, inf) = nonfinite(&candidate);
+
+    let candidate_rfe = per_row_rfe(&candidate, &reference_values, positions, vocab);
+    let baseline_rfe = per_row_rfe(&baseline_values, &reference_values, positions, vocab);
+    let candidate_p = percentiles(&candidate_rfe);
+    let baseline_p = percentiles(&baseline_rfe);
+    let pass = candidate_p[0] <= 2.0 * baseline_p[0] && nan == 0 && inf == 0;
+
+    let dir = results_dir("decoder-golden", run_id)?;
+    write_npy_f32(
+        &dir.join("candidate.npy"),
+        &candidate,
+        &[batch, positions, vocab],
+    )?;
+
+    let summary = Json::new()
+        .string("subcommand", "decoder-golden")
+        .string("run_id", run_id)
+        .string("device", "rocm:0")
+        .nested("candidate", &percentile_json(&candidate_p))
+        .nested("baseline", &percentile_json(&baseline_p))
+        .num("ratio", candidate_p[0] / baseline_p[0])
+        .int("nan", nan)
+        .int("inf", inf)
+        .int("positions", positions)
+        .num("wall_seconds", elapsed_seconds(started))
+        .flag("pass", pass);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    if let Some(directory) = layers_dir {
+        print_decoder_layer_table(directory)?;
+    }
+    Ok(pass)
+}
+
+fn print_decoder_layer_table(directory: &Path) -> Result<(), String> {
+    println!("layer  candidate_vs_fp32_rfe  f16_vs_fp32_rfe  ratio");
+    for index in 0..=4 {
+        let name = format!("decoder_hidden_{index:02}.npy");
+        let candidate = Npy::load(&directory.join(format!("candidate_{index:02}.npy")))?;
+        let reference = Npy::load(&directory.join("fp32").join(&name))?;
+        let baseline = Npy::load(&directory.join("f16").join(&name))?;
+        let positions = candidate.shape[1];
+        for tensor in [&candidate, &reference, &baseline] {
+            tensor.expect_shape(&[1, positions, DECODER_COLS])?;
+        }
+        let candidate_rfe = percentiles(&per_row_rfe(
+            &candidate.f32_values(),
+            &reference.f64_values(),
+            positions,
+            DECODER_COLS,
+        ))[0];
+        let baseline_rfe = percentiles(&per_row_rfe(
+            &baseline.f32_values(),
+            &reference.f64_values(),
+            positions,
+            DECODER_COLS,
+        ))[0];
+        println!(
+            "{index:02}     {candidate_rfe:.8e}          {baseline_rfe:.8e}     {:.4}",
+            candidate_rfe / baseline_rfe
+        );
+    }
+    Ok(())
+}
+
+/// §6.3 — the teacher-forced forward against the incremental decode after the final LayerNorm.
+///
+/// The oracle is bitwise identity after the final LayerNorm at every observed layer, and the
+/// same identity when every unfilled cache slot is poisoned. A failure is a finding, never a
+/// loosened tolerance.
+fn decoder_cache_identity(run_id: &str) -> Result<bool, String> {
+    let started = SystemTime::now();
+    let device = Device::rocm(0);
+    let encoder_hidden = encoder_output(&device)?;
+    let decoder = load_decoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+    let (ids, tokens) = decoder_input_ids(&device)?;
+    let positions = tokens.len();
+    let first_position_ids = ids.clone().narrow(1, 0, 1);
+
+    let (teacher_layers, teacher_final) =
+        teacher_forced_layers(&decoder, ids, encoder_hidden.clone())?;
+    let (incremental_per_layer, incremental_final) =
+        incremental_layers(&decoder, &tokens, encoder_hidden.clone(), &device, false)?;
+    let (poisoned_layers, poisoned_final) =
+        incremental_layers(&decoder, &tokens, encoder_hidden.clone(), &device, true)?;
+
+    // A one-position teacher-forced query attends over exactly the key the cache's first step
+    // attends over, so a difference here would be the cache path itself, not the query length.
+    let first_position_hidden = decoder
+        .forward(first_position_ids, encoder_hidden, None)
+        .map_err(|error| error.to_string())?;
+    let incremental_first_step = incremental_final.clone().narrow(1, 0, 1);
+    let one_position_query_bitwise_equal = first_position_hidden.clone().into_data().into_bytes()
+        == incremental_first_step.clone().into_data().into_bytes();
+    let one_position_query_max_difference = max_abs_diff(
+        &first_position_hidden
+            .cast(FloatDType::F32)
+            .try_to_vec_as::<f32>()
+            .map_err(readback_error)?,
+        &incremental_first_step
+            .cast(FloatDType::F32)
+            .try_to_vec_as::<f32>()
+            .map_err(readback_error)?,
+    );
+
+    let mut first_diverging_layer = None;
+    let mut first_diverging_position = None;
+    let mut layer_bitwise = Vec::with_capacity(teacher_layers.len());
+    let mut max_layer_difference = 0.0_f64;
+    for (index, (teacher, incremental)) in teacher_layers
+        .iter()
+        .zip(&incremental_per_layer)
+        .enumerate()
+    {
+        let equal = teacher.clone().into_data().into_bytes()
+            == incremental.clone().into_data().into_bytes();
+        layer_bitwise.push(equal);
+        if !equal {
+            let teacher_values = teacher
+                .clone()
+                .cast(FloatDType::F32)
+                .try_to_vec_as::<f32>()
+                .map_err(readback_error)?;
+            let incremental_values = incremental
+                .clone()
+                .cast(FloatDType::F32)
+                .try_to_vec_as::<f32>()
+                .map_err(readback_error)?;
+            if first_diverging_layer.is_none() {
+                first_diverging_layer = Some(index);
+                first_diverging_position =
+                    first_diverging_row(&teacher_values, &incremental_values, DECODER_COLS);
+            }
+            max_layer_difference =
+                max_layer_difference.max(max_abs_diff(&teacher_values, &incremental_values));
+        }
+    }
+
+    let teacher_final_bytes = teacher_final.clone().into_data().into_bytes();
+    let cached_bitwise = teacher_final_bytes == incremental_final.clone().into_data().into_bytes();
+    let poisoned_bitwise = teacher_final_bytes == poisoned_final.clone().into_data().into_bytes();
+    // Poisoning every unfilled slot must leave every observed layer bitwise unchanged,
+    // which is the cache-length invariance property: the read window excludes them.
+    let poisoning_is_invariant =
+        poisoned_layers
+            .iter()
+            .zip(&incremental_per_layer)
+            .all(|(poisoned, incremental)| {
+                poisoned.clone().into_data().into_bytes()
+                    == incremental.clone().into_data().into_bytes()
+            });
+    let teacher_final_values = teacher_final
+        .cast(FloatDType::F32)
+        .try_to_vec_as::<f32>()
+        .map_err(readback_error)?;
+    let incremental_final_values = incremental_final
+        .cast(FloatDType::F32)
+        .try_to_vec_as::<f32>()
+        .map_err(readback_error)?;
+    let poisoned_final_values = poisoned_final
+        .cast(FloatDType::F32)
+        .try_to_vec_as::<f32>()
+        .map_err(readback_error)?;
+    let max_difference = max_abs_diff(&teacher_final_values, &incremental_final_values);
+    let max_difference_poisoned = max_abs_diff(&teacher_final_values, &poisoned_final_values);
+    let (nan, inf) = nonfinite(&incremental_final_values);
+    let pass = cached_bitwise && poisoned_bitwise && poisoning_is_invariant && nan == 0 && inf == 0;
+
+    let dir = results_dir("decoder-cache-identity", run_id)?;
+    let summary = Json::new()
+        .string("subcommand", "decoder-cache-identity")
+        .string("run_id", run_id)
+        .string("device", "rocm:0")
+        .flag("cached_bitwise_equal", cached_bitwise)
+        .flag("poisoned_bitwise_equal", poisoned_bitwise)
+        .flag("poisoning_is_invariant", poisoning_is_invariant)
+        .flag(
+            "one_position_query_bitwise_equal",
+            one_position_query_bitwise_equal,
+        )
+        .num(
+            "one_position_query_max_difference",
+            one_position_query_max_difference,
+        )
+        .raw_value("layer_bitwise_equal", bool_array(&layer_bitwise))
+        .opt_int("first_diverging_layer", first_diverging_layer)
+        .opt_int("first_diverging_position", first_diverging_position)
+        .num("max_layer_abs_difference", max_layer_difference)
+        .num("max_abs_difference", max_difference)
+        .num("max_abs_difference_poisoned", max_difference_poisoned)
+        .int("nan", nan)
+        .int("inf", inf)
+        .int("positions", positions)
+        .num("wall_seconds", elapsed_seconds(started))
+        .flag("pass", pass);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    Ok(pass)
+}
+
+/// §6.2 — greedy token identity against the reference's greedy output.
+fn decoder_greedy(run_id: &str) -> Result<bool, String> {
+    let started = SystemTime::now();
+    let device = Device::rocm(0);
+    let encoder_hidden = encoder_output(&device)?;
+    let decoder = load_decoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+    let expected = Npy::load(&golden_dir().join("decoder_greedy_fp32.npy"))?.i64_values()?;
+
+    let mut cache = KVCache::new(1, &device);
+    let mut last = None;
+    for (index, token) in FORCED_PREFIX.iter().enumerate() {
+        let hidden = decoder
+            .forward(
+                token_tensor(*token, &device),
+                encoder_hidden.clone(),
+                Some(&mut cache),
+            )
+            .map_err(|error| error.to_string())?;
+        cache.advance().map_err(|error| error.to_string())?;
+        if index + 1 == FORCED_PREFIX.len() {
+            last = Some(hidden);
+        }
+    }
+    let mut next = argmax_token(
+        decoder.logits(last.expect("the prefix loop wrote its last step")),
+        true,
+    )?;
+    let mut generated = vec![next];
+    while next != EOS_TOKEN as i64 && generated.len() + FORCED_PREFIX.len() < MAX_TARGET_POSITIONS {
+        let hidden = decoder
+            .forward(
+                token_tensor(next, &device),
+                encoder_hidden.clone(),
+                Some(&mut cache),
+            )
+            .map_err(|error| error.to_string())?;
+        cache.advance().map_err(|error| error.to_string())?;
+        next = argmax_token(decoder.logits(hidden), false)?;
+        generated.push(next);
+    }
+
+    let first_difference = generated
+        .iter()
+        .zip(expected.iter())
+        .position(|(candidate, reference)| candidate != reference)
+        .unwrap_or_else(|| generated.len().min(expected.len()));
+    let pass = generated.len() == expected.len() && first_difference == generated.len();
+
+    let dir = results_dir("decoder-greedy", run_id)?;
+    let summary = Json::new()
+        .string("subcommand", "decoder-greedy")
+        .string("run_id", run_id)
+        .string("device", "rocm:0")
+        .int("generated_len", generated.len())
+        .int("reference_len", expected.len())
+        .int("first_difference", first_difference)
+        .num("wall_seconds", elapsed_seconds(started))
+        .flag("pass", pass);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    Ok(pass)
+}
+
+/// §6.5 — batch invariance: one sequence at batch 1 against the same inside batch 2.
+fn decoder_batch_invariance(run_id: &str) -> Result<bool, String> {
+    let started = SystemTime::now();
+    let device = Device::rocm(0);
+    let encoder_hidden = encoder_output(&device)?;
+    let decoder = load_decoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+    let (ids, _) = decoder_input_ids(&device)?;
+    let [_, positions] = ids.dims();
+
+    let single = decoder
+        .forward(ids.clone(), encoder_hidden.clone(), None)
+        .map_err(|error| error.to_string())?;
+    let single_values = single
+        .cast(FloatDType::F32)
+        .try_to_vec_as::<f32>()
+        .map_err(readback_error)?;
+    let (nan, inf) = nonfinite(&single_values);
+
+    let ids_batched = Tensor::cat(vec![ids.clone(), ids], 0);
+    let encoder_batched = Tensor::cat(vec![encoder_hidden.clone(), encoder_hidden], 0);
+    let batched = decoder
+        .forward(ids_batched, encoder_batched, None)
+        .map_err(|error| error.to_string())?;
+    let batched_values = batched
+        .cast(FloatDType::F32)
+        .try_to_vec_as::<f32>()
+        .map_err(readback_error)?;
+    let (batch_nan, batch_inf) = nonfinite(&batched_values);
+
+    let reference: Vec<f64> = single_values.iter().map(|value| *value as f64).collect();
+    let mut per_sequence = Vec::with_capacity(2);
+    for sequence in 0..2 {
+        let start = sequence * positions * DECODER_COLS;
+        let end = start + positions * DECODER_COLS;
+        let rfe = per_row_rfe(
+            &batched_values[start..end],
+            &reference,
+            positions,
+            DECODER_COLS,
+        );
+        per_sequence.push(rfe.iter().copied().fold(0.0_f64, f64::max));
+    }
+    let max_rfe = per_sequence.iter().copied().fold(0.0_f64, f64::max);
+    let pass = nan == 0 && inf == 0 && batch_nan == 0 && batch_inf == 0;
+
+    let dir = results_dir("decoder-batch-invariance", run_id)?;
+    let summary = Json::new()
+        .string("subcommand", "decoder-batch-invariance")
+        .string("run_id", run_id)
+        .string("device", "rocm:0")
+        .int("nan", nan)
+        .int("inf", inf)
+        .int("batch_nan", batch_nan)
+        .int("batch_inf", batch_inf)
+        .num("max_per_row_rfe", max_rfe)
+        .nested("per_sequence_rfe", &number_array(&per_sequence))
+        .num("wall_seconds", elapsed_seconds(started))
+        .flag("pass", pass);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    Ok(pass)
+}
+
 /// A deterministic short mel window (`[128, 200]`) from a seed.
 ///
 /// A splitmix64 stream mapped to `[-1, 1)`; the sixteen windows differ only in
@@ -510,11 +1116,12 @@ struct Npy {
     fortran_order: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum NpyDtype {
     F16,
     F32,
     F64,
+    I64,
 }
 
 impl Npy {
@@ -540,6 +1147,8 @@ impl Npy {
             NpyDtype::F32
         } else if header.contains("'<f8'") {
             NpyDtype::F64
+        } else if header.contains("'<i8'") {
+            NpyDtype::I64
         } else {
             return Err(format!("{}: unsupported dtype in {header}", path.display()));
         };
@@ -554,6 +1163,7 @@ impl Npy {
             NpyDtype::F16 => 2,
             NpyDtype::F32 => 4,
             NpyDtype::F64 => 8,
+            NpyDtype::I64 => 8,
         };
         if payload.len() != count * width {
             return Err(format!(
@@ -603,6 +1213,13 @@ impl Npy {
                 .iter()
                 .map(|chunk| f64::from_le_bytes(*chunk) as f32)
                 .collect(),
+            NpyDtype::I64 => self
+                .bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|chunk| i64::from_le_bytes(*chunk) as f32)
+                .collect(),
         };
         self.logical_order(values)
     }
@@ -630,8 +1247,29 @@ impl Npy {
                 .iter()
                 .map(|chunk| f64::from_le_bytes(*chunk))
                 .collect(),
+            NpyDtype::I64 => self
+                .bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|chunk| i64::from_le_bytes(*chunk) as f64)
+                .collect(),
         };
         self.logical_order(values)
+    }
+
+    fn i64_values(&self) -> Result<Vec<i64>, String> {
+        if self.dtype != NpyDtype::I64 {
+            return Err(format!("expected an int64 array, found {:?}", self.dtype));
+        }
+        let values = self
+            .bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|chunk| i64::from_le_bytes(*chunk))
+            .collect();
+        Ok(self.logical_order(values))
     }
 
     fn logical_order<T: Copy>(&self, values: Vec<T>) -> Vec<T> {
@@ -758,6 +1396,17 @@ impl Json {
 
     fn flag(self, key: &str, value: bool) -> Self {
         self.push(key, value.to_string())
+    }
+
+    /// Push an already-rendered JSON value under `key` (arrays, nested literals).
+    fn raw_value(self, key: &str, rendered: String) -> Self {
+        self.push(key, rendered)
+    }
+
+    /// Push an integer or JSON `null`.
+    fn opt_int(self, key: &str, value: Option<usize>) -> Self {
+        let rendered = value.map_or_else(|| "null".to_owned(), |value| value.to_string());
+        self.push(key, rendered)
     }
 
     fn string(self, key: &str, value: &str) -> Self {

@@ -84,10 +84,13 @@ a default feature).
 ## The full-length conformance run
 
 `whisper-conform` runs the conformance sub-tests (`golden`, `frontend`,
-`property`) on the same container invocation. The full-length `golden` sub-test
+`property`, and the decoder set `decoder-golden`, `decoder-cache-identity`,
+`decoder-greedy`, `decoder-batch-invariance`) on the same container
+invocation. The full-length `golden` sub-test
 peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on the
 `--no-default-features` build (1.70 GB / 1.80 GB with the stem as an F32
-unfold + GEMM), so it fits the smoke budget. Build it with
+unfold + GEMM), so it fits the smoke budget; the decoder sub-tests peak at
+1.7 GB process-tree RSS and 2.3 GB GTT delta. Build it with
 `cargo build --locked --no-default-features --bin whisper-conform` and mount
 the binary at `/conform`; the candidate tensors are written under
 `results/raw/` in the mounted repository.
@@ -115,6 +118,13 @@ docker run --rm \
 The default (autotune-on) build of the same sub-test does not complete in
 45 minutes at a 12 GiB budget on this box, and aborts the 6 GiB budget at
 6.46 GB RSS; `results/conformance.md` carries the measured numbers.
+
+Substitute any sub-test name for `golden` in the same invocation. Run each
+device sub-test alone on the GPU, with a co-tenant snapshot before and after
+(`docker stats --no-stream` plus `mem_info_vram_used`, `mem_info_gtt_used`
+and `gpu_busy_percent` under `/sys/class/drm/card*/device`): the GTT limit
+is measured against the whole box, so a co-tenant's own GTT swing can abort
+a run that is nowhere near the budget.
 
 ## Pre-tuning the autotuner
 
