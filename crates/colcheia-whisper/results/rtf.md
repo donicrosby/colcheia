@@ -171,8 +171,8 @@ per cell before the matmul — for conv2 at batch 16 that is
   `results/raw/footprint16-probe-retry.jsonl`). The batch-16 exact peak GTT
   delta is therefore **not measured** — it sits above the 18 GB abort point
   and below the 32 GiB budget under which the integrated run completed — and
-  the retry's window carried a live co-tenant at 50 % CPU
-  (`lemonade-server`), so the delta is not cleanly attributable.
+  no co-tenant reading for the retry's window is recorded, so the delta is
+  not cleanly attributable.
 
 ### Co-tenant snapshots per rep
 

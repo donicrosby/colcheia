@@ -128,8 +128,7 @@ GTT delta (probe record `results/raw/golden-layers-probe-2.jsonl`).
 
 NaN 0, Inf 0. Candidate/baseline ratio **1.0492**. Rule `RFE_candidate ≤ 2 ×
 RFE_baseline` → **PASS**. Against the earlier stock-`conv1d` record the ratio
-moved from 1.0418 to 1.0492 (+0.7 %), inside the run-to-run spread of this
-harness.
+moved from 1.0418 to 1.0492 (+0.7 %); both constructions pass the ≤2× rule.
 
 The stem's per-layer ratio (observer index 0, the stem output after the
 positional-embedding add) is **1.0003** — candidate-vs-fp32 RFE
@@ -185,8 +184,8 @@ Every HIP run used the pinned image, `--device /dev/kfd --device /dev/dri`,
 the host GPU group, `--memory=12g --memory-swap=12g`, a persistent CubeCL
 kernel cache, and the `scripts/whisper_memory_probe.py` watchdog (RSS budget
 of 3 GiB and GTT-delta budget of 6 GiB). The host `MemAvailable` floor is
-40 GiB for autotune-off runs and the probe rechecks it throughout. The probe's
-default floor is 80 GiB; these runs explicitly override it to 40 GiB.
+40 GiB for autotune-off runs and the probe rechecks it throughout; 40 GiB is the
+probe's own default for both builds.
 
 The 40 GiB host-availability floor is distinct from cgroup use and GTT growth.
 The post-fix golden run peaked at 1.79 GB RSS / 1.72 GB GTT delta; the
@@ -210,8 +209,12 @@ reconfigured.
 | `golden` (post-fix) | `--no-default-features` | 12 GiB | 1.79 GB | 1.72 GB | 110 GiB | **PASS: 1.0418×** |
 | `frontend` (post-fix) | `--no-default-features` | 12 GiB | 0.46 GB | 0.29 GB | 110 GiB | PASS: 1.811× |
 | `property` (post-fix) | `--no-default-features` | 12 GiB | 1.72 GB | 1.56 GB | 110 GiB | PASS |
-| `golden --layers` (stem as unfold + GEMM) | `--no-default-features` | 12 GiB | 1.70 GB | 1.80 GB | 62 GiB | **PASS: 1.0492×**; stem ratio 1.0003× |
-| `property` (stem as unfold + GEMM) | `--no-default-features` | 6 GiB | 1.52 GB | 1.72 GB | 61 GiB | PASS |
+| `golden --layers` (stem as unfold + GEMM) | `--no-default-features` | 12 GiB | 1.70 GB | 1.80 GB | 40 GiB | **PASS: 1.0492×**; stem ratio 1.0003× |
+| `property` (stem as unfold + GEMM) | `--no-default-features` | 6 GiB | 1.52 GB | 1.72 GB | 40 GiB | PASS |
+
+The probe records do not carry the configured floor; the host `MemAvailable`
+stayed at or above 45.7 GiB through both stem-as-unfold runs, consistent with
+the 40 GiB default.
 
 **Autotune.** The autotune-on full-length forward did not complete: at 6 GiB it
 aborted the RSS watchdog at 6.46 GB, and at 12 GiB it ran 43 and 45 minutes

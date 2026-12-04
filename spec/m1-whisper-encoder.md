@@ -211,7 +211,7 @@ avoiding F16 subnormal underflow at the 1e-10 clamp.
   1.0006×. The stem computes that F32 arithmetic as an unfold plus one matmul
   (§4.2; VERIFIED — `crates/colcheia-whisper/src/encoder/stem.rs`,
   `conv_f32_unfold_matmul`), which passes the golden at 1.0492× with the stem
-  per-layer ratio at 1.0003. The measured per-layer and golden numbers are in
+  per-layer ratio at 1.0003×. The measured per-layer and golden numbers are in
   `crates/colcheia-whisper/results/conformance.md`.
 - The safetensors store reads F16 bytes and maps them to Burn's `DType::F16`
   through the default `IdentityAdapter` (VERIFIED — default binding at
@@ -339,8 +339,9 @@ struct ConvStem {
 
 **conv2:** `Conv1d(1280, 1280, kernel_size=3, stride=2, padding=1)` → GELU.
 
-Both use the type-erased `Conv1d` from `burn::nn`. The ops are
-`burn::tensor::module::conv1d(x, w, Some(bias), ConvOptions::<1>::new([stride], [1], [1], 1))`.
+Both use the type-erased `Conv1d` from `burn::nn` for their parameters and
+state names. The forward does not call `burn::tensor::module::conv1d`: it
+computes each convolution as an unfold plus one matmul.
 
 Each convolution runs in F32 arithmetic and narrows its result back to F16
 (`crates/colcheia-whisper/src/encoder/stem.rs`, `conv_f32_unfold_matmul`),
@@ -367,7 +368,7 @@ at `736edc96`). That was the measured 2.42× residual (spec §3,
 VERIFIED — the construction compiles at the pin, its value test reproduces a
 host-side convolution for stride 1 and stride 2 at batch 2, and the
 F32-arithmetic stem passes the golden at **1.0492×** with the stem per-layer
-ratio at 1.0003 (`crates/colcheia-whisper/results/conformance.md`, "Stem as
+ratio at 1.0003× (`crates/colcheia-whisper/results/conformance.md`, "Stem as
 F32 unfold + GEMM"). The burn ops it uses are pinned at
 `b4c723732f2819c5952df1a54b9f587b6a3e477a` (`narrow`, `cat` and `slice` in
 `burn-tensor/src/tensor/api/base.rs`; `matmul` in

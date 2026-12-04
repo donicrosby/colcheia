@@ -91,9 +91,9 @@ stem per-layer ratio at 1.0003 (`crates/colcheia-whisper/results/conformance.md`
   counted inside it; that was the crossing of Decision 2's 1.0 % / 300 ms
   reversal line. With the stem as an F32 unfold + GEMM the stage is 3.34 % and
   3.96 % of the forward, and the line is no longer crossed at batch 1.
-- **Attention is about four fifths of a block** — 82.0 % of the sampled block
-  at batch 1 and 78.3 % at batch 16; the block loop is the other half of the
-  forward.
+- **Attention is about four fifths of a block** — 81.4 % of the sampled block
+  at batch 1 and 80.4 % at batch 16; the block loop is 96.31 % of the
+  instrumented forward at batch 1 and 95.93 % at batch 16.
 - **Batching gains 5.9 % at batch 16** — 0.585540 s per window against
   0.622206 s at batch 1, 0.941×.
 - **The autotuner's first run is compile-bound.** A cold-cache autotune-on
