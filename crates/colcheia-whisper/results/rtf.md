@@ -320,17 +320,21 @@ conditions plus a stated residue:
   unoptimized-binary figure and the 12.737 ms/step is an optimized one.
 - **First contact with a compilation cache is a large, measured term.** A
   release `whisper-conform decoder-greedy` first run against a fresh
-  compilation cache measured 11.496 s of decode wall (25.892 ms/step, 444/444
+  compilation cache measured 11.226 s of decode wall (25.284 ms/step, 444/444
   pass); the same binary, same invocation, against the cache it had just
-  written, measured 5.362 s (12.077 ms/step, 444/444 pass), the cache
-  byte-identical across the second run (2 228 476 bytes before and after, no
-  writes) — raw `results/raw/rtf-host/conform-decoder-greedy-cold.out` and
-  `-warm.out`. The first run compiles the kernels the decode reaches inside
-  its own wall time. The conformance record's own cache log
-  (`results/raw/cubecl-cache.log`) records 123 kernel compilations across the
-  decoder runs, and the decoder sub-tests ran within minutes of each other
-  (raw run ids 31–112 s apart), so the 52.285 s run saw a partially populated
-  cache; the record does not state that run's cache state.
+  written, measured 3.318 s (7.472 ms/step, 444/444 pass). The cold run grew
+  the cache from 0 bytes / 0 files to 2 092 904 bytes / 3 files; the warm
+  run left it byte-identical at 2 092 904 bytes / 3 files — raw
+  `results/raw/rtf-host/conform-decoder-greedy-cold.out`,
+  `results/raw/rtf-host/conform-decoder-greedy-cold.cache.json`,
+  `results/raw/rtf-host/conform-decoder-greedy-warm.out` and
+  `results/raw/rtf-host/conform-decoder-greedy-warm.cache.json`. The first
+  run compiles the kernels the decode reaches inside its own wall time. The
+  conformance record's own cache log (`results/raw/cubecl-cache.log`) records
+  123 kernel compilations across the decoder runs, and the decoder sub-tests
+  ran within minutes of each other (raw run ids 31–112 s apart), so the 52.285 s
+  run saw a partially populated cache; the record does not state that run's cache
+  state.
 - The step syncs once per step and is launch-bound, so its wall follows the
   device's per-kernel time. The reps here ran at 2866–2900 MHz; the
   conformance record does not carry its run's device clock.
