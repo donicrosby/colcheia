@@ -11,8 +11,9 @@ mod frontend;
 mod loader;
 
 pub use decoder::{
-    CacheError, DecoderPositions, KVCache, MultiHeadAttention, WhisperDecoder, WhisperDecoderBlock,
-    EOS_TOKEN, MAX_TARGET_POSITIONS, N_DECODER_LAYERS, SOT_TOKEN, VOCAB_SIZE,
+    greedy_decode, whisper_tokenizer, CacheError, DecoderPositions, KVCache, MultiHeadAttention,
+    WhisperDecoder, WhisperDecoderBlock, WhisperTokenizer, EOS_TOKEN, MAX_TARGET_POSITIONS,
+    N_DECODER_LAYERS, SOT_TOKEN, VOCAB_SIZE,
 };
 
 pub use encoder::{
