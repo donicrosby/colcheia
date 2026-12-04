@@ -391,8 +391,9 @@ candidate and five baseline reps:
   33.5 µs per-launch figure is the step time divided by the measured launch
   count, not an isolated launch measurement.
 - The decoder's own isolated footprint: the probe is whole-process.
-- The dev-profile binary's warm figure for this sub-test, and the device clock
-  of the 52.285 s run (see above).
+- The dev-profile binary's warm figure for this sub-test, the device clock of
+  the 52.285 s run, and the cause of the harness-versus-conform warm gap (see
+  above).
 - The decode line at batch > 1.
 
 ### Deviations (decoder line)
@@ -400,7 +401,8 @@ candidate and five baseline reps:
 - The conformance loop's 117.8 ms/step and the protocol's 12.737 ms/step are
   the same quantity, 9.2× apart; the profile and the first-contact compilation
   are named above, and the unmeasured residue is the dev-profile binary's warm
-  figure and the 52.285 s run's device clock.
+  figure, the 52.285 s run's device clock, and the cause of the
+  harness-versus-conform warm gap.
 - Spec §8.1 names the baseline call as `model.generate(features, max_length=448,
   beam_size=1, return_scores=False)`; `prompts` is a required argument at the
   pin and is filled here with the tokenizer's `sot_sequence` plus
