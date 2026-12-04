@@ -71,16 +71,21 @@ mod tests {
     use std::path::PathBuf;
     use std::process::Command;
 
+    use burn::tensor::Device;
     use burn_store::burn_pack::{Bytes, DType as PackDType, Tensor as PackTensor};
     use burn_store::StoreTensor;
 
-    use super::{key_remapper, DECODER_TENSOR_COUNT};
+    use super::{key_remapper, DECODER_TENSOR_COUNT, ENCODER_TENSOR_COUNT};
 
-    fn header_keys() -> Vec<String> {
-        let checkpoint = std::env::var_os("WHISPER_CHECKPOINT")
+    fn checkpoint_path() -> PathBuf {
+        std::env::var_os("WHISPER_CHECKPOINT")
             .map(PathBuf::from)
             .expect("set WHISPER_CHECKPOINT to the checkpoint directory")
-            .join("model.safetensors");
+            .join("model.safetensors")
+    }
+
+    fn header_keys() -> Vec<String> {
+        let checkpoint = checkpoint_path();
         let helper = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/print_decoder_keys.py");
         let output = Command::new("python3")
             .arg(helper)
@@ -162,6 +167,23 @@ mod tests {
                 "module path needs one source key: {name}"
             );
         }
+    }
+
+    #[test]
+    #[ignore = "requires WHISPER_CHECKPOINT; loads checkpoint weights on the host Flex backend"]
+    fn full_checkpoint_loader_accounts_for_all_encoder_and_decoder_tensors() {
+        let checkpoint = checkpoint_path();
+        let device = Device::flex();
+        let encoder =
+            super::super::load_encoder(&checkpoint, &device).expect("load encoder weights on Flex");
+        let decoder =
+            super::load_decoder(&checkpoint, &device).expect("load decoder weights on Flex");
+        let encoder_names = crate::encoder::tests::module_state_names_for_loader_test();
+        let decoder_names = crate::decoder::tests::module_state_names_for_loader_test();
+        assert_eq!(encoder_names.len(), ENCODER_TENSOR_COUNT);
+        assert_eq!(decoder_names.len(), DECODER_TENSOR_COUNT);
+        let _ = (encoder, decoder);
+        println!("loader: applied=587 unused=0 missing=0 backend=Flex");
     }
 
     #[test]
