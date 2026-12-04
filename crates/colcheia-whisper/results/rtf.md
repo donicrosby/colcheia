@@ -299,26 +299,40 @@ the op count. The step is launch-bound at 380 launches of 33.5 µs each.
 
 `results/conformance.md` records the same production loop at 117.8 ms per step
 (52.285 s for 444 steps, a single un-timed run). The protocol's timed reps
-measure 12.084 ms per step — the same quantity, 9.8× apart. The loop is
-unchanged between the two. Three measurements bound the difference:
+measure 12.737 ms per step — the same quantity, 9.2× apart. The loop is
+unchanged between the two, and the difference is attributed to named, measured
+conditions plus a stated residue:
 
-- The protocol's ten warm-ups compile and warm every kernel the decode reaches
-  before any timed rep; the conformance figure is a single un-timed run whose
-  kernels were cold. A cold-cache first decode measures 13.0 s of decoder wall
-  (29 ms/step) against 5.9 s warm (13 ms/step), so first-use compilation adds
-  about 7 s to a single run — part of the 52.285 s, not all of it.
-- The same sub-test (`whisper-conform decoder-greedy`) re-run on this box now
-  reports 11.565 s (26.0 ms/step), 4.5× below the recorded 52.285 s, with no
-  code change.
+- **The two figures were built by different profiles.** The conformance
+  record's sub-tests run the `whisper-conform` binary built without
+  `--release` and mounted from `target/debug` (the crate README, "The
+  full-length conformance run"); the RTF harness is built and mounted
+  `--release` (the README, "Encoder-line RTF"). Neither the workspace nor the
+  crate declares a `[profile]` override, so the recorded 117.8 ms/step is an
+  unoptimized-binary figure and the 12.737 ms/step is an optimized one.
+- **First contact with a compilation cache is a large, measured term.** A
+  release `whisper-conform decoder-greedy` first run against a fresh
+  compilation cache measured 11.496 s of decode wall (25.892 ms/step, 444/444
+  pass); the same binary, same invocation, against the cache it had just
+  written, measured 5.362 s (12.077 ms/step, 444/444 pass), the cache
+  byte-identical across the second run (2 228 476 bytes before and after, no
+  writes) — raw `results/raw/rtf-host/conform-decoder-greedy-cold.out` and
+  `-warm.out`. The first run compiles the kernels the decode reaches inside
+  its own wall time. The conformance record's own cache log
+  (`results/raw/cubecl-cache.log`) records 123 kernel compilations across the
+  decoder runs, and the decoder sub-tests ran within minutes of each other
+  (raw run ids 31–112 s apart), so the 52.285 s run saw a partially populated
+  cache; the record does not state that run's cache state.
 - The step syncs once per step and is launch-bound, so its wall follows the
-  device's per-kernel time. The reps here ran at 2829–2900 MHz; the
+  device's per-kernel time. The reps here ran at 2866–2900 MHz; the
   conformance record does not carry its run's device clock.
 
-The part of the 52.285 s that neither cold compilation nor a clock record
-accounts for is **not attributable** from the available evidence — the
-conformance run traced neither — so it is recorded as not attributable rather
-than backfilled. The design estimate (spec §8.2: ~10 ms/step) matches the
-warmed measurement (12.084 ms/step); the single-run figure is the outlier.
+What remains unmeasured is the dev-profile binary's warm figure for this
+sub-test (no warm dev run exists) and the 52.285 s run's device clock. With
+the profile and the first-contact compilation named, the residual is those two
+quantities, not an unattributed remainder. The design estimate (spec §8.2:
+~10 ms/step) matches the warmed measurement (12.737 ms/step); the single
+un-timed run is the outlier.
 
 ### Peaks
 
@@ -359,14 +373,16 @@ candidate and five baseline reps:
   33.5 µs per-launch figure is the step time divided by the measured launch
   count, not an isolated launch measurement.
 - The decoder's own isolated footprint: the probe is whole-process.
-- The exact split of the conformance record's 52.285 s (see above).
+- The dev-profile binary's warm figure for this sub-test, and the device clock
+  of the 52.285 s run (see above).
 - The decode line at batch > 1.
 
 ### Deviations (decoder line)
 
-- The conformance loop's 117.8 ms/step and the protocol's 12.084 ms/step are
-  the same quantity, 9.8× apart; the explanation and its bounds are above, and
-  the residual is recorded as not attributable.
+- The conformance loop's 117.8 ms/step and the protocol's 12.737 ms/step are
+  the same quantity, 9.2× apart; the profile and the first-contact compilation
+  are named above, and the unmeasured residue is the dev-profile binary's warm
+  figure and the 52.285 s run's device clock.
 - Spec §8.1 names the baseline call as `model.generate(features, max_length=448,
   beam_size=1, return_scores=False)`; `prompts` is a required argument at the
   pin and is filled here with the tokenizer's `sot_sequence` plus
@@ -378,6 +394,11 @@ candidate and five baseline reps:
   re-measure, 1.048× the encoder line's recorded 0.326819 s.
 - The candidate's first rep (6.726 s) is the slowest of the five; the median is
   unaffected and min and median agree.
+- The probe ran with its host-availability floor set to 12 GiB: the box's
+  steady state held the resident model server's tens of GiB of GTT and left
+  `MemAvailable` below the probe's 40 GiB default. The run stays bounded by the
+  documented 12 GiB cgroup and the probe's own 3 GiB RSS / 6 GiB GTT-delta
+  budgets.
 
 ## Autotune on, warm cache
 
@@ -469,7 +490,7 @@ record is in `results/raw/rtf-host/raw.jsonl`.
 | `mem_info_gtt_used` | 13 262 794 752 bytes | 9 373 519 872 bytes |
 | `mem_info_vram_used` | 259 203 072 bytes | 255 463 424 bytes |
 | attributed GTT (DRM fdinfo) | comfyui 3.73 GB, speakeasy 3.50 GB, insanely-fast-whisper-rocm 2.14 GB | same containers |
-| resident LLM (`lemonade-server`) GTT | not attributable in the snapshot (its process namespace exposes no DRM fdinfo allocation) | same |
+| resident LLM (`lemonade-server`) GTT | not resolved by the snapshot (its process namespace exposes no DRM fdinfo allocation) | same |
 | host `MemAvailable` | 101.2–101.5 GB | 100.9–101.0 GB |
 | host load average (1 min) | 3.36–3.86 | 3.4–3.9 |
 

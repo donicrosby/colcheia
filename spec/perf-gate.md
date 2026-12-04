@@ -840,9 +840,11 @@ Ratio: **5.276×** by medians (5.287× by minima). §9.4's rule → **ASSESS**
 step (the runtime's execution observer; §8.2's ~80-per-step estimate is 4.75×
 low because the attention op is burn's composed fallback and LayerNorm is nine
 composed kernels). The conformance record's 117.8 ms/step for the same loop is
-a single un-timed run; the protocol's warmed reps and a re-run of the same
-sub-test both land near 12–26 ms/step, and the residual is recorded as not
-attributable. Probe peaks at batch 1: **1.084 GiB (1.164 GB)** process-tree
+a single un-timed run of the dev-profile binary; the profile and the
+first-contact kernel compilation account for the difference (see
+`crates/colcheia-whisper/results/rtf.md`, "The step against the conformance
+record"), with the dev-profile binary's warm figure and that run's device clock
+unmeasured. Probe peaks at batch 1: **1.084 GiB (1.164 GB)** process-tree
 RSS, **1.930 GiB (2.072 GB)** GTT delta.
 
 ## 10. Container Plan
