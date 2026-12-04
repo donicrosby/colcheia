@@ -150,10 +150,6 @@ mod tests {
             assert_eq!(source_keys.len(), DECODER_TENSOR_COUNT);
             assert_eq!(names.len(), DECODER_TENSOR_COUNT);
         }
-        if source_keys.len() > 1 {
-            assert_eq!(source_keys.len(), DECODER_TENSOR_COUNT);
-            assert_eq!(names.len(), DECODER_TENSOR_COUNT);
-        }
         for name in &remapped {
             assert!(
                 name_set.contains(name.as_str()),
