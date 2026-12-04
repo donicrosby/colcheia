@@ -73,7 +73,7 @@ mod tests {
 
     use burn::tensor::Device;
     use burn_store::burn_pack::{Bytes, DType as PackDType, Tensor as PackTensor};
-    use burn_store::StoreTensor;
+    use burn_store::{KeyRemapper, StoreTensor};
 
     use super::{key_remapper, DECODER_TENSOR_COUNT, ENCODER_TENSOR_COUNT};
 
@@ -84,12 +84,13 @@ mod tests {
             .join("model.safetensors")
     }
 
-    fn header_keys() -> Vec<String> {
+    fn header_keys_for_prefix(prefix: &str) -> Vec<String> {
         let checkpoint = checkpoint_path();
         let helper = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/print_decoder_keys.py");
         let output = Command::new("python3")
             .arg(helper)
             .arg(checkpoint)
+            .arg(prefix)
             .output()
             .expect("run the decoder header helper");
         assert!(
@@ -104,7 +105,11 @@ mod tests {
             .collect()
     }
 
-    fn remapped_names(source_keys: &[String]) -> Vec<String> {
+    fn header_keys() -> Vec<String> {
+        header_keys_for_prefix("model.decoder.")
+    }
+
+    fn remapped_names(source_keys: &[String], remapper: KeyRemapper) -> Vec<String> {
         let tensors: Vec<StoreTensor> = source_keys
             .iter()
             .map(|name| {
@@ -117,7 +122,7 @@ mod tests {
                 ))
             })
             .collect();
-        key_remapper()
+        remapper
             .remap(tensors)
             .0
             .into_iter()
@@ -129,8 +134,13 @@ mod tests {
         crate::decoder::tests::module_state_names_for_loader_test()
     }
 
-    fn assert_bijection(source_keys: &[String], names: &[String]) {
-        let remapped = remapped_names(source_keys);
+    fn assert_bijection(
+        source_keys: &[String],
+        names: &[String],
+        remapper: KeyRemapper,
+        expected_count: usize,
+    ) {
+        let remapped = remapped_names(source_keys, remapper);
         let name_set: BTreeSet<&str> = names.iter().map(String::as_str).collect();
         let mut image_counts = BTreeMap::<String, usize>::new();
         for name in &remapped {
@@ -152,8 +162,8 @@ mod tests {
             remapped.len(),
             "source image must be unique"
         );
-        assert_eq!(source_keys.len(), DECODER_TENSOR_COUNT);
-        assert_eq!(names.len(), DECODER_TENSOR_COUNT);
+        assert_eq!(source_keys.len(), expected_count);
+        assert_eq!(names.len(), expected_count);
         for name in &remapped {
             assert!(
                 name_set.contains(name.as_str()),
@@ -180,6 +190,13 @@ mod tests {
             super::load_decoder(&checkpoint, &device).expect("load decoder weights on Flex");
         let encoder_names = crate::encoder::tests::module_state_names_for_loader_test();
         let decoder_names = crate::decoder::tests::module_state_names_for_loader_test();
+        let decoder_header = header_keys();
+        assert_bijection(
+            &decoder_header,
+            &decoder_names,
+            key_remapper(),
+            DECODER_TENSOR_COUNT,
+        );
         assert_eq!(encoder_names.len(), ENCODER_TENSOR_COUNT);
         assert_eq!(decoder_names.len(), DECODER_TENSOR_COUNT);
         let _ = (encoder, decoder);
@@ -194,7 +211,7 @@ mod tests {
             .iter()
             .all(|name| name.starts_with("model.decoder.")));
         let names = module_names();
-        assert_bijection(&source_keys, &names);
+        assert_bijection(&source_keys, &names, key_remapper(), DECODER_TENSOR_COUNT);
         println!(
             "proof: decoder_source_keys={}, module_paths={}, source_to_module={}, module_to_source={}",
             source_keys.len(),
@@ -207,10 +224,16 @@ mod tests {
     #[test]
     #[ignore = "requires WHISPER_CHECKPOINT; reads only the safetensors header"]
     fn decoder_key_proof_rejects_k_projection_bias_mutation() {
-        let mut source_keys = header_keys();
-        source_keys.push("model.decoder.layers.0.self_attn.k_proj.bias".to_owned());
-        let names = module_names();
-        let result = std::panic::catch_unwind(|| assert_bijection(&source_keys, &names));
+        let source_keys = header_keys();
+        let mut names = module_names();
+        let k_projection = names
+            .iter_mut()
+            .find(|name| name.ends_with("self_attn.k_proj.weight"))
+            .expect("self-attention key projection exists");
+        *k_projection = k_projection.replace("k_proj.weight", "k_proj.bias");
+        let result = std::panic::catch_unwind(|| {
+            assert_bijection(&source_keys, &names, key_remapper(), DECODER_TENSOR_COUNT)
+        });
         assert!(
             result.is_err(),
             "a synthetic k_proj bias must break the proof"
@@ -227,7 +250,9 @@ mod tests {
             .expect("position embedding source key exists");
         *source = source.replace("embed_positions", "renamed_positions");
         let names = module_names();
-        let result = std::panic::catch_unwind(|| assert_bijection(&source_keys, &names));
+        let result = std::panic::catch_unwind(|| {
+            assert_bijection(&source_keys, &names, key_remapper(), DECODER_TENSOR_COUNT)
+        });
         assert!(
             result.is_err(),
             "a renamed checkpoint key must break the proof"
@@ -244,7 +269,9 @@ mod tests {
             .position(|name| name.ends_with("embed_positions.weight"))
             .expect("position embedding module path exists");
         names[module_index] = names[module_index].replace("embed_positions", "renamed_positions");
-        let result = std::panic::catch_unwind(|| assert_bijection(&source_keys, &names));
+        let result = std::panic::catch_unwind(|| {
+            assert_bijection(&source_keys, &names, key_remapper(), DECODER_TENSOR_COUNT)
+        });
         assert!(
             result.is_err(),
             "a renamed module field must break the proof"

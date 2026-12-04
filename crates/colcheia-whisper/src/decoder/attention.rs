@@ -1,4 +1,17 @@
 //! Multi-head self- and cross-attention for the decoder.
+//!
+//! At Burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
+//! `AttentionModuleOptions.scale` is a custom QK^T multiplier (VERIFIED —
+//! `crates/burn-std/src/ops.rs:626-651`); the fallback applies it in
+//! `crates/burn-backend/src/backend/ops/modules/attention.rs:38-43`, and
+//! CubeCL's tile path converts `Some(scale)` to `ScoreScale::Custom`
+//! (`crates/burn-cubecl/src/kernel/attention/tile.rs:43-50`).
+//!
+//! The same pin defines `BottomRight` as offset `seq_k - seq_q`
+//! (VERIFIED — `crates/burn-std/src/ops.rs:668-693`) and the fallback
+//! applies that offset to the causal mask (`crates/burn-backend/src/backend/ops/modules/attention.rs:452-458`).
+//! Correct logits for a one-position HIP query remain ASSUMED until the
+//! decoder cache identity test compares incremental output with teacher-forced output.
 
 use burn::nn::{Linear, LinearConfig};
 use burn::tensor::module::attention;

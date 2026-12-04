@@ -1,4 +1,12 @@
 //! Incremental key/value state for the Whisper decoder.
+//!
+//! On the HIP backend at Burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
+//! `slice_assign` writes into and returns the destination tensor
+//! (VERIFIED — `crates/burn-cubecl/src/ops/tensor.rs:269-275` and
+//! `crates/burn-cubecl/src/kernel/index/slice_assign.rs:111-115,166-181`).
+//! Whether that destination can be mutated in place depends on CubeTensor
+//! ownership, so in-place aliasing remains ASSUMED; the decoder cache identity
+//! test in Package B compares cached and uncached logits.
 
 use burn::tensor::{DType, Device, Tensor};
 
@@ -95,7 +103,7 @@ impl KVCache {
             return Err(CacheError::InvalidLayer { layer });
         };
         let [batch, heads, positions, head_dim] = key.dims();
-        if positions == 0
+        if positions != 1
             || batch != keys.dims()[0]
             || heads != keys.dims()[1]
             || head_dim != keys.dims()[3]
@@ -237,6 +245,26 @@ mod tests {
             vec![3.0, 4.0, 7.0, 8.0]
         );
         assert_eq!(cache.len(), 1, "writing does not advance the cache");
+    }
+
+    #[test]
+    fn cache_write_rejects_multi_position_incremental_input() {
+        let device = Device::flex();
+        let mut cache = KVCache::allocate(1, 1, 1, 3, 2, &device, DType::F32);
+        let key = Tensor::from_data(
+            TensorData::new(vec![1.0_f32, 2.0, 3.0, 4.0], [1, 1, 2, 2]),
+            &device,
+        );
+        let value = Tensor::from_data(
+            TensorData::new(vec![5.0_f32, 6.0, 7.0, 8.0], [1, 1, 2, 2]),
+            &device,
+        );
+
+        assert!(matches!(
+            cache.write_self(0, key, value),
+            Err(super::CacheError::InvalidSelfInput)
+        ));
+        assert_eq!(cache.len(), 0);
     }
 
     #[test]
