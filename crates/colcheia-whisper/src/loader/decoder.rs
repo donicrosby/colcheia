@@ -146,10 +146,8 @@ mod tests {
             remapped.len(),
             "source image must be unique"
         );
-        if source_keys.len() > 1 {
-            assert_eq!(source_keys.len(), DECODER_TENSOR_COUNT);
-            assert_eq!(names.len(), DECODER_TENSOR_COUNT);
-        }
+        assert_eq!(source_keys.len(), DECODER_TENSOR_COUNT);
+        assert_eq!(names.len(), DECODER_TENSOR_COUNT);
         for name in &remapped {
             assert!(
                 name_set.contains(name.as_str()),
@@ -186,14 +184,9 @@ mod tests {
     #[test]
     #[ignore = "requires WHISPER_CHECKPOINT; reads only the safetensors header"]
     fn decoder_key_proof_rejects_k_projection_bias_mutation() {
-        let source_keys = header_keys();
-        let mut names = module_names();
-        let removed = names
-            .iter()
-            .position(|name| name.ends_with("embed_positions.weight"))
-            .expect("position embedding module path exists");
-        names.remove(removed);
-        names.push("layers.0.self_attn.k_proj.bias".to_owned());
+        let mut source_keys = header_keys();
+        source_keys.push("model.decoder.layers.0.self_attn.k_proj.bias".to_owned());
+        let names = module_names();
         let result = std::panic::catch_unwind(|| assert_bijection(&source_keys, &names));
         assert!(
             result.is_err(),
