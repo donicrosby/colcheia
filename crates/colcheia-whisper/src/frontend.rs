@@ -5,9 +5,13 @@
 //! It mirrors the reference pipeline verified by the pin-bump harness (spec
 //! §4.1; `spikes/013-pin-bump/harness/src/runner.rs:290-305`).
 
+use std::fmt;
+
 use burn::module::Module;
 use burn::signal::{stft, StftOptions};
 use burn::tensor::{DType, Device, Tensor, TensorData};
+
+use crate::config::{WhisperModelConfig, WhisperPreprocessorConfig};
 
 /// The 400-sample Hann window, committed for reproducibility by
 /// `scripts/make_frontend_constants.py`.
@@ -22,7 +26,6 @@ const MEL_FILTERBANK_NPY: &[u8] = include_bytes!("../frontend/mel_filterbank_128
 const N_FFT: usize = 400;
 const HOP_LENGTH: usize = 160;
 const WIN_LENGTH: usize = 400;
-const N_MELS: usize = 128;
 const N_FFT_BINS: usize = N_FFT / 2 + 1;
 
 /// The clamp floor before the natural log. Safe in f32 (its smallest subnormal
@@ -33,20 +36,89 @@ const LOG_FLOOR: f32 = 1e-10;
 /// (spec §4.1 step 5).
 const MAX_LOG_DECIBELS: f32 = 8.0;
 
+/// Reasons the frontend cannot be built from a configuration record.
+///
+/// The embedded Hann window and mel filterbank are fixed-shape arrays; a record
+/// whose mel-bin count or STFT size disagrees with them is refused rather than
+/// mis-fed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrontendError {
+    /// The configured mel-bin count does not match the embedded filterbank.
+    MelBins {
+        /// The `num_mel_bins` the configuration carries.
+        configured: u32,
+        /// The embedded filterbank's shape.
+        filterbank: [usize; 2],
+    },
+    /// The configured `n_fft` does not match the embedded window length.
+    Nfft {
+        /// The `n_fft` the preprocessor configuration carries.
+        configured: u32,
+        /// The embedded Hann window's length.
+        window: usize,
+    },
+}
+
+impl fmt::Display for FrontendError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MelBins {
+                configured,
+                filterbank,
+            } => write!(
+                f,
+                "num_mel_bins: the embedded filterbank is {} × {}, but the configuration names {configured} mel bins",
+                filterbank[0], filterbank[1]
+            ),
+            Self::Nfft { configured, window } => write!(
+                f,
+                "n_fft: the embedded window is {window} samples, but the configuration names n_fft {configured}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FrontendError {}
+
 /// The Whisper log-mel frontend.
 #[derive(Module, Debug)]
 pub struct WhisperFrontend {
-    /// `(128, 201)`, f32, embedded from the committed `.npy`.
+    /// `(num_mel_bins, 201)`, f32, embedded from the committed `.npy`.
     pub mel_filters: Tensor<2>,
 }
 
 impl WhisperFrontend {
-    /// Build the frontend, embedding the committed filterbank.
-    pub fn new(device: &Device) -> Self {
+    /// Build the frontend from the configuration record, embedding the
+    /// committed filterbank.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrontendError::MelBins`] when the record's `num_mel_bins` does
+    /// not match the embedded filterbank's first dimension, and
+    /// [`FrontendError::Nfft`] when the preprocessor record's `n_fft` does not
+    /// match the embedded window length.
+    pub fn new(
+        device: &Device,
+        model: &WhisperModelConfig,
+        preprocessor: &WhisperPreprocessorConfig,
+    ) -> Result<Self, FrontendError> {
+        if preprocessor.n_fft as usize != N_FFT {
+            return Err(FrontendError::Nfft {
+                configured: preprocessor.n_fft,
+                window: WIN_LENGTH,
+            });
+        }
         let (values, shape) = parse_npy_f32(MEL_FILTERBANK_NPY);
-        assert_eq!(shape, vec![N_MELS, N_FFT_BINS], "filterbank shape");
-        let mel_filters = Tensor::from_data(TensorData::new(values, [N_MELS, N_FFT_BINS]), device);
-        Self { mel_filters }
+        let filterbank = [shape[0], shape[1]];
+        if model.num_mel_bins as usize != filterbank[0] {
+            return Err(FrontendError::MelBins {
+                configured: model.num_mel_bins,
+                filterbank,
+            });
+        }
+        assert_eq!(shape, vec![filterbank[0], N_FFT_BINS], "filterbank shape");
+        let mel_filters = Tensor::from_data(TensorData::new(values, filterbank), device);
+        Ok(Self { mel_filters })
     }
 
     /// Raw audio `(batch, samples)` at 16 kHz -> log-mel `(batch, 128, 3000)`
@@ -166,6 +238,16 @@ fn parse_shape(header: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::WhisperModelConfig;
+
+    /// The committed checkpoint's `config.json`, verbatim.
+    const COMMITTED_CONFIG_JSON: &str =
+        include_str!("../tests/fixtures/whisper-large-v3-turbo/config.json");
+
+    fn model_config() -> WhisperModelConfig {
+        WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("the committed config parses")
+    }
 
     #[test]
     fn committed_constants_have_the_specified_shapes() {
@@ -174,7 +256,57 @@ mod tests {
         assert_eq!(window.len(), 400);
 
         let (filters, filter_shape) = parse_npy_f32(MEL_FILTERBANK_NPY);
-        assert_eq!(filter_shape, vec![N_MELS, N_FFT_BINS]);
+        assert_eq!(filter_shape, vec![128, N_FFT_BINS]);
         assert_eq!(filters.len(), 128 * 201);
+    }
+
+    #[test]
+    fn num_mel_bins_not_128_is_refused() {
+        let device = Device::flex();
+        let mut model = model_config();
+        model.num_mel_bins = 80;
+        let preprocessor = WhisperPreprocessorConfig { n_fft: 400 };
+        let error = WhisperFrontend::new(&device, &model, &preprocessor)
+            .expect_err("a config with 80 mel bins is refused");
+        assert_eq!(
+            error,
+            FrontendError::MelBins {
+                configured: 80,
+                filterbank: [128, 201],
+            }
+        );
+        let message = error.to_string();
+        assert!(message.contains("num_mel_bins"), "{message}");
+        assert!(message.contains("128 × 201"), "{message}");
+        assert!(message.contains("80"), "{message}");
+    }
+
+    #[test]
+    fn n_fft_not_400_is_refused() {
+        let device = Device::flex();
+        let model = model_config();
+        let preprocessor = WhisperPreprocessorConfig { n_fft: 512 };
+        let error = WhisperFrontend::new(&device, &model, &preprocessor)
+            .expect_err("a preprocessor n_fft of 512 is refused");
+        assert_eq!(
+            error,
+            FrontendError::Nfft {
+                configured: 512,
+                window: 400,
+            }
+        );
+        let message = error.to_string();
+        assert!(message.contains("n_fft"), "{message}");
+        assert!(message.contains("400 samples"), "{message}");
+        assert!(message.contains("512"), "{message}");
+    }
+
+    #[test]
+    fn committed_record_builds_the_frontend() {
+        let device = Device::flex();
+        let model = model_config();
+        let preprocessor = WhisperPreprocessorConfig { n_fft: 400 };
+        WhisperFrontend::new(&device, &model, &preprocessor)
+            .expect("the committed record builds the frontend");
     }
 }
