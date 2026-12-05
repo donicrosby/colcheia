@@ -13,7 +13,7 @@ mod loader;
 
 pub use config::{
     cross_check_safetensors_header, read_safetensors_header, ConfigError, WhisperCheckpointConfig,
-    WhisperGenerationConfig, WhisperModelConfig,
+    WhisperGenerationConfig, WhisperModelConfig, WhisperPreprocessorConfig,
 };
 
 pub use decoder::{
@@ -26,7 +26,7 @@ pub use encoder::{
     ConvStem, EncoderBlockStage, EncoderStage, EncoderTimingEvent, SelfAttention, WhisperEncoder,
     WhisperEncoderBlock,
 };
-pub use frontend::WhisperFrontend;
+pub use frontend::{FrontendError, WhisperFrontend};
 pub use loader::{
     load_decoder, load_decoder_report, load_encoder, load_encoder_report, LoadCounts,
 };

@@ -5,7 +5,7 @@ use burn::nn::{LayerNorm, LayerNormConfig, Linear, LinearConfig};
 use burn::tensor::activation::gelu;
 use burn::tensor::{module::attention, ops::AttentionModuleOptions, Device, Tensor};
 
-use super::{D_MODEL, FFN_DIM, HEAD_DIM, N_HEADS};
+use crate::config::WhisperModelConfig;
 
 /// Boundary in one encoder block's attention and MLP branches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,21 +26,26 @@ pub struct SelfAttention {
     pub k_proj: Linear,
     pub v_proj: Linear,
     pub out_proj: Linear,
+    heads: usize,
+    head_dim: usize,
 }
 
 impl SelfAttention {
-    pub fn new(device: &Device) -> Self {
+    pub fn new(device: &Device, config: &WhisperModelConfig) -> Self {
+        let d_model = config.d_model as usize;
         Self {
-            q_proj: LinearConfig::new(D_MODEL, D_MODEL).init(device),
+            q_proj: LinearConfig::new(d_model, d_model).init(device),
             // Whisper's `k_proj` carries no bias: the checkpoint has no
             // `k_proj.bias` for any layer (spec §4.5, §5.3). The default
             // `LinearConfig` includes a bias (`crates/burn-nn/src/modules/linear.rs:20-21`
             // at the pin), so it is disabled explicitly.
-            k_proj: LinearConfig::new(D_MODEL, D_MODEL)
+            k_proj: LinearConfig::new(d_model, d_model)
                 .with_bias(false)
                 .init(device),
-            v_proj: LinearConfig::new(D_MODEL, D_MODEL).init(device),
-            out_proj: LinearConfig::new(D_MODEL, D_MODEL).init(device),
+            v_proj: LinearConfig::new(d_model, d_model).init(device),
+            out_proj: LinearConfig::new(d_model, d_model).init(device),
+            heads: config.encoder_attention_heads as usize,
+            head_dim: config.head_dim(),
         }
     }
 
@@ -56,9 +61,15 @@ impl SelfAttention {
         // (batch, heads, seq, dim) layout the attention routine expects
         // (spec §4.4; VERIFIED layout at
         // `spikes/013-pin-bump/harness/src/runner.rs:220-227`).
-        let q: Tensor<4> = q.reshape([batch, seq, N_HEADS, HEAD_DIM]).swap_dims(1, 2);
-        let k: Tensor<4> = k.reshape([batch, seq, N_HEADS, HEAD_DIM]).swap_dims(1, 2);
-        let v: Tensor<4> = v.reshape([batch, seq, N_HEADS, HEAD_DIM]).swap_dims(1, 2);
+        let q: Tensor<4> = q
+            .reshape([batch, seq, self.heads, self.head_dim])
+            .swap_dims(1, 2);
+        let k: Tensor<4> = k
+            .reshape([batch, seq, self.heads, self.head_dim])
+            .swap_dims(1, 2);
+        let v: Tensor<4> = v
+            .reshape([batch, seq, self.heads, self.head_dim])
+            .swap_dims(1, 2);
 
         // `burn::tensor::module::attention` dispatches to `ModuleOps::attention`
         // (VERIFIED — `crates/burn-cubecl/src/ops/module.rs:491-510` at the pin).
@@ -80,7 +91,7 @@ impl SelfAttention {
         // (batch, heads, seq, dim) -> (batch, seq, d_model).
         let out: Tensor<3> = out
             .swap_dims(1, 2)
-            .reshape([batch, seq, N_HEADS * HEAD_DIM]);
+            .reshape([batch, seq, self.heads * self.head_dim]);
         self.out_proj.forward(out)
     }
 }
@@ -96,13 +107,15 @@ pub struct WhisperEncoderBlock {
 }
 
 impl WhisperEncoderBlock {
-    pub fn new(device: &Device) -> Self {
+    pub fn new(device: &Device, config: &WhisperModelConfig) -> Self {
+        let d_model = config.d_model as usize;
+        let ffn_dim = config.encoder_ffn_dim as usize;
         Self {
-            self_attn_layer_norm: LayerNormConfig::new(D_MODEL).init(device),
-            self_attn: SelfAttention::new(device),
-            final_layer_norm: LayerNormConfig::new(D_MODEL).init(device),
-            fc1: LinearConfig::new(D_MODEL, FFN_DIM).init(device),
-            fc2: LinearConfig::new(FFN_DIM, D_MODEL).init(device),
+            self_attn_layer_norm: LayerNormConfig::new(d_model).init(device),
+            self_attn: SelfAttention::new(device, config),
+            final_layer_norm: LayerNormConfig::new(d_model).init(device),
+            fc1: LinearConfig::new(d_model, ffn_dim).init(device),
+            fc2: LinearConfig::new(ffn_dim, d_model).init(device),
         }
     }
 

@@ -308,6 +308,61 @@ impl WhisperGenerationConfig {
     }
 }
 
+/// The preprocessor parameters a checkpoint's `preprocessor_config.json` names.
+///
+/// The engine embeds a fixed 400-point STFT window and a `(128, 201)` mel
+/// filterbank; construction cross-checks the configured `n_fft` against the
+/// embedded window length and `config.num_mel_bins` against the filterbank's
+/// first dimension. Only the fields the engine cross-checks are carried.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct WhisperPreprocessorConfig {
+    /// The STFT size the checkpoint's feature extractor uses.
+    pub n_fft: u32,
+}
+
+impl WhisperPreprocessorConfig {
+    /// Parse a record from a `preprocessor_config.json` string.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Json`] when a required field is missing or a value
+    /// has the wrong type.
+    pub fn from_json_str(json: &str) -> Result<Self, ConfigError> {
+        serde_json::from_str(json).map_err(|error| ConfigError::Json {
+            path: PathBuf::from("<inline>"),
+            message: error.to_string(),
+        })
+    }
+
+    /// Parse a record from a `preprocessor_config.json` file.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_json_str`], plus [`ConfigError::Io`] when the file cannot
+    /// be read.
+    pub fn from_json_file(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
+        let path = path.as_ref();
+        let json = fs::read_to_string(path).map_err(|error| ConfigError::Io {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        })?;
+        serde_json::from_str(&json).map_err(|error| ConfigError::Json {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        })
+    }
+
+    /// Parse the record from `preprocessor_config.json` inside a checkpoint directory.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_json_file`].
+    pub fn from_checkpoint_dir(dir: impl AsRef<Path>) -> Result<Self, ConfigError> {
+        Self::from_json_file(dir.as_ref().join("preprocessor_config.json"))
+    }
+}
+
 /// The engine's configuration record: the model and generation files together.
 ///
 /// Built once from a checkpoint directory and validated before any tensor moves.

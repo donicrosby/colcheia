@@ -1,9 +1,17 @@
 # Whisper encoder
 
+The encoder and the log-mel frontend are built from the checkpoint's
+configuration record: the `config.json`, `generation_config.json` and
+`preprocessor_config.json` files beside `model.safetensors`. Every dimension
+the modules are built to — the model width, the layer and head counts, the
+mel-bin count, the position tables — is read from that record rather than
+compiled into the crate.
+
 ## Running on the GPU
 
 Run the ignored encoder smoke test in a throwaway ROCm container. Set
 `WHISPER_CHECKPOINT` to a host directory containing `model.safetensors`,
+`config.json`, `generation_config.json` and `preprocessor_config.json`,
 `XDG_CACHE_HOME` to a persistent host cache directory,
 `WHISPER_IMAGE` to the pinned ROCm image. `WHISPER_GPU_GID` is the host group
 that can access `/dev/kfd` and `/dev/dri`.

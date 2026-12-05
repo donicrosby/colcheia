@@ -10,7 +10,7 @@
 
 use burn::tensor::{DType, Device, Tensor};
 
-use crate::encoder::{HEAD_DIM, N_HEADS};
+use super::{HEAD_DIM, N_HEADS};
 
 use super::N_DECODER_LAYERS;
 

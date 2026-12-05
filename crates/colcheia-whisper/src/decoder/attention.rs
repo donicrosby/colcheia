@@ -18,7 +18,7 @@ use burn::tensor::module::attention;
 use burn::tensor::ops::{AttentionModuleOptions, CausalAlignment};
 use burn::tensor::{Device, Tensor};
 
-use crate::encoder::{D_MODEL, N_HEADS};
+use super::{D_MODEL, N_HEADS};
 
 use super::cache::{CacheError, KVCache};
 

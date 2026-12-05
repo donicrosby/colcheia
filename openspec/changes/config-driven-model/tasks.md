@@ -34,7 +34,7 @@ gated on the one before it.
 
 ## Encoder from the record
 
-- [ ] Rewrite `WhisperEncoder::new`, `ConvStem::new`, `EncoderBlock::new` and
+- [x] Rewrite `WhisperEncoder::new`, `ConvStem::new`, `EncoderBlock::new` and
   `SelfAttention::new` to take `&WhisperModelConfig` instead of constants:
   `N_MELS`, `D_MODEL`, `N_HEADS`, `HEAD_DIM`, `FFN_DIM`,
   `MAX_SOURCE_POSITIONS` and `N_LAYERS` removed from `src/encoder.rs`;
@@ -49,7 +49,7 @@ gated on the one before it.
   passes on the host backend with `WHISPER_CHECKPOINT` set;
   `whisper-conform golden` and `whisper-conform property` pass unchanged.
 
-- [ ] Rewrite the encoder's unit tests that name a constant directly: replace
+- [x] Rewrite the encoder's unit tests that name a constant directly: replace
   `D_MODEL`, `N_HEADS`, `N_LAYERS` etc. with values from a test config.
   Gate: `cargo test -p colcheia-whisper --lib encoder` passes on the host
   backend.

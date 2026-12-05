@@ -3,10 +3,16 @@
 //! The tree mirrors the checkpoint key hierarchy (`openspec/specs/whisper-encoder/spec.md`
 //! and `openspec/specs/whisper-checkpoint-loader/spec.md`): `stem`, `embed_positions`,
 //! `layers.{n}` and the final `layer_norm`.
+//!
+//! Every dimension the tree is built to is read from the checkpoint's
+//! configuration record ([`WhisperModelConfig`]); the encoder holds no
+//! checkpoint constant of its own.
 
 use burn::module::{Module, Param};
 use burn::nn::{LayerNorm, LayerNormConfig};
 use burn::tensor::{Device, Tensor};
+
+use crate::config::WhisperModelConfig;
 
 mod block;
 mod stem;
@@ -42,27 +48,6 @@ pub enum EncoderTimingEvent {
     FirstBlockStart,
 }
 
-/// Hidden size (`d_model`).
-pub(crate) const D_MODEL: usize = 1280;
-
-/// Attention heads.
-pub(crate) const N_HEADS: usize = 20;
-
-/// Per-head dimension, `D_MODEL / N_HEADS`.
-pub(crate) const HEAD_DIM: usize = 64;
-
-/// Conv-stem input channels: the 128 mel bins.
-pub(crate) const N_MELS: usize = 128;
-
-/// Feed-forward inner size.
-pub(crate) const FFN_DIM: usize = 5120;
-
-/// Encoder sequence length / positional-embedding table.
-pub(crate) const MAX_SOURCE_POSITIONS: usize = 1500;
-
-/// Number of pre-LN encoder blocks in Whisper-large-v3-turbo.
-pub const N_LAYERS: usize = 32;
-
 /// The learned positional embedding, wrapped so the `Module` derive visits its
 /// `weight` as a state path.
 ///
@@ -75,11 +60,11 @@ pub const N_LAYERS: usize = 32;
 /// `model.encoder.` (spec §4.5, §4.6).
 #[derive(Module, Debug)]
 pub struct EmbedPositions {
-    /// `[1500, 1280]`, loaded from the checkpoint, not recomputed.
+    /// `[max_source_positions, d_model]`, loaded from the checkpoint, not recomputed.
     pub weight: Param<Tensor<2>>,
 }
 
-/// Whisper-large-v3-turbo encoder: `(batch, 128, 3000)` mel -> `(batch, 1500, 1280)`.
+/// Whisper encoder: `(batch, num_mel_bins, frames)` mel -> `(batch, frames / 2, d_model)`.
 #[derive(Module, Debug)]
 pub struct WhisperEncoder {
     pub stem: ConvStem,
@@ -89,18 +74,26 @@ pub struct WhisperEncoder {
 }
 
 impl WhisperEncoder {
-    /// Initialize the module tree on `device` with default-initialized weights.
-    /// The real weights are loaded from the safetensors checkpoint by the
-    /// weight-loader package.
-    pub fn new(device: &Device) -> Self {
-        let stem = ConvStem::new(device);
+    /// Initialize the module tree on `device` from the checkpoint's record.
+    ///
+    /// Every dimension — the stem channels, the positional table, the block
+    /// count and the hidden width — comes from `config`. The real weights are
+    /// loaded from the safetensors checkpoint by the weight loader.
+    pub fn new(device: &Device, config: &WhisperModelConfig) -> Self {
+        let stem = ConvStem::new(device, config);
         let embed_positions = EmbedPositions {
-            weight: Param::from_tensor(Tensor::zeros([MAX_SOURCE_POSITIONS, D_MODEL], device)),
+            weight: Param::from_tensor(Tensor::zeros(
+                [
+                    config.max_source_positions as usize,
+                    config.d_model as usize,
+                ],
+                device,
+            )),
         };
-        let layers = (0..N_LAYERS)
-            .map(|_| WhisperEncoderBlock::new(device))
+        let layers = (0..config.encoder_layers as usize)
+            .map(|_| WhisperEncoderBlock::new(device, config))
             .collect();
-        let layer_norm = LayerNormConfig::new(D_MODEL).init(device);
+        let layer_norm = LayerNormConfig::new(config.d_model as usize).init(device);
 
         Self {
             stem,
@@ -133,7 +126,7 @@ impl WhisperEncoder {
     /// Run the forward pass and observe the stem output and each block output.
     ///
     /// The observer index 0 is the stem output after positional embeddings; indices
-    /// 1 through 32 are outputs of blocks 0 through 31, respectively.
+    /// 1 through `encoder_layers` are outputs of blocks 0 through `encoder_layers - 1`.
     pub fn forward_with_layer_observer(
         &self,
         mel: Tensor<3>,
@@ -212,9 +205,35 @@ impl WhisperEncoder {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::config::read_safetensors_header;
+    use crate::loader::key_remapper;
     use burn::module::ModuleVisitor;
-    use burn::nn::conv::Conv1dConfig;
-    use burn::nn::{LinearConfig, PaddingConfig1d};
+    use burn_store::burn_pack::{Bytes, DType as PackDType, Tensor as PackTensor};
+    use burn_store::StoreTensor;
+
+    /// The committed checkpoint's `config.json`, verbatim.
+    const COMMITTED_CONFIG_JSON: &str =
+        include_str!("../tests/fixtures/whisper-large-v3-turbo/config.json");
+
+    /// The committed checkpoint's own configuration record.
+    fn checkpoint_config() -> WhisperModelConfig {
+        WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("the committed config parses")
+    }
+
+    /// A toy-width twin of the checkpoint record: the checkpoint's field
+    /// structure (32 encoder layers, 1500 positions, 128 mel bins) with 4-wide
+    /// hidden and feed-forward dimensions so the state-name proof stays cheap.
+    ///
+    /// State names are a property of the field names and the layer count, not of
+    /// the tensor shapes, so the twin's paths are exactly the production tree's.
+    fn toy_config() -> WhisperModelConfig {
+        let mut config = checkpoint_config();
+        config.d_model = 4;
+        config.encoder_ffn_dim = 8;
+        config.encoder_attention_heads = 2;
+        config
+    }
 
     /// Collects every visited parameter's dotted module path.
     #[derive(Default)]
@@ -253,122 +272,82 @@ pub(crate) mod tests {
         names
     }
 
-    /// A toy-dimension twin of [`WhisperEncoder::new`].
-    ///
-    /// The assertion is about the *state-name map*, which is a property of the
-    /// struct/field definitions, not of the tensor shapes or values. Building
-    /// the real 1280-wide encoder would allocate ~2.5 GB; the toy widths keep
-    /// the test cheap while every field, subtree and the `N_LAYERS` index range
-    /// stay the ones production uses. Adding or renaming a field breaks this
-    /// constructor at compile time, so it cannot drift silently.
-    fn toy_encoder(device: &Device) -> WhisperEncoder {
-        let d = 4;
-        let ffn = 8;
-        let layer = |device: &Device| WhisperEncoderBlock {
-            self_attn_layer_norm: LayerNormConfig::new(d).init(device),
-            self_attn: SelfAttention {
-                q_proj: LinearConfig::new(d, d).init(device),
-                k_proj: LinearConfig::new(d, d).with_bias(false).init(device),
-                v_proj: LinearConfig::new(d, d).init(device),
-                out_proj: LinearConfig::new(d, d).init(device),
-            },
-            final_layer_norm: LayerNormConfig::new(d).init(device),
-            fc1: LinearConfig::new(d, ffn).init(device),
-            fc2: LinearConfig::new(ffn, d).init(device),
-        };
-
-        WhisperEncoder {
-            stem: ConvStem {
-                conv1: Conv1dConfig::new(2, d, 3)
-                    .with_padding(PaddingConfig1d::Explicit(1, 1))
-                    .init(device),
-                conv2: Conv1dConfig::new(d, d, 3)
-                    .with_stride(2)
-                    .with_padding(PaddingConfig1d::Explicit(1, 1))
-                    .init(device),
-            },
-            embed_positions: EmbedPositions {
-                weight: Param::from_tensor(Tensor::zeros([2, d], device)),
-            },
-            layers: (0..N_LAYERS).map(|_| layer(device)).collect(),
-            layer_norm: LayerNormConfig::new(d).init(device),
-        }
-    }
-
-    /// The §4.6 module field paths, including `stem.`; LayerNorm entries use
-    /// checkpoint `weight`/`bias` spellings for set comparison.
-    fn checkpoint_keys() -> Vec<String> {
-        let mut keys = vec![
-            "stem.conv1.weight".to_owned(),
-            "stem.conv1.bias".to_owned(),
-            "stem.conv2.weight".to_owned(),
-            "stem.conv2.bias".to_owned(),
-            "embed_positions.weight".to_owned(),
-            "layer_norm.weight".to_owned(),
-            "layer_norm.bias".to_owned(),
-        ];
-        let per_layer = [
-            "self_attn_layer_norm.weight",
-            "self_attn_layer_norm.bias",
-            "self_attn.q_proj.weight",
-            "self_attn.q_proj.bias",
-            "self_attn.k_proj.weight",
-            "self_attn.v_proj.weight",
-            "self_attn.v_proj.bias",
-            "self_attn.out_proj.weight",
-            "self_attn.out_proj.bias",
-            "final_layer_norm.weight",
-            "final_layer_norm.bias",
-            "fc1.weight",
-            "fc1.bias",
-            "fc2.weight",
-            "fc2.bias",
-        ];
-        for n in 0..N_LAYERS {
-            for suffix in per_layer {
-                keys.push(format!("layers.{n}.{suffix}"));
-            }
-        }
+    /// The encoder tensor names read from the committed safetensors header.
+    fn checkpoint_encoder_keys() -> Vec<String> {
+        let dir = std::env::var_os("WHISPER_CHECKPOINT")
+            .expect("set WHISPER_CHECKPOINT to the checkpoint directory");
+        let header = read_safetensors_header(std::path::Path::new(&dir).join("model.safetensors"))
+            .expect("read the committed header");
+        let mut keys: Vec<String> = header
+            .keys()
+            .filter(|key| key.starts_with("model.encoder."))
+            .cloned()
+            .collect();
         keys.sort();
         keys
     }
 
-    /// Burn names a normalization's scale/bias `gamma`/`beta`
-    /// (`crates/burn-nn/src/modules/norm/layer.rs` at the pin), so the module's
-    /// own state names differ from the checkpoint keys by that alias — which is
-    /// what the loader's naming adaptation resolves (`burn-store`'s
-    /// `PyTorchToBurnAdapter` maps `weight -> gamma`, `bias -> beta`, VERIFIED at
-    /// `crates/burn-store/src/adapter.rs:443,514-516` at the pin).
-    fn gamma_beta_to_weight_bias(names: &[String]) -> Vec<String> {
-        names
+    /// Apply the loader's ordered key-remapping rules to checkpoint key names.
+    fn remap_keys(keys: &[String]) -> Vec<String> {
+        let remapper = key_remapper();
+        let tensors: Vec<StoreTensor> = keys
             .iter()
             .map(|name| {
-                name.strip_suffix(".gamma")
-                    .map(|prefix| format!("{prefix}.weight"))
-                    .or_else(|| {
-                        name.strip_suffix(".beta")
-                            .map(|prefix| format!("{prefix}.bias"))
-                    })
-                    .unwrap_or_else(|| name.clone())
+                StoreTensor::from(PackTensor::new(
+                    name.clone(),
+                    PackDType::F16,
+                    [0],
+                    None,
+                    Bytes::from_bytes_vec(Vec::new()),
+                ))
             })
+            .collect();
+        remapper
+            .remap(tensors)
+            .0
+            .into_iter()
+            .map(|tensor| tensor.name().to_owned())
             .collect()
     }
 
+    /// Assert that the remapped source keys are a bijection onto the module paths.
+    fn assert_bijection(source_keys: &[String], module_names: &[String]) {
+        let mapped = remap_keys(source_keys);
+        let module_set: std::collections::BTreeSet<&str> =
+            module_names.iter().map(String::as_str).collect();
+        let mapped_set: std::collections::BTreeSet<&str> =
+            mapped.iter().map(String::as_str).collect();
+        assert_eq!(source_keys.len(), module_names.len(), "key count");
+        assert_eq!(
+            module_set.len(),
+            module_names.len(),
+            "module paths are unique"
+        );
+        assert_eq!(
+            mapped.len(),
+            source_keys.len(),
+            "every source key is remapped"
+        );
+        assert_eq!(mapped_set.len(), mapped.len(), "remapped paths are unique");
+        assert_eq!(mapped_set, module_set);
+    }
+
     #[test]
+    #[ignore = "reads the committed model.safetensors header; set WHISPER_CHECKPOINT and run with --ignored"]
     fn encoder_state_names_are_the_checkpoint_keys() {
+        // The positional table is a visited parameter at the checkpoint path:
+        // the committed record builds it `[max_source_positions, d_model]`.
+        let config = checkpoint_config();
+        assert_eq!(config.max_source_positions, 1500);
+        assert_eq!(config.d_model, 1280);
+        assert_eq!(config.encoder_layers, 32);
+
         let device = Device::flex();
-        let encoder = toy_encoder(&device);
+        let encoder = WhisperEncoder::new(&device, &toy_config());
         let module_names = collect(&encoder);
 
         // 7 top-level tensors + 32 layers × 15 tensors.
         assert_eq!(module_names.len(), 487, "module state-name count");
-
-        // The module's own names carry burn's `gamma`/`beta` spelling for the
-        // normalization params; that alias is what the loader resolves. Applying
-        // it, every module state name is exactly a §4.6 checkpoint key.
-        let mut renamed = gamma_beta_to_weight_bias(&module_names);
-        renamed.sort();
-        assert_eq!(renamed, checkpoint_keys());
 
         // `k_proj` carries no bias: no such path exists anywhere.
         assert!(
@@ -378,18 +357,51 @@ pub(crate) mod tests {
             "k_proj must have no bias parameter"
         );
 
-        // The raw burn-side spelling, for the loader's naming adaptation.
-        let test_layer = "layers.0.self_attn_layer_norm.gamma";
+        // The remapped header keys equal the module state names, 487 ↔ 487.
+        let source_keys = checkpoint_encoder_keys();
+        assert_eq!(source_keys.len(), 487, "header encoder key count");
+        assert_bijection(&source_keys, &module_names);
+
+        // Mutation controls: a renamed source key, a renamed module path and a
+        // spurious `k_proj.bias` path each break the bijection.
+        let mut renamed_source = source_keys.clone();
+        let source = renamed_source
+            .iter_mut()
+            .find(|name| name.ends_with("embed_positions.weight"))
+            .expect("position embedding source key exists");
+        *source = source.replace("embed_positions", "renamed_positions");
         assert!(
-            module_names.iter().any(|name| name == test_layer),
-            "expected the burn-side norm spelling {test_layer}"
+            std::panic::catch_unwind(|| { assert_bijection(&renamed_source, &module_names) })
+                .is_err()
+        );
+
+        let mut renamed_module = module_names.clone();
+        let module_path = renamed_module
+            .iter_mut()
+            .find(|name| name.ends_with("embed_positions.weight"))
+            .expect("position embedding module path exists");
+        *module_path = module_path.replace("embed_positions", "renamed_positions");
+        assert!(
+            std::panic::catch_unwind(|| { assert_bijection(&source_keys, &renamed_module) })
+                .is_err()
+        );
+
+        let mut biased_module = module_names.clone();
+        let key_projection = biased_module
+            .iter_mut()
+            .find(|name| name.ends_with("self_attn.k_proj.weight"))
+            .expect("self-attention key projection path exists");
+        *key_projection = key_projection.replace("k_proj.weight", "k_proj.bias");
+        assert!(
+            std::panic::catch_unwind(|| { assert_bijection(&source_keys, &biased_module) })
+                .is_err()
         );
     }
 
     #[test]
     fn production_self_attention_has_no_k_projection_bias() {
         let device = Device::flex();
-        let attention = SelfAttention::new(&device);
+        let attention = SelfAttention::new(&device, &checkpoint_config());
         let names = collect_attention(&attention);
 
         assert!(names.iter().any(|name| name == "k_proj.weight"));
