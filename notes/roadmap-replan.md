@@ -526,13 +526,20 @@ measured RTF is the autotune-off build, no autotune-on RTF was obtained, and a
 cold-cache autotune-on forward is compile-bound. M2.1, the decoder module,
 follows the performance lane.
 
+**Attention attribution (2026-12-04).** The M1 figures' attention is burn's
+composed fallback: with the autotune feature off, the default
+`AttentionStrategy` is `Fallback`, which materializes the scores, not the
+fused tile-DSL routine the autotuner would race
+(`spec/m1-whisper-encoder.md` §4.4, build attribution). No M1 run selected a
+tile-DSL attention routine.
+
 ---
 
 #### M2: Whisper STT server (Weeks 8-14)
 
 | ID | Milestone | Depends on | Duration | Deliverable |
 |---|---|---|---|---|
-| M2.1 | Decoder module + beam/greedy | M1.1 | 1 w | Cross-attention decoder with KV cache, token sampling |
+| M2.1 | Decoder module + beam/greedy | M1.1 | 1 w | Cross-attention decoder with KV cache, token sampling. Measured: the decoder line — encoder + greedy decode of the golden mel, 444 tokens — is 5.993635 s median against CTranslate2 greedy's 1.136068 s → **5.276×**, ASSESS (`crates/colcheia-whisper/results/rtf.md`, "Decoder line (greedy, autotune off)") |
 | M2.2 | VAD-chunked long-form streaming | M2.1 | 1 w | Silero VAD port, chunk assembly, timestamp alignment |
 | M2.3 | OpenAI audio API | M2.2 | 1 w | `/v1/audio/transcriptions` endpoint, streaming response |
 | M2.4 | INT8 quantization | M2.1 | 1 w | cubek INT8 matmul + attention, weight quantization, accuracy validation |

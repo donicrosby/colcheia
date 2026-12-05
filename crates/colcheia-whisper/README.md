@@ -90,7 +90,9 @@ same container invocation. The full-length `golden` sub-test
 peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on the
 `--no-default-features` build (1.70 GB / 1.80 GB with the stem as an F32
 unfold + GEMM), so it fits the smoke budget; the decoder sub-tests peak at
-1.7 GB process-tree RSS and 2.06 GiB (2.21 GB) GTT delta. Build it with
+1.7 GB process-tree RSS and 2.06 GiB (2.21 GB) GTT delta; the decoder line's
+decode run (encoder + greedy decode of the golden mel) peaks at 1.084 GiB
+(1.164 GB) process-tree RSS and 1.930 GiB (2.072 GB) GTT delta. Build it with
 `cargo build --locked --no-default-features --bin whisper-conform` and mount
 the binary at `/conform`; the candidate tensors are written under
 `results/raw/` in the mounted repository.
@@ -165,7 +167,19 @@ breakdown; `scripts/run_rtf_measurement.py` drives it against the CTranslate2
 baseline in a throwaway container and writes the raw per-rep evidence under
 `results/raw/rtf-host/`. The measured record is `results/rtf.md`; the stem
 runs as an F32 unfold + GEMM (spec §4.2) and the record carries the batch-1
-and batch-16 tables, the breakdown and the peaks.
+and batch-16 tables, the breakdown and the peaks. Every attention figure in
+the record is the composed fallback's: with the Burn-CubeCL attention
+autotuner disabled (`--no-default-features`), the default attention strategy
+is the fallback, which materializes the scores, not the fused tile-DSL
+routine (`spec/m1-whisper-encoder.md` §4.4, build attribution, 2026-12-04).
+
+`whisper-rtf decode` measures the decoder line: the same window's encoder
+forward plus the production greedy decode of the fixture's 444 tokens against
+CTranslate2 `Whisper.generate(beam_size=1)` on the same mel, one interleaved
+session. Its tables — the end-to-end RTF and ratio (5.276×, ASSESS), the
+encoder/decoder breakdown and the measured 380 kernel launches per step — are
+the "Decoder line (greedy, autotune off)" section of the same
+`results/rtf.md`.
 
 Build the candidate binary inside the pinned ROCm image as a release build with
 `--no-default-features` (the autotune-off path every conformance number uses):
@@ -178,7 +192,8 @@ Then run the guarded host runner with the same host variables the smoke test
 uses plus the checkpoint's sha256 sidecar; it starts the candidate and the
 baseline container in turn, interleaves the arms, applies the quiet-window
 predicate and the memory watchdog to every rep, and writes
-`results/raw/rtf-host/raw.jsonl` plus a `timing-summary.json`:
+`results/raw/rtf-host/raw.jsonl` plus a summary JSON — `timing-summary.json`
+on the encoder line, `decode-timing-summary.json` on the decode line:
 
 ```sh
 WHISPER_CHECKPOINT_HOST=<checkpoint dir> \

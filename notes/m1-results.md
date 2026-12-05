@@ -93,7 +93,10 @@ stem per-layer ratio at 1.0003 (`crates/colcheia-whisper/results/conformance.md`
   3.96 % of the forward, and the line is no longer crossed at batch 1.
 - **Attention is about four fifths of a block** — 81.4 % of the sampled block
   at batch 1 and 80.4 % at batch 16; the block loop is 96.31 % of the
-  instrumented forward at batch 1 and 95.93 % at batch 16.
+  instrumented forward at batch 1 and 95.93 % at batch 16. The attention in
+  those figures is burn's composed fallback — the autotune-off build's default
+  strategy, which materializes the scores — not the fused tile-DSL routine
+  (`spec/m1-whisper-encoder.md` §4.4, 2026-12-04).
 - **Batching is an 11.2 % penalty at batch 16** — 0.363331 s per window
   against 0.326819 s at batch 1, 1.112×; the stock `conv1d` stem's 5.9 % gain
   (0.585540 s against 0.622206 s, 0.941×) does not survive the stem's removal
@@ -125,4 +128,9 @@ stem's route is settled — the in-tree F32 unfold + GEMM construction
 encoder line from 2.840× to 1.455× the CTranslate2 baseline at batch 1 and
 moved the decision rule from ASSESS to "worth building". The next lane is
 **M2.1, the decoder module** (cross-attention decoder with KV cache and token
-sampling).
+sampling). The decoder line is measured: the encoder plus the production
+greedy decode of the golden mel runs to the 448-position cap — 444 generated
+steps at 12.737 ms each — for a 5.993635 s median against CTranslate2 greedy's
+1.136068 s, a **5.276×** ratio and an ASSESS decision
+(`crates/colcheia-whisper/results/rtf.md`, "Decoder line (greedy, autotune
+off)"). The step is launch-bound at 380 measured kernel launches per step.
