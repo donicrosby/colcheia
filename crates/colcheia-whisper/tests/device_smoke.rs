@@ -7,7 +7,7 @@
 //! concern keeps the device test on the HIP backend and the host tests on `flex`.
 
 use burn::tensor::{DType, Device, Tensor};
-use colcheia_whisper::load_encoder;
+use colcheia_whisper::{load_encoder, WhisperModelConfig};
 
 /// Mel frames of the smoke input; the stem halves the frame count once.
 const SMOKE_MEL_FRAMES: usize = 200;
@@ -23,10 +23,12 @@ fn zero_mel_forward_produces_finite_encoder_output() {
     let device = Device::rocm(0);
     let checkpoint = std::env::var_os("WHISPER_CHECKPOINT")
         .map(std::path::PathBuf::from)
-        .expect("set WHISPER_CHECKPOINT to the checkpoint directory")
-        .join("model.safetensors");
+        .expect("set WHISPER_CHECKPOINT to the checkpoint directory");
+    let config =
+        WhisperModelConfig::from_checkpoint_dir(&checkpoint).expect("the committed config parses");
+    let checkpoint = checkpoint.join("model.safetensors");
     eprintln!("phase=checkpoint_load_start");
-    let encoder = load_encoder(&checkpoint, &device).expect("load encoder checkpoint");
+    let encoder = load_encoder(&checkpoint, &device, &config).expect("load encoder checkpoint");
     eprintln!("phase=checkpoint_load_complete");
 
     let mel = Tensor::<3>::zeros([1, 128, SMOKE_MEL_FRAMES], (&device, DType::F16));

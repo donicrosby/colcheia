@@ -6,13 +6,20 @@ use burn::module::{Module, ModuleVisitor, Param};
 use burn::tensor::{Device, Tensor};
 use burn_store::burn_pack::{Bytes, DType as PackDType, Tensor as PackTensor};
 use burn_store::{KeyRemapper, StoreTensor};
-use colcheia_whisper::{load_decoder, load_encoder};
+use colcheia_whisper::{load_decoder, load_encoder, WhisperModelConfig};
 
 fn checkpoint_file() -> PathBuf {
     std::env::var_os("WHISPER_CHECKPOINT")
         .map(PathBuf::from)
         .expect("set WHISPER_CHECKPOINT to the checkpoint directory")
         .join("model.safetensors")
+}
+
+fn model_config() -> WhisperModelConfig {
+    let directory = std::env::var_os("WHISPER_CHECKPOINT")
+        .map(PathBuf::from)
+        .expect("set WHISPER_CHECKPOINT to the checkpoint directory");
+    WhisperModelConfig::from_checkpoint_dir(&directory).expect("the committed config parses")
 }
 
 fn read_keys(helper: &str, checkpoint: &Path, prefix: Option<&str>) -> Vec<String> {
@@ -155,7 +162,8 @@ fn checkpoint_header_and_flex_load_cover_every_module_path() {
     assert_eq!(decoder_keys.len(), 100);
 
     let device = Device::flex();
-    let encoder = load_encoder(&checkpoint, &device).expect("load encoder weights on Flex");
+    let encoder =
+        load_encoder(&checkpoint, &device, &model_config()).expect("load encoder weights on Flex");
     let decoder = load_decoder(&checkpoint, &device).expect("load decoder weights on Flex");
     let encoder_names = module_names(&encoder);
     let decoder_names = module_names(&decoder);
