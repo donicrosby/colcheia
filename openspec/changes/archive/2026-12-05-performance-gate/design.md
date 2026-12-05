@@ -507,7 +507,7 @@ cases pass with zero non-finite outputs (the twelve GEMM cells at 1.662e-03
 against 1.662e-03, plus attention, conv1d, STFT and the padded STFT at the
 old tolerances). Every gate cell decided for the tile-DSL staged matmul
 (`cube-staged-matmul units=4x4x1 planes=2x4`, three cells with
-`cubes=m-strips-4`). `results/aggregated.json` carries `gate.open = true`.
+`cubes=m-strips-4`). Its aggregated results carry `gate.open = true`.
 
 What it decided. The gate opened; the three revs became the project pins
 (`AGENTS.md`); the encoder line could run. For context the record sets the

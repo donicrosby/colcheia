@@ -198,8 +198,7 @@ co-tenant's own swing can abort a run that is nowhere near its budget.
 - **WHEN** a single batch-16 forward ran under the 6 GiB GTT-delta budget, and
   again with the limit raised to 18 GB
 - **THEN** the probe aborted at a GTT delta of 6.875 GB and again at 18.758 GB
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Peaks" (records
-  `results/raw/footprint16-probe.jsonl` and `…-retry.jsonl`, not committed)
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Peaks" (two probe runs, each recording its abort point and its budget; the raw probe records are not published)
 
 ### Requirement: Host and device tests are isolated per process
 The checkpoint-dependent tests SHALL be split so that no two share a process:
