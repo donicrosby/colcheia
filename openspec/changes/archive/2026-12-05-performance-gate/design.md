@@ -21,11 +21,10 @@ it decided, the history, the risks and the known gaps.
 
 Where the evidence lives:
 
-- The gate and the kernel comparisons were run in the evidence repository
-  (`colcheia-spikes`, at the commit named in `README.md`). This repository's
-  documents cite it as `spikes/<rest>`; at that commit the directories sit at
-  the repository root, so `spikes/001-gemm-parity/results/gate.json` is
-  `001-gemm-parity/results/gate.json` there.
+- The gate and the kernel comparisons were run in the project's spike
+  repository, whose directories sit at its root. This design cites those
+  spikes by name and date; every figure it quotes from them is written here
+  with its conditions.
 - The encoder-line and decoder-line records are markdown under
   `crates/colcheia-whisper/results/` (`rtf.md` for every figure quoted below,
   `conformance.md` for the numerics). Their raw per-rep captures are
@@ -114,8 +113,7 @@ The gate and the kernel comparisons (2026-11-27) ran on the original pins:
 - Rust 1.98.1 (`rust-toolchain.toml`).
 
 The encoder line and the re-gate (from 2026-12-01) ran on the bumped pins
-named in `AGENTS.md`, with the dependency block of
-`spikes/013-pin-bump/harness/Cargo.toml`:
+named in `AGENTS.md`, with the pin-bump spike's harness dependency block:
 
 - burn `0.23.0-pre.3` at `b4c723732f2819c5952df1a54b9f587b6a3e477a`
   (`features = ["rocm", "signal"]`), `burn-cubecl` at the same rev
@@ -260,9 +258,8 @@ candidate reported `cubecl_hip_sys_version` 7.14.6085002 (record).
 - `crates/colcheia-whisper/src/encoder/stem.rs`: the stem as an F32 unfold plus
   one matmul per convolution, the construction the second encoder-line record
   measured (the design and its VERIFIED line in the encoder backfill's `design.md`).
-- The gate arithmetic itself is computed by the evidence repository's harness
-  (`spikes/001-gemm-parity/run_spike.py`); nothing in this repository computes
-  the GEMM gate.
+- The gate arithmetic itself is computed by the GEMM parity spike's driver
+  script; nothing in this repository computes the GEMM gate.
 
 ## Decisions
 
@@ -373,8 +370,8 @@ both container strings with their versions; the candidate's kernel
 configuration; `warm_up_iters`, `reps`, `timing_unit` and `timing_method`; the
 per-repetition, min and median times of both sides; the per-repetition TFLOPS
 of both sides; `ratio_median`; the per-row error quantiles and medians of both
-sides; `numerics_pass`; and the reference's content hash (the committed
-`spikes/001-gemm-parity/results/S1_b4.json` is the shape of it). Results are
+sides; `numerics_pass`; and the reference's content hash (the GEMM parity
+spike's committed projection batch-4 cell is the shape of it). Results are
 tabulated per cell with shape, batch, baseline min and median, candidate min
 and median, the ratio of medians and the numerics verdict. Each evidence
 directory ends with a README carrying its verdict, VALIDATED, PARTIAL or
@@ -407,7 +404,7 @@ on the device; `ml_double_tilewise_cmma` won all twelve cells and beat
 between synchronisation barriers on both sides. Co-tenants were live: the
 resident LLM server went from 36.91 % CPU at the start of the sweep to 88.88 %
 at the end, GTT sat at about 8.4 GB for the early cells and about 20 GB with
-GPU busy up to 8 % from the MLP-up cells on. Record: `spikes/001-gemm-parity/RESULTS.md`.
+GPU busy up to 8 % from the MLP-up cells on. Record: the GEMM parity spike's results record (2026-11-27).
 
 | Shape | Batch | Baseline min (ms) | Baseline median (ms) | Candidate min (ms) | Candidate median (ms) | Ratio median | Numerics |
 |---|---|---|---|---|---|---|---|
@@ -436,11 +433,10 @@ MLP-up shapes is systematic, a consistent ~1.40–1.43× the baseline time by
 both the median and the min-of-reps statistic; the deep-K MLP-down shape is
 competitive to better than rocBLAS (0.787, 0.900, 0.999, 1.081 at batch 1, 4,
 8, 16). Host-side launch cost inside `launch_ref` is ~7–20 µs per call,
-negligible against the 0.7–15 ms GEMMs. Record:
-`spikes/001-gemm-parity/results/gate.json`.
+negligible against the 0.7–15 ms GEMMs. Record: the GEMM parity spike's gate summary (2026-11-27).
 
 What it decided. The encoder line did not run. The consolidated verdict was
-RE-PLAN (`spikes/perf-gate-results.md`), and `notes/roadmap-replan.md`
+RE-PLAN (the consolidated perf-gate verdict), and `notes/roadmap-replan.md`
 re-planned the roadmap before engine code: fix the AMD lowering upstream and
 re-measure, keep an owned kernel as the fallback and a vendor-library route as
 the hard reversal; replace the convolution stem; give the Whisper frontend a
@@ -458,7 +454,7 @@ cases at batch 8. STFT: waveform input, 16 × 480 000 samples at 16 kHz
 configuration). Decode-shaped GEMM: four decoder shapes over tokens {1, 2, 4,
 8, 16} × batch {1, 4}. The representative snapshot shows `gpu_busy_percent`
 98 with one co-tenant at 102.27 % CPU, VRAM 203 894 784 bytes, GTT
-31 546 966 016 bytes. Record: `spikes/002-attention-conv-stft-parity/RESULTS.md`.
+31 546 966 016 bytes. Record: the kernel-comparison spike's results record (2026-11-27).
 
 | Kernel | Cells | Min ratio | Median ratio | Numerics | Note |
 |---|---|---|---|---|---|
@@ -480,7 +476,7 @@ What it decided. Attention is usable; the convolution stem must be replaced
 before encoder work (the largest single finding of the whole programme); the
 STFT serves the codec frontend only; the decode-shaped GEMMs need no dedicated
 kernel. The consolidated verdict carries one line per kernel type
-(`spikes/perf-gate-results.md`).
+(the consolidated perf-gate verdict).
 
 ### GEMM gate at the bumped pins: GATE OPEN (2026-12-01)
 
@@ -494,8 +490,7 @@ time around one synchronised launch. Co-tenants: the image-generation server
 held 10.96 GiB before and 1.97 GiB after, the CTranslate2 server 1.72 → 1.71
 GiB, the resident LLM server 3.01 GiB → 331 MiB; `mem_info_vram_used`
 423 739 392 → 226 566 144 bytes, `mem_info_gtt_used` 17 598 988 288 →
-7 109 533 696 bytes, `gpu_busy_percent` 0 at both snapshots. Record:
-`spikes/013-pin-bump/README.md`.
+7 109 533 696 bytes, `gpu_busy_percent` 0 at both snapshots. Record: the pin-bump spike's record (2026-12-01).
 
 | Shape | Batch | Burn min / median (ms) | rocBLAS min / median (ms) | Ratio of medians | Ratio of minima |
 |---|---|---|---|---|---|
@@ -512,7 +507,7 @@ cases pass with zero non-finite outputs (the twelve GEMM cells at 1.662e-03
 against 1.662e-03, plus attention, conv1d, STFT and the padded STFT at the
 old tolerances). Every gate cell decided for the tile-DSL staged matmul
 (`cube-staged-matmul units=4x4x1 planes=2x4`, three cells with
-`cubes=m-strips-4`). `results/aggregated.json` carries `gate.open = true`.
+`cubes=m-strips-4`). Its aggregated results carry `gate.open = true`.
 
 What it decided. The gate opened; the three revs became the project pins
 (`AGENTS.md`); the encoder line could run. For context the record sets the
@@ -703,7 +698,7 @@ batch and on the decoder line, is written not measured.
 | Encoder line, stem as unfold + GEMM | RUNS | RTF batch 1: 0.010894 against 0.007489, 1.455×; batch 16: 0.193776, baseline not measured | BUILD |
 | Decoder line | RUNS | RTF batch 1: 0.199788 against 0.037869, 5.276× | ASSESS |
 
-The first three rows are `spikes/perf-gate-results.md` (generated from the
+The first three rows are the consolidated perf-gate verdict (generated from the
 committed per-cell JSON and the gate summary) and `notes/roadmap-replan.md`;
 the last three are the records in this document (the gate's addenda) and the
 sections of
@@ -774,8 +769,8 @@ sections of
   0.756, a thin margin above the line.
 - The numerics rule degenerates when the fp32 baseline is exact against the
   fp32 reference (twice zero). Those cells used a recorded absolute floor of
-  1e-5 (`spikes/002-attention-conv-stft-parity/README.md`, the conv1d fp32
-  deviation; `spikes/013-pin-bump/README.md`). The floor is a recorded
+  1e-5 (the kernel-comparison spike's conv1d fp32 deviation, 2026-11-27;
+  the pin-bump spike's record, 2026-12-01). The floor is a recorded
   substitution, not part of the rule.
 - No record has exercised the branch in which a gated shape fails numerics
   while every ratio passes.

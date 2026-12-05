@@ -187,17 +187,17 @@ co-resident.
 ## 6. Decision (owner, 2026-11-27)
 
 Not now. The NPU spikes are created after the perf gate's initial tests are
-done, and only if the project is worth doing (`Decision: BUILD` in
-`spikes/perf-gate-results.md`). They then run in parallel with the project's
+done, and only if the project is worth doing (`Decision: BUILD` in the
+consolidated perf-gate verdict). They then run in parallel with the project's
 other lanes. The lane is prepared so creation is one command: its wiring
 script refuses to create anything unless main's verdict file says BUILD;
 `FORCE=1` overrides after an explicit owner decision and records the
 override on every task; `DRY_RUN=1` renders the task bodies only.
 
-Lane shape: N1 (`spikes/101-npu-stack`) and N2 (`spikes/102-npu-iron-gemm`)
+Lane shape: N1 (the NPU stack spike) and N2 (the IRON GEMM spike)
 start together as roots; both need the same NPU measurement window, which
 requires pausing the live FLM process inside lemonade-server
-(cards ask through the board, never act). N3 (`spikes/103-npu-handoff`) is
+(cards ask through the board, never act). N3 (the NPU handoff spike) is
 gated on N2's kill line: best full-array GEMM at least 5 TOPS INT8 (10
 percent of the synthetic 51) on S2 or S3 at batch 4 after IRON's autotune.
 One implementation review closes the lane; landing on `main` is a separate step after review.

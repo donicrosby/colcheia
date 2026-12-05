@@ -59,8 +59,9 @@ impl SelfAttention {
 
         // (batch, seq, d_model) -> (batch, heads, seq, dim), the
         // (batch, heads, seq, dim) layout the attention routine expects
-        // (spec §4.4; VERIFIED layout at
-        // `spikes/013-pin-bump/harness/src/runner.rs:220-227`).
+        // (spec §4.4; VERIFIED — the pin-bump spike's harness ran burn's
+        // attention on 4-D tensors in this layout at the bumped pins,
+        // 2026-12-01, its attention cells passing parity).
         let q: Tensor<4> = q
             .reshape([batch, seq, self.heads, self.head_dim])
             .swap_dims(1, 2);

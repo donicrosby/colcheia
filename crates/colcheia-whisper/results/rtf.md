@@ -163,16 +163,16 @@ per cell before the matmul — for conv2 at batch 16 that is
 
 - Batch 1, a single documented guarded forward (`whisper-rtf serve`, one
   warm-up, one measure) under the 12 GiB cgroup: peak process-tree RSS
-  **1.646 GB**, peak GTT delta **1.804 GB** (probe record
-  `results/raw/footprint-probe.jsonl`, return 0).
+  **1.646 GB**, peak GTT delta **1.804 GB** (one probe run recording both
+  peaks and its return code 0; the raw probe record is not published).
 - Batch 16 under the runner's own 36 GiB cgroup and 34 GiB RSS / 32 GiB
   GTT-delta budgets: the integrated runner completed all five reps with no
   watchdog abort; its per-rep RSS peak was 0.467 GB. A separate single
   batch-16 forward under the crate README's documented 6 GiB GTT-delta
   watchdog **refused**: the probe aborted at a GTT delta of 6.875 GB, and a
-  retry with the limit raised to 18 GB aborted again at 18.758 GB (records
-  `results/raw/footprint16-probe.jsonl`,
-  `results/raw/footprint16-probe-retry.jsonl`). The batch-16 exact peak GTT
+  retry with the limit raised to 18 GB aborted again at 18.758 GB (two probe
+  runs, each recording its abort point; the raw records are not published).
+  The batch-16 exact peak GTT
   delta is therefore **not measured** — it sits above the 18 GB abort point
   and below the 32 GiB budget under which the integrated run completed — and
   no co-tenant reading for the retry's window is recorded, so the delta is
@@ -180,8 +180,10 @@ per cell before the matmul — for conv2 at batch 16 that is
 
 ### Co-tenant snapshots per rep
 
-Every timed rep of the session carried the bench-rule snapshot. Values are
-recorded to precision in `results/raw/rtf-host/raw.jsonl`; the ranges across
+Every timed rep of the session carried the bench-rule snapshot; the raw
+per-rep JSONL — ten reps, each recording the GPU-holding containers'
+`docker stats`, the amdgpu sysfs counters, the active clock level and the
+host memory and load figures — is not published. The ranges across
 the five batch-1 and five batch-16 reps:
 
 | Field | Batch 1 (5 reps) | Batch 16 (5 reps) |
@@ -324,40 +326,52 @@ conditions plus a stated residue:
   pass); the same binary, same invocation, against the cache it had just
   written, measured 3.318 s (7.472 ms/step, 444/444 pass). The cold run grew
   the cache from 0 bytes / 0 files to 2 092 904 bytes / 3 files; the warm
-  run left it byte-identical at 2 092 904 bytes / 3 files — raw
-  `results/raw/rtf-host/conform-decoder-greedy-cold.out`,
-  `results/raw/rtf-host/conform-decoder-greedy-cold.cache.json`,
-  `results/raw/rtf-host/conform-decoder-greedy-warm.out` and
-  `results/raw/rtf-host/conform-decoder-greedy-warm.cache.json`. The first
+  run left it byte-identical at 2 092 904 bytes / 3 files — two runs, each
+  recording its decode wall, its 444/444 token identity and the cache's byte
+  and file counts before and after; the raw outputs and cache JSON are not
+  published. The first
   run compiles the kernels the decode reaches inside its own wall time. The
-  conformance record's own cache log (`results/raw/cubecl-cache.log`) records
+  conformance record's own cache log — 116,500 lines captured with the run,
+  not published — records
   123 kernel compilations across the decoder runs, and the decoder sub-tests
   ran within minutes of each other (raw run ids 31–112 s apart), so the 52.285 s
   run saw a partially populated cache; the record does not state that run's cache
   state. The two warm figures come from different conditions: the protocol's
   12.737 ms/step is the RTF harness's decode arm — five timed reps whose
   integrated runner polls the candidate's cgroup memory with `docker stats`
-  inside every timed rep — while this pair's 7.472 ms/step is the standalone
-  release `whisper-conform` binary under the external `/proc`-and-sysfs probe, a
-  single run. Why the same warmed loop yields the two different figures is not
-  yet measured; the in-window `docker stats` polling is the candidate
-  explanation, not an established cause.
+  inside every timed rep — while this pair's 7.472 ms/step is a fresh-process
+  figure, the standalone release `whisper-conform` binary under the external
+  `/proc`-and-sysfs probe, a single run. The gap is measured: on 2026-12-05,
+  in one session and one build, both figures reproduced within 10 % — the
+  timing runner's decode arm 12.534 and 12.877 ms a step against its record's
+  12.737, the standalone binary 8.099 and 7.927 against its record's 7.472,
+  the two ranges disjoint. The in-window `docker stats` polling moves the
+  step by at most 0.08 ms and is not the cause; no practice tried — a step
+  sync, a host non-finite count, the poll at the engine runner's cadence and
+  at twice it, the execution observer, all of them together — moves the step
+  by more than 0.14 ms. The remainder, 4.4-4.6 ms a step, is a reproducible
+  difference between a fresh standalone process and the same loop in a
+  long-lived process, not explained.
 - The step syncs once per step and is launch-bound, so its wall follows the
   device's per-kernel time. The reps here ran at 2866–2900 MHz; the
   conformance record does not carry its run's device clock.
 
 What remains unmeasured is the dev-profile binary's warm figure for this
-sub-test (no warm dev run exists), the 52.285 s run's device clock, and the
-cause of the harness-versus-conform warm gap, which no named condition yet
-accounts for. The design estimate (spec §8.2: ~10 ms/step) matches the
-protocol figure (12.737 ms/step); the single un-timed run is the outlier.
+sub-test (no warm dev run exists), the 52.285 s run's device clock, and why
+the same loop runs 4.4-4.6 ms a step faster in a fresh process than in a
+long-lived one (open in the 2026-12-05 attribution record: the process
+lifetime, the standalone's timing definition, the container's cgroup and the
+missing external memory probe are named as open, not measured). The design
+estimate (spec §8.2: ~10 ms/step) matches the protocol figure (12.737
+ms/step); the single un-timed run is the outlier.
 
 ### Peaks
 
 - Process-tree RSS peak **1.084 GiB (1.164 GB)**, GTT-delta peak
   **1.930 GiB (2.072 GB)**, under the documented 12 GiB cgroup with the
-  probe's default 3 GiB RSS / 6 GiB GTT-delta budgets (probe record
-  `results/raw/rtf-host/decode-probe.jsonl`, return 0). The decoder's own
+  probe's default 3 GiB RSS / 6 GiB GTT-delta budgets (one probe run
+  recording both peaks and its return code 0; the raw probe record is not
+  published). The decoder's own
   footprint (spec §9.1: ~343.8 MB parameters plus the batch-1 cache) sits
   inside the whole-model figure; the cache is allocated at batch 1.
 - The integrated runner's per-rep watchdog read the candidate's cgroup memory
@@ -392,8 +406,9 @@ candidate and five baseline reps:
   count, not an isolated launch measurement.
 - The decoder's own isolated footprint: the probe is whole-process.
 - The dev-profile binary's warm figure for this sub-test, the device clock of
-  the 52.285 s run, and the cause of the harness-versus-conform warm gap (see
-  above).
+  the 52.285 s run, and the cause of the residual harness-versus-conform warm
+  gap — the 4.4-4.6 ms a step the 2026-12-05 attribution left unexplained
+  (see above).
 - The decode line at batch > 1.
 
 ### Deviations (decoder line)
@@ -401,7 +416,7 @@ candidate and five baseline reps:
 - The conformance loop's 117.8 ms/step and the protocol's 12.737 ms/step are
   the same quantity, 9.2× apart; the profile and the first-contact compilation
   are named above, and the unmeasured residue is the dev-profile binary's warm
-  figure, the 52.285 s run's device clock, and the cause of the
+  figure, the 52.285 s run's device clock, and the cause of the residual
   harness-versus-conform warm gap.
 - Spec §8.1 names the baseline call as `model.generate(features, max_length=448,
   beam_size=1, return_scores=False)`; `prompts` is a required argument at the
@@ -499,7 +514,7 @@ crossed at batch 1 by 1.8 % and at batch 16 by a factor of 14.6.
 Every timed rep carried the bench-rule snapshot. Values are identical to
 recording precision across the five batch-1 reps of both arms and the five
 batch-16 reps, so one representative line per batch is given; each rep's own
-record is in `results/raw/rtf-host/raw.jsonl`.
+snapshot record (the raw JSONL) is not published.
 
 | Field | Batch 1 (each rep) | Batch 16 (each rep) |
 |---|---|---|

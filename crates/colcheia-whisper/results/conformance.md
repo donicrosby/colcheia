@@ -119,7 +119,8 @@ the committed fp32 reference, the committed torch F16 output as the baseline.
 The autotune-off build (`--no-default-features`), the documented guarded
 container invocation, the 12 GiB cgroup and the 3 GiB RSS / 6 GiB
 GTT-delta watchdog. The run peaked at 1.70 GB process-tree RSS / 1.80 GB
-GTT delta (probe record `results/raw/golden-layers-probe-2.jsonl`).
+GTT delta (one probe run recording both peaks; the raw probe record is not
+published).
 
 | | P50 | P95 | P99 | P100 |
 |---|---:|---:|---:|---:|
@@ -138,13 +139,14 @@ stock-`conv1d` record's 1.0006. The F32 matmul's accumulation is F32
 `736edc96`: a floating-point matmul output selects an F32 accumulator), so
 the reconstruction adds no error over the F32 convolution it replaces.
 
-The full 33-row per-layer table of this run is in the probe record
-(`results/raw/golden-layers-probe-2.jsonl`); every layer is between 1.0003×
+The full 33-row per-layer table of this run is in the probe record (not
+published); every layer is between 1.0003×
 and 1.1099×, as with the stock-`conv1d` run.
 
 **Properties.** `whisper-conform property` PASS: determinism byte-equal,
 NaN 0 / Inf 0 on the candidate and the batch-16 output, and all sixteen
-per-window RFEs exactly 0.0 (probe record `results/raw/property-probe.jsonl`).
+per-window RFEs exactly 0.0 (one probe run recording the property results;
+the raw probe record is not published).
 
 ## §6.2 Frontend — **PASS**
 
@@ -159,9 +161,10 @@ the committed HF fp32 output against that same fp64 reference.
 
 NaN 0, Inf 0. Ratio **1.811**. Rule `RFE_candidate ≤ 2 × RFE_baseline` →
 **PASS**. This is the native 400-point Bluestein path on HIP at the pin; it
-passes at the 2× line. The bluestein spike's STFT-only numbers
-(`spikes/010-stft-bluestein-400/RESULTS.md`) are context, not the pass line,
-since this compares the whole frontend. No fallback is needed.
+passes at the 2× line. The bluestein spike's STFT-only numbers — the mel
+stage alone against torch's 400-point mel, RFE 6.9e-8 on a synthetic window
+and 3.3e-7 median over 120 clips, measured 2026-11-28 — are context, not the
+pass line, since this compares the whole frontend. No fallback is needed.
 
 ## §6.3 Property tests — **PASS**
 
@@ -319,8 +322,8 @@ reference.
 The gate is the per-row rule `candidate ≤ 2 × baseline`, met on every
 percentile with the worst ratio 1.32; no NaN, no Inf over 14 × 51866
 positions. The run took 23.6 s on the device
-(`results/raw/decoder-golden/run-1796389648-9/summary.json`, candidate logits
-beside it as `candidate.npy`).
+(one run; its summary record — the wall time, with the candidate logits
+written beside it — is not published).
 
 The per-layer capture localizes the error. Run against the fixture
 generator's reference layer captures (`--layers` pointed at its `fp32/` and
@@ -340,7 +343,7 @@ The per-layer figures are the P50 per-row RFE; the final LayerNorm and the
 logits projection come after the last observation, and the same
 `candidate`/`baseline` percentiles above carry their effect. The layered run
 took 18.8 s on the device
-(`results/raw/decoder-golden/run-1796391248-9/summary.json`).
+(one run; its summary record is not published).
 
 ### §6.2 Greedy token identity — **PASS**
 
@@ -349,7 +352,7 @@ list at the first position) through the module's incremental forward, against
 the reference's 444 post-prefix tokens: **444 of 444 tokens identical**,
 including no early stop (`generated_len` 444, `reference_len` 444,
 `first_difference` 444, i.e. beyond the last index). 71.4 s on the device
-(`results/raw/decoder-greedy/run-1796389679-9/summary.json`).
+(one run; its summary record is not published).
 
 ### §6.5 Batch invariance — **PASS, bitwise**
 
@@ -357,7 +360,7 @@ One sequence at batch 1 against the same sequence duplicated to batch 2: the
 per-row RFE is **exactly 0** for both sequences (`per_sequence_rfe` [0, 0],
 `max_per_row_rfe` 0) — stronger than the ASSUMED F16 quantisation bound the
 rule allows — with no NaN/Inf. 45.3 s on the device
-(`results/raw/decoder-batch-invariance/run-1796389820-9/summary.json`).
+(one run; its summary record is not published).
 
 ### §6.5 Cache-length invariance — **PASS, bitwise**
 
@@ -372,7 +375,7 @@ cache's own oracle.
 The literal oracle — bitwise equality between the batched teacher-forced
 forward and the N-call incremental decode after the final LayerNorm — does
 **not** hold at F16. The localization
-(`results/raw/decoder-cache-identity/run-1796389550-9/summary.json`):
+(one run; its summary record is not published):
 
 | quantity | value |
 |---|---|
@@ -394,8 +397,8 @@ finding about the oracle rather than a cache defect:
 The divergence is therefore a function of the query row count: the 14-row
 batched forward and the 1-row incremental step select different GEMM
 configurations on this backend, so their F16 accumulation orders differ. The
-kernel dump written with the run (`CUBECL_DEBUG_LOG`,
-`results/raw/cubecl-cache.log`, 116,500 lines, 123 kernel compilations) shows
+kernel dump written with the run (`CUBECL_DEBUG_LOG` — 116,500 lines, 123
+kernel compilations; the raw log is not published) shows
 the selector using both staged (`CubeStagedMatmulKernel`) and fallback
 (`UnitRegistersMatmulKernel`, `PlaneShuffleMatmulKernel`) matmul families within
 the pass. That dump does not show which family served each runtime shape. The
@@ -494,7 +497,7 @@ exonerated by two controls. `decoder-cache-identity` runs assertions (1), (3)
 and (4); `decoder-golden-incremental` (below) runs (2).
 
 `decoder-cache-identity` — **PASS**
-(`results/raw/decoder-cache-identity/run-1796404086-8/summary.json`):
+(one run; its summary record is not published):
 
 | assertion | result |
 |---|---|
@@ -502,9 +505,10 @@ and (4); `decoder-golden-incremental` (below) runs (2).
 | (4) first step vs one-position teacher-forced query, bitwise | `one_position_query_bitwise_equal: true`, difference 0 |
 | (3) batched-vs-incremental regression bound | `layer_within_one_ulp: [true, true, true, true, true]`, `max_ulp_ratio: 1` |
 
-The bound is one F16 ulp at magnitude 1, `2^-10 = ulp(1.0)`. Recomputed from the
-raw arrays (`teacher_layer_NN.npy` against `incremental_layer_NN.npy`, observer
-0 the embedding and 1–4 blocks 0–3): the largest absolute difference on each
+The bound is one F16 ulp at magnitude 1, `2^-10 = ulp(1.0)`. Recomputed from
+the run's recorded per-layer arrays (the teacher-forced capture against the
+incremental one at each observer — 0 the embedding, 1–4 blocks 0–3; the raw
+arrays are not published): the largest absolute difference on each
 observed layer is 0, 0.000244140625 (2⁻¹²), 0.0009765625 (2⁻¹⁰), 0.0009765625
 (2⁻¹⁰) and 0.000732421875 (3·2⁻¹²). The maximum over the observed layers is
 2⁻¹⁰ = 0.0009765625, exactly one F16 ulp at magnitude 1 (F16 carries a 10-bit
@@ -524,7 +528,7 @@ regression guard is the measured absolute bound, never a bitwise equality.
 ### §6.3 assertion (2) — incremental logits against the reference — **PASS**
 
 `decoder-golden-incremental` — **PASS**
-(`results/raw/decoder-golden-incremental/run-1796404167-8/summary.json`): the
+(one run; its summary record is not published): the
 logits of each one-position incremental forward under teacher forcing over the
 committed §6.1 input IDs, per-position per-row RFE against
 `decoder_logits_fp32.npy`, with `decoder_logits_f16.npy` as the baseline and the
@@ -555,7 +559,8 @@ cap (`stop: "max_length"`) with no `<|endoftext|>`:
 | per-step mean | 117.8 ms (0.11776 s) |
 | transcript | 1776 chars, sha256 `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` |
 
-The production tokens (`results/raw/decoder-greedy/run-1796404198-8/tokens.npy`)
+The production tokens (444 int64 ids written with the run; the raw token
+array is not published)
 equal the committed `decoder_greedy_fp32.npy` element for element, and the
 transcript is byte-identical to the reference's `WhisperTokenizer.decode(ids,
 skip_special_tokens=True)` on the same ids (VERIFIED, transformers 4.57.3 in
@@ -596,7 +601,9 @@ benchmarks, and no step cost is quoted from this session.
 | `decoder-greedy` | PASS | 74.1 | 1.72 GB (1.60 GiB) | 2.21 GB (2.06 GiB) |
 | `decoder-batch-invariance` | PASS | 35.8 | 1.72 GB (1.60 GiB) | 2.21 GB (2.06 GiB) |
 
-Peaks are the probe summaries' (`results/raw/regression-guard-2026-12-05/`);
+Peaks are the probe summaries' (one probe record per sub-test, eight in the
+session, each recording its RSS and GTT-delta peaks; the raw records are not
+published);
 wall times are host-side around each container run, and each sub-test's own
 `summary.json` carries its device-side wall where it records one.
 
@@ -628,8 +635,7 @@ throughout — `lemonade-server` 0.12–1.39 %, `comfyui` 0.44–0.55 %,
 `gpu_busy_percent` 0–9 (recorded, never gated), host `MemAvailable`
 89.7–90.3 GiB. No live container was stopped, restarted or reconfigured.
 
-Raw evidence: each sub-test's `summary.json` and candidate tensors under
-`results/raw/<sub-test>/run-179649*/`, and the probe records, co-tenant
-snapshots and per-run wall times under
-`results/raw/regression-guard-2026-12-05/`.
+Raw evidence: each of the eight sub-tests wrote a `summary.json` and its
+candidate tensors, and the probe recorded per-run RSS and GTT-delta peaks,
+co-tenant snapshots and per-run wall times; the raw is not published.
 

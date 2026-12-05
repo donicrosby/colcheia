@@ -137,8 +137,9 @@ F16 arm again.
 ### The stem runs each convolution in F32 as an unfold plus one matmul
 
 The prose's first design and its scope row named the stock Burn `conv1d` for
-the stem (validated at `spikes/014-conv-retime/`; the hand-written conv kernel
-stayed unpromoted, `spikes/007-conv1d-kernel/`, INVALIDATED). The landed code
+the stem (validated by the conv-retime spike, 2026-12-01; the hand-written
+conv kernel stayed unpromoted — the conv1d kernel spike, INVALIDATED,
+2026-11-28). The landed code
 does not call the convolution kernel: each stem `Conv1d` is computed as an
 F32 unfold plus one matmul (`crates/colcheia-whisper/src/encoder/stem.rs`,
 `conv_f32_unfold_matmul`), narrowed back to F16 before GELU.
@@ -181,7 +182,8 @@ Attention is called through `burn::tensor::module::attention` with no mask, no
 attention bias, no KV cache and `is_causal: false`; query, key and value are
 reshaped `(batch, seq, 1280)` → `(batch, seq, 20, 64)` and swapped to
 `(batch, 20, seq, 64)`, the layout the pin-bump harness used (VERIFIED —
-`spikes/013-pin-bump/harness/src/runner.rs:220-227`), and the output is
+the pin-bump spike's harness ran burn's attention on 4-D tensors in this
+layout at the bumped pins, 2026-12-01), and the output is
 swapped back before the reshape to `(batch, seq, 1280)`. The inverse swap is
 load-bearing: the first harness run reshaped the attention output without it,
 the output was uncorrelated with the reference (flattened correlation 0.085
@@ -219,13 +221,13 @@ dispatch.
 
 ### The frontend runs on the native STFT
 
-The engine calls burn-signal's native STFT with `n_fft = 400`; the spike's
-`rfft_400` (`spikes/010-stft-bluestein-400/`) stays spike evidence. The prose
+The engine calls burn-signal's native STFT with `n_fft = 400`; the Bluestein
+spike's `rfft_400` (VALIDATED, 2026-11-28) stays spike evidence. The prose
 kept a fallback — wrapping `rfft_400` if the native path failed the frontend
 oracle — and the native path passed at 1.811× the baseline, so the fallback was
-never built. The pipeline follows the pin-bump harness (VERIFIED —
-`spikes/013-pin-bump/harness/src/runner.rs:290-304`; torch reference parity
-4.6e-08 at its README): STFT (center/reflect matches the reference, VERIFIED —
+never built. The pipeline follows the pin-bump harness (VERIFIED — the pin-bump spike's
+harness ran this pipeline at the bumped pins, 2026-12-01; torch reference
+parity 4.6e-08 recorded in its README): STFT (center/reflect matches the reference, VERIFIED —
 `crates/burn-signal/src/functions/stft.rs:18` at `b4c723732`; the `Default`
 impl is `Self::new(400)`, `:68-72`; the non-power-of-two size routes to
 `bluestein_dft`, `fft.rs`), power `re² + im²`, drop the last frame
@@ -751,10 +753,10 @@ change and are not required here.
   `crates/colcheia-whisper/tests/{checkpoint.rs,device_smoke.rs}`,
   `crates/colcheia-whisper/scripts/*.py`, `crates/colcheia-whisper/{Cargo.toml,burn.toml}`,
   `scripts/make_frontend_constants.py`.
-- Spikes (the `colcheia-spikes` repository at the commit named in `README.md`):
-  `spikes/013-pin-bump/` (harness and README, VALIDATED, parity 4.6e-08),
-  `spikes/014-conv-retime/` (VALIDATED), `spikes/010-stft-bluestein-400/`
-  (VALIDATED; RESULTS.md), `spikes/007-conv1d-kernel/` (INVALIDATED).
+- Spikes (in the project's spike repository, cited by name and date): the
+  pin bump (harness and README, VALIDATED, parity 4.6e-08), the conv retime
+  (VALIDATED), the exact 400-point Bluestein frontend (VALIDATED) and the
+  hand-written conv1d kernel (INVALIDATED).
 - Upstream at burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`:
   `crates/burn-cubecl/src/{element.rs,ops/module.rs,ops/activation.rs,kernel/conv/base.rs,kernel/conv/direct.rs,kernel/attention/base.rs,kernel/attention/tile.rs,kernel/attention/tune/forward.rs}`,
   `crates/burn-backend/src/backend/ops/modules/{base.rs,attention.rs}` and
