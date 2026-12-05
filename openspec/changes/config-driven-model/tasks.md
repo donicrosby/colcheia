@@ -130,7 +130,7 @@ gated on the one before it.
 
 ## GPU regression guard
 
-- [ ] Run `whisper-conform` (every sub-test the crate README names) on the
+- [x] Run `whisper-conform` (every sub-test the crate README names) on the
   committed checkpoint in one session under the memory probe with autotune
   off, alone on the accelerator (no other GPU work during the session), and
   record the figures in `results/conformance.md` as a regression guard: the
@@ -141,7 +141,7 @@ gated on the one before it.
 
 ## Close-out
 
-- [ ] Run `scripts/openspec-validate.sh` and `uvx --from pre-commit pre-commit
+- [x] Run `scripts/openspec-validate.sh` and `uvx --from pre-commit pre-commit
   run --all-files`, then `tools/check-public-surface.sh repo main`. Gate:
   `openspec: OK`, every commit-time check passes, the public-surface check is
   clean over the landed range, and no open boxes remain.
