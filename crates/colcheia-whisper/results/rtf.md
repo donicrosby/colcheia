@@ -705,3 +705,198 @@ candidate compiled before its cap.
 - The runner and the autotune probe are Python scripts under
   `crates/colcheia-whisper/scripts/`; they are development tooling, not part
   of the crate's shipped dependency set.
+
+---
+
+## Direct-launch attention (2026-12-05)
+
+The change `openspec/changes/attention-direct-launch/` moved both attention
+call sites off burn's composed fallback onto cubek's fused tile routine,
+launched through the selection's rule plan with a counted decline path. This
+section is the engine's own re-measurement of that construction under the
+protocol the rest of this record uses: the release-built `whisper-rtf`
+(`--no-default-features`, the autotune-off build every figure here is taken
+on), ten warm-ups and five timed repetitions per arm interleaved with the
+same-session CTranslate2 baseline, the quiet window awaited behind the bounded
+wait, a co-tenant snapshot before every repetition, the memory watchdogs as
+the crate README documents, each device run alone on the GPU. The candidate
+image is the pinned ROCm image (`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c38750…b3f697`,
+HIP 7.13.26183); the baseline is CTranslate2 4.8.2 (faster-whisper 1.2.1,
+torch 2.14.0+rocm10.1.0, HIP 7.16.26385) on the faster-whisper-large-v3-turbo
+snapshot, the models volume read-only. Every summary names its build
+`Burn autotune-off` and its attention path `direct-launch`, and every timed
+repetition's recorded decline count is **zero** — the routine's figures below
+come only from zero-decline repetitions, and there were no excluded
+repetitions.
+
+### Encoder line, batch 1
+
+| Arm | Min (s) | Median (s) | RTF (median) = median / 30 | Repetitions (s) |
+|---|---:|---:|---:|---|
+| Burn encoder, autotune off, F16, direct-launch attention | 0.178863 | 0.193455 | 0.006449 | 0.178863, 0.193455, 0.196272, 0.194593, 0.185631 |
+| CTranslate2 4.8.2, float16 | 0.214973 | 0.219739 | 0.007325 | 0.214973, 0.219219, 0.222233, 0.222158, 0.219739 |
+
+Ratio candidate / baseline in this session, medians: **0.880×**; by minima:
+0.832×. Decision rule — below 2× is "worth building", at or above is ASSESS →
+**worth building**. Beside the fallback build's record: the fallback's encoder
+window was 0.326819 s median (ratio 1.455×); the direct launch's is
+**0.193455 s** (ratio 0.880×) — the window fell 41 %, and the encoder now runs
+faster than the baseline in the same session.
+
+### Encoder line, batch 16
+
+| Arm | Min (s) | Median (s) | RTF (median) | Repetitions (s) |
+|---|---:|---:|---:|---|
+| Burn encoder, autotune off, F16, direct-launch attention | 3.435734 | 3.511140 | 0.117038 | 3.511140, 3.544787, 3.521885, 3.493665, 3.435734 |
+| CTranslate2 4.8.2, float16 | not measured | not measured | not measured | — |
+
+Batch 16 for the baseline is not measured because `WhisperModel.encode`
+accepts one unbatched `(128, 3000)` mel and adds batch size 1 itself. Per
+window, batch 16 costs 0.219446 s against batch 1's 0.193455 s — 1.134×, a
+13.4 % batching penalty (the fallback's was 1.112×).
+
+### Breakdown (encoder, instrumented)
+
+Instrumented run, `client.sync()` at every observer boundary, five repetitions
+after ten instrumented warm-ups; the uninstrumented min/median above are the
+RTF figures. Batch 1 — instrumented total 0.200767 s median (uninstrumented
+median 0.193455 s, so the sync overhead is 3.8 %):
+
+| Instrumented segment | Min (s) | Median (s) | Share of instrumented total |
+|---|---:|---:|---:|
+| full forward (sync overhead included) | 0.199654 | 0.200767 | 100.00 % |
+| stem + positional embedding | 0.012670 | 0.013391 | 6.67 % |
+| block loop (32 blocks) | 0.185585 | 0.186714 | 93.00 % |
+| final layer norm | 0.000299 | 0.000338 | 0.17 % |
+| block 0 attention | 0.003840 | 0.003939 | 68.0 % of the sampled block |
+| block 0 MLP | 0.001819 | 0.001850 | 32.0 % of the sampled block |
+
+Batch 16 — instrumented total 3.375845 s median:
+
+| Instrumented segment | Min (s) | Median (s) | Share of instrumented total |
+|---|---:|---:|---:|
+| full forward (sync overhead included) | 3.367059 | 3.375845 | 100.00 % |
+| stem + positional embedding | 0.232329 | 0.237317 | 7.03 % |
+| block loop (32 blocks) | 3.120921 | 3.127049 | 92.63 % |
+| final layer norm | 0.008806 | 0.008853 | 0.26 % |
+| block 0 attention | 0.061666 | 0.062185 | 64.5 % of the sampled block |
+| block 0 MLP | 0.033733 | 0.034153 | 35.5 % of the sampled block |
+
+The attention share of the sampled block fell from the fallback's 81.4 % to
+68.0 % at batch 1: the fused routine is one launch where the fallback
+materialized the scores, and the block's remaining cost is the projections and
+the MLP.
+
+### Decoder line, batch 1 (encoder + greedy decoder)
+
+| Arm | Min (s) | Median (s) | RTF (median) = median / 30 | Repetitions (s) |
+|---|---:|---:|---:|---|
+| Burn encoder + greedy decoder, autotune off, F16, direct-launch attention | 2.025579 | 2.066444 | 0.068881 | 2.169523, 2.029550, 2.025579, 2.066444, 2.145778 |
+| CTranslate2 4.8.2, greedy (`beam_size=1`), float16 | 0.754466 | 0.944998 | 0.031500 | 0.812420, 0.944998, 0.949645, 0.754466, 0.962064 |
+
+Ratio candidate / baseline, medians: **2.187×**; by minima: 2.685×. Decision
+rule — below 2× is "worth building", at or above is ASSESS → **ASSESS**.
+
+The candidate's encoder and decoder are timed apart in the same rep:
+
+| Quantity | Value |
+|---|---|
+| Encoder median | 0.191757 s (min 0.182638) |
+| Decoder median (444 generated tokens) | 1.874240 s (min 1.833821) |
+| Per-step mean (decoder median / 444) | 4.221 ms |
+| Tokens per second (444 / decoder median) | 236.90 |
+| End-to-end median | 2.066444 s |
+| RTF, end to end (median / 30) | 0.068881 |
+
+**The line's verdict, stated as measured: the decoder line does not clear
+twice the baseline.** The candidate's end-to-end median 2.066444 s stands
+against 2 × the same-session baseline median = 1.889997 s; the ratio is
+2.187× by medians (2.685× by minima), at or above the 2× line, so the decision
+rule reads ASSESS. Beside the fallback build's record — the 444-token decode
+was 5.655289 s at 12.737 ms a step and the line was 5.276× — the direct launch
+moved the decode to **1.874240 s** at **4.221 ms** a step and the line to
+**2.187×**: a 2.41× step-time improvement that still leaves the line above the
+gate. The encoder re-measure inside the decode line (0.191757 s median) is
+0.991× the encoder line's 0.193455 s — the same build and binary in the same
+session. Closing the line is the decoder-side lever's work, not this change's.
+
+### Launch accounting with the direct launch
+
+One production decode was run with the runtime's execution observer installed
+(`burn::cubecl::logging`, `ExecutionKind::Kernel`), after the warm-up and
+outside the timed reps, on the release build. 447 forwards (the 3
+prefix-prefill forwards plus 444 generated) issued **128 753** kernel
+dispatches → **288.0 per forward**, i.e. per step. The fallback build's record
+is **169 877** dispatches and **380.0** per forward: the fused routine removed
+92 launches per step. The protocol's decoder median (1.874240 s for 444 steps)
+is 4.221 ms per step → **14.7 µs per launch** — arithmetic over the un-timed
+logging run, not a timed figure. The decline count read after every timed
+repetition was zero.
+
+By op family over the run: elemwise binary 47 386; cast 23 244; matmul 14 756;
+reduce 11 622; elemwise-scalar 9 387; unary-float 7 599; slice-assign 3 576;
+copy 3 576; mask-fill 3 576; attention 3 576 (the fused routine,
+`HypercubeAttentionArrivalKernel`, 8 calls per forward — 4 layers × self- and
+cross-attention); select 447; fill 8. The composed fallback's comparison
+(8 940) and mask-fill (8 940) families, its second attention matmul and its
+seven-kernel softmax are gone from the count; the routine's 8 launches per
+forward replaced them.
+
+### Peaks
+
+- Decoder line, whole run under the external probe (the documented 12 GiB
+  cgroup with the probe's 3 GiB RSS / 6 GiB GTT-delta budgets): process-tree
+  RSS peak **1.514 GB (1.410 GiB)**, GTT-delta peak **2.071 GB (1.929 GiB)**,
+  return code 0 (one probe run recording both peaks; the raw probe record is
+  not published). The fallback build's record is 1.164 GB RSS / 2.072 GB GTT
+  delta; the direct launch's RSS is higher (the cubek attention routines are
+  loaded), its GTT delta the same.
+- Encoder line, batch 1, a single documented guarded forward (`whisper-rtf
+  serve`, one warm-up, one measure) under the 12 GiB cgroup: RSS peak
+  **1.256 GB (1.170 GiB)**, GTT-delta peak **1.615 GB (1.504 GiB)**, return
+  code 0 (one probe run; the raw record is not published).
+- Encoder line, batch 16 under the runner's 36 GiB cgroup and 34 GiB RSS /
+  32 GiB GTT-delta budgets: all five reps completed with no watchdog abort;
+  the per-call RSS peak was 1.713 GB. The per-call GTT delta read 0 against
+  its per-call baseline (the model loads at service start, before the timed
+  calls), so the batch-16 exact peak GTT delta is **not measured** — the same
+  bound the fallback's record carries.
+
+### Co-tenant snapshots per rep
+
+Every timed rep of both sessions carried the bench-rule snapshot;
+`co_tenant_cpu_violations` is empty throughout. The raw per-rep JSONL is not
+published.
+
+| Field | Encoder line (10 reps) | Decoder line (10 reps) |
+|---|---|---|
+| `docker stats --no-stream`, GPU holders | comfyui 0.44–0.61 %, insanely-fast-whisper-rocm 0.06–0.16 %, lemonade 0.01–5.74 %, lemonade-server 0.02–0.20 %, speakeasy 0.05–0.14 % | comfyui 0.44–0.57 %, insanely-fast-whisper-rocm 0.10–0.16 %, lemonade 0.01–5.14 %, lemonade-server 0.01–0.16 %, speakeasy 0.06–0.12 % |
+| co-tenant CPU violations (> 10 %) | none | none |
+| `gpu_busy_percent` (recorded, not gated) | 100 | 100 |
+| `pp_dpm_sclk` active level | 2716–2900 MHz | 2894–2899 MHz |
+| `mem_info_gtt_used` | 13 074 075 648 – 23 777 382 400 bytes | 13 667 491 840 bytes (constant) |
+| `mem_info_vram_used` | 259 235 840 – 427 634 688 bytes | 259 424 256 bytes |
+| host `MemAvailable` | 91.1–101.5 GB | 101.1–101.5 GB |
+| host load average (1 min) | 3.31–3.64 | 3.18–3.53 |
+
+### Not measured (direct-launch attention)
+
+- The encoder line above batch 16 and the decoder line above batch 1.
+- The baseline's batch-16 encoder time: `WhisperModel.encode` takes one
+  unbatched mel.
+- The autotune-on lines: the pre-tune does not complete (see
+  [Pre-tune (autotune on)](#pre-tune-autotune-on)), so no tuned figure exists
+  for either attention path.
+- The routine's first-run compile cost: the warm-up covers it; no cold/warm
+  pair was run.
+- The batch-16 exact peak GTT delta (above).
+
+### Deviations (direct-launch attention)
+
+- The encoder-line batch-1 per-call watchdog peak reads 0 because the batch-1
+  forward (~0.19 s) is shorter than the watchdog's 1 s sample interval; the
+  batch-1 peak above is the single guarded forward's, matching how the
+  fallback's record took it.
+- The per-launch count is measured through the runtime's execution observer,
+  not through `CUBECL_DEBUG_LOG`: the debug log sets the compilation and
+  autotune log levels only, and neither runs in this autotune-off build.
