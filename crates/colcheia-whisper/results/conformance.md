@@ -564,3 +564,72 @@ the pinned image). The decoder conformance test-side argmax loop took 71.4 s for
 is the same order of magnitude — a record of the two harnesses, not a benchmark.
 §8 takes the decoder timing number under its own protocol.
 
+---
+
+## Regression guard: the configuration-driven construction (2026-12-05)
+
+The change `openspec/changes/config-driven-model/` rebuilt every module, the
+loader and the harnesses from the checkpoint's configuration record; this
+section is the guard that nothing the goldens measure moved. Every
+`whisper-conform` sub-test the crate README names ran on the committed
+checkpoint in one session — each sub-test alone in the README's documented
+invocation (the 6 GiB cgroup with no swap, the memory probe at its 3 GiB RSS
+and 6 GiB GTT-delta budgets, the 40 GiB host `MemAvailable` floor, autotune
+off through `--no-default-features`), a co-tenant snapshot before and after
+each sub-test, no timed protocol, no other GPU work in the session and no
+other card of the board running. The checkpoint's `config.json` sha256 is
+`c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a`, the value
+`golden/PROVENANCE.json` records in its `config_sha256` field, so the
+provenance guard ran on the field rather than the pinned fallback.
+
+The wall times below are records of how long the evidence took, not
+benchmarks, and no step cost is quoted from this session.
+
+| sub-test | pass | wall time (s, record) | peak RSS | peak GTT delta |
+|---|---|---:|---:|---:|
+| `golden` | PASS | 33.3 | 1.79 GB (1.67 GiB) | 1.80 GB (1.68 GiB) |
+| `frontend` | PASS | 4.5 | 0.44 GB (0.41 GiB) | 0.29 GB (0.27 GiB) |
+| `property` | PASS | 40.3 | 1.76 GB (1.64 GiB) | 1.75 GB (1.63 GiB) |
+| `decoder-golden` | PASS | 35.8 | 1.74 GB (1.62 GiB) | 2.21 GB (2.06 GiB) |
+| `decoder-golden-incremental` | PASS | 45.8 | 1.71 GB (1.59 GiB) | 2.21 GB (2.06 GiB) |
+| `decoder-cache-identity` | PASS | 23.3 | 1.70 GB (1.59 GiB) | 2.21 GB (2.06 GiB) |
+| `decoder-greedy` | PASS | 74.1 | 1.72 GB (1.60 GiB) | 2.21 GB (2.06 GiB) |
+| `decoder-batch-invariance` | PASS | 35.8 | 1.72 GB (1.60 GiB) | 2.21 GB (2.06 GiB) |
+
+Peaks are the probe summaries' (`results/raw/regression-guard-2026-12-05/`);
+wall times are host-side around each container run, and each sub-test's own
+`summary.json` carries its device-side wall where it records one.
+
+Beside each golden, its figure against the existing record's under the golden
+rule (`candidate ≤ 2 × baseline`; the same ratios within the rule is the
+pass):
+
+| sub-test | this run | existing record | within the rule |
+|---|---|---|---|
+| `golden` ratio | 1.0492 | 1.0492 (stem as unfold + GEMM, above) | yes — identical |
+| `frontend` ratio | 1.811 | 1.811 | yes — identical |
+| `property` | determinism byte-equal; NaN 0, Inf 0; all sixteen per-window RFEs 0.0 | the same | yes |
+| `decoder-golden` ratio (P50) | 1.3177 | 1.3177 | yes — identical |
+| `decoder-golden-incremental` ratios (P50/P95/P99/P100) | 1.2666 / 0.8128 / 0.5614 / 0.5225 | the same | yes — identical |
+| `decoder-cache-identity` | cache-length invariance bitwise; one-position query bitwise equal, difference 0; every observed layer within one F16 ulp at magnitude 1 (max ulp ratio 1) | the same | yes |
+| `decoder-greedy` | 444 of 444 tokens identical, `first_difference` 444, stop `max_length`, transcript sha256 `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` | 444/444, the same transcript sha256 | yes |
+| `decoder-batch-invariance` | max per-row RFE 0 (bitwise) | 0 | yes |
+
+No NaN and no Inf in any sub-test, and no figure moved: every ratio and
+property result is the existing record's, so the configuration-driven
+construction is the same engine the goldens measured. A figure outside the
+rule would be a finding with its per-layer trace here; there is none.
+
+Co-tenant record (eighteen snapshots: session start and end, and before and
+after each sub-test): every GPU-using co-tenant at or below 10 % CPU
+throughout — `lemonade-server` 0.12–1.39 %, `comfyui` 0.44–0.55 %,
+`lemonade` 0.01–5.59 %, `speakeasy` 0.09–0.15 %, the live whisper container
+0.11–0.16 %. Box-wide GTT used steady at 18.49 GiB, VRAM 0.425–0.426 GiB,
+`gpu_busy_percent` 0–9 (recorded, never gated), host `MemAvailable`
+89.7–90.3 GiB. No live container was stopped, restarted or reconfigured.
+
+Raw evidence: each sub-test's `summary.json` and candidate tensors under
+`results/raw/<sub-test>/run-179649*/`, and the probe records, co-tenant
+snapshots and per-run wall times under
+`results/raw/regression-guard-2026-12-05/`.
+

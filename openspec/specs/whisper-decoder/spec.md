@@ -15,11 +15,10 @@ one checkpoint.
 
 ### Requirement: Decoder forward sums token and learned position embeddings before the blocks
 
-The decoder MUST look up each input token in the token embedding table, add
-the learned position embedding of its absolute position (offset by the cache
-length when a cache is present), run the blocks in order and apply the final
-LayerNorm. Positions MUST come from the checkpoint's learned table, never a
-sinusoidal one, and MUST NOT be scaled by the square root of the model width.
+The decoder MUST look up each input token in the token embedding table
+(`[config.vocab_size, config.d_model]`), add the learned position embedding
+(`[config.max_target_positions, config.d_model]`, offset by the cache length),
+run `config.decoder_layers` blocks and apply the final LayerNorm.
 
 #### Scenario: Teacher-forced forward on the committed fixture
 - **WHEN** the decoder runs over the committed 14-token input with the encoder output of the golden mel and no cache
@@ -150,10 +149,9 @@ change any observed layer output or the final hidden state.
 
 ### Requirement: Logits are the final hidden state times the transposed token embedding
 
-The decoder MUST project the normalized hidden state to vocabulary logits with
-the token embedding table's transpose and reshape to (batch, positions,
-vocabulary); it MUST NOT hold a separate output-projection parameter, and the
-tied table carries no bias.
+The decoder MUST project to `(batch, positions, config.vocab_size)` logits via
+the tied token embedding; `tie_word_embeddings` SHALL be true (false is
+refused at config validation).
 
 #### Scenario: One parameter path serves embedding and output projection
 - **WHEN** the module state paths are collected
@@ -182,14 +180,16 @@ once on write.
 - **THEN** `gelu` and the attention call take the F16 tensor and only `LayerNorm` widens internally
 - Proved by: code reading of `crates/colcheia-whisper/src/decoder/block.rs` and `crates/burn-nn/src/modules/norm/layer.rs` (`forward`) at burn `b4c723732`
 
-### Requirement: Decoder constants match the checkpoint's dimensions
+### Requirement: Decoder construction uses every module dimension from the configuration
 
-The built decoder's layer count, vocabulary size, maximum positions, model
-width, head count, head dimension and feed-forward width MUST equal the
-checkpoint's: 4, 51866, 448, 1280, 20, 64 and 5120. The start-of-transcript
-token MUST be 50258 and the end-of-sequence token, also used as pad, 50257.
+The decoder, its blocks, attention instances and cache SHALL be built from the
+configuration record: every dimension from `config.decoder_layers`,
+`config.vocab_size`, `config.max_target_positions`, `config.d_model`,
+`config.decoder_attention_heads`, `config.decoder_ffn_dim`,
+`config.decoder_start_token_id` and `config.eos_token_id`. No module SHALL
+hardcode any of these.
 
-#### Scenario: Constants against the checkpoint
-- **WHEN** the constant test runs
-- **THEN** `N_DECODER_LAYERS`, `HEAD_DIM`, `VOCAB_SIZE`, `MAX_TARGET_POSITIONS`, `D_MODEL`, `N_HEADS` and `FFN_DIM` read 4, 64, 51866, 448, 1280, 20 and 5120
-- Proved by: unit test `production_decoder_constants_match_checkpoint_dimensions`; the Whisper-large-v3-turbo config loaded at the pinned reference image (transformers 4.57.3)
+#### Scenario: Decoder constants are absent from the source
+- **WHEN** the crate source is searched for the old constants at the task's end
+- **THEN** `N_DECODER_LAYERS`, `VOCAB_SIZE`, `MAX_TARGET_POSITIONS`, `SOT_TOKEN` and `EOS_TOKEN` are absent from `src/decoder.rs` and `src/lib.rs`'s re-exports
+- Proved by: `git grep -c 'pub const N_DECODER_LAYERS' -- crates/colcheia-whisper/src` printing 0 on each; the smoke test passes with the committed checkpoint

@@ -255,21 +255,93 @@ mod tests {
         );
     }
 
+    /// The committed provenance with `config_sha256` removed, as JSON.
+    fn provenance_without_config_sha256() -> String {
+        let mut value: serde_json::Value = serde_json::from_str(COMMITTED_PROVENANCE_JSON)
+            .expect("the committed provenance parses");
+        value
+            .as_object_mut()
+            .expect("the provenance is an object")
+            .remove("config_sha256");
+        serde_json::to_string(&value).expect("re-serialize the provenance")
+    }
+
     #[test]
-    fn expected_sha256_uses_the_pinned_value_while_the_field_is_absent() {
-        let value: serde_json::Value =
-            serde_json::from_str(COMMITTED_PROVENANCE_JSON).expect("the commit provenance parses");
-        if value.get("config_sha256").is_none() {
-            let path = temp_file(
-                "provenance-without-config-sha256.json",
-                COMMITTED_PROVENANCE_JSON,
-            );
-            assert_eq!(
-                expected_config_sha256(&path).expect("expected sha256"),
-                PINNED_CONFIG_SHA256
-            );
-            let _ = fs::remove_file(&path);
-        }
+    fn expected_sha256_falls_back_to_the_pinned_value_when_the_field_is_absent() {
+        let path = temp_file(
+            "provenance-without-config-sha256.json",
+            &provenance_without_config_sha256(),
+        );
+        assert_eq!(
+            expected_config_sha256(&path).expect("expected sha256"),
+            PINNED_CONFIG_SHA256
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_fallback_accepts_the_pinned_config_and_refuses_a_drifted_one() {
+        let provenance_path = temp_file(
+            "provenance-fallback.json",
+            &provenance_without_config_sha256(),
+        );
+
+        // Acceptance: the committed config's sha256 is the pinned value.
+        let committed_config = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/whisper-large-v3-turbo/config.json");
+        guard_config_provenance(&committed_config, &provenance_path)
+            .expect("the pinned config passes while the field is absent");
+
+        // Refusal: a drifted config is refused naming the pinned hash and its own.
+        let mut value: serde_json::Value =
+            serde_json::from_str(COMMITTED_CONFIG_JSON).expect("the committed config parses");
+        value["d_model"] = serde_json::Value::from(1024u32);
+        let altered = serde_json::to_string(&value).expect("re-serialize");
+        let config_path = temp_file("drifted-config-fallback.json", &altered);
+        let error = guard_config_provenance(&config_path, &provenance_path)
+            .expect_err("a drifted config is refused while the field is absent");
+        let message = error.to_string();
+        assert!(
+            message.contains(PINNED_CONFIG_SHA256),
+            "the refusal names the pinned hash: {message}"
+        );
+        assert!(
+            message.contains(&sha256_hex(altered.as_bytes())),
+            "the refusal names the drifted hash: {message}"
+        );
+
+        let _ = fs::remove_file(&provenance_path);
+        let _ = fs::remove_file(&config_path);
+    }
+
+    #[test]
+    fn expected_sha256_uses_the_recorded_field_when_present() {
+        // A field value distinct from the pin proves the field, not the
+        // fallback, answers.
+        let sentinel = "0000000000000000000000000000000000000000000000000000000000000001";
+        let mut value: serde_json::Value = serde_json::from_str(COMMITTED_PROVENANCE_JSON)
+            .expect("the committed provenance parses");
+        value["config_sha256"] = serde_json::Value::from(sentinel);
+        let provenance_path = temp_file(
+            "provenance-with-field.json",
+            &serde_json::to_string(&value).expect("re-serialize"),
+        );
+        assert_eq!(
+            expected_config_sha256(&provenance_path).expect("expected sha256"),
+            sentinel
+        );
+
+        // The committed config no longer matches: the guard refuses, naming the
+        // recorded field's value.
+        let committed_config = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/whisper-large-v3-turbo/config.json");
+        let error = guard_config_provenance(&committed_config, &provenance_path)
+            .expect_err("the committed config differs from the recorded field");
+        assert!(
+            error.to_string().contains(sentinel),
+            "the refusal names the recorded field: {error}"
+        );
+        let _ = fs::remove_file(&provenance_path);
     }
 
     #[test]

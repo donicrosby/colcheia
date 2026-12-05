@@ -38,26 +38,22 @@ refuse any batch other than 1 and 16.
   `crates/colcheia-whisper/results/rtf.md`
 
 ### Requirement: The baseline is CTranslate2 encode at float16 on one unbatched mel
+
 The baseline SHALL be `WhisperModel.encode` from CTranslate2 4.8.2 at
-`compute_type="float16"` in its own throwaway container, fed one unbatched
-`(128, 3000)` float32 mel (encode adds the batch dimension itself), timed by
+`compute_type="float16"` in its own throwaway container, fed one unbatched mel
+of shape `(config.num_mel_bins, config.max_source_positions × hop_length /
+sampling_rate)` as float32 (encode adds the batch dimension itself), timed by
 wall clock between `torch.cuda.synchronize()` brackets with the same ten-call
 warm-up and five repetitions.
 
 #### Scenario: The baseline service names its versions and contract
 - **WHEN** the baseline service reports ready
-- **THEN** its line carries the CTranslate2, faster-whisper, torch and HIP
-  versions, the input shape `[128, 3000]`, dtype `float32` and the model
-  snapshot, and the runner refuses to proceed on any mismatch
-- Proved by: `serve_encoder` in `crates/colcheia-whisper/scripts/rtf_baseline.py`
-  and the contract check in `main_encoder`
-  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`)
+- **THEN** its line carries the CTranslate2, faster-whisper, torch and HIP versions, the input shape `[128, 3000]`, dtype `float32` and the model snapshot, and the runner refuses to proceed on any mismatch
+- Proved by: `serve_encoder` in `crates/colcheia-whisper/scripts/rtf_baseline.py` and the contract check in `main_encoder` (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`)
 
 #### Scenario: The recorded baseline versions
 - **WHEN** the recorded sessions ran
-- **THEN** the baseline was CTranslate2 4.8.2, faster-whisper 1.2.1, torch
-  2.14.0+rocm10.1.0, HIP 7.16.26385, on the faster-whisper-large-v3-turbo
-  snapshot with the models volume mounted read-only
+- **THEN** the baseline was CTranslate2 4.8.2, faster-whisper 1.2.1, torch 2.14.0+rocm10.1.0, HIP 7.16.26385, on the faster-whisper-large-v3-turbo snapshot with the models volume mounted read-only
 - Proved by: `crates/colcheia-whisper/results/rtf.md`, "Protocol"
 
 ### Requirement: The ratio is same-session and the baseline's batch 16 is not measured
@@ -193,12 +189,14 @@ both with no swap; the recorded batch-1 run used a 3 GiB RSS budget.
 - Proved by: `crates/colcheia-whisper/results/rtf.md`, "Protocol"
 
 ### Requirement: The breakdown is a separate instrumented pass
+
 The harness SHALL measure the breakdown in its own pass with `client.sync()`
 at every observer boundary, ten instrumented warm-ups and five repetitions,
 reporting the instrumented total beside the stem plus positional embedding,
-the block loop, the final LayerNorm, each of the 32 blocks with the slowest by
-median, the block-loop sync overhead and one observed block's attention and
-MLP split. The instrumented total SHALL be marked `instrumented: true`.
+the block loop, the final LayerNorm, each of `config.encoder_layers` blocks
+with the slowest by median, the block-loop sync overhead and one observed
+block's attention and MLP split. The instrumented total SHALL be marked
+`instrumented: true`.
 
 #### Scenario: The breakdown reports stages, blocks and one block's split
 - **WHEN** `breakdown` runs at batch 1 with the unfold + GEMM stem
@@ -273,11 +271,11 @@ autotune-off build needs no pre-tune.
 
 ### Requirement: Decoder-line RTF is the encoder plus decoder wall clock over the 30-second window
 
-The decoder line MUST report `RTF = (encoder_time + decoder_time) / 30.0`, where
-the encoder time is the full encoder forward and the decoder time the
-production greedy loop's wall clock, each bracketed by a device sync inside one
-rep, on the committed golden mel at batch 1 with the production prefix and
-`max_length` 448.
+The decoder line MUST report `RTF = (encoder_time + decoder_time) / 30.0`,
+where the encoder time is the full encoder forward and the decoder time the
+production greedy loop's wall clock, each bracketed by a device sync inside
+one rep, on the committed golden mel at batch 1 with the production prefix and
+`max_length` from `config.max_length` (generation config).
 
 #### Scenario: End-to-end RTF
 - **WHEN** the interleaved decoder-line session runs its five timed reps per arm
@@ -286,13 +284,10 @@ rep, on the committed golden mel at batch 1 with the production prefix and
 
 ### Requirement: The decoder line interleaves the candidate with the CTranslate2 greedy baseline in one session
 
-The baseline arm MUST be CTranslate2 4.8.2 `Whisper.generate` with
-`beam_size=1` (greedy search), `max_length=448`, `return_scores=False` and
-`prompts` set to the candidate's forced prefix, timed between
-`torch.cuda.synchronize()` brackets around the whole encode-plus-decode call on
-the same `(1, 128, 3000)` mel. Arms MUST alternate candidate and baseline so
-drift hits both; the record MUST state that the two userspace stacks compare
-only because they share one kernel driver and one GPU.
+The baseline arm MUST be CTranslate2 4.8.2 `Whisper.generate` with greedy
+search, using `config.max_length` for the length cap and the candidate's
+forced prefix for prompts. Arms MUST alternate candidate and baseline so drift
+hits both.
 
 #### Scenario: Baseline and ratio
 - **WHEN** the baseline's five reps are interleaved with the candidate's

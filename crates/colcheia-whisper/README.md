@@ -1,11 +1,11 @@
 # Whisper encoder
 
-The encoder and the log-mel frontend are built from the checkpoint's
-configuration record: the `config.json`, `generation_config.json` and
-`preprocessor_config.json` files beside `model.safetensors`. Every dimension
-the modules are built to — the model width, the layer and head counts, the
-mel-bin count, the position tables — is read from that record rather than
-compiled into the crate.
+Every module is built from the checkpoint's configuration — the
+`config.json`, `generation_config.json` and `preprocessor_config.json` files
+beside `model.safetensors` — and the engine refuses a configuration it does
+not build. Every dimension the modules are built to — the model width, the
+layer and head counts, the mel-bin count, the position tables — is read from
+that record rather than compiled into the crate.
 
 ## Running on the GPU
 

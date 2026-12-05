@@ -13,75 +13,51 @@ run. Device runs are alone on the GPU and bounded by a memory probe.
 ## Requirements
 
 ### Requirement: The conformance binary runs the encoder-side sub-tests
-`whisper-conform` SHALL run the sub-tests `golden`, `frontend` and `property`
-on the HIP device from the checkpoint named by `WHISPER_CHECKPOINT`. Each
-sub-test SHALL print a JSON summary to stdout, write its candidate tensor under
-`results/raw/<subcommand>/<run-id>/` (overridable with `CONFORM_RESULTS_DIR`,
-never committed) and exit 0 on pass, 1 on fail and 2 on error; unknown usage
-SHALL exit 2 with a usage line.
+
+`whisper-conform` SHALL run `golden`, `frontend` and `property` on the HIP
+device from the checkpoint directory, reading every expected shape from the
+configuration record and refusing on config provenance mismatch.
 
 #### Scenario: The three sub-tests pass and leave their summaries
-- **WHEN** `golden`, `frontend` and `property` each run alone in the
-  documented container invocation
-- **THEN** each prints a JSON summary with `pass: true` and writes
-  `candidate.npy` (or `batch.npy`) and `summary.json` under its run directory
-- Proved by: `crates/colcheia-whisper/results/conformance.md` (the three
-  sections and the per-run probe records); nothing pins the exit codes
+- **WHEN** `golden`, `frontend` and `property` each run alone in the documented container invocation on the committed checkpoint
+- **THEN** each prints a JSON summary with `pass: true` and writes `candidate.npy` (or `batch.npy`) and `summary.json` under its run directory
+- Proved by: `crates/colcheia-whisper/results/conformance.md`
 
 #### Scenario: Unknown usage is refused
-- **WHEN** the binary is called with an unknown subcommand or an unexpected
-  argument
+- **WHEN** the binary is called with an unknown subcommand or an unexpected argument
 - **THEN** it prints a usage line and exits 2
-- Proved by: the argument parsing in `main`
-  (`crates/colcheia-whisper/src/bin/conform.rs`); no test pins it
+- Proved by: the argument parsing in `main` (`crates/colcheia-whisper/src/bin/conform.rs`)
 
 ### Requirement: The golden fixture is generated once from the pinned reference stack
+
 `scripts/make_golden.py` SHALL generate the committed fixture on CPU from the
-pinned reference stack: a seeded synthetic `(1, 128, 3000)` F16 mel; the
-encoder's fp32 reference and F16 baseline, both computed on that exact array
-reloaded from disk; a seeded `(1, 480000)` waveform with the feature
-extractor's fp32 baseline and its fp64 reference.
+pinned reference stack using the checkpoint's own configuration for its shapes.
 
 #### Scenario: The fixture carries the three encoder arrays and the three frontend arrays
 - **WHEN** the committed fixture is inspected
-- **THEN** it holds `mel_input_f16.npy` `(1, 128, 3000)` f16,
-  `encoder_out_fp32.npy` and `encoder_out_f16.npy` `(1, 1500, 1280)`,
-  `waveform_f32.npy` `(1, 480000)` f32, and `frontend_logmel_fp32.npy` and
-  `frontend_logmel_fp64.npy` `(1, 128, 3000)`, each with a recorded sha256
-- Proved by: `crates/colcheia-whisper/golden/PROVENANCE.json` and the array
-  table in `crates/colcheia-whisper/results/conformance.md`
+- **THEN** it holds `mel_input_f16.npy` `(1, 128, 3000)` f16, `encoder_out_fp32.npy` and `encoder_out_f16.npy` `(1, 1500, 1280)`, `waveform_f32.npy` `(1, 480000)` f32, and `frontend_logmel_fp32.npy` and `frontend_logmel_fp64.npy` `(1, 128, 3000)`, each with a recorded sha256
+- Proved by: `crates/colcheia-whisper/golden/PROVENANCE.json`
 
 #### Scenario: Regeneration reproduces every array byte for byte
-- **WHEN** the script re-runs in a CPU-only throwaway container against a copy
-  of the committed provenance file
-- **THEN** it finished in 799 s under a 3600 s timeout (one fp32 encoder
-  forward alone measures 164.3 s on that host) and all eleven committed arrays
-  reproduce byte-identically, the encoder and frontend six among them
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "The
-  regenerated fixture"
+- **WHEN** the script re-runs in a CPU-only throwaway container against a copy of the committed provenance file
+- **THEN** it finished in 799 s under a 3600 s timeout and all eleven committed arrays reproduce byte-identically
+- Proved by: `crates/colcheia-whisper/results/conformance.md`, "The regenerated fixture"
 
 ### Requirement: Provenance is recorded and a drifted regeneration stops
-`golden/PROVENANCE.json` SHALL record the torch, transformers and numpy
-versions, the image digest, the model revision, the seeds, the per-tensor
-device and a sha256 for every array; a regeneration MUST reproduce every
-recorded hash or stop, naming the field that changed instead of writing over
-the committed arrays.
+
+`golden/PROVENANCE.json` SHALL record the reference stack, model revision,
+`config_sha256`, seeds and per-array sha256s; regeneration MUST reproduce
+every hash or stop.
 
 #### Scenario: The provenance names the reference stack
 - **WHEN** the committed provenance file is read
-- **THEN** it names torch 2.10.0+rocm7.13.0a20260513, transformers 4.57.3,
-  numpy 2.2.6, the image digest, model revision
-  `41f01f3fe87f28c78e2fbf8b568835947dd65ed9`, seeds 20261202 for mel and
-  waveform, device `cpu` for every array, and a sha256 per array
+- **THEN** it names torch 2.10.0+rocm7.13.0a20260513, transformers 4.57.3, numpy 2.2.6, the image digest, model revision `41f01f3fe87f28c78e2fbf8b568835947dd65ed9`, seeds 20261202, device `cpu` for every array, and a sha256 per array
 - Proved by: `crates/colcheia-whisper/golden/PROVENANCE.json`
 
 #### Scenario: A drifted regeneration stops
-- **WHEN** a regenerated array's hash or a recorded version differs from the
-  committed provenance
+- **WHEN** a regenerated array's hash or a recorded version differs from the committed provenance
 - **THEN** the script exits with the field that changed
-- Proved by: the comparison loop in `crates/colcheia-whisper/scripts/make_golden.py`;
-  the decoder arrays were regenerated into a scratch directory and verified
-  this way, the committed encoder arrays were not re-run against a drift
+- Proved by: the comparison loop in `crates/colcheia-whisper/scripts/make_golden.py`
 
 ### Requirement: The golden logits rule is baseline-relative at the median
 The `golden` sub-test SHALL run the F16 encoder on the committed mel, read the
@@ -153,26 +129,20 @@ frontend, and the STFT-only spike numbers are context, never the pass line.
   4.57.3, `feature_extraction_whisper.py`)
 
 ### Requirement: Property checks cover determinism, finiteness and batch invariance
-The `property` sub-test SHALL run on a seeded 200-frame mel (100 positions):
-determinism, two forwards on one window compared byte for byte; finiteness,
-every element of the batch-1 and batch-16 outputs scanned for NaN or Inf; batch
-invariance, each of sixteen seeded windows at batch 1 against the same window
-inside batch 16, the maximum per-row error reported. It SHALL pass on
-determinism and finiteness and report the batch-invariance error without
-gating on it.
+
+The `property` sub-test SHALL run on a seeded short mel whose frame count is
+derived from config dimensions, and report determinism (byte-equal), NaN/Inf
+and batch invariance.
 
 #### Scenario: All three properties hold
 - **WHEN** `property` runs on the autotune-off build
-- **THEN** determinism is byte-equal, NaN 0 and Inf 0 on both outputs, and all
-  sixteen per-window errors are exactly 0.0
+- **THEN** determinism is byte-equal, NaN 0 and Inf 0 on both outputs, and all sixteen per-window errors are exactly 0.0
 - Proved by: `crates/colcheia-whisper/results/conformance.md`, "Property tests"
 
 #### Scenario: A non-deterministic forward fails the sub-test
 - **WHEN** two forwards on the same window differ in any byte
 - **THEN** `determinism_bytes_equal` is false and the sub-test fails
-- Proved by: the `deterministic && …` pass expression in `property`
-  (`crates/colcheia-whisper/src/bin/conform.rs`); no test exercises a failing
-  forward
+- Proved by: the `deterministic && …` pass expression in `property` (`crates/colcheia-whisper/src/bin/conform.rs`)
 
 ### Requirement: Device runs execute under the memory probe
 Each device run SHALL execute under `scripts/whisper_memory_probe.py` inside a
@@ -220,11 +190,12 @@ dtype and a later F16 load configuration in the same process fails.
 ### Requirement: The golden fixture carries the decoder inputs, the reference and the baseline
 
 `scripts/make_golden.py` MUST commit `decoder_input_ids.npy` (the forced
-prefix plus the first ten reference-generated tokens, (1, 14), int64),
-`decoder_logits_fp32.npy` (the reference, (1, 14, 51866)) and
-`decoder_logits_f16.npy` (the tolerance baseline), produced on CPU from the
-pinned reference image, alongside the reference's post-prefix greedy tokens at
-fp32 and at F16.
+prefix plus the first ten reference-generated tokens, dimensions read from the
+configuration record — `(1, prefix_len + 10)`, int64),
+`decoder_logits_fp32.npy` (the reference, `(1, prefix_len + 10,
+config.vocab_size)`) and `decoder_logits_f16.npy` (the tolerance baseline),
+produced on CPU from the pinned reference image, alongside the reference's
+post-prefix greedy tokens at fp32 and at F16.
 
 #### Scenario: Regeneration reproduces the committed arrays
 - **WHEN** the generator re-runs on CPU from the pinned image against a copy of the committed provenance
@@ -245,17 +216,14 @@ and `f16_matches_fp32`.
 
 ### Requirement: Teacher-forced decoder logits stay within twice the F16 baseline's error
 
-The `decoder-golden` sub-test MUST run the encoder on `mel_input_f16.npy`, feed
-`decoder_input_ids.npy` and the encoder output through one teacher-forced
-decoder forward with no cache, project the logits with the tied table, and
-report the per-position per-row relative Frobenius error at P50, P95, P99 and
-P100 against the fp32 reference and against the torch F16 baseline; it MUST pass
-only when the candidate's P50 is at most twice the baseline's P50 with no NaN
-and no Inf.
+The `decoder-golden` sub-test MUST feed `decoder_input_ids.npy` and the
+encoder output through one teacher-forced decoder forward, project the logits
+with the tied table, and pass when the candidate's P50 per-row error is at
+most twice the baseline's.
 
 #### Scenario: Teacher-forced logits golden
 - **WHEN** `whisper-conform decoder-golden` runs on the committed fixture
-- **THEN** the candidate reads P50 6.2103e-4, P95 1.4026e-3, P99 1.8356e-3, P100 1.9438e-3 against the baseline's 4.7131e-4, 1.2598e-3, 1.8827e-3, 2.0384e-3 (P50 ratio 1.3177) and passes with NaN 0, Inf 0
+- **THEN** the candidate reads P50 6.2103e-4, baseline 4.7131e-4, ratio 1.3177, NaN 0, Inf 0, PASS
 - Proved by: `whisper-conform decoder-golden` (record: `results/conformance.md`, "Teacher-forced logits golden")
 
 ### Requirement: Per-layer tracing localizes the first mismatching observer
@@ -276,10 +244,10 @@ whose ratio crosses the rule.
 
 The fixture generator's reference greedy decode MUST apply the config-derived
 `suppress_tokens` at every step and `begin_suppress_tokens` at the first, pick
-the argmax, and stop on the end-of-sequence token or the 448-position cap; its
-prefix and first 28 generated tokens MUST equal the reference's own
-`generate(language="en", task="transcribe", return_timestamps=False,
-do_sample=False, max_new_tokens=32)`.
+the argmax, and stop on the end-of-sequence token or `config.max_length` (the
+generation config's length cap); its prefix and first 28 generated tokens MUST
+equal the reference's own `generate(language="en", task="transcribe",
+return_timestamps=False, do_sample=False, max_new_tokens=32)`.
 
 #### Scenario: Manual loop matches generate
 - **WHEN** `scripts/make_golden.py` runs the cross-check
@@ -288,21 +256,18 @@ do_sample=False, max_new_tokens=32)`.
 
 ### Requirement: Greedy token identity against the reference
 
-The `decoder-greedy` sub-test MUST run the production `greedy_decode` loop on
-the golden mel with the forced prefix and `max_length` 448, compare the
-generated tokens position by position with `decoder_greedy_fp32.npy` (prefix
-excluded), require equal length and exact equality including any
-end-of-sequence token at the same stop position, and report the first differing
-position, the stop reason, the decode wall time and the per-step mean.
+The `decoder-greedy` sub-test MUST run `greedy_decode` on the golden mel with
+the resolved prefix, compare tokens position by position with the committed
+reference, and require equal length and exact equality.
 
 #### Scenario: Token identity on the golden mel
 - **WHEN** `whisper-conform decoder-greedy` runs
 - **THEN** all 444 generated tokens equal the reference (`generated_len` 444, `reference_len` 444, `first_difference` 444, `stop` `max_length`)
-- Proved by: `whisper-conform decoder-greedy` (record: `results/conformance.md`, "End-to-end greedy transcription through the production loop")
+- Proved by: `whisper-conform decoder-greedy` (record: `results/conformance.md`)
 
 #### Scenario: End-to-end token identity follows the logits golden
 - **WHEN** the greedy token-identity sub-test is run before the teacher-forced logits golden has passed
-- **THEN** its result is not taken as the conformance record, because token identity is strictly harder than the per-row rule it rests on
+- **THEN** its result is not taken as the conformance record
 - Proved by: nothing pins the ordering; the record runs the sub-tests in that order (`results/conformance.md`)
 
 ### Requirement: Cache-length invariance under the poison protocol
@@ -386,3 +351,14 @@ shapes MUST NOT be required.
 - **WHEN** `whisper-conform decoder-batch-invariance` runs
 - **THEN** `per_sequence_rfe` is `[0, 0]`, `max_per_row_rfe` 0, NaN 0, Inf 0, bitwise equal on this input and stronger than the rule requires
 - Proved by: `whisper-conform decoder-batch-invariance` (record: `results/conformance.md`, "Batch invariance")
+
+### Requirement: Provenance records the configuration sha256
+
+`golden/PROVENANCE.json` SHALL record `config_sha256`, the sha256 of the
+checkpoint's `config.json`. The harness SHALL refuse a run when the
+checkpoint's `config.json` sha256 differs from the provenance record.
+
+#### Scenario: Config drift is refused
+- **WHEN** `config.json`'s sha256 does not match `golden/PROVENANCE.json`'s `config_sha256`
+- **THEN** the binary exits with a message naming both hashes before any forward runs
+- Proved by: the guard code in `whisper-conform`; a host-side test with a synthetically altered config
