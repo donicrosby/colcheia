@@ -3,7 +3,7 @@
 use burn::module::Module;
 use burn::nn::{LayerNorm, LayerNormConfig, Linear, LinearConfig};
 use burn::tensor::activation::gelu;
-use burn::tensor::{module::attention, ops::AttentionModuleOptions, Device, Tensor};
+use burn::tensor::{ops::AttentionModuleOptions, Device, Tensor};
 
 use crate::config::WhisperModelConfig;
 
@@ -72,11 +72,12 @@ impl SelfAttention {
             .reshape([batch, seq, self.heads, self.head_dim])
             .swap_dims(1, 2);
 
-        // `burn::tensor::module::attention` dispatches to `ModuleOps::attention`
-        // (VERIFIED — `crates/burn-cubecl/src/ops/module.rs:491-510` at the pin).
-        // The Whisper encoder is unmasked: no mask, no attention bias, no KV
+        // The attention call launches cubek's fused routine directly through
+        // the selection's rule plan, no tuner; a call the routines decline runs
+        // burn's attention and is counted (`crate::attention_direct`). The
+        // Whisper encoder is unmasked: no mask, no attention bias, no KV
         // cache (spec §4.4).
-        let out = attention(
+        let out = crate::attention_direct::attention(
             q,
             k,
             v,

@@ -5,6 +5,7 @@
 //! names: it strips `model.encoder.` and remaps these names into module paths (the
 //! loader requirements in `openspec/specs/whisper-checkpoint-loader/spec.md`).
 
+pub mod attention_direct;
 pub mod config;
 pub mod decoder;
 mod encoder;

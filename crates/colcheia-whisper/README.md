@@ -5,7 +5,9 @@ Every module is built from the checkpoint's configuration — the
 beside `model.safetensors` — and the engine refuses a configuration it does
 not build. Every dimension the modules are built to — the model width, the
 layer and head counts, the mel-bin count, the position tables — is read from
-that record rather than compiled into the crate.
+that record rather than compiled into the crate. On every build the attention
+call launches the fused routine directly through cubek's selection at the
+pins, without the tuner.
 
 ## Running on the GPU
 
@@ -35,9 +37,12 @@ both builds. The autotune-on forward measured 7.0 GB process-tree RSS / 1.5 GB
 GTT delta under its 12 GiB cgroup, so the host's exposure is the cgroup; a
 higher floor is unmeetable in the box's steady state, where the live model
 server holds tens of GiB of GTT resident. The GTT bound is sampled against
-`/sys/class/drm` inside the container. Build the
-test with `--no-default-features` to disable the Burn-CubeCL attention
-autotuner.
+`/sys/class/drm` inside the container. The attention call launches the fused
+routine directly on every build; a call the routines decline runs burn's
+attention (the fallback) for that call and is counted, and the conformance and
+timing summaries carry the count. Build the
+test with `--no-default-features`, which still disables the tuner for the
+other ops and remains the measured build.
 `burn.toml` bounds kernel compile parallelism to one and enables the persistent
 CubeCL kernel cache; `XDG_CACHE_HOME` places it under the mounted cache
 directory.
@@ -103,8 +108,9 @@ The `<test-hash>` binary is produced by
 `cargo test --locked --no-default-features --no-run --test device_smoke --package
 colcheia-whisper`; use the matching `device_smoke-*` executable in the target
 directory. The probe record is written under `/tmp` in the container and is not
-committed. A measurement build is the default build (the attention autotuner is
-a default feature).
+committed. A measurement build is the `--no-default-features` build (the
+attention autotuner is a default feature, but it no longer decides the
+attention path).
 
 
 ## The full-length conformance run
