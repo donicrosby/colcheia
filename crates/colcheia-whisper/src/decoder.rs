@@ -16,8 +16,6 @@ use burn::module::{Module, Param};
 use burn::nn::{Embedding, EmbeddingConfig, LayerNorm, LayerNormConfig};
 use burn::tensor::{DType, Device, DeviceError, Tensor};
 
-use crate::encoder::D_MODEL;
-
 /// Decoder blocks in Whisper-large-v3-turbo.
 pub const N_DECODER_LAYERS: usize = 4;
 
@@ -32,6 +30,18 @@ pub const SOT_TOKEN: u32 = 50_258;
 
 /// End-of-sequence token (also pad).
 pub const EOS_TOKEN: u32 = 50_257;
+
+/// Hidden size (`d_model`) the decoder's production modules are built to.
+pub(crate) const D_MODEL: usize = 1280;
+
+/// Attention heads.
+pub(crate) const N_HEADS: usize = 20;
+
+/// Per-head dimension, `D_MODEL / N_HEADS`.
+pub(crate) const HEAD_DIM: usize = 64;
+
+/// Feed-forward inner size.
+pub(crate) const FFN_DIM: usize = 5120;
 
 /// Whisper's token embedding, learned position table, blocks, and final normalization.
 #[derive(Module, Debug)]
@@ -167,10 +177,9 @@ pub(crate) mod tests {
     use burn::tensor::{DType, Device, Tensor};
 
     use super::{
-        DecoderPositions, WhisperDecoder, WhisperDecoderBlock, MAX_TARGET_POSITIONS,
-        N_DECODER_LAYERS, VOCAB_SIZE,
+        DecoderPositions, WhisperDecoder, WhisperDecoderBlock, D_MODEL, FFN_DIM, HEAD_DIM,
+        MAX_TARGET_POSITIONS, N_DECODER_LAYERS, N_HEADS, VOCAB_SIZE,
     };
-    use crate::encoder::{D_MODEL, FFN_DIM, HEAD_DIM, N_HEADS};
 
     #[derive(Default)]
     struct StateNames {

@@ -7,12 +7,12 @@ use burn::nn::PaddingConfig1d;
 use burn::tensor::activation::gelu;
 use burn::tensor::{s, DType, Device, FloatDType, Tensor};
 
-use super::{D_MODEL, N_MELS};
+use crate::config::WhisperModelConfig;
 
 pub(crate) const CONV2_STRIDE: usize = 2;
 
-/// Two strided convolutions with GELU: `(batch, 128, 3000)` ->
-/// `(batch, 1280, 1500)` (spec §4.2).
+/// Two strided convolutions with GELU: `(batch, num_mel_bins, frames)` ->
+/// `(batch, d_model, frames / 2)` (spec §4.2).
 #[derive(Module, Debug)]
 pub struct ConvStem {
     pub conv1: Conv1d,
@@ -20,14 +20,16 @@ pub struct ConvStem {
 }
 
 impl ConvStem {
-    pub fn new(device: &Device) -> Self {
-        // conv1: Conv1d(128, 1280, kernel_size=3, stride=1, padding=1).
-        let conv1 = Conv1dConfig::new(N_MELS, D_MODEL, 3)
+    pub fn new(device: &Device, config: &WhisperModelConfig) -> Self {
+        let num_mel_bins = config.num_mel_bins as usize;
+        let d_model = config.d_model as usize;
+        // conv1: Conv1d(num_mel_bins, d_model, kernel_size=3, stride=1, padding=1).
+        let conv1 = Conv1dConfig::new(num_mel_bins, d_model, 3)
             .with_stride(1)
             .with_padding(PaddingConfig1d::Explicit(1, 1))
             .init(device);
-        // conv2: Conv1d(1280, 1280, kernel_size=3, stride=2, padding=1).
-        let conv2 = Conv1dConfig::new(D_MODEL, D_MODEL, 3)
+        // conv2: Conv1d(d_model, d_model, kernel_size=3, stride=2, padding=1).
+        let conv2 = Conv1dConfig::new(d_model, d_model, 3)
             .with_stride(CONV2_STRIDE)
             .with_padding(PaddingConfig1d::Explicit(1, 1))
             .init(device);

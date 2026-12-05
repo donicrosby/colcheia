@@ -4,7 +4,7 @@ use burn::nn::{LayerNorm, LayerNormConfig, Linear, LinearConfig};
 use burn::tensor::activation::gelu;
 use burn::tensor::{Device, Tensor};
 
-use crate::encoder::{D_MODEL, FFN_DIM};
+use super::{D_MODEL, FFN_DIM, N_HEADS};
 
 use super::attention::MultiHeadAttention;
 use super::cache::{CacheError, KVCache};
@@ -31,7 +31,7 @@ pub struct WhisperDecoderBlock {
 impl WhisperDecoderBlock {
     /// Initialize a decoder block on `device` with default weights.
     pub fn new(device: &Device) -> Self {
-        Self::with_dimensions(device, D_MODEL, FFN_DIM, crate::encoder::N_HEADS)
+        Self::with_dimensions(device, D_MODEL, FFN_DIM, N_HEADS)
     }
 
     pub(super) fn with_dimensions(
