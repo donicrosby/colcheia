@@ -5,10 +5,16 @@
 //! names: it strips `model.encoder.` and remaps these names into module paths (the
 //! loader requirements in `openspec/specs/whisper-checkpoint-loader/spec.md`).
 
+pub mod config;
 pub mod decoder;
 mod encoder;
 mod frontend;
 mod loader;
+
+pub use config::{
+    cross_check_safetensors_header, read_safetensors_header, ConfigError, WhisperCheckpointConfig,
+    WhisperGenerationConfig, WhisperModelConfig,
+};
 
 pub use decoder::{
     greedy_decode, whisper_tokenizer, CacheError, DecoderPositions, KVCache, MultiHeadAttention,

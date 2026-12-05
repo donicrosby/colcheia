@@ -1136,6 +1136,7 @@ dependencies = [
  "burn-cubecl",
  "burn-signal",
  "burn-store",
+ "serde",
  "serde_json",
 ]
 

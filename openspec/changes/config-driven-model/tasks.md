@@ -5,7 +5,7 @@ gated on the one before it.
 
 ## Configuration record and validation
 
-- [ ] Implement `WhisperModelConfig` in `crates/colcheia-whisper/src/config.rs`:
+- [x] Implement `WhisperModelConfig` in `crates/colcheia-whisper/src/config.rs`:
   serde-derived from `config.json` beside `model.safetensors`; required fields
   named in the design, optional fields with the reference's defaults at
   transformers 4.57.3, cross-check of `num_hidden_layers` against
@@ -17,7 +17,7 @@ gated on the one before it.
   against the values above; a separate test per refusal condition asserts the
   error text; `cargo test -p colcheia-whisper --lib config` passes.
 
-- [ ] Implement the safetensors header cross-check: read the header (8-byte
+- [x] Implement the safetensors header cross-check: read the header (8-byte
   length, then JSON, no tensor data), verify `7 + encoder_layers × 15`
   encoder keys and `4 + decoder_layers × 24` decoder keys, and assert the
   shape of every top-level tensor as a function of the config fields
