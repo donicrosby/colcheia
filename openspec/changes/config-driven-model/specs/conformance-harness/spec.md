@@ -103,3 +103,32 @@ reference, and require equal length and exact equality.
 - **WHEN** the greedy token-identity sub-test is run before the teacher-forced logits golden has passed
 - **THEN** its result is not taken as the conformance record
 - Proved by: nothing pins the ordering; the record runs the sub-tests in that order (`results/conformance.md`)
+
+### Requirement: The golden fixture carries the decoder inputs, the reference and the baseline
+
+`scripts/make_golden.py` MUST commit `decoder_input_ids.npy` (the forced
+prefix plus the first ten reference-generated tokens, dimensions read from the
+configuration record — `(1, prefix_len + 10)`, int64),
+`decoder_logits_fp32.npy` (the reference, `(1, prefix_len + 10,
+config.vocab_size)`) and `decoder_logits_f16.npy` (the tolerance baseline),
+produced on CPU from the pinned reference image, alongside the reference's
+post-prefix greedy tokens at fp32 and at F16.
+
+#### Scenario: Regeneration reproduces the committed arrays
+- **WHEN** the generator re-runs on CPU from the pinned image against a copy of the committed provenance
+- **THEN** all eleven committed arrays reproduce byte-identically (799 s under a 3600 s timeout; one fp32 encoder forward alone measured 164.3 s on the box)
+- Proved by: `scripts/make_golden.py` (record: `crates/colcheia-whisper/results/conformance.md`, "The regenerated fixture")
+
+### Requirement: The reference greedy output comes from a suppression-and-argmax loop asserted against the reference's generate
+
+The fixture generator's reference greedy decode MUST apply the config-derived
+`suppress_tokens` at every step and `begin_suppress_tokens` at the first, pick
+the argmax, and stop on the end-of-sequence token or `config.max_length` (the
+generation config's length cap); its prefix and first 28 generated tokens MUST
+equal the reference's own `generate(language="en", task="transcribe",
+return_timestamps=False, do_sample=False, max_new_tokens=32)`.
+
+#### Scenario: Manual loop matches generate
+- **WHEN** `scripts/make_golden.py` runs the cross-check
+- **THEN** `generate_matches_manual_prefix` is `true` and the committed reference is the manual loop's output
+- Proved by: `scripts/make_golden.py` (`decoder_golden`), `golden/PROVENANCE.json`

@@ -75,8 +75,7 @@ SHALL be refused.
 ### Requirement: Unsupported configuration values are refused
 
 The engine SHALL refuse: `scale_embedding` true, `tie_word_embeddings` false,
-`activation_function` not "gelu", `num_mel_bins` not 128,
-`use_weighted_layer_sum` true, `n_fft` not 400, or
+`activation_function` not "gelu", `use_weighted_layer_sum` true, or
 `encoder_layers` ≠ `num_hidden_layers`.
 
 #### Scenario: scale_embedding true is refused
@@ -84,10 +83,20 @@ The engine SHALL refuse: `scale_embedding` true, `tie_word_embeddings` false,
 - **THEN** construction returns an error reading `"scale_embedding: expected false, got true"`
 - Proved by: unit test `scale_embedding_true_is_refused` (host backend)
 
-#### Scenario: num_mel_bins other than 128 is refused
-- **WHEN** the config carries `num_mel_bins: 80`
+#### Scenario: tie_word_embeddings false is refused
+- **WHEN** the config carries `tie_word_embeddings: false`
+- **THEN** construction returns an error reading `"tie_word_embeddings: expected true, got false"`
+- Proved by: unit test `tie_word_embeddings_false_is_refused` (host backend)
+
+#### Scenario: activation_function other than gelu is refused
+- **WHEN** the config carries `activation_function: "relu"`
 - **THEN** construction returns an error naming the expected and configured values
-- Proved by: unit test `num_mel_bins_not_128_is_refused`
+- Proved by: unit test `activation_function_not_gelu_is_refused`
+
+#### Scenario: use_weighted_layer_sum true is refused
+- **WHEN** the config carries `use_weighted_layer_sum: true`
+- **THEN** construction returns an error reading `"use_weighted_layer_sum: expected false, got true"`
+- Proved by: unit test `use_weighted_layer_sum_true_is_refused`
 
 #### Scenario: encoder_layers not equal to num_hidden_layers is refused
 - **WHEN** `encoder_layers` is 32 but `num_hidden_layers` is 30
@@ -125,8 +134,9 @@ table's row count.
 
 The conformance harness SHALL refuse to run when `config.json`'s sha256
 differs from `config_sha256` recorded in `golden/PROVENANCE.json`, or until
-that field is populated, when the model revision from provenance differs from
-the checkpoint's.
+that field is populated, when `config.json`'s sha256 differs from the pinned
+value `c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a`
+recorded in the design.
 
 #### Scenario: A different config sha256 is refused
 - **WHEN** the harness runs against a checkpoint whose `config.json` sha256 differs from the provenance record

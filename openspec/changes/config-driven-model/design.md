@@ -36,7 +36,7 @@ fields the engine does not build.
   50258, `eos_token_id` 50257, `begin_suppress_tokens` [220, 50256],
   `is_encoder_decoder` true, `use_cache` true, `use_weighted_layer_sum` false.
   No `tie_word_embeddings` key. — VERIFIED, read from
-  `/work/colcheia-scratch/models/whisper-large-v3-turbo/config.json` on disk.
+  read from the checkpoint directory `WHISPER_CHECKPOINT` names.
 - `generation_config.json`: `decoder_start_token_id` 50258, `eos_token_id`
   50257, `begin_suppress_tokens` [220, 50257], `forced_decoder_ids`
   [[1, null], [2, 50360]], `suppress_tokens` 88 ids, `no_timestamps_token_id`
@@ -100,20 +100,21 @@ fields the engine does not build.
 - `GenerationConfig.from_pretrained('/checkpoint')` (VERIFIED, same source): resolves `begin_suppress_tokens` to [220, 50257] (the generation file's value) and `suppress_tokens` to the 88-token list from `generation_config.json`. The generation file's values win when the two disagree; this is the reference's precedence.
 - `WhisperFeatureExtractor.__init__` parameters (VERIFIED, same source): `feature_size` 80 (default), `sampling_rate` 16000, `hop_length` 160, `chunk_length` 30, `n_fft` 400. All configurable per checkpoint; the mel filterbank is computed from audio parameters at init, not stored.
 
-### What varies across the Whisper family (VERIFIED against published Hub configs)
+### What varies across the Whisper family (VERIFIED against published Hub configs at HEAD)
 
 Read `WhisperConfig` defaults above. Published checkpoints differ on:
-`d_model` (384 small, 512 medium, 768 whisper-small, 1024 large-v2, 1280
-large-v3), `encoder_layers` (4 tiny, 6 base, 12 medium, 24 small, 32 large),
-`decoder_layers` (4 always on large, 4 on medium, 2 on tiny), `encoder_ffn_dim`
-and `decoder_ffn_dim` (4 × d_model on large, proportional on others),
-`encoder_attention_heads` (6 default, 16 medium, 20 large), `vocab_size`
-(51865 default, 51866 large-v3), `num_mel_bins` (80 default, 128 large-v3),
-`scale_embedding` (false on Whisper, true on some backports). Invariant across
-the family: the 400-point STFT, `hop_length` 160, `conv` kernel 3 × stride
-1/2, `max_target_positions` 448, the byte-level tokenizer alphabet. The
-default `tie_word_embeddings` is True for whisper-large-v3-turbo; a distil
-variant with a separate output head may have it false.
+`d_model` (384 tiny, 512 base, 768 small, 1024 medium, 1280 large-v3),
+`encoder_layers` (4 tiny, 6 base, 12 small, 24 medium, 32 large-v3),
+`decoder_layers` (4 tiny, 6 base, 12 small, 24 medium, 4 large-v3),
+`encoder_ffn_dim` and `decoder_ffn_dim` (4 × d_model on large-v3,
+proportional on others), `encoder_attention_heads` (6 default, 16 medium,
+20 large-v3), `vocab_size` (51865 default, 51866 large-v3), `num_mel_bins`
+(80 default, 128 large-v3), `scale_embedding` (false on Whisper, true on some
+backports). Invariant across the family: the 400-point STFT, `hop_length`
+160, `conv` kernel 3 × stride 1/2, `max_target_positions` 448, the
+byte-level tokenizer alphabet. The default `tie_word_embeddings` is True for
+whisper-large-v3-turbo; a distil variant with a separate output head may have
+it false.
 
 ### Burn at the pin
 
@@ -218,21 +219,26 @@ than mis-fed.
 
 The engine refuses with a structured error naming the field, the configured
 value and the expected value:
-- `scale_embedding: true` — the reference scales the embedding by
-  `√d_model` but the current checkpoint has it false; no reference output
-  exists to conform a scaled embedding against, and untested numerics are the
-  defect class the Pitfalls name.
+- `scale_embedding: true` — the reference computes `embed_scale = √d_model`
+  when `scale_embedding` is true (assigned at `modeling_whisper.py:606` and
+  `:750`) but the forward code never applies it (the positional add at `:685`
+  and `:890` is unscaled), so the forward with `scale_embedding: true` would
+  produce identical reference output on this checkpoint; the refusal stays
+  because the engine has no golden for a configuration where the flag is
+  set, and untested numerics are the defect class the Pitfalls name.
 - `tie_word_embeddings: false` — the safetensors header would need
   `proj_out.weight`; the engine uses the tied form and has no separate output
   projection module.
 - `activation_function != "gelu"` — the engine's activation is GELU (exact
   erf form) and no other function has been tested.
-- `num_mel_bins != 128` — the embedded filterbank is 128×201.
 - `use_weighted_layer_sum: true` — the reference can sum layer outputs with
   learned weights but the engine does not.
-- `n_fft != 400` — the embedded Hann window is 400 samples.
 - `encoder_layers != num_hidden_layers` — the reference sets them equal; a
   case where they differ is a config defect.
+
+The frontend-level refusals (`num_mel_bins != 128`, `n_fft != 400`) are
+specified in the frontend delta — the configuration record carries the field
+but the refusal is scoped to the frontend's construction.
 
 Building any of these is a later change with its own golden. Each refusal is a
 scenario in the delta.
@@ -275,8 +281,11 @@ checkpoint whose configuration disagrees with the golden generator's is
 refused before any forward runs. The generator records
 `config_sha256` beside the existing `model_revision` on its next regeneration
 (procedural: add the field, re-run to populate it). Until then, the harness
-asserts the model revision from provenance matches the checkpoint's sha256,
-reported by the same sidecar file that the crate README names.
+asserts `config.json`'s sha256 matches the pinned value
+`c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a` (read
+from the committed checkpoint on disk) and the committed
+`golden/PROVENANCE.json`'s `model_revision`
+`41f01f3fe87f28c78e2fbf8b568835947dd65ed9`.
 
 Reason: the shapes the harness asserts today (`(1, 128, 3000)`, `(1, 1500,
 1280)`, `(1, 14, 51866)`) are hardcoded; reading them from the record makes
@@ -290,9 +299,13 @@ wrong arrays.
 the bidirectional key proof holds over the record-built tree, and the
 state-name count test is rewritten over the record's formulas. (b) On the host
 backend, the encoder and decoder are built from the published `config.json` of
-another Whisper checkpoint at a pinned Hub revision — one with different
-layer, head and vocabulary counts. The module tree's state names are compared
-to the reference's own: `WhisperForConditionalGeneration(WhisperConfig(...).
+`openai/whisper-small` at a pinned Hub revision — `d_model` 768,
+`encoder_layers` 12, `decoder_layers` 12, `encoder_attention_heads` 12,
+`decoder_attention_heads` 12, `encoder_ffn_dim` 3072, `decoder_ffn_dim` 3072,
+`vocab_size` 51865, `num_mel_bins` 80 (five of these differ from the committed
+checkpoint: layer counts, head counts, vocabulary, `d_model` and
+`encoder_ffn_dim`). The module tree's state names are compared to the
+reference's own: `WhisperForConditionalGeneration(WhisperConfig(...).
 state_dict().keys()`, run on CPU in the pinned reference image, committed as a
 fixture with its sha256. (c) The refusals, each with its text, are tested on
 the host backend with a synthetic config. (a) is a pin against overreach and

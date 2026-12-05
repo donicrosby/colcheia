@@ -1,6 +1,6 @@
 # Tasks
 
-Every box is open; nothing is built under this task. Tasks run in order, each
+Every box is open; nothing is built under this change. Tasks run in order, each
 gated on the one before it.
 
 ## Configuration record and validation
@@ -105,32 +105,39 @@ gated on the one before it.
 
 - [ ] Guard the harness against config drift: assert that `config.json`'s
   sha256 matches a new field `config_sha256` in `golden/PROVENANCE.json`, or
-  until the generator is re-run, assert the model revision from provenance
-  matches the checkpoint's sha256 sidecar. Gate: the guard fires (refuses to
+  until the generator is re-run, assert `config.json`'s sha256 matches
+  the pinned value `c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a`
+  recorded in the design. Gate: the guard fires (refuses to
   run) on a checkpoint with a different config sha256; a host-side test pins
   it.
 
 ## Second-configuration state-name proof
 
 - [ ] Build the encoder and decoder from the published `config.json` of
-  another Whisper checkpoint at a pinned Hub revision (one with a different
-  layer count, vocabulary and head count), on the host backend, and compare
-  the module tree's state names against the reference's:
-  `WhisperForConditionalGeneration(WhisperConfig(...)).state_dict().keys()`
-  run on CPU in the pinned reference image, committed as a fixture with its
-  sha256. Gate: the two sets are equal after remapping, and
-  `cargo test -p colcheia-whisper -- --ignored
+  `openai/whisper-small` at a pinned Hub revision (`d_model` 768,
+  `encoder_layers` 12, `decoder_layers` 12, `encoder_attention_heads` 12,
+  `decoder_attention_heads` 12, `encoder_ffn_dim` 3072, `decoder_ffn_dim`
+  3072, `vocab_size` 51865, `num_mel_bins` 80 — differences: layer count,
+  head count, vocabulary, `d_model`, `encoder_ffn_dim`), on the host
+  backend, and compare the module tree's state names against the
+  reference's: `WhisperForConditionalGeneration(WhisperConfig(...))
+  .state_dict().keys()` run on CPU in the pinned reference image, committed
+  as a fixture with its sha256. The tokenizer cross-check applies to the
+  committed tokenizer's construction only (51866 entries) and must not
+  refuse a 51865-vocabulary second configuration. Gate: the two sets are
+  equal after remapping, and `cargo test -p colcheia-whisper -- --ignored
   second_checkpoint_state_names_match_reference` passes.
 
 ## GPU regression guard
 
 - [ ] Run `whisper-conform` (every sub-test the crate README names) on the
   committed checkpoint in one session under the memory probe with autotune
-  off, and record the figures in `results/conformance.md` as a regression
-  guard: the same golden ratios within the 2× line, the same property
-  results, no NaN, no Inf. Gate: the record carries the full run table
-  (sub-test, time, memory peak) and the config sha256; every figure agrees
-  with the existing record within the golden rule.
+  off, alone on the accelerator (no other GPU work during the session), and
+  record the figures in `results/conformance.md` as a regression guard: the
+  same golden ratios within the 2× line, the same property results, no NaN,
+  no Inf. Gate: the record carries the full run table (sub-test, time,
+  memory peak) and the config sha256; every figure agrees with the existing
+  record within the golden rule.
 
 ## Close-out
 

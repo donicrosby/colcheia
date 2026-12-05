@@ -15,7 +15,8 @@ casting at the output.
 
 The frontend SHALL embed the 400-sample Hann window and the `(128, 201)` mel
 filterbank from committed `.npy` files, and SHALL cross-check
-`config.num_mel_bins` against the filterbank's first dimension at construction.
+`config.num_mel_bins` against the filterbank's first dimension and the
+window's length against the committed `n_fft` (400) at construction.
 
 #### Scenario: The committed constants have the specified shapes
 - **WHEN** the frontend is constructed on any device
@@ -27,3 +28,8 @@ filterbank from committed `.npy` files, and SHALL cross-check
 - **WHEN** the config carries `num_mel_bins: 80`
 - **THEN** the frontend construction returns an error naming the embedded filterbank shape and the configured value
 - Proved by: unit test (host backend, synthetic config)
+
+#### Scenario: A config with n_fft other than 400 is refused
+- **WHEN** the config carries a preprocessor `n_fft` of 512
+- **THEN** the frontend construction returns an error naming the embedded window length and the configured value
+- Proved by: unit test `n_fft_not_400_is_refused` (host backend, synthetic config)
