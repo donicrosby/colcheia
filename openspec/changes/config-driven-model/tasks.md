@@ -114,7 +114,7 @@ gated on the one before it.
 ## Second-configuration state-name proof
 
 - [ ] Build the encoder and decoder from the published `config.json` of
-  `openai/whisper-small` at a pinned Hub revision (`d_model` 768,
+  `openai/whisper-small` at Hub revision `973afd24965f72e36ca33b3055d56a652f456b4d` (`d_model` 768,
   `encoder_layers` 12, `decoder_layers` 12, `encoder_attention_heads` 12,
   `decoder_attention_heads` 12, `encoder_ffn_dim` 3072, `decoder_ffn_dim`
   3072, `vocab_size` 51865, `num_mel_bins` 80 — differences: layer count,

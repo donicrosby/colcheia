@@ -43,3 +43,29 @@ hits both.
 - **WHEN** the baseline's five reps are interleaved with the candidate's
 - **THEN** the baseline median is 1.136068 s (min 1.101261), RTF 0.037869, and the candidate/baseline ratio is 5.276× by medians (5.287× by minima)
 - Proved by: `scripts/rtf_baseline.py serve --decode greedy` and the runner (record: `results/rtf.md`, decoder-line table)
+
+### Requirement: The breakdown is a separate instrumented pass
+
+The harness SHALL measure the breakdown in its own pass with `client.sync()`
+at every observer boundary, ten instrumented warm-ups and five repetitions,
+reporting the instrumented total beside the stem plus positional embedding,
+the block loop, the final LayerNorm, each of `config.encoder_layers` blocks
+with the slowest by median, the block-loop sync overhead and one observed
+block's attention and MLP split. The instrumented total SHALL be marked
+`instrumented: true`.
+
+#### Scenario: The breakdown reports stages, blocks and one block's split
+- **WHEN** `breakdown` runs at batch 1 with the unfold + GEMM stem
+- **THEN** the instrumented total is 0.348891 s median against the
+  uninstrumented 0.326819 s (6.8 % sync overhead); stem plus positional
+  0.011649 s (3.34 %), block loop 0.336018 s (96.31 %), final norm 0.000380 s
+  (0.11 %); block 0 attention 81.4 % and MLP 18.6 % of the sampled block
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Breakdown", and the
+  unit test `breakdown_records_the_instrumented_full_forward_separately`
+
+#### Scenario: An unexpected boundary count is an error
+- **WHEN** an instrumented repetition yields other than three stage spans,
+  two branch spans and 32 non-zero block spans with block 0 first
+- **THEN** the harness returns an error instead of a breakdown
+- Proved by: the checks in `time_breakdown`
+  (`crates/colcheia-whisper/src/bin/rtf.rs`)

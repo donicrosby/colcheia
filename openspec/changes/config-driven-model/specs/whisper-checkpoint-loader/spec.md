@@ -76,3 +76,33 @@ missing 0 and exit zero.
 - **THEN** it prints applied 587, unused 0, missing 0 and `check_all_keys: true` and exits zero
 - Proved by: `whisper-conform loader --check-all-keys`
   (`crates/colcheia-whisper/src/bin/conform.rs`, `loader_check`)
+
+### Requirement: Checkpoint keys are remapped onto module state paths
+
+The loader SHALL remap checkpoint keys to module state paths with four ordered
+patterns, each applied to the previous result: strip the leading
+`model.encoder.`, nest `conv1.` and `conv2.` under `stem.`, and spell
+normalization `weight` and `bias` as `gamma` and `beta`. Every other field
+name and layer index SHALL pass through unchanged (`layers.0.` through
+`layers.N − 1.`), the checkpoint's own spelling.
+
+#### Scenario: The remapped encoder keys equal the module state names
+- **WHEN** the 487 encoder tensor names read from the safetensors header pass
+  through the remapper and are compared with the state paths the module
+  visitor collects from the constructed encoder
+- **THEN** the two sets are equal: 487 keys in, 487 unique module paths out,
+  every key remapped and nothing left over on either side
+- Proved by: `checkpoint_header_and_flex_load_cover_every_module_path`
+  (`crates/colcheia-whisper/tests/checkpoint.rs`; ignored by default, needs
+  `WHISPER_CHECKPOINT`, runs on the host `flex` backend)
+
+#### Scenario: Stem and normalization spellings are renamed in place
+- **WHEN** `model.encoder.conv1.weight`, `model.encoder.layer_norm.bias` and
+  `model.encoder.layers.3.final_layer_norm.weight` are remapped
+- **THEN** the results are `stem.conv1.weight`, `layer_norm.beta` and
+  `layers.3.final_layer_norm.gamma`, the layer index preserved
+- Proved by: the four patterns in `key_remapper`
+  (`crates/colcheia-whisper/src/loader.rs`) and the set equality in
+  `encoder_state_names_are_the_checkpoint_keys`
+  (`crates/colcheia-whisper/src/encoder.rs`); no test asserts the three
+  strings on their own

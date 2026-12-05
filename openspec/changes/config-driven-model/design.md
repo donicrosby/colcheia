@@ -35,8 +35,8 @@ fields the engine does not build.
   `scale_embedding` false, `activation_function` "gelu", `decoder_start_token_id`
   50258, `eos_token_id` 50257, `begin_suppress_tokens` [220, 50256],
   `is_encoder_decoder` true, `use_cache` true, `use_weighted_layer_sum` false.
-  No `tie_word_embeddings` key. — VERIFIED, read from
-  read from the checkpoint directory `WHISPER_CHECKPOINT` names.
+  No `tie_word_embeddings` key. — VERIFIED, read from the checkpoint
+  directory `WHISPER_CHECKPOINT` names.
 - `generation_config.json`: `decoder_start_token_id` 50258, `eos_token_id`
   50257, `begin_suppress_tokens` [220, 50257], `forced_decoder_ids`
   [[1, null], [2, 50360]], `suppress_tokens` 88 ids, `no_timestamps_token_id`
@@ -100,12 +100,12 @@ fields the engine does not build.
 - `GenerationConfig.from_pretrained('/checkpoint')` (VERIFIED, same source): resolves `begin_suppress_tokens` to [220, 50257] (the generation file's value) and `suppress_tokens` to the 88-token list from `generation_config.json`. The generation file's values win when the two disagree; this is the reference's precedence.
 - `WhisperFeatureExtractor.__init__` parameters (VERIFIED, same source): `feature_size` 80 (default), `sampling_rate` 16000, `hop_length` 160, `chunk_length` 30, `n_fft` 400. All configurable per checkpoint; the mel filterbank is computed from audio parameters at init, not stored.
 
-### What varies across the Whisper family (VERIFIED against published Hub configs at HEAD)
+### What varies across the Whisper family (VERIFIED against published Hub configs at revisions: tiny `169d4a43`, base `e37978b9`, small `973afd24`, medium `abdf7c39`, large-v3 `06f233fe`, large-v3-turbo `41f01f3f`; all fetched 2026-12-04)
 
 Read `WhisperConfig` defaults above. Published checkpoints differ on:
 `d_model` (384 tiny, 512 base, 768 small, 1024 medium, 1280 large-v3),
 `encoder_layers` (4 tiny, 6 base, 12 small, 24 medium, 32 large-v3),
-`decoder_layers` (4 tiny, 6 base, 12 small, 24 medium, 4 large-v3),
+`decoder_layers` (4 tiny, 6 base, 12 small, 24 medium, 32 large-v3, 4 large-v3-turbo),
 `encoder_ffn_dim` and `decoder_ffn_dim` (4 × d_model on large-v3,
 proportional on others), `encoder_attention_heads` (6 default, 16 medium,
 20 large-v3), `vocab_size` (51865 default, 51866 large-v3), `num_mel_bins`
@@ -299,12 +299,12 @@ wrong arrays.
 the bidirectional key proof holds over the record-built tree, and the
 state-name count test is rewritten over the record's formulas. (b) On the host
 backend, the encoder and decoder are built from the published `config.json` of
-`openai/whisper-small` at a pinned Hub revision — `d_model` 768,
+`openai/whisper-small` at Hub revision `973afd24965f72e36ca33b3055d56a652f456b4d` — `d_model` 768,
 `encoder_layers` 12, `decoder_layers` 12, `encoder_attention_heads` 12,
 `decoder_attention_heads` 12, `encoder_ffn_dim` 3072, `decoder_ffn_dim` 3072,
-`vocab_size` 51865, `num_mel_bins` 80 (five of these differ from the committed
-checkpoint: layer counts, head counts, vocabulary, `d_model` and
-`encoder_ffn_dim`). The module tree's state names are compared to the
+`vocab_size` 51865, `num_mel_bins` 80 (all nine listed fields differ from the
+committed checkpoint: layer counts, head counts, vocabulary, `d_model`,
+feed-forward dimensions and `num_mel_bins`). The module tree's state names are compared to the
 reference's own: `WhisperForConditionalGeneration(WhisperConfig(...).
 state_dict().keys()`, run on CPU in the pinned reference image, committed as a
 fixture with its sha256. (c) The refusals, each with its text, are tested on

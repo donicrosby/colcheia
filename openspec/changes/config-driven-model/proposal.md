@@ -34,12 +34,14 @@ backend only, no GPU), the module tree is built and its state names compared
 against the reference's own.
 
 Affected capabilities: `whisper-encoder`, `whisper-decoder`, `whisper-frontend`,
-`whisper-checkpoint-loader`, `greedy-decoding`, `conformance-harness`.
+`whisper-checkpoint-loader`, `greedy-decoding`, `conformance-harness`,
+`model-configuration`, `performance-gate`, `rtf-measurement`.
 
 ## Impact
 
 - Adds `openspec/specs/model-configuration/spec.md`. Modifies the encoder,
-  decoder, frontend, loader, greedy-decoding and conformance-harness specs to
+  decoder, frontend, loader, greedy-decoding, conformance-harness,
+  performance-gate and rtf-measurement specs to
   replace checkpoint-constant requirements with record-driven ones, recording
   this checkpoint's numbers in scenarios as the record of what was measured.
 - Removes the `Decoder constants match the checkpoint's dimensions`
