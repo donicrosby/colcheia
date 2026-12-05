@@ -670,11 +670,11 @@ fused routine; the fallback never ran.
 
 | sub-test | pass | wall time (s, dev-profile record) | peak RSS | peak GTT delta |
 |---|---|---:|---:|---:|
-| `golden` | PASS | 18 | 1.72 GB (1.61 GiB) | 1.62 GB (1.50 GiB) |
+| `golden` | PASS | 18 | 1.72 GB (1.60 GiB) | 1.62 GB (1.50 GiB) |
 | `frontend` | PASS | 4 | 0.45 GB (0.42 GiB) | 0.29 GB (0.27 GiB) |
 | `property` | PASS | 28 | 1.75 GB (1.63 GiB) | 1.75 GB (1.63 GiB) |
 | `decoder-golden` | PASS | 24 | 1.73 GB (1.61 GiB) | 2.02 GB (1.88 GiB) |
-| `decoder-golden-incremental` | PASS | 20 | 1.76 GB (1.63 GiB) | 2.02 GB (1.88 GiB) |
+| `decoder-golden-incremental` | PASS | 20 | 1.75 GB (1.63 GiB) | 2.02 GB (1.88 GiB) |
 | `decoder-cache-identity` | PASS | 20 | 1.75 GB (1.63 GiB) | 2.02 GB (1.88 GiB) |
 | `decoder-greedy` | PASS | 40 | 1.75 GB (1.63 GiB) | 2.02 GB (1.88 GiB) |
 | `decoder-batch-invariance` | PASS | 24 | 1.72 GB (1.61 GiB) | 2.02 GB (1.88 GiB) |

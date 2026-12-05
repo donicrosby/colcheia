@@ -815,8 +815,9 @@ against 2 × the same-session baseline median = 1.889997 s; the ratio is
 rule reads ASSESS. Beside the fallback build's record — the 444-token decode
 was 5.655289 s at 12.737 ms a step and the line was 5.276× — the direct launch
 moved the decode to **1.874240 s** at **4.221 ms** a step and the line to
-**2.187×**: a 2.41× step-time improvement that still leaves the line above the
-gate. The encoder re-measure inside the decode line (0.191757 s median) is
+**2.187×**: a 2.41× improvement of the line (3.02× on the step time) that
+still leaves the line above the gate. The encoder re-measure inside the
+decode line (0.191757 s median) is
 0.991× the encoder line's 0.193455 s — the same build and binary in the same
 session. Closing the line is the decoder-side lever's work, not this change's.
 
@@ -838,9 +839,9 @@ reduce 11 622; elemwise-scalar 9 387; unary-float 7 599; slice-assign 3 576;
 copy 3 576; mask-fill 3 576; attention 3 576 (the fused routine,
 `HypercubeAttentionArrivalKernel`, 8 calls per forward — 4 layers × self- and
 cross-attention); select 447; fill 8. The composed fallback's comparison
-(8 940) and mask-fill (8 940) families, its second attention matmul and its
-seven-kernel softmax are gone from the count; the routine's 8 launches per
-forward replaced them.
+(8 940) family, both of its attention matmuls per call and its seven-kernel
+softmax are gone from the count, and its mask-fill family is reduced from
+8 940 to the 3 576 above; the routine's 8 launches per forward replaced them.
 
 ### Peaks
 
