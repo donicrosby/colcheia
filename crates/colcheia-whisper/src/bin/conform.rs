@@ -937,7 +937,7 @@ fn decoder_golden_incremental(run_id: &str) -> Result<bool, String> {
 
 /// The measured batched-versus-incremental regression bound.
 ///
-/// Package B measured the largest per-layer absolute difference between the batch-width
+/// The decoder conformance measured the largest per-layer absolute difference between the batch-width
 /// teacher-forced forward and the one-position incremental forward as 2^-10, one F16 ulp at
 /// magnitude 1. The regression bound is therefore `|a - b| <= 2^-10` on every observed element; the
 /// returned ratio is the layer's largest absolute difference over that bound, so a ratio at or

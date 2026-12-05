@@ -256,7 +256,7 @@ change was made here.
 - No autotune-on run was attempted here. The prior 43+ minute autotune-on
   finding remains recorded; autotune was not modified.
 
-## Whisper decoder conformance, Package B (2026-12-04)
+## Whisper decoder conformance (2026-12-04)
 
 The decoder sub-tests (`decoder-golden`, `decoder-cache-identity`,
 `decoder-greedy`, `decoder-batch-invariance`) run against the same fixture,
@@ -470,10 +470,10 @@ these runs).
 
 ---
 
-## Whisper decoder greedy decoding, Package C (2026-12-04)
+## Whisper decoder greedy decoding (2026-12-04)
 
 Three decoder sub-tests run against the same fixture and the same
-`--no-default-features` (autotune off) container invocation as Package B, each
+`--no-default-features` (autotune off) container invocation as the decoder conformance run above, each
 alone on the GPU. The cache oracle is now the restated §6.3 (four assertions),
 and the production greedy loop replaces the test-side argmax loop of §6.2. The
 wall times below record how long the evidence took; they are not benchmarks.
@@ -489,7 +489,7 @@ and GTT steady at 8.73 GiB. `gpu_busy_percent` was recorded and never gated.
 
 The original §6.3 oracle — bitwise equality between the batched teacher-forced
 forward and the incremental decode after the final LayerNorm — does not hold at
-F16 (Package B, above). The restated oracle has four assertions; the cache is
+F16 (decoder conformance, above). The restated oracle has four assertions; the cache is
 exonerated by two controls. `decoder-cache-identity` runs assertions (1), (3)
 and (4); `decoder-golden-incremental` (below) runs (2).
 
@@ -544,7 +544,7 @@ no NaN, no Inf. 20.2 s on the device.
 The production `greedy_decode` loop — one incremental forward per generated
 step, a single blocking readback per step for the argmax, `suppress_tokens`
 applied every step and `begin_suppress_tokens` at the first — reproduces the
-Package B reference token sequence exactly on all 444 generated positions
+decoder conformance reference token sequence exactly on all 444 generated positions
 (`first_difference: 444`, beyond the last index), stopping at the 448-position
 cap (`stop: "max_length"`) with no `<|endoftext|>`:
 
@@ -559,7 +559,7 @@ The production tokens (`results/raw/decoder-greedy/run-1796404198-8/tokens.npy`)
 equal the committed `decoder_greedy_fp32.npy` element for element, and the
 transcript is byte-identical to the reference's `WhisperTokenizer.decode(ids,
 skip_special_tokens=True)` on the same ids (VERIFIED, transformers 4.57.3 in
-the pinned image). The Package B test-side argmax loop took 71.4 s for the same
+the pinned image). The decoder conformance test-side argmax loop took 71.4 s for the same
 444 steps with its observers and per-layer reads; this production loop's 52.3 s
 is the same order of magnitude — a record of the two harnesses, not a benchmark.
 §8 takes the decoder timing number under its own protocol.

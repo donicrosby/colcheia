@@ -918,7 +918,7 @@ With:
 Implementation proceeds in sequential steps; each is independently
 verifiable.
 
-### Package A: workspace and encoder module (M1.1, ~3 days)
+### Workspace and encoder module (M1.1, ~3 days)
 
 - Create `crates/colcheia-whisper/` with the Cargo.toml above.
 - Add it to the root workspace.
@@ -931,7 +931,7 @@ verifiable.
 - Builds and `cargo check`s on the HIP backend. No GPU needed for this
   step.
 
-### Package B: weight loader (M1.2, ~2 days)
+### Weight loader (M1.2, ~2 days)
 
 - Implement the loader: `SafetensorsStore::from_file` with the key remap.
 - Wire `k_proj` with `bias: false`.
@@ -941,10 +941,10 @@ verifiable.
 - A quick smoke test: load the encoder, feed a short zero mel whose sequence
   length is the minimum that exercises every block, check the output contains
   no NaN, and run it under the memory-limited container invocation in the
-  crate README. The full-length forward is measured in Package E under the
+  crate README. The full-length forward is measured in the encoder-line RTF work under the
   bench protocol with co-tenant snapshots.
 
-### Package C: conformance harness (M1.3, ~2 days)
+### Conformance harness (M1.3, ~2 days)
 
 - Write `scripts/make_golden.py`: generate the golden mel and reference
   outputs, commit the npy files.
@@ -952,16 +952,16 @@ verifiable.
 - Run the golden logits test, frontend sub-test, and property tests.
 - Record results in `crates/colcheia-whisper/results/conformance.md`.
 
-### Package D: implementation review (~1 day)
+### Implementation review (~1 day)
 
 - Review the module, loader and harness for correctness against this spec.
 - Required fix: any deviation from the module tree key mapping, the dtype
   policy, or the k_proj bias handling. The tolerances are verified against
   the committed golden.
 
-### Package E: encoder-line RTF (M1.4, ~2 days)
+### Encoder-line RTF measurement (M1.4, ~2 days)
 
-- Gated on Package D's PASS.
+- Gated on the implementation review's PASS.
 - Implement the timing harness in `src/bin/rtf.rs` or inline in the
   conformance binary.
 - Run in the ROCm container against the CTranslate2 baseline.
@@ -1012,7 +1012,7 @@ verifiable.
    the backend but has not been runtime-traced (§4.1).
 
 7. **The `Vec<WhisperEncoderBlock>` index-key format is VERIFIED.** The ignored
-   Package B proof test derives the 487 checkpoint keys from the safetensors
+   The weight loader's proof test derives the 487 checkpoint keys from the safetensors
    header and proves a bijection after the loader remap against the module state
    names, including `layers.0.` through `layers.31.` (§5.2).
 
