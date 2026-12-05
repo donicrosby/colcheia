@@ -108,7 +108,8 @@ autotune off, alone on the GPU, under the memory probe.
   protocol: ten warm-ups, five timed repetitions interleaved with the
   same-session CTranslate2 baseline, the quiet window, co-tenant snapshots
   before and after every repetition, the memory watchdogs, the release build,
-  autotune off, batch 1. Every timed repetition records its decline count and
+  autotune off, the encoder line at batch 1 and batch 16, the decoder line at
+  batch 1. Every timed repetition records its decline count and
   it is zero; the routine's figures come only from zero-decline repetitions.
   Record a `## Direct-launch attention` section in
   `crates/colcheia-whisper/results/rtf.md`: the build name and attention path,
