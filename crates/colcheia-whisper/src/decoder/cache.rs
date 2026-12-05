@@ -6,7 +6,7 @@
 //! `crates/burn-cubecl/src/kernel/index/slice_assign.rs:111-115,166-181`).
 //! Whether that destination can be mutated in place depends on CubeTensor
 //! ownership, so in-place aliasing remains ASSUMED; the decoder cache identity
-//! test in Package B compares cached and uncached logits.
+//! conformance test compares cached and uncached logits.
 
 use burn::tensor::{DType, Device, Tensor};
 
