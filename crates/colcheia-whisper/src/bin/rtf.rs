@@ -815,6 +815,13 @@ impl DecodeRunner {
         let model_config = &record.model;
         let features = model_config.num_mel_bins as usize;
         let frames = model_config.max_source_positions as usize * 2;
+        // Report the record-derived mel shape the decode line checks. Written to
+        // stderr so the serve protocol's stdout stays JSON-only.
+        eprintln!(
+            "decode mel shape [1, {features}, {frames}] from the record \
+             (num_mel_bins {}, max_source_positions {})",
+            model_config.num_mel_bins, model_config.max_source_positions
+        );
         let encoder = load_encoder(&config.checkpoint, &device, model_config)
             .map_err(|error| error.to_string())?;
         let decoder = load_decoder(&config.checkpoint, &device, model_config)
