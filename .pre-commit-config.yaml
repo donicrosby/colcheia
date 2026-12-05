@@ -1,0 +1,27 @@
+# Commit-time checks, all local: nothing is fetched when they run.
+# Run everything:  uvx --from pre-commit pre-commit run --all-files
+# Run one hook:    uvx --from pre-commit pre-commit run <id> --all-files
+# Commit messages and history are checked at push time by
+# tools/check-public-surface.sh (tools/hooks/pre-push).
+repos:
+  - repo: local
+    hooks:
+      - id: openspec-validate
+        name: openspec validate --all --strict
+        entry: scripts/openspec-validate.sh
+        language: system
+        files: ^openspec/
+        pass_filenames: false
+      - id: rustfmt
+        name: cargo fmt --check
+        entry: cargo fmt --check --all
+        language: system
+        files: \.rs$
+        pass_filenames: false
+      - id: file-hygiene
+        name: file hygiene (trailing whitespace, carriage returns, final newline)
+        entry: tools/check-file-hygiene.sh
+        language: system
+        types: [text]
+        # the tokenizer is a vendored artifact, not authored here
+        exclude: (^|/)tokenizer\.json$

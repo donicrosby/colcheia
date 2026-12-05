@@ -411,8 +411,8 @@ against 0.622206 s at batch 1 — 0.941×, a 5.9 % batching gain
 (`crates/colcheia-whisper/results/rtf.md`). The CTranslate2 baseline's batch 16
 is **not measured**: `WhisperModel.encode` takes one unbatched `(128, 3000)`
 mel and adds batch size 1 itself, and the live server invokes no batch-16 entry
-point (VERIFIED — `crates/colcheia-whisper/results/rtf.md`; `spec/perf-gate.md`
-§4.1).
+point (VERIFIED — `crates/colcheia-whisper/results/rtf.md`;
+`openspec/specs/rtf-measurement/spec.md`).
 
 ---
 
@@ -530,7 +530,7 @@ follows the performance lane.
 composed fallback: with the autotune feature off, the default
 `AttentionStrategy` is `Fallback`, which materializes the scores, not the
 fused tile-DSL routine the autotuner would race
-(`spec/m1-whisper-encoder.md` §4.4, build attribution). No M1 run selected a
+(`openspec/specs/whisper-encoder/spec.md`, build attribution). No M1 run selected a
 tile-DSL attention routine.
 
 ---
@@ -628,7 +628,8 @@ and reversal condition.
 - Spike 014: `spikes/014-conv-retime/README.md`, `RESULTS.md` and
   `results/pairs.json` on `main` (verdict VALIDATED; stock Burn conv1d within
   the recorded 0.5 ratio line on all four stem cells at the bumped pins)
-- Spec: `spec/perf-gate.md`
+- Spec: `openspec/specs/performance-gate/spec.md`; records in
+  `openspec/changes/archive/2026-12-05-performance-gate/design.md`
 - Scoping: `notes/2026-11-27-scoping.md` on `main`
 - NPU research: `notes/2026-11-27-npu-research.md` on `main`
 - Charter: `README.md` on `main`

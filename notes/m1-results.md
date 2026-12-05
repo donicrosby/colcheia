@@ -60,7 +60,7 @@ surfaced and the plan is re-planned before the backend is committed further.
 The CTranslate2 baseline's batch 16 is not measured because
 `WhisperModel.encode` takes one unbatched `(128, 3000)` mel and adds batch size
 1 itself (VERIFIED — `crates/colcheia-whisper/results/rtf.md`;
-`spec/perf-gate.md` §4.1).
+`openspec/specs/rtf-measurement/spec.md`).
 
 ### With the stem as an F32 unfold + GEMM
 
@@ -96,7 +96,7 @@ stem per-layer ratio at 1.0003 (`crates/colcheia-whisper/results/conformance.md`
   instrumented forward at batch 1 and 95.93 % at batch 16. The attention in
   those figures is burn's composed fallback — the autotune-off build's default
   strategy, which materializes the scores — not the fused tile-DSL routine
-  (`spec/m1-whisper-encoder.md` §4.4, 2026-12-04).
+  (`openspec/specs/whisper-encoder/spec.md`, 2026-12-04).
 - **Batching is an 11.2 % penalty at batch 16** — 0.363331 s per window
   against 0.326819 s at batch 1, 1.112×; the stock `conv1d` stem's 5.9 % gain
   (0.585540 s against 0.622206 s, 0.941×) does not survive the stem's removal

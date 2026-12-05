@@ -1,0 +1,393 @@
+# rtf-measurement Specification
+
+## Purpose
+
+Measures the encoder line's real-time factor against the CTranslate2 baseline
+on the local HIP device: a ten-call warm-up, five timed repetitions at batch 1
+and batch 16 between device syncs, an interleaved same-session baseline, a
+co-tenant snapshot before every repetition, memory guards on every candidate
+call, a separate instrumented breakdown, and a decision rule read from the
+same-session ratio. Raw evidence lands under `results/raw/` and is never
+committed; the measured record is markdown under `results/`.
+
+## Requirements
+
+### Requirement: The timing protocol is ten warm-ups, five timed repetitions, min and median
+`whisper-rtf` SHALL time a full encoder forward on the committed mel at batch 1
+and batch 16 with a ten-call warm-up and five timed repetitions per batch, each
+between `client.sync()` barriers, and report every repetition, the minimum,
+the median and RTF = elapsed seconds / 30.0. In `serve` mode it SHALL take
+`warmup`, `measure`, `breakdown` and `stop` commands as JSON lines on stdin and
+refuse any batch other than 1 and 16.
+
+#### Scenario: The summary carries the repetitions and their statistics
+- **WHEN** `whisper-rtf run` completes
+- **THEN** `summary.json` carries per batch `elapsed_seconds.min`,
+  `.median`, every repetition, `rtf.min`, `rtf.median`, `warmup_calls: 10` and
+  `timed_repetitions: 5`
+- Proved by: `Summary::json` (`crates/colcheia-whisper/src/bin/rtf.rs`) and its
+  unit tests `timing_statistics_report_minimum_and_middle_sample` and
+  `even_sample_median_averages_the_two_middle_values`
+
+#### Scenario: A timed forward is bracketed by syncs
+- **WHEN** one forward is timed
+- **THEN** the clock starts after a sync and stops at the next sync, so every
+  enqueued kernel is complete inside the window
+- Proved by: `time_one_forward` and `time_forward`
+  (`crates/colcheia-whisper/src/bin/rtf.rs`); the protocol line in
+  `crates/colcheia-whisper/results/rtf.md`
+
+### Requirement: The baseline is CTranslate2 encode at float16 on one unbatched mel
+The baseline SHALL be `WhisperModel.encode` from CTranslate2 4.8.2 at
+`compute_type="float16"` in its own throwaway container, fed one unbatched
+`(128, 3000)` float32 mel (encode adds the batch dimension itself), timed by
+wall clock between `torch.cuda.synchronize()` brackets with the same ten-call
+warm-up and five repetitions.
+
+#### Scenario: The baseline service names its versions and contract
+- **WHEN** the baseline service reports ready
+- **THEN** its line carries the CTranslate2, faster-whisper, torch and HIP
+  versions, the input shape `[128, 3000]`, dtype `float32` and the model
+  snapshot, and the runner refuses to proceed on any mismatch
+- Proved by: `serve_encoder` in `crates/colcheia-whisper/scripts/rtf_baseline.py`
+  and the contract check in `main_encoder`
+  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`)
+
+#### Scenario: The recorded baseline versions
+- **WHEN** the recorded sessions ran
+- **THEN** the baseline was CTranslate2 4.8.2, faster-whisper 1.2.1, torch
+  2.14.0+rocm10.1.0, HIP 7.16.26385, on the faster-whisper-large-v3-turbo
+  snapshot with the models volume mounted read-only
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Protocol"
+
+### Requirement: The ratio is same-session and the baseline's batch 16 is not measured
+Both arms SHALL consume the same committed mel, and the ratio SHALL be
+candidate median over baseline median from the same session; the two
+userspace stacks are comparable only because they share one kernel driver and
+one GPU, with both versions named in the record. The baseline's batch 16 SHALL
+be reported as not measured, because `encode` takes one unbatched mel.
+
+#### Scenario: Batch 16 is not measured for the baseline
+- **WHEN** the baseline service receives a batch other than 1
+- **THEN** it emits `not_measured` with the reason and the summary records the
+  baseline's batch 16 as not measured
+- Proved by: `serve_encoder` (`scripts/rtf_baseline.py`) and
+  `baseline_batch16` in `main_encoder` (`run_rtf_measurement.py`)
+
+#### Scenario: Both arms consume the same mel bytes
+- **WHEN** the candidate and baseline load their input
+- **THEN** both read `golden/mel_input_f16.npy`, the candidate as F16 bytes
+  and the baseline as the same array cast to float32 and unbatched
+- Proved by: `WHISPER_GOLDEN_INPUT` in `container_command`
+  (`run_rtf_measurement.py`) and `load_model` in `rtf_baseline.py`
+
+### Requirement: Arms interleave within one session
+The runner SHALL start the candidate and baseline services, warm both, then
+alternate candidate and baseline per repetition so drift hits both, with the
+baseline's version metadata captured before it closes; batch 16 SHALL re-run
+the candidate in a larger cgroup after the baseline has closed. Each arm SHALL
+run in its own throwaway container with the GPU devices, no network and no
+swap.
+
+#### Scenario: The session alternates the arms
+- **WHEN** the encoder-line session runs
+- **THEN** the raw JSONL holds a candidate timing and a baseline timing per
+  repetition, each with its own snapshot, five of each
+- Proved by: the `timing` records written in `main_encoder`
+  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`) and
+  `crates/colcheia-whisper/results/rtf.md`, "Protocol"
+
+### Requirement: The decision rule reads the batch-1 ratio
+The runner SHALL label the batch-1 ratio of candidate median to baseline
+median `worth building` when it is below 2× and `ASSESS` otherwise. RTF below
+1.0 is the aspirational floor: it is reported, never gated.
+
+#### Scenario: The stock stem measured ASSESS
+- **WHEN** the stock-`conv1d` stem (F32 arithmetic) ran in one session
+- **THEN** candidate median 0.622206 s against baseline 0.219122 s gave 2.840×
+  by medians (2.819× by minima), RTF 0.020740 against 0.007304, decision
+  ASSESS
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "RTF, batch 1"
+
+#### Scenario: The unfold + GEMM stem measured worth building
+- **WHEN** the F32 unfold + GEMM stem ran in one session
+- **THEN** candidate median 0.326819 s against baseline 0.224673 s gave 1.455×
+  by medians (1.460× by minima), RTF 0.010894 against 0.007489, decision
+  worth building
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Stem as unfold + GEMM
+  (autotune off)"
+
+### Requirement: Every repetition records a co-tenant snapshot
+Before every timed repetition the runner SHALL record `docker stats
+--no-stream` for every running container granted the GPU device nodes plus the
+named tenants, `mem_info_vram_used`, `mem_info_gtt_used` and `gpu_busy_percent`
+from the amdgpu sysfs directory, the active `pp_dpm_sclk` level and hwmon
+frequency, the host load average and `MemAvailable`, and the DRM fdinfo GTT of
+each GPU-holding container.
+
+#### Scenario: The snapshot fields are recorded per repetition
+- **WHEN** the unfold + GEMM session ran
+- **THEN** the batch-1 snapshots carried `gpu_busy_percent` 100, the clock at
+  2725–2893 MHz, `mem_info_gtt_used` 23 884 107 776 to 52 501 291 008 bytes,
+  `mem_info_vram_used` 328 441 856 to 499 458 048 bytes, host `MemAvailable`
+  62.8–92.4 GB and load 4.47–5.49; the batch-16 snapshots 100, 2885–2897 MHz,
+  55 487 037 440 bytes, 502 091 776 bytes, 61.7–61.9 GB and 7.30–8.12
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Co-tenant snapshots
+  per rep"
+
+#### Scenario: A co-tenant's GTT growth appears in the aggregate
+- **WHEN** a co-tenant grew GTT between the fourth and fifth batch-1
+  repetitions with no bench of ours in between
+- **THEN** the batch-1 aggregate GTT figures are a range and the runner's own
+  per-rep GTT-delta watchdog read zero against its per-call baseline
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Co-tenant snapshots
+  per rep"
+
+### Requirement: The measurement waits for a quiet window
+The runner SHALL gate the measurement on no GPU-device-holding container other
+than the arm's own exceeding 10 % CPU, retrying every 2 s for up to 180 s and
+refusing otherwise. `gpu_busy_percent` SHALL be recorded and never gated,
+because an idle resident context can hold it at its maximum while the clock
+idles.
+
+#### Scenario: A busy co-tenant blocks the measurement
+- **WHEN** a GPU-device-holding container other than the arm's own reads above
+  10 % CPU for the whole 180 s wait
+- **THEN** the runner writes a `snapshot_refused` record and raises
+  "quiet-window gate refused measurement"
+- Proved by: `snapshot` and `_snapshot_once`
+  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`); every rep in the
+  record passed (`co_tenant_cpu_violations` empty)
+
+### Requirement: Every candidate call runs under a memory watchdog
+During every candidate call the runner SHALL sample each second the
+container's RSS (the process status where the host PID is reachable, else
+`docker stats`) and the GTT delta against the call's baseline, track both
+peaks, kill the container when either exceeds its budget, and fail the call
+with "memory watchdog: …".
+
+#### Scenario: The watchdog peaks are attached to each call
+- **WHEN** a call completes under a budget
+- **THEN** its result carries `watchdog_peak` with the RSS and GTT-delta peaks
+- Proved by: `Service.call` and `_watch_memory`
+  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`); the batch-16
+  run's 0.467 GB per-rep RSS peak in `crates/colcheia-whisper/results/rtf.md`,
+  "Peaks"
+
+#### Scenario: A breach kills the container and fails the call
+- **WHEN** RSS or the GTT delta exceeds the call's budget
+- **THEN** the watchdog appends the reason, runs `docker kill` on the
+  container, and the call raises "memory watchdog: …"
+- Proved by: `_watch_memory` (`run_rtf_measurement.py`); no abort occurred in
+  the recorded encoder-line runs at either batch
+
+### Requirement: Watchdog budgets are set per batch
+The budgets SHALL be 10 GiB RSS and 6 GiB GTT delta at batch 1 in a 12 GiB
+cgroup, and 34 GiB RSS and 32 GiB GTT delta at batch 16 in a 36 GiB cgroup,
+both with no swap; the recorded batch-1 run used a 3 GiB RSS budget.
+
+#### Scenario: Both batches completed under their budgets
+- **WHEN** the recorded session ran batch 1 under the 12 GiB cgroup and batch
+  16 under the 36 GiB cgroup with its 34 GiB / 32 GiB budgets
+- **THEN** no watchdog abort occurred at either batch
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Protocol"
+
+### Requirement: The breakdown is a separate instrumented pass
+The harness SHALL measure the breakdown in its own pass with `client.sync()`
+at every observer boundary, ten instrumented warm-ups and five repetitions,
+reporting the instrumented total beside the stem plus positional embedding,
+the block loop, the final LayerNorm, each of the 32 blocks with the slowest by
+median, the block-loop sync overhead and one observed block's attention and
+MLP split. The instrumented total SHALL be marked `instrumented: true`.
+
+#### Scenario: The breakdown reports stages, blocks and one block's split
+- **WHEN** `breakdown` runs at batch 1 with the unfold + GEMM stem
+- **THEN** the instrumented total is 0.348891 s median against the
+  uninstrumented 0.326819 s (6.8 % sync overhead); stem plus positional
+  0.011649 s (3.34 %), block loop 0.336018 s (96.31 %), final norm 0.000380 s
+  (0.11 %); block 0 attention 81.4 % and MLP 18.6 % of the sampled block
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Breakdown", and the
+  unit test `breakdown_records_the_instrumented_full_forward_separately`
+
+#### Scenario: An unexpected boundary count is an error
+- **WHEN** an instrumented repetition yields other than three stage spans,
+  two branch spans and 32 non-zero block spans with block 0 first
+- **THEN** the harness returns an error instead of a breakdown
+- Proved by: the checks in `time_breakdown`
+  (`crates/colcheia-whisper/src/bin/rtf.rs`)
+
+### Requirement: The uninstrumented timings remain the RTF figures
+The instrumented total MUST NOT be reported as RTF; the RTF figures SHALL be
+the min and median of the uninstrumented timed forwards, and the instrumented
+total is reported only beside the stage shares so its sync overhead is
+visible.
+
+#### Scenario: The record keeps the two apart
+- **WHEN** the unfold + GEMM session's batch-1 figures were recorded
+- **THEN** RTF came from the uninstrumented median 0.326819 s (0.010894) while
+  the instrumented total 0.348891 s carried the shares, 6.8 % overhead
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Stem as unfold + GEMM
+  (autotune off)" and "Breakdown"
+
+### Requirement: Raw evidence is kept apart from the measured record
+The runner SHALL write its raw per-rep evidence — `raw.jsonl`,
+`timing-summary.json` and `timing-summary.md` — under
+`crates/colcheia-whisper/results/raw/rtf-host/`, which is ignored by git and
+never committed; the harness's own summaries go under
+`results/raw/rtf/<run-id>/`. The measured record SHALL be markdown at
+`crates/colcheia-whisper/results/rtf.md` carrying min and median, every
+repetition, both arms' versions, the build profile and the co-tenant ranges.
+
+#### Scenario: The raw directory is ignored and the record is committed
+- **WHEN** the runner finishes
+- **THEN** the raw files exist under `results/raw/rtf-host/` and the crate's
+  `.gitignore` excludes `results/raw/`, while `results/rtf.md` is tracked
+- Proved by: `RAW = CRATE / "results" / "raw" / "rtf-host"` in
+  `crates/colcheia-whisper/scripts/run_rtf_measurement.py`,
+  `crates/colcheia-whisper/.gitignore`, and
+  `crates/colcheia-whisper/results/rtf.md`
+
+### Requirement: The autotune-on cache is warmed by a bounded pre-tune
+`scripts/pretune.py` SHALL warm the autotune-on build's persistent CubeCL
+cache per batch inside a throwaway container with the CubeCL debug log on,
+driving the harness's warm-up path; each session SHALL be bounded by a wall
+cap (default 5400 s), a 10 GiB RSS abort, a 6 GiB GTT-delta abort and a 40 GiB
+host `MemAvailable` floor, and SHALL record cache size before and after,
+kernels compiled, peaks, co-tenant samples and where the log stopped. The
+autotune-off build needs no pre-tune.
+
+#### Scenario: The pre-tune did not complete for batch 1
+- **WHEN** the pre-tune ran at batch 1 under the 12 GiB cgroup
+- **THEN** attempt 1 stopped after 1100.3 s with 79 kernels compiled while its
+  first attention candidate compiled, and attempt 2 ran to its 5400 s cap
+  with 37 compiled and the attention tune still undecided, so no autotune-on
+  RTF exists
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Pre-tune (autotune
+  on)"
+
+#### Scenario: A committed tune is reused by a fresh container
+- **WHEN** a fresh container ran against the warmed cache
+- **THEN** every committed tune was a `Hit`, nothing compiled, and the cache
+  stayed at 9 378 668 bytes; only the attention key was a `Miss`
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Cache stability"
+
+### Requirement: Decoder-line RTF is the encoder plus decoder wall clock over the 30-second window
+
+The decoder line MUST report `RTF = (encoder_time + decoder_time) / 30.0`, where
+the encoder time is the full encoder forward and the decoder time the
+production greedy loop's wall clock, each bracketed by a device sync inside one
+rep, on the committed golden mel at batch 1 with the production prefix and
+`max_length` 448.
+
+#### Scenario: End-to-end RTF
+- **WHEN** the interleaved decoder-line session runs its five timed reps per arm
+- **THEN** the candidate's end-to-end median is 5.993635 s (min 5.822075), RTF 0.199788, over the fixture's 444 generated tokens
+- Proved by: `scripts/run_rtf_measurement.py --line decode` driving `whisper-rtf decode-serve` (record: `crates/colcheia-whisper/results/rtf.md`, "Decoder line (greedy, autotune off)")
+
+### Requirement: The decoder line interleaves the candidate with the CTranslate2 greedy baseline in one session
+
+The baseline arm MUST be CTranslate2 4.8.2 `Whisper.generate` with
+`beam_size=1` (greedy search), `max_length=448`, `return_scores=False` and
+`prompts` set to the candidate's forced prefix, timed between
+`torch.cuda.synchronize()` brackets around the whole encode-plus-decode call on
+the same `(1, 128, 3000)` mel. Arms MUST alternate candidate and baseline so
+drift hits both; the record MUST state that the two userspace stacks compare
+only because they share one kernel driver and one GPU.
+
+#### Scenario: Baseline and ratio
+- **WHEN** the baseline's five reps are interleaved with the candidate's
+- **THEN** the baseline median is 1.136068 s (min 1.101261), RTF 0.037869, and the candidate/baseline ratio is 5.276× by medians (5.287× by minima)
+- Proved by: `scripts/rtf_baseline.py serve --decode greedy` and the runner (record: `results/rtf.md`, decoder-line table)
+
+### Requirement: The decoder line is assessed against twice the baseline
+
+The decision rule MUST label a candidate/baseline ratio below 2× "worth
+building" and a ratio at or above 2× ASSESS, with RTF below 1.0 the
+aspirational floor; the rule MUST be applied to the same-session ratio, never
+to a number from another session.
+
+#### Scenario: Measured ratio
+- **WHEN** the measured 5.276× is assessed
+- **THEN** the record states ASSESS
+- Proved by: the runner's `decision_rule` field and `results/rtf.md`, decoder-line table
+
+### Requirement: The encoder and decoder are timed apart inside one rep
+
+Each candidate rep MUST time the encoder forward and the decode loop
+separately between sync brackets and report both, the generated token count,
+the per-step mean (decoder time over generated tokens) and tokens per second;
+the encoder re-measure MUST be compared with the encoder line's recorded median
+from the same build and binary.
+
+#### Scenario: Breakdown
+- **WHEN** the five candidate reps are summarized
+- **THEN** the encoder median is 0.342473 s (min 0.336733; 1.048× the encoder line's 0.326819 s), the decoder median 5.655289 s (min 5.455924) over 444 generated tokens, the per-step mean 12.737 ms and the rate 78.51 tokens per second; the decoder is 94.4 % and the encoder 5.7 % of the end-to-end median
+- Proved by: the `whisper-rtf decode` sample JSON (`encoder_seconds`, `decoder_seconds`, `per_step_seconds`, `tokens_per_second`); record: `results/rtf.md`, "Breakdown"
+
+### Requirement: Kernel launches per step are counted through the runtime's execution observer outside the timed reps
+
+Launch counts MUST come from one production decode observed through
+`burn::cubecl::logging` (`ExecutionKind::Kernel`) after the warm-up and outside
+the timed reps, reported as total dispatches over the prefix-prefill plus
+generated forwards and as the per-forward mean; the per-launch cost MUST be
+labelled arithmetic (step time over launch count), never a timed figure, and
+the debug log MUST NOT be the source because it sets compilation and autotune
+levels only.
+
+#### Scenario: Launch accounting
+- **WHEN** one production decode runs with the observer installed
+- **THEN** 447 forwards (3 prefix-prefill plus 444 generated) issue 169 877 kernel dispatches, 380.0 per forward, and the 12.737 ms step is 33.5 µs per launch (arithmetic); by op family: elemwise binary 54 538; cast 23 244; matmul 21 908; reduce 18 774; elemwise-scalar 14 751; unary-float 11 175; comparison 8 940; mask-fill 8 940; slice-assign 3 576; copy 3 576; select 447; fill 8
+- Proved by: `whisper-rtf decode --launch-count` or the runner's `launchcount` operation (record: `results/rtf.md`, "Launch accounting")
+
+### Requirement: A decoder step time names the warm conditions that produced it
+
+Every reported step time MUST name the build profile, whether the kernel
+compilation cache was cold, partially populated or warm, the number of timed
+repetitions, and whether a monitor polled inside the timed window; the
+harness-arm figure and the standalone-conform figure MUST be reported as
+different conditions whose gap is not yet explained.
+
+#### Scenario: Harness-arm warm step time
+- **WHEN** the RTF harness's decode arm times five reps of the release build after ten warm-up decodes, with the integrated runner polling the candidate's cgroup memory through `docker stats` inside every timed rep
+- **THEN** the step time is 12.737 ms per step (decoder median 5.655289 s over 444 steps)
+- Proved by: `results/rtf.md`, "The step against the conformance record"
+
+#### Scenario: Standalone-conform warm step time
+- **WHEN** the standalone release `whisper-conform decoder-greedy` runs once under the external `/proc`-and-sysfs probe against the compilation cache it had just written (2 092 904 bytes, 3 files, byte-identical after the run)
+- **THEN** the decode measures 3.318 s, 7.472 ms per step, 444/444 tokens identical
+- Proved by: `results/raw/rtf-host/conform-decoder-greedy-warm.out` and its cache JSON (record: `results/rtf.md`, "First contact with a compilation cache")
+
+#### Scenario: First contact with a cold compilation cache
+- **WHEN** the same release binary runs once against an empty compilation cache
+- **THEN** the decode measures 11.226 s, 25.284 ms per step, 444/444 identical, and grows the cache from 0 bytes / 0 files to 2 092 904 bytes / 3 files; the kernels compile inside the run's own wall time
+- Proved by: `results/raw/rtf-host/conform-decoder-greedy-cold.out` and its cache JSON (same record)
+
+#### Scenario: The conformance record's step time is a different build profile
+- **WHEN** the conformance record's single un-timed run of the debug-profile `whisper-conform` binary is read
+- **THEN** its 117.8 ms per step (52.285 s for 444 steps) is labelled an unoptimized-binary figure against the release harness's 12.737 ms, the same quantity 9.2× apart, and the cause of the harness-versus-conform warm gap is listed as not measured
+- Proved by: `results/rtf.md`, "The step against the conformance record"; `results/conformance.md`, "End-to-end greedy transcription through the production loop"
+
+### Requirement: A decoder-line repetition runs alone on the accelerator
+
+Each timed decoder-line repetition MUST run with no other work on the
+accelerator, after a ten-call warm-up of each arm, under the measurement
+protocol's rules for repetitions, the co-tenant snapshot and the quiet window.
+
+#### Scenario: Co-tenant record for the decoder line
+- **WHEN** the five candidate and five baseline reps are snapshotted
+- **THEN** every rep passes the quiet-window gate (`co_tenant_cpu_violations` empty), `gpu_busy_percent` reads 99–100, the clock 2866–2900 MHz, GTT used 82 726 907 904 bytes constant, VRAM used 533 168 128–533 172 224 bytes, host `MemAvailable` 16.2–17.2 GB
+- Proved by: `results/raw/rtf-host/raw.jsonl` per rep (record: `results/rtf.md`, "Co-tenant snapshots per rep", decoder line)
+
+### Requirement: The decoder line runs autotune off and records its memory peaks
+
+Every timed decoder-line rep MUST run the `--no-default-features` (autotune
+off) build, the path every conformance number was taken on, inside the 12 GiB
+cgroup with the runner's RSS and GTT-delta watchdogs; the whole-run peak MUST be
+recorded by the external probe under the documented budgets, and the
+autotune-on decoder line MUST be listed as not measured while the pre-tune does
+not complete.
+
+#### Scenario: Peaks
+- **WHEN** the external probe runs the decode line under the 12 GiB cgroup with the 3 GiB RSS / 6 GiB GTT-delta budgets
+- **THEN** the process-tree RSS peak is 1.084 GiB (1.164 GB) and the GTT-delta peak 1.930 GiB (2.072 GB), with the model loaded at service start so the runner's per-call GTT delta reads 0
+- Proved by: `results/raw/rtf-host/decode-probe.jsonl` (record: `results/rtf.md`, "Peaks", decoder line)

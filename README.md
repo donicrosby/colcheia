@@ -3,12 +3,30 @@
 A streaming-first speech inference engine, STT and TTS, written in Rust. Kernels on
 CubeCL, model code in Burn. The working description is "vLLM for speech, in Rust".
 
-Status: perf gate only. Nothing of the engine exists yet. The first question is
-whether CubeCL's HIP kernels are fast enough on the Strix Halo to justify building
-the engine on them at all. See the spike evidence repository.
+Status: the Whisper encoder and the greedy decoding line are built and conformed
+against the PyTorch reference; their speed is measured against CTranslate2, with
+the hardware named in every record. See `crates/colcheia-whisper` and its `results/`.
 
 The name is the Portuguese word for the eighth note (quaver). An engine that emits
 audio one small unit of time at a time.
+
+## Specs
+
+Requirements live in OpenSpec. `openspec/specs/<capability>/spec.md` is the
+current contract, `openspec/changes/<id>/` holds proposed and in-flight work,
+and `openspec/config.yaml` says how a spec is written here. A change is coded
+only after its delta validates (`scripts/openspec-validate.sh`) and is archived
+with the CLI when it lands. Commit-time checks run with
+`uvx --from pre-commit pre-commit run --all-files`.
+
+Work that belongs to another repository is specified the same way, in a store
+kept beside that repository's clone rather than inside it. The CubeCL lowering
+fix, a one-plane cube-sync lowering rule with a per-unit bounded wait beside it,
+is the active change `one-plane-cube-sync` in the store beside the CubeCL fork
+clone: built and correctness-verified on two fork branches rebased onto upstream
+`main`, and no engine code depends on it. What remains is the upstream
+submission (two ordered pull requests, not yet opened) and the test items that
+need CUDA and WGPU hardware.
 
 ## Why this exists
 

@@ -1,0 +1,78 @@
+schema: spec-driven
+
+context: |
+  Colcheia is a streaming-first speech inference engine written in Rust. The
+  README names the model and kernel stacks; a spec states what the engine must
+  do and leaves the crate that does it to the design, unless the choice of
+  stack is itself the decision under record.
+
+  How a spec is written here
+  - A requirement is named by its behaviour and carries SHALL or MUST. A later
+    change cites that name under MODIFIED or REMOVED, so never name one by a
+    ruling code, a finding label, a section number or a sequence letter.
+  - Every requirement has at least one scenario, in bold WHEN and THEN bullets.
+    A scenario names the test, command or record that proves it, or says that
+    nothing pins it.
+  - A requirement describes behaviour, not one machine. New work may not depend
+    on a constant of one model checkpoint, one vendor's hardware or one
+    accelerator runtime: such a path sits behind a feature or a runtime check,
+    and the portable path stays the default.
+  - Every external-behaviour claim is marked VERIFIED (source named, read at a
+    tag or commit) or ASSUMED (needs a run to confirm). "Latest" is not a source.
+  - Dependencies are pinned exactly and cited by tag or commit; a bump is its
+    own change with its own evidence.
+
+  Evidence
+  - A number exists only from a measurement: min and median over at least five
+    repetitions after one warm-up, against a baseline measured in the same
+    session on the same hardware.
+  - Every measured number names what produced it: the device, its driver and
+    runtime versions, the build profile, and whether autotuning was on or off.
+    A measurement is evidence about the machine it ran on, never a promise
+    about another.
+  - The numeric reference and the speed baseline are each named with their
+    versions beside the figures they produced.
+  - Timing runs never share the accelerator with other work, and inside a timed
+    window nothing polls system monitors; when the accelerator cannot be
+    isolated, the other load is recorded with every number.
+  - What was not measured is written "not measured", never backfilled.
+  - Measured records are markdown under crates/colcheia-whisper/results/; raw
+    captures are regenerable and are never committed.
+
+  What never enters a committed file
+  - No tracking identifiers, review bookkeeping, numbered work slices, agent
+    role names or authority phrasing, in commits, code, comments, tests, logs
+    or documents. Work is named by what it does.
+  - No local machine paths, hostnames or account names.
+  - AGENTS.md states the rules and tools/check-public-surface.sh enforces them;
+    run it over the range before any landing.
+
+  Tooling
+  - The OpenSpec CLI is not installed; run it pinned where node exists:
+    npx -y @fission-ai/openspec@2.2.0 <command>
+  - scripts/openspec-validate.sh is the one spec gate; it prints openspec: OK
+    or fails. uvx --from pre-commit pre-commit run --all-files runs every
+    commit-time check in .pre-commit-config.yaml.
+  - Main specs under openspec/specs/ are written by openspec archive only.
+
+rules:
+  proposal:
+    - "State why now, what changes, and the non-goals"
+    - "Name the capabilities under openspec/specs/ the change touches"
+  design:
+    - "Carry the facts with their sources, the decisions with their reasons, and the alternatives that were discarded"
+    - "Mark every claim VERIFIED or ASSUMED and cite the tag or commit it was read at"
+    - "Keep requirement and scenario blocks out of design.md; they live in the delta"
+  tasks:
+    - "Make every task independently verifiable and end it with the gate that proves it"
+    - "Make the last task run scripts/openspec-validate.sh and the commit-time checks"
+  specs:
+    - "Name every requirement by its behaviour, in 500 characters or fewer, with SHALL or MUST"
+    - "Give every requirement at least one scenario with bold WHEN and THEN bullets"
+    - "Open a new capability's delta with a '## Purpose' paragraph"
+
+operations:
+  archive:
+    guidance:
+      - "Validate strictly before archiving, then run the whole-store gate after the last archive"
+      - "Never skip the spec merge when the change has deltas"
