@@ -4,7 +4,7 @@ use burn::nn::{LayerNorm, LayerNormConfig, Linear, LinearConfig};
 use burn::tensor::activation::gelu;
 use burn::tensor::{Device, Tensor};
 
-use super::{D_MODEL, FFN_DIM, N_HEADS};
+use crate::config::WhisperModelConfig;
 
 use super::attention::MultiHeadAttention;
 use super::cache::{CacheError, KVCache};
@@ -29,22 +29,15 @@ pub struct WhisperDecoderBlock {
 }
 
 impl WhisperDecoderBlock {
-    /// Initialize a decoder block on `device` with default weights.
-    pub fn new(device: &Device) -> Self {
-        Self::with_dimensions(device, D_MODEL, FFN_DIM, N_HEADS)
-    }
-
-    pub(super) fn with_dimensions(
-        device: &Device,
-        d_model: usize,
-        ffn_dim: usize,
-        heads: usize,
-    ) -> Self {
+    /// Initialize a decoder block on `device` from the checkpoint's record.
+    pub fn new(device: &Device, config: &WhisperModelConfig) -> Self {
+        let d_model = config.d_model as usize;
+        let ffn_dim = config.decoder_ffn_dim as usize;
         Self {
             self_attn_layer_norm: LayerNormConfig::new(d_model).init(device),
-            self_attn: MultiHeadAttention::with_dimensions(device, d_model, heads),
+            self_attn: MultiHeadAttention::new(device, config),
             encoder_attn_layer_norm: LayerNormConfig::new(d_model).init(device),
-            encoder_attn: MultiHeadAttention::with_dimensions(device, d_model, heads),
+            encoder_attn: MultiHeadAttention::new(device, config),
             final_layer_norm: LayerNormConfig::new(d_model).init(device),
             fc1: LinearConfig::new(d_model, ffn_dim).init(device),
             fc2: LinearConfig::new(ffn_dim, d_model).init(device),

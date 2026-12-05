@@ -10,9 +10,7 @@
 
 use burn::tensor::{DType, Device, Tensor};
 
-use super::{HEAD_DIM, N_HEADS};
-
-use super::N_DECODER_LAYERS;
+use crate::config::WhisperModelConfig;
 
 /// Pre-allocated self- and cross-attention state for incremental decoding.
 #[derive(Debug)]
@@ -26,14 +24,15 @@ pub struct KVCache {
 }
 
 impl KVCache {
-    /// Allocate zero-filled self-attention buffers for `max_length` decoder positions.
-    pub fn new(batch: usize, device: &Device) -> Self {
+    /// Allocate zero-filled self-attention buffers for `config.max_target_positions`
+    /// decoder positions.
+    pub fn new(batch: usize, device: &Device, config: &WhisperModelConfig) -> Self {
         Self::allocate(
             batch,
-            N_DECODER_LAYERS,
-            N_HEADS,
-            super::MAX_TARGET_POSITIONS,
-            HEAD_DIM,
+            config.decoder_layers as usize,
+            config.decoder_attention_heads as usize,
+            config.max_target_positions as usize,
+            config.decoder_head_dim(),
             device,
             DType::F16,
         )

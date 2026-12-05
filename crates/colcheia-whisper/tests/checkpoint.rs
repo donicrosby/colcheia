@@ -164,7 +164,8 @@ fn checkpoint_header_and_flex_load_cover_every_module_path() {
     let device = Device::flex();
     let encoder =
         load_encoder(&checkpoint, &device, &model_config()).expect("load encoder weights on Flex");
-    let decoder = load_decoder(&checkpoint, &device).expect("load decoder weights on Flex");
+    let decoder =
+        load_decoder(&checkpoint, &device, &model_config()).expect("load decoder weights on Flex");
     let encoder_names = module_names(&encoder);
     let decoder_names = module_names(&decoder);
 
