@@ -19,16 +19,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
 use colcheia_whisper::{
     greedy_decode, load_decoder, load_decoder_report, load_encoder, load_encoder_report,
-    whisper_tokenizer, KVCache, WhisperDecoder, WhisperFrontend, EOS_TOKEN, MAX_TARGET_POSITIONS,
-    N_DECODER_LAYERS,
+    whisper_tokenizer, KVCache, WhisperDecoder, WhisperFrontend, WhisperModelConfig,
+    WhisperPreprocessorConfig, EOS_TOKEN, MAX_TARGET_POSITIONS, N_DECODER_LAYERS,
 };
 
-/// Encoder output rows (positions) and columns (`d_model`), spec §4.5.
-const ENCODER_ROWS: usize = 1500;
-const ENCODER_COLS: usize = 1280;
-/// Frontend output rows (mel bands) and columns (frames), spec §4.1.
-const FRONTEND_ROWS: usize = 128;
-const FRONTEND_COLS: usize = 3000;
 /// The short (2 s) mel used by the property tests: 200 frames -> 100 positions.
 const SHORT_FRAMES: usize = 200;
 const SHORT_POSITIONS: usize = 100;
@@ -39,6 +33,48 @@ const RFE_EPSILON: f64 = 1e-8;
 const VOCAB_SIZE: usize = 51_866;
 /// Decoder hidden size (`d_model`), spec §4.1.
 const DECODER_COLS: usize = 1280;
+
+/// The expected encoder and frontend shapes, read from the configuration record.
+#[derive(Clone, Copy)]
+struct Shapes {
+    /// Encoder output positions, `config.max_source_positions`.
+    encoder_rows: usize,
+    /// Encoder output width, `config.d_model`.
+    encoder_cols: usize,
+    /// Frontend mel bands, `config.num_mel_bins`.
+    frontend_rows: usize,
+    /// Frontend frames for the committed window; the stem halves the frame
+    /// axis once, so the mel carries twice the encoder's positions.
+    frontend_cols: usize,
+}
+
+impl Shapes {
+    fn from_config(config: &WhisperModelConfig) -> Self {
+        let encoder_rows = config.max_source_positions as usize;
+        Self {
+            encoder_rows,
+            encoder_cols: config.d_model as usize,
+            frontend_rows: config.num_mel_bins as usize,
+            frontend_cols: encoder_rows * 2,
+        }
+    }
+}
+
+/// The checkpoint's model configuration, built from the `WHISPER_CHECKPOINT` directory.
+fn checkpoint_config() -> Result<WhisperModelConfig, String> {
+    let directory = env::var_os("WHISPER_CHECKPOINT")
+        .map(PathBuf::from)
+        .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
+    WhisperModelConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
+}
+
+/// The checkpoint's preprocessor configuration, built from the `WHISPER_CHECKPOINT` directory.
+fn checkpoint_preprocessor() -> Result<WhisperPreprocessorConfig, String> {
+    let directory = env::var_os("WHISPER_CHECKPOINT")
+        .map(PathBuf::from)
+        .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
+    WhisperPreprocessorConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
+}
 
 enum ConformMode {
     Golden(Option<PathBuf>),
@@ -131,22 +167,25 @@ fn main() -> ExitCode {
 /// §6.1 — the F16 encoder against the torch fp32 reference.
 fn golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
     let device = Device::rocm(0);
-    let encoder = load_encoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+    let config = checkpoint_config()?;
+    let shapes = Shapes::from_config(&config);
+    let encoder =
+        load_encoder(checkpoint_file()?, &device, &config).map_err(|error| error.to_string())?;
 
     let golden_dir = golden_dir();
     let mel = Npy::load(&golden_dir.join("mel_input_f16.npy"))?;
     let reference = Npy::load(&golden_dir.join("encoder_out_fp32.npy"))?;
     let baseline = Npy::load(&golden_dir.join("encoder_out_f16.npy"))?;
-    mel.expect_shape(&[1, FRONTEND_ROWS, FRONTEND_COLS])?;
-    reference.expect_shape(&[1, ENCODER_ROWS, ENCODER_COLS])?;
-    baseline.expect_shape(&[1, ENCODER_ROWS, ENCODER_COLS])?;
+    mel.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
+    reference.expect_shape(&[1, shapes.encoder_rows, shapes.encoder_cols])?;
+    baseline.expect_shape(&[1, shapes.encoder_rows, shapes.encoder_cols])?;
     let reference = reference.f64_values();
     let baseline = baseline.f32_values();
 
     let mel_tensor = Tensor::<3>::from_data(
         TensorData::from_bytes_vec(
             mel.bytes.clone(),
-            [1, FRONTEND_ROWS, FRONTEND_COLS],
+            [1, shapes.frontend_rows, shapes.frontend_cols],
             DType::F16,
         ),
         (&device, DType::F16),
@@ -164,7 +203,7 @@ fn golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
                         if let Err(error) = write_npy_f32(
                             &directory.join(format!("candidate_{index:02}.npy")),
                             &values,
-                            &[1, ENCODER_ROWS, ENCODER_COLS],
+                            &[1, shapes.encoder_rows, shapes.encoder_cols],
                         ) {
                             layer_error = Some(error);
                         }
@@ -181,8 +220,18 @@ fn golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
     let candidate = output.try_to_vec_as::<f32>().map_err(readback_error)?;
     let (nan, inf) = nonfinite(&candidate);
 
-    let candidate_rfe = per_row_rfe(&candidate, &reference, ENCODER_ROWS, ENCODER_COLS);
-    let baseline_rfe = per_row_rfe(&baseline, &reference, ENCODER_ROWS, ENCODER_COLS);
+    let candidate_rfe = per_row_rfe(
+        &candidate,
+        &reference,
+        shapes.encoder_rows,
+        shapes.encoder_cols,
+    );
+    let baseline_rfe = per_row_rfe(
+        &baseline,
+        &reference,
+        shapes.encoder_rows,
+        shapes.encoder_cols,
+    );
     let candidate_p = percentiles(&candidate_rfe);
     let baseline_p = percentiles(&baseline_rfe);
     let pass = candidate_p[0] <= 2.0 * baseline_p[0] && nan == 0 && inf == 0;
@@ -191,7 +240,7 @@ fn golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
     write_npy_f32(
         &dir.join("candidate.npy"),
         &candidate,
-        &[1, ENCODER_ROWS, ENCODER_COLS],
+        &[1, shapes.encoder_rows, shapes.encoder_cols],
     )?;
 
     let summary = Json::new()
@@ -208,12 +257,12 @@ fn golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     if let Some(directory) = layers_dir {
-        print_layer_table(directory)?;
+        print_layer_table(directory, shapes)?;
     }
     Ok(pass)
 }
 
-fn print_layer_table(directory: &Path) -> Result<(), String> {
+fn print_layer_table(directory: &Path, shapes: Shapes) -> Result<(), String> {
     println!("layer  candidate_vs_fp32_rfe  f16_vs_fp32_rfe  ratio");
     for index in 0..=32 {
         let name = format!("hidden_{index:02}.npy");
@@ -221,7 +270,7 @@ fn print_layer_table(directory: &Path) -> Result<(), String> {
         let reference = Npy::load(&directory.join("fp32").join(&name))?;
         let baseline = Npy::load(&directory.join("f16").join(&name))?;
         for tensor in [&candidate, &reference, &baseline] {
-            tensor.expect_shape(&[1, ENCODER_ROWS, ENCODER_COLS])?;
+            tensor.expect_shape(&[1, shapes.encoder_rows, shapes.encoder_cols])?;
         }
         let candidate = candidate.f32_values();
         let reference = reference.f64_values();
@@ -229,14 +278,14 @@ fn print_layer_table(directory: &Path) -> Result<(), String> {
         let candidate_rfe = percentiles(&per_row_rfe(
             &candidate,
             &reference,
-            ENCODER_ROWS,
-            ENCODER_COLS,
+            shapes.encoder_rows,
+            shapes.encoder_cols,
         ))[0];
         let baseline_rfe = percentiles(&per_row_rfe(
             &baseline,
             &reference,
-            ENCODER_ROWS,
-            ENCODER_COLS,
+            shapes.encoder_rows,
+            shapes.encoder_cols,
         ))[0];
         println!(
             "{index:02}     {candidate_rfe:.8e}          {baseline_rfe:.8e}     {:.4}",
@@ -249,8 +298,9 @@ fn print_layer_table(directory: &Path) -> Result<(), String> {
 fn loader_check() -> Result<bool, String> {
     let device = Device::rocm(0);
     let checkpoint = checkpoint_file()?;
+    let config = checkpoint_config()?;
     let (_encoder, encoder_counts) =
-        load_encoder_report(&checkpoint, &device).map_err(|error| error.to_string())?;
+        load_encoder_report(&checkpoint, &device, &config).map_err(|error| error.to_string())?;
     let (_decoder, decoder_counts) =
         load_decoder_report(&checkpoint, &device).map_err(|error| error.to_string())?;
 
@@ -284,13 +334,16 @@ fn loader_check() -> Result<bool, String> {
 /// §6.2 — the f32 log-mel frontend against the torch fp64 reference.
 fn frontend(run_id: &str) -> Result<bool, String> {
     let device = Device::rocm(0);
+    let config = checkpoint_config()?;
+    let preprocessor = checkpoint_preprocessor()?;
+    let shapes = Shapes::from_config(&config);
     let golden_dir = golden_dir();
     let waveform = Npy::load(&golden_dir.join("waveform_f32.npy"))?;
     let reference = Npy::load(&golden_dir.join("frontend_logmel_fp64.npy"))?;
     let baseline = Npy::load(&golden_dir.join("frontend_logmel_fp32.npy"))?;
     waveform.expect_shape(&[1, 480_000])?;
-    reference.expect_shape(&[1, FRONTEND_ROWS, FRONTEND_COLS])?;
-    baseline.expect_shape(&[1, FRONTEND_ROWS, FRONTEND_COLS])?;
+    reference.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
+    baseline.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
     let reference = reference.f64_values();
     let baseline = baseline.f32_values();
 
@@ -298,13 +351,24 @@ fn frontend(run_id: &str) -> Result<bool, String> {
         TensorData::new(waveform.f32_values(), [1, 480_000]),
         (&device, DType::F32),
     );
-    let frontend = WhisperFrontend::new(&device);
+    let frontend =
+        WhisperFrontend::new(&device, &config, &preprocessor).map_err(|error| error.to_string())?;
     let output = frontend.log_mel_f32(audio);
     let candidate = output.try_to_vec_as::<f32>().map_err(readback_error)?;
     let (nan, inf) = nonfinite(&candidate);
 
-    let candidate_rfe = per_row_rfe(&candidate, &reference, FRONTEND_ROWS, FRONTEND_COLS);
-    let baseline_rfe = per_row_rfe(&baseline, &reference, FRONTEND_ROWS, FRONTEND_COLS);
+    let candidate_rfe = per_row_rfe(
+        &candidate,
+        &reference,
+        shapes.frontend_rows,
+        shapes.frontend_cols,
+    );
+    let baseline_rfe = per_row_rfe(
+        &baseline,
+        &reference,
+        shapes.frontend_rows,
+        shapes.frontend_cols,
+    );
     let candidate_p = percentiles(&candidate_rfe);
     let baseline_p = percentiles(&baseline_rfe);
     let pass = candidate_p[0] <= 2.0 * baseline_p[0] && nan == 0 && inf == 0;
@@ -313,7 +377,7 @@ fn frontend(run_id: &str) -> Result<bool, String> {
     write_npy_f32(
         &dir.join("candidate.npy"),
         &candidate,
-        &[1, FRONTEND_ROWS, FRONTEND_COLS],
+        &[1, shapes.frontend_rows, shapes.frontend_cols],
     )?;
 
     let summary = Json::new()
@@ -334,12 +398,15 @@ fn frontend(run_id: &str) -> Result<bool, String> {
 /// §6.3 — determinism, no non-finite values, and batch invariance.
 fn property(run_id: &str) -> Result<bool, String> {
     let device = Device::rocm(0);
-    let encoder = load_encoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+    let config = checkpoint_config()?;
+    let shapes = Shapes::from_config(&config);
+    let encoder =
+        load_encoder(checkpoint_file()?, &device, &config).map_err(|error| error.to_string())?;
 
     // Determinism: two forwards on the same short window, compared byte for byte.
-    let window = short_window(0);
+    let window = short_window(0, shapes);
     let mel = Tensor::<3>::from_data(
-        TensorData::new(window, [1, FRONTEND_ROWS, SHORT_FRAMES]),
+        TensorData::new(window, [1, shapes.frontend_rows, SHORT_FRAMES]),
         (&device, DType::F16),
     );
     let first = encoder.forward(mel.clone());
@@ -352,10 +419,12 @@ fn property(run_id: &str) -> Result<bool, String> {
 
     // Batch invariance: each window at batch 1 against the same window inside a
     // batch of sixteen distinct seeded windows.
-    let windows: Vec<Vec<f32>> = (0..SHORT_BATCH as u64).map(short_window).collect();
+    let windows: Vec<Vec<f32>> = (0..SHORT_BATCH as u64)
+        .map(|seed| short_window(seed, shapes))
+        .collect();
     let batched: Vec<f32> = windows.iter().flatten().copied().collect();
     let mel_batch = Tensor::<3>::from_data(
-        TensorData::new(batched, [SHORT_BATCH, FRONTEND_ROWS, SHORT_FRAMES]),
+        TensorData::new(batched, [SHORT_BATCH, shapes.frontend_rows, SHORT_FRAMES]),
         (&device, DType::F16),
     );
     let batch_output = encoder.forward(mel_batch);
@@ -366,19 +435,19 @@ fn property(run_id: &str) -> Result<bool, String> {
 
     let mut per_window = Vec::with_capacity(SHORT_BATCH);
     for (index, window) in windows.into_iter().enumerate() {
-        let start = index * SHORT_POSITIONS * ENCODER_COLS;
-        let end = start + SHORT_POSITIONS * ENCODER_COLS;
+        let start = index * SHORT_POSITIONS * shapes.encoder_cols;
+        let end = start + SHORT_POSITIONS * shapes.encoder_cols;
         let reference: Vec<f64> = batch_values[start..end]
             .iter()
             .map(|value| *value as f64)
             .collect();
         let mel = Tensor::<3>::from_data(
-            TensorData::new(window, [1, FRONTEND_ROWS, SHORT_FRAMES]),
+            TensorData::new(window, [1, shapes.frontend_rows, SHORT_FRAMES]),
             (&device, DType::F16),
         );
         let output = encoder.forward(mel);
         let values = output.try_to_vec_as::<f32>().map_err(readback_error)?;
-        let rfe = per_row_rfe(&values, &reference, SHORT_POSITIONS, ENCODER_COLS);
+        let rfe = per_row_rfe(&values, &reference, SHORT_POSITIONS, shapes.encoder_cols);
         per_window.push(rfe.iter().copied().fold(0.0_f64, f64::max));
     }
     let batch_max = per_window.iter().copied().fold(0.0_f64, f64::max);
@@ -389,7 +458,7 @@ fn property(run_id: &str) -> Result<bool, String> {
     write_npy_f32(
         &dir.join("batch.npy"),
         &batch_values,
-        &[SHORT_BATCH, SHORT_POSITIONS, ENCODER_COLS],
+        &[SHORT_BATCH, SHORT_POSITIONS, shapes.encoder_cols],
     )?;
 
     let summary = Json::new()
@@ -411,13 +480,16 @@ fn property(run_id: &str) -> Result<bool, String> {
 
 /// Load the encoder and run it on the committed golden mel (spec §6.1).
 fn encoder_output(device: &Device) -> Result<Tensor<3>, String> {
-    let encoder = load_encoder(checkpoint_file()?, device).map_err(|error| error.to_string())?;
+    let config = checkpoint_config()?;
+    let shapes = Shapes::from_config(&config);
+    let encoder =
+        load_encoder(checkpoint_file()?, device, &config).map_err(|error| error.to_string())?;
     let mel = Npy::load(&golden_dir().join("mel_input_f16.npy"))?;
-    mel.expect_shape(&[1, FRONTEND_ROWS, FRONTEND_COLS])?;
+    mel.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
     let mel_tensor = Tensor::<3>::from_data(
         TensorData::from_bytes_vec(
             mel.bytes.clone(),
-            [1, FRONTEND_ROWS, FRONTEND_COLS],
+            [1, shapes.frontend_rows, shapes.frontend_cols],
             DType::F16,
         ),
         (device, DType::F16),
@@ -1086,7 +1158,7 @@ fn decoder_batch_invariance(run_id: &str) -> Result<bool, String> {
 ///
 /// A splitmix64 stream mapped to `[-1, 1)`; the sixteen windows differ only in
 /// their seed (spec §6.3).
-fn short_window(seed: u64) -> Vec<f32> {
+fn short_window(seed: u64, shapes: Shapes) -> Vec<f32> {
     let mut state = seed
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add(0x1234_5678_9ABC_DEF0);
@@ -1097,7 +1169,7 @@ fn short_window(seed: u64) -> Vec<f32> {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     };
-    (0..FRONTEND_ROWS * SHORT_FRAMES)
+    (0..shapes.frontend_rows * SHORT_FRAMES)
         .map(|_| ((next() >> 40) as f32 / 16_777_216.0) * 2.0 - 1.0)
         .collect()
 }

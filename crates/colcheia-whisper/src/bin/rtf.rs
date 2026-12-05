@@ -16,14 +16,14 @@ use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use colcheia_whisper::{
     greedy_decode, load_decoder, load_encoder, whisper_tokenizer, EncoderBlockStage, EncoderStage,
-    EncoderTimingEvent, WhisperDecoder, WhisperEncoder, EOS_TOKEN, MAX_TARGET_POSITIONS,
+    EncoderTimingEvent, WhisperDecoder, WhisperEncoder, WhisperModelConfig, EOS_TOKEN,
+    MAX_TARGET_POSITIONS,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
 const WARMUPS: usize = 10;
 const REPETITIONS: usize = 5;
 
-const FEATURES: usize = 128;
 const OBSERVED_BLOCK: usize = 0;
 const DEFAULT_CHECKPOINT: &str = "model.safetensors";
 const DEFAULT_GOLDEN: &str = "golden/mel_input_f16.npy";
@@ -70,19 +70,22 @@ fn run() -> Result<(), String> {
 /// The encoder-only line: one timed full forward per batch, plus the breakdown.
 fn run_encoder(mode: &str) -> Result<(), String> {
     let device = Device::rocm(0);
-    let encoder = load_encoder(checkpoint_path()?, &device).map_err(|error| error.to_string())?;
+    let config = checkpoint_config()?;
+    let features = config.num_mel_bins as usize;
+    let encoder =
+        load_encoder(checkpoint_path()?, &device, &config).map_err(|error| error.to_string())?;
     let cube_device = CubeDevice::rocm(0).map_err(|error| error.to_string())?;
     let client = cube_device.client();
     let input = Npy::load(&golden_path()?)?;
-    input.expect_shape(&[1, FEATURES, 3000])?;
+    input.expect_shape(&[1, features, 3000])?;
 
     if mode == "serve" {
-        return serve(encoder, &client, &input, &device);
+        return serve(encoder, &client, &input, &device, features);
     }
 
     let mut results = Vec::with_capacity(BATCHES.len());
     for batch in BATCHES {
-        let mel = mel_for_batch(&input, batch, &device);
+        let mel = mel_for_batch(&input, batch, &device, features);
         let timings = time_forward(&encoder, &client, mel.clone())?;
         let breakdown = time_breakdown(&encoder, &client, mel.clone())?;
         results.push(BatchResult {
@@ -114,6 +117,7 @@ fn serve(
     client: &cubecl::client::Client,
     input: &Npy,
     device: &Device,
+    features: usize,
 ) -> Result<(), String> {
     use std::io::{self, BufRead, Write};
 
@@ -164,7 +168,7 @@ fn serve(
         {
             Some((_, mel)) => mel.clone(),
             None => {
-                let mel = mel_for_batch(mel_input, batch, device);
+                let mel = mel_for_batch(mel_input, batch, device, features);
                 batches.push((batch, mel.clone()));
                 mel
             }
@@ -366,15 +370,34 @@ fn summarize_columns(samples: &[Vec<f64>]) -> Result<Vec<Statistic>, String> {
         .collect())
 }
 
-fn mel_for_batch(input: &Npy, batch: usize, device: &Device) -> Tensor<3> {
+fn mel_for_batch(input: &Npy, batch: usize, device: &Device, features: usize) -> Tensor<3> {
     let mut bytes = Vec::with_capacity(input.bytes.len() * batch);
     for _ in 0..batch {
         bytes.extend_from_slice(&input.bytes);
     }
     Tensor::from_data(
-        TensorData::from_bytes_vec(bytes, [batch, FEATURES, 3000], DType::F16),
+        TensorData::from_bytes_vec(bytes, [batch, features, 3000], DType::F16),
         (device, DType::F16),
     )
+}
+
+/// The checkpoint's model configuration, built from the `WHISPER_CHECKPOINT` directory.
+fn checkpoint_config() -> Result<WhisperModelConfig, String> {
+    let directory = env::var_os("WHISPER_CHECKPOINT")
+        .map(PathBuf::from)
+        .ok_or("set WHISPER_CHECKPOINT to the directory containing model.safetensors")?;
+    WhisperModelConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
+}
+
+/// The model configuration beside a checkpoint file path.
+fn model_config_for(checkpoint: &Path) -> Result<WhisperModelConfig, String> {
+    let directory = checkpoint.parent().ok_or_else(|| {
+        format!(
+            "checkpoint path {} has no parent directory",
+            checkpoint.display()
+        )
+    })?;
+    WhisperModelConfig::from_checkpoint_dir(directory).map_err(|error| error.to_string())
 }
 
 fn checkpoint_path() -> Result<PathBuf, String> {
@@ -781,16 +804,18 @@ struct DecodeSample {
 impl DecodeRunner {
     fn load(config: &DecodeConfig) -> Result<Self, String> {
         let device = Device::rocm(0);
-        let encoder =
-            load_encoder(&config.checkpoint, &device).map_err(|error| error.to_string())?;
+        let model_config = model_config_for(&config.checkpoint)?;
+        let features = model_config.num_mel_bins as usize;
+        let encoder = load_encoder(&config.checkpoint, &device, &model_config)
+            .map_err(|error| error.to_string())?;
         let decoder =
             load_decoder(&config.checkpoint, &device).map_err(|error| error.to_string())?;
         let cube_device = CubeDevice::rocm(0).map_err(|error| error.to_string())?;
         let client = cube_device.client();
         let input = Npy::load(&config.mel)?;
-        input.expect_shape(&[1, FEATURES, 3000])?;
+        input.expect_shape(&[1, features, 3000])?;
         let mel = Tensor::from_data(
-            TensorData::from_bytes_vec(input.bytes.clone(), [1, FEATURES, 3000], DType::F16),
+            TensorData::from_bytes_vec(input.bytes.clone(), [1, features, 3000], DType::F16),
             (&device, DType::F16),
         );
         Ok(Self {
