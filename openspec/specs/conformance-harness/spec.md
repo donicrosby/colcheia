@@ -169,8 +169,7 @@ co-tenant's own swing can abort a run that is nowhere near its budget.
 - **WHEN** a single batch-16 forward ran under the 6 GiB GTT-delta budget, and
   again with the limit raised to 18 GB
 - **THEN** the probe aborted at a GTT delta of 6.875 GB and again at 18.758 GB
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Peaks" (records
-  `results/raw/footprint16-probe.jsonl` and `…-retry.jsonl`, not committed)
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Peaks" (two probe runs, each recording its abort point and its budget; the raw probe records are not published)
 
 ### Requirement: Host and device tests are isolated per process
 The checkpoint-dependent tests SHALL be split so that no two share a process:
@@ -307,7 +306,7 @@ own magnitude.
 #### Scenario: Measured regression bound
 - **WHEN** `whisper-conform decoder-cache-identity` compares the batched and incremental forwards
 - **THEN** `layer_within_one_ulp` is `[true, true, true, true, true]` with `max_ulp_ratio` 1; the per-layer maxima are 0, 0.000244140625 (2^-12), 0.0009765625 (2^-10), 0.0009765625 (2^-10) and 0.000732421875 (3·2^-12); the first divergence is block 0 / position 0; the final-LayerNorm maximum is 0.0625 (2^-4); NaN 0, Inf 0
-- Proved by: `whisper-conform decoder-cache-identity` (record: `results/conformance.md`, "Decoder cache-oracle restatement", recomputed from the raw `teacher_layer_NN.npy` against `incremental_layer_NN.npy`)
+- Proved by: `whisper-conform decoder-cache-identity` (record: `results/conformance.md`, "Decoder cache-oracle restatement", recomputed from the run's recorded per-layer teacher-forced and incremental arrays; the raw arrays are not published)
 
 #### Scenario: Per-element local-ulp form does not hold
 - **WHEN** the block-1 output's differences are measured in local ulps
