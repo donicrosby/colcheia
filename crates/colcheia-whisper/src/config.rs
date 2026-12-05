@@ -1133,6 +1133,30 @@ mod tests {
     }
 
     #[test]
+    fn header_mismatching_decoder_layer_count_is_refused() {
+        let config = WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("the committed config parses");
+        let header = synthetic_header(&config, config.encoder_layers, config.decoder_layers - 1);
+        let error =
+            cross_check_header(&config, &header).expect_err("a short decoder header is refused");
+        assert_eq!(
+            error,
+            ConfigError::HeaderKeyCount {
+                group: "decoder",
+                field: "decoder_layers",
+                base: 4,
+                per_layer: 24,
+                layers: 4,
+                actual: 76,
+            }
+        );
+        let message = error.to_string();
+        assert!(message.contains("decoder_layers"), "{message}");
+        assert!(message.contains("4 + 4 × 24 = 100"), "{message}");
+        assert!(message.contains("got 76"), "{message}");
+    }
+
+    #[test]
     fn header_mismatching_embed_shape_is_refused() {
         let config = WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
             .expect("the committed config parses");
