@@ -433,7 +433,7 @@ behind our scheduler) stays parked: slower than the iGPU on our workloads
 (1.4–3.0× per N1), heavy toolchain, no verified power win.
 
 - **N1** (stack + baseline, 1 day) is **done** (the NPU stack spike,
-  VALIDATED, 2026-11-28). FLM v1.0.14 Whisper-large-v3-turbo RTF medians: 0.306 / 0.215 /
+  VALIDATED, 2026-11-27). FLM v1.0.14 Whisper-large-v3-turbo RTF medians: 0.306 / 0.215 /
   0.195 / 0.190 (6 / 30 / 80 / 300 s clips) vs faster-whisper on the iGPU
   0.129 / 0.078 / 0.065 / 0.136 — the NPU is 1.4–3× slower. Package power is
   **not measurable** on this host (intel-rapl reads a flat ~100 W, Δ0.031 W at
