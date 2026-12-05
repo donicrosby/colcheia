@@ -12,40 +12,32 @@ instrument a forward without changing what it computes.
 ## Requirements
 
 ### Requirement: The encoder maps a log-mel spectrogram to hidden states
-The encoder SHALL accept an F16 log-mel of shape `(batch, 128, frames)` and
-return F16 hidden states of shape `(batch, frames / 2, 1280)` —
-`(batch, 1500, 1280)` for the 30-second, 3000-frame window — by running, in
-order, the convolution stem, the positional-embedding add, 32 pre-LN blocks
-and a final LayerNorm. It SHALL return the last hidden state only.
+
+The encoder SHALL accept `(batch, config.num_mel_bins, frames)` F16 log-mel
+and return `(batch, frames / 2, config.d_model)` F16 hidden states through
+stem, positional add, `config.encoder_layers` blocks and final LayerNorm.
 
 #### Scenario: A short zero mel produces finite F16 hidden states
-- **WHEN** a zero mel of shape `(1, 128, 200)` runs on the HIP device with the
-  checkpoint loaded
+- **WHEN** a zero mel of shape `(1, 128, 200)` runs on the HIP device with the checkpoint loaded
 - **THEN** the output has shape `(1, 100, 1280)`, dtype F16 and no NaN
 - Proved by: `zero_mel_forward_produces_finite_encoder_output`
-  (`crates/colcheia-whisper/tests/device_smoke.rs`; ignored by default, runs in
-  the container invocation the crate README documents)
+  (`crates/colcheia-whisper/tests/device_smoke.rs`)
 
 #### Scenario: The golden mel produces conformant hidden states
-- **WHEN** the committed `(1, 128, 3000)` mel runs through
-  `whisper-conform golden`
-- **THEN** the `(1, 1500, 1280)` candidate's per-row error against the fp32
-  reference is 1.0492× the torch F16 baseline's, inside the 2× line
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Stem as F32
-  unfold + GEMM"
+- **WHEN** the committed `(1, 128, 3000)` mel runs through `whisper-conform golden`
+- **THEN** the `(1, 1500, 1280)` candidate's per-row error is 1.0492× the torch F16 baseline's, inside the 2× line
+- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Stem as F32 unfold + GEMM"
 
 ### Requirement: The stem is two strided convolutions with GELU
-The stem SHALL hold two type-erased `Conv1d` modules whose parameters keep the
-state names `stem.conv1.*` and `stem.conv2.*`: `conv1` maps 128 channels to
-1280 with kernel 3, stride 1 and explicit symmetric padding 1; `conv2` maps
-1280 to 1280 with kernel 3, stride 2 and explicit symmetric padding 1. Each
-convolution's result SHALL pass through GELU after it is narrowed back to F16,
-so `(batch, 128, 3000)` becomes `(batch, 1280, 1500)`.
+
+The stem SHALL hold `conv1` (config.num_mel_bins → config.d_model, k3 s1 p1)
+and `conv2` (config.d_model → config.d_model, k3 s2 p1), each followed by GELU
+after narrowing to F16. `CONV2_STRIDE` 2 SHALL stay as an architecture
+constant.
 
 #### Scenario: The stem halves the frame count once
 - **WHEN** the `(1, 128, 200)` smoke mel runs through the encoder
-- **THEN** the output has 100 positions, the single stride-2 convolution's
-  halving of the frame axis
+- **THEN** the output has 100 positions, the single stride-2 convolution's halving of the frame axis
 - Proved by: `zero_mel_forward_produces_finite_encoder_output`
   (`crates/colcheia-whisper/tests/device_smoke.rs`) and `ConvStem::new`
   (`crates/colcheia-whisper/src/encoder/stem.rs`)
@@ -100,71 +92,52 @@ reject anything else with a clear message rather than mis-pad.
   unfold + GEMM"
 
 ### Requirement: The positional embedding is added after the stem and the blocks follow
-The encoder SHALL transpose the stem output to `(batch, length, 1280)`, slice
-the positional table to the first `length` rows, add it broadcast over the
-batch, apply the 32 blocks in order, and normalize the result with a final
-LayerNorm over 1280 whose parameters sit at `layer_norm.gamma` and
-`layer_norm.beta`. The forward SHALL NOT depend on the sequence being 1500
-long.
+
+The encoder SHALL transpose to `(batch, length, config.d_model)`, add the
+first `length` rows of the positional table, run `config.encoder_layers`
+blocks, and normalize with a final LayerNorm.
 
 #### Scenario: A shorter sequence takes a slice of the positional table
 - **WHEN** the 100-position smoke mel runs
 - **THEN** the first 100 rows of the table are added and the forward completes
 - Proved by: `zero_mel_forward_produces_finite_encoder_output`
-  (`crates/colcheia-whisper/tests/device_smoke.rs`) and the `narrow(0, 0,
-  x.dims()[1])` in `forward_observed`
-  (`crates/colcheia-whisper/src/encoder.rs`)
+  (`crates/colcheia-whisper/tests/device_smoke.rs`)
 
 #### Scenario: The layer observer sees the stem output and every block
 - **WHEN** `whisper-conform golden --layers DIR` runs
-- **THEN** observer index 0 is the stem output after the positional add,
-  indices 1 to 32 are the outputs of blocks 0 to 31, and 33 candidate arrays
-  `candidate_00` to `candidate_32` are written under `DIR`
-- Proved by: `crates/colcheia-whisper/src/bin/conform.rs` (`golden`) and the
-  per-layer table in `crates/colcheia-whisper/results/conformance.md`
+- **THEN** observer index 0 is the stem output after the positional add, indices 1 to 32 are blocks 0 to 31, and 33 arrays are written
+- Proved by: `crates/colcheia-whisper/src/bin/conform.rs` (`golden`) and `crates/colcheia-whisper/results/conformance.md`
 
 ### Requirement: Each block is pre-LN with two residual branches
-A block SHALL hold `self_attn_layer_norm`, `self_attn`, `final_layer_norm`,
-`fc1` and `fc2`, and its forward SHALL apply, in order: save the residual,
-LayerNorm, self-attention, add the residual; save the residual, LayerNorm,
-`fc1` (1280 to 5120), GELU, `fc2` (5120 to 1280), add the residual. Norm
-weights SHALL be `[1280]` and attention projection weights `[1280, 1280]`;
-the key projection follows the loader capability's bias rule.
+
+A block SHALL hold norm, self-attention, norm, fc1, fc2 (config.d_model ↔
+config.encoder_ffn_dim) and apply two residual branches with GELU on fc1.
 
 #### Scenario: A block reports two branch boundaries in order
 - **WHEN** a block runs with a branch observer
-- **THEN** `Start` fires first, `Attention` after the first residual add and
-  `Mlp` after the second, exactly two spans per block
+- **THEN** `Start` fires first, `Attention` after the first residual add and `Mlp` after the second
 - Proved by: the `branch_times.len() != 2` check in `time_breakdown`
   (`crates/colcheia-whisper/src/bin/rtf.rs`)
 
 #### Scenario: The block order reproduces the reference
 - **WHEN** the golden mel runs through the 32 blocks
-- **THEN** every layer's per-row error ratio against the torch F16 baseline
-  is between 1.0003× and 1.1099×
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Stem as F32
-  unfold + GEMM"
+- **THEN** every layer's per-row error ratio against the torch F16 baseline is between 1.0003× and 1.1099×
+- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Stem as F32 unfold + GEMM"
 
 ### Requirement: Self-attention runs unmasked with the head layout restored
-Self-attention SHALL project query, key and value from
-`(batch, seq, 1280)`, reshape each to `(batch, seq, 20, 64)` and swap axes 1
-and 2 to `(batch, 20, seq, 64)`, call `burn::tensor::module::attention` with no
-mask, no attention bias, no KV cache and `is_causal: false`, swap axes 1 and 2
-back before reshaping to `(batch, seq, 1280)`, and apply the output projection.
-The inverse swap MUST precede the reshape: a reshape alone reinterprets the
-flat buffer and scrambles the head and sequence axes.
+
+Self-attention SHALL project from `config.d_model`, reshape to `(batch, seq,
+config.encoder_attention_heads, config.d_model / config.encoder_attention_heads)`,
+swap axes 1↔2, call attention with no mask, swap back, and reshape.
 
 #### Scenario: Without the inverse swap the output is uncorrelated with the reference
-- **WHEN** the attention output was reshaped from `(batch, heads, seq, dim)`
-  straight to `(batch, seq, 1280)`
-- **THEN** the golden candidate's P50 per-row error was 1.2679 and the ratio
-  323.9, the flattened correlation 0.085 against the baseline's 0.99999
+- **WHEN** the attention output was reshaped from `(batch, heads, seq, dim)` straight to `(batch, seq, 1280)`
+- **THEN** the golden candidate's P50 per-row error was 1.2679 and the ratio 323.9
 - Proved by: `crates/colcheia-whisper/results/conformance.md`, "Golden logits"
 
 #### Scenario: With the inverse swap the output conforms
 - **WHEN** the inverse swap is inserted before the reshape
-- **THEN** the golden candidate's P50 fell to 0.009484 and the ratio to 2.423,
-  and after the stem fix to 1.0492
+- **THEN** the golden candidate's P50 fell to 0.009484 and the ratio to 2.423, and after the stem fix to 1.0492
 - Proved by: `crates/colcheia-whisper/results/conformance.md`, "Golden logits"
 
 ### Requirement: The encoder computes in the checkpoint's F16
@@ -218,26 +191,17 @@ encoder figure is on the autotune-off build.
   on)"
 
 ### Requirement: The encoder exposes value-neutral timing boundaries
-The encoder SHALL offer a timing-observer forward that emits the stage
-boundaries `Start`, `StemComplete`, `BlockLoopStart`, `BlockLoopComplete` and
-`FinalLayerNorm`, `BlockComplete(index)` for every block, `FirstBlockStart`,
-and the branch boundaries of one observed block, without altering any value;
-the plain forward SHALL emit nothing. A harness SHALL treat the instrumented
-pass as a separate measurement from the plain forward.
+
+The encoder SHALL offer a timing-observer forward, built from
+`&WhisperModelConfig` with no checkpoint-constant hardcoded.
 
 #### Scenario: Every repetition yields the expected boundaries
-- **WHEN** the timing observer runs with block 0 observed over five
-  repetitions after ten instrumented warm-ups
-- **THEN** each repetition yields three stage spans, two branch spans and 32
-  non-zero block spans with block 0 first; any other count is an error
+- **WHEN** the timing observer runs with block 0 observed over five repetitions after ten instrumented warm-ups
+- **THEN** each repetition yields three stage spans, two branch spans and `config.encoder_layers` non-zero block spans with block 0 first
 - Proved by: the boundary checks in `time_breakdown`
   (`crates/colcheia-whisper/src/bin/rtf.rs`) and its unit tests
-  `stage_summary_uses_all_timed_repetitions` and
-  `breakdown_records_the_instrumented_full_forward_separately`
 
 #### Scenario: The plain forward equals the observed forward
 - **WHEN** `forward` runs
-- **THEN** it delegates to the same computation with a no-op observer, so the
-  values are those of the observed forward
-- Proved by: `forward` and `forward_observed`
-  (`crates/colcheia-whisper/src/encoder.rs`); no test compares the two
+- **THEN** it delegates to the same computation with a no-op observer
+- Proved by: `forward` and `forward_observed` (`crates/colcheia-whisper/src/encoder.rs`)

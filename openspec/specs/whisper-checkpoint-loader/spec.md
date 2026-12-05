@@ -12,13 +12,13 @@ the 487 encoder tensors applied plus the 100 decoder tensors left unused.
 ## Requirements
 
 ### Requirement: Checkpoint keys are remapped onto module state paths
+
 The loader SHALL remap checkpoint keys to module state paths with four ordered
 patterns, each applied to the previous result: strip the leading
 `model.encoder.`, nest `conv1.` and `conv2.` under `stem.`, and spell
 normalization `weight` and `bias` as `gamma` and `beta`. Every other field
-name and layer index SHALL pass through unchanged, so the 32 blocks need no
-index rule: the visitor emits `layers.0.` through `layers.31.`, the
-checkpoint's own spelling.
+name and layer index SHALL pass through unchanged (`layers.0.` through
+`layers.N − 1.`), the checkpoint's own spelling.
 
 #### Scenario: The remapped encoder keys equal the module state names
 - **WHEN** the 487 encoder tensor names read from the safetensors header pass
@@ -42,20 +42,16 @@ checkpoint's own spelling.
   strings on their own
 
 ### Requirement: The positional embedding is loaded from the checkpoint
-The encoder's learned positional embedding SHALL be a `[1500, 1280]` parameter
-at state path `embed_positions.weight`, zero at construction, filled from
-checkpoint tensor `model.encoder.embed_positions.weight` once the prefix is
-stripped; the trained value MUST be loaded and never recomputed from
-sinusoids. A bare tensor field would be invisible to the module visitor, which
-forwards only fields that implement the module trait.
+
+The encoder's learned positional embedding SHALL be
+`[config.max_source_positions, config.d_model]` at `embed_positions.weight`,
+loaded from `model.encoder.embed_positions.weight`.
 
 #### Scenario: The positional table is a visited parameter at the checkpoint path
-- **WHEN** the encoder is constructed and visited
-- **THEN** `embed_positions.weight` is among the 487 state paths, shaped
-  `[1500, 1280]` and zero until the load
+- **WHEN** the encoder is constructed from the committed config and visited
+- **THEN** `embed_positions.weight` is among the 487 state paths, shaped `[1500, 1280]` and zero until the load
 - Proved by: `encoder_state_names_are_the_checkpoint_keys`
-  (`crates/colcheia-whisper/src/encoder.rs`) and `WhisperEncoder::new`, which
-  builds the table from `Tensor::zeros([MAX_SOURCE_POSITIONS, D_MODEL])`
+  (`crates/colcheia-whisper/src/encoder.rs`) and `WhisperEncoder::new`
 
 #### Scenario: The loaded table drives a conformant forward
 - **WHEN** the golden mel is encoded with the checkpoint-loaded table
@@ -65,26 +61,19 @@ forwards only fields that implement the module trait.
   GEMM")
 
 ### Requirement: The module record exposes exactly the checkpoint's parameter paths
-The encoder's module tree SHALL expose 487 parameter paths: 7 at the top level
-(the two stem convolutions' weight and bias, the positional embedding, the
-final norm's scale and offset) and 15 per block over 32 blocks. The
-self-attention key projection SHALL be constructed with `bias: false` because
-the checkpoint carries no `k_proj.bias` tensor for any layer; every other
-projection and every normalization SHALL keep its bias, and no path ending in
-`k_proj.bias` SHALL exist anywhere in the tree.
+
+The encoder's module tree SHALL expose `7 + config.encoder_layers × 15`
+parameter paths; self-attention key projection SHALL be `bias: false`.
 
 #### Scenario: The production attention has a key weight and no key bias
-- **WHEN** `SelfAttention::new` builds the production projections on any
-  device and the result is visited
+- **WHEN** `SelfAttention::new` builds the production projections on any device and the result is visited
 - **THEN** the state names include `k_proj.weight` and exclude `k_proj.bias`
 - Proved by: `production_self_attention_has_no_k_projection_bias`
   (`crates/colcheia-whisper/src/encoder.rs`)
 
 #### Scenario: A toy-width twin of the encoder carries the 487 paths
-- **WHEN** a twin of `WhisperEncoder::new` with 4-wide dimensions and the
-  production field names, subtree and 32-block range is visited
-- **THEN** 487 state paths are found, none ending in `k_proj.bias`, and after
-  the `gamma`/`beta` alias is undone they equal the expected checkpoint list
+- **WHEN** a twin of `WhisperEncoder::new` with 4-wide dimensions and the production field names, subtree and 32-block range is visited
+- **THEN** 487 state paths are found, none ending in `k_proj.bias`, and after the `gamma`/`beta` alias is undone they equal the expected checkpoint list
 - Proved by: `encoder_state_names_are_the_checkpoint_keys`
   (`crates/colcheia-whisper/src/encoder.rs`)
 
@@ -115,28 +104,21 @@ no tensor SHALL be cast at load.
   halves on one `flex` device
 
 ### Requirement: Every checkpoint tensor is accounted for or the load is refused
-After one application pass the loader SHALL return the store's own applied,
-missing and unused counts with the encoder, and SHALL refuse with a validation
-error naming the counts unless there are no apply errors, no missing
-parameters, exactly 487 applied tensors and exactly 100 unused, every unused
-name starting with `model.decoder.`. The store SHALL be opened partial; the
-path SHALL name `model.safetensors` itself.
+
+The loader SHALL refuse unless applied = `7 + config.encoder_layers × 15`,
+unused = `4 + config.decoder_layers × 24` and every unused starts with
+`model.decoder.`.
 
 #### Scenario: The full checkpoint loads with the expected counts
-- **WHEN** the encoder is loaded from the full checkpoint on the host backend
-  or on the device
-- **THEN** the load succeeds with applied 487, missing 0 and unused 100
+- **WHEN** the encoder is loaded from the full checkpoint on the host backend or on the device, with `encoder_layers` 32
+- **THEN** the load succeeds with applied 487 (7 + 32 × 15), missing 0 and unused 100 (4 + 4 × 24)
 - Proved by: `checkpoint_header_and_flex_load_cover_every_module_path`
-  (`crates/colcheia-whisper/tests/checkpoint.rs`; the header holds 487 encoder
-  and 100 decoder keys, and `load_encoder` succeeds on `flex`) and
+  (`crates/colcheia-whisper/tests/checkpoint.rs`) and
   `zero_mel_forward_produces_finite_encoder_output` (the device load succeeds)
 
 #### Scenario: Any other accounting is refused
-- **WHEN** an unused tensor does not start with `model.decoder.`, a parameter
-  is missing, an apply error occurs, or either count differs
-- **THEN** the loader returns a `ValidationFailed` error reading
-  "checkpoint application mismatch: applied=…, missing=…, unused=…" and no
-  encoder
+- **WHEN** an unused tensor does not start with `model.decoder.`, a parameter is missing, an apply error occurs, or either count differs
+- **THEN** the loader returns a `ValidationFailed` error reading "checkpoint application mismatch: applied=…, missing=…, unused=…" and no encoder
 - Proved by: nothing pins this; no test builds a mismatched checkpoint
 
 ### Requirement: The remapping is proven bijective against the real checkpoint header
@@ -209,24 +191,23 @@ cardinality, 100 and 100.
 
 ### Requirement: The decoder load applies exactly the decoder tensors and leaves every encoder tensor unused
 
-The decoder load MUST fail unless the store applied exactly 100 tensors, left
-no parameter missing, raised no error, and left exactly 487 unused tensors all
-prefixed `model.encoder.`; the device MUST be configured to F16 before the
-modules are initialized so the F16 source tensors load without a conversion.
+The decoder load MUST fail unless applied = `4 + config.decoder_layers × 24`,
+missing 0, unused = `7 + config.encoder_layers × 15`, all unused prefixed
+`model.encoder.`.
 
 #### Scenario: Decoder pass counts
-- **WHEN** the decoder is loaded from the full checkpoint
-- **THEN** the reported counts are applied 100, missing 0, unused 487, every unused name under `model.encoder.`
-- Proved by: `crates/colcheia-whisper/src/loader/decoder.rs` (`load_decoder_report`), exercised by every decoder sub-test's load
+- **WHEN** the decoder is loaded from the full checkpoint with `decoder_layers` 4
+- **THEN** the reported counts are applied 100 (4 + 4 × 24), missing 0, unused 487, every unused name under `model.encoder.`
+- Proved by: `crates/colcheia-whisper/src/loader/decoder.rs`
+  (`load_decoder_report`), exercised by every decoder sub-test's load
 
 ### Requirement: The two loader passes together leave no checkpoint tensor unused or missing
 
-`whisper-conform loader --check-all-keys` MUST run the encoder pass and the
-decoder pass on the same checkpoint, count as unused only those tensors
-neither pass applied, and exit nonzero unless 587 tensors are applied with zero
-unused and zero missing.
+`whisper-conform loader --check-all-keys` MUST print applied 587, unused 0,
+missing 0 and exit zero.
 
 #### Scenario: Full checkpoint accounted
 - **WHEN** `whisper-conform loader --check-all-keys` runs on the checkpoint
 - **THEN** it prints applied 587, unused 0, missing 0 and `check_all_keys: true` and exits zero
-- Proved by: `whisper-conform loader --check-all-keys` (`crates/colcheia-whisper/src/bin/conform.rs`, `loader_check`)
+- Proved by: `whisper-conform loader --check-all-keys`
+  (`crates/colcheia-whisper/src/bin/conform.rs`, `loader_check`)
