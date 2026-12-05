@@ -27,6 +27,15 @@ the sub-modules `block.rs`, `attention.rs`, `cache.rs`, `generate.rs` and
 `tokenizer.rs`; the loader extension is `src/loader/decoder.rs`; the `conform`
 binary gained five decoder sub-tests and the `rtf` binary a `decode` line.
 
+## Non-Goals
+
+- Long-form VAD-chunked streaming, the audio API server and INT8 quantization:
+  each is a later row of the roadmap, not part of this change.
+- Any hand-written kernel: the decoder is launch-bound, not FLOP-bound, and
+  stays on stock Burn ops.
+- Real-time streaming decode: the first end-to-end line measures latency, not
+  the streaming experience.
+
 ## Facts with sources
 
 Every claim below is marked VERIFIED (source named, read at the pin) or ASSUMED
@@ -373,12 +382,12 @@ error.
 
 Launch accounting, measured through the execution observer outside the timed
 reps after the warm-up: 447 forwards (3 prefix-prefill plus 444 generated)
-issued 169,877 kernel dispatches → 380.0 per forward, i.e. per step; the
+issued 169 877 kernel dispatches → 380.0 per forward, i.e. per step; the
 12.737 ms step is 33.5 µs per launch, arithmetic over the un-timed logging
-run. By op family over the run: elemwise binary 54,538; cast 23,244; matmul
-21,908 (`CubeStagedMatmulKernel` 7,160 + `PlaneShuffleMatmulKernel` 14,748);
-reduce 18,774; elemwise-scalar 14,751; unary-float 11,175; comparison 8,940;
-mask-fill 8,940; slice-assign 3,576; copy 3,576; select 447; fill 8. The design
+run. By op family over the run: elemwise binary 54 538; cast 23 244; matmul
+21 908 (`CubeStagedMatmulKernel` 7 160 + `PlaneShuffleMatmulKernel` 14 748);
+reduce 18 774; elemwise-scalar 14 751; unary-float 11 175; comparison 8 940;
+mask-fill 8 940; slice-assign 3 576; copy 3 576; select 447; fill 8. The design
 estimate of ~20 launches per step per layer (4 layers → ~80 per step) is 4.75×
 below the measurement: the attention op is the composed fallback (a matmul, a
 scalar multiply, the seven-kernel softmax, a matmul over two attention calls
@@ -398,7 +407,7 @@ contact with a compilation cache is a large, measured term: a release
 11.226 s of decode wall (25.284 ms/step, 444/444 pass); the same binary and
 invocation against the cache it had just written measured 3.318 s (7.472
 ms/step, 444/444 pass); the cold run grew the cache from 0 bytes / 0 files to
-2,092,904 bytes / 3 files and the warm run left it byte-identical. The 52.285 s
+2 092 904 bytes / 3 files and the warm run left it byte-identical. The 52.285 s
 run saw a partially populated cache (123 kernel compilations across the decoder
 runs, the sub-tests minutes apart); its cache state is not stated. The two warm
 figures come from different conditions: the 12.737 ms step is the RTF
@@ -417,8 +426,8 @@ GPU holders: comfyui 0.45–0.67 %, insanely-fast-whisper-rocm 0.08–0.18 %,
 lemonade 0.01–5.69 %, lemonade-server 0.17–1.89 %, speakeasy 0.06–0.18 %;
 `gpu_busy_percent` 99–100 (recorded, not gated: the counter reads 100 for any
 resident HIP context while the clock idles and drops to 0 only when the process
-exits); `pp_dpm_sclk` 2866–2900 MHz; `mem_info_gtt_used` 82,726,907,904 bytes
-(constant); `mem_info_vram_used` 533,168,128–533,172,224 bytes; host
+exits); `pp_dpm_sclk` 2866–2900 MHz; `mem_info_gtt_used` 82 726 907 904 bytes
+(constant); `mem_info_vram_used` 533 168 128–533 172 224 bytes; host
 `MemAvailable` 16.2–17.2 GB; host load average (1 min) 6.38–7.79.
 
 **Peaks (decoder line).** Process-tree RSS peak 1.084 GiB (1.164 GB), GTT-delta

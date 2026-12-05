@@ -336,7 +336,7 @@ levels only.
 
 #### Scenario: Launch accounting
 - **WHEN** one production decode runs with the observer installed
-- **THEN** 447 forwards (3 prefix-prefill plus 444 generated) issue 169,877 kernel dispatches, 380.0 per forward, and the 12.737 ms step is 33.5 µs per launch (arithmetic); by op family: elemwise binary 54,538; cast 23,244; matmul 21,908; reduce 18,774; elemwise-scalar 14,751; unary-float 11,175; comparison 8,940; mask-fill 8,940; slice-assign 3,576; copy 3,576; select 447; fill 8
+- **THEN** 447 forwards (3 prefix-prefill plus 444 generated) issue 169 877 kernel dispatches, 380.0 per forward, and the 12.737 ms step is 33.5 µs per launch (arithmetic); by op family: elemwise binary 54 538; cast 23 244; matmul 21 908; reduce 18 774; elemwise-scalar 14 751; unary-float 11 175; comparison 8 940; mask-fill 8 940; slice-assign 3 576; copy 3 576; select 447; fill 8
 - Proved by: `whisper-rtf decode --launch-count` or the runner's `launchcount` operation (record: `results/rtf.md`, "Launch accounting")
 
 ### Requirement: A decoder step time names the warm conditions that produced it
@@ -353,13 +353,13 @@ different conditions whose gap is not yet explained.
 - Proved by: `results/rtf.md`, "The step against the conformance record"
 
 #### Scenario: Standalone-conform warm step time
-- **WHEN** the standalone release `whisper-conform decoder-greedy` runs once under the external `/proc`-and-sysfs probe against the compilation cache it had just written (2,092,904 bytes, 3 files, byte-identical after the run)
+- **WHEN** the standalone release `whisper-conform decoder-greedy` runs once under the external `/proc`-and-sysfs probe against the compilation cache it had just written (2 092 904 bytes, 3 files, byte-identical after the run)
 - **THEN** the decode measures 3.318 s, 7.472 ms per step, 444/444 tokens identical
 - Proved by: `results/raw/rtf-host/conform-decoder-greedy-warm.out` and its cache JSON (record: `results/rtf.md`, "First contact with a compilation cache")
 
 #### Scenario: First contact with a cold compilation cache
 - **WHEN** the same release binary runs once against an empty compilation cache
-- **THEN** the decode measures 11.226 s, 25.284 ms per step, 444/444 identical, and grows the cache from 0 bytes / 0 files to 2,092,904 bytes / 3 files; the kernels compile inside the run's own wall time
+- **THEN** the decode measures 11.226 s, 25.284 ms per step, 444/444 identical, and grows the cache from 0 bytes / 0 files to 2 092 904 bytes / 3 files; the kernels compile inside the run's own wall time
 - Proved by: `results/raw/rtf-host/conform-decoder-greedy-cold.out` and its cache JSON (same record)
 
 #### Scenario: The conformance record's step time is a different build profile
@@ -375,7 +375,7 @@ protocol's rules for repetitions, the co-tenant snapshot and the quiet window.
 
 #### Scenario: Co-tenant record for the decoder line
 - **WHEN** the five candidate and five baseline reps are snapshotted
-- **THEN** every rep passes the quiet-window gate (`co_tenant_cpu_violations` empty), `gpu_busy_percent` reads 99–100, the clock 2866–2900 MHz, GTT used 82,726,907,904 bytes constant, VRAM used 533,168,128–533,172,224 bytes, host `MemAvailable` 16.2–17.2 GB
+- **THEN** every rep passes the quiet-window gate (`co_tenant_cpu_violations` empty), `gpu_busy_percent` reads 99–100, the clock 2866–2900 MHz, GTT used 82 726 907 904 bytes constant, VRAM used 533 168 128–533 172 224 bytes, host `MemAvailable` 16.2–17.2 GB
 - Proved by: `results/raw/rtf-host/raw.jsonl` per rep (record: `results/rtf.md`, "Co-tenant snapshots per rep", decoder line)
 
 ### Requirement: The decoder line runs autotune off and records its memory peaks
