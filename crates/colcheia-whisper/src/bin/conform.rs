@@ -19,8 +19,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
 use colcheia_whisper::{
     greedy_decode, load_decoder, load_decoder_report, load_encoder, load_encoder_report,
-    whisper_tokenizer, KVCache, WhisperDecoder, WhisperFrontend, WhisperModelConfig,
-    WhisperPreprocessorConfig, EOS_TOKEN, MAX_TARGET_POSITIONS, N_DECODER_LAYERS,
+    whisper_tokenizer, KVCache, WhisperCheckpointConfig, WhisperDecoder, WhisperFrontend,
+    WhisperModelConfig, WhisperPreprocessorConfig,
 };
 
 /// The short (2 s) mel used by the property tests: 200 frames -> 100 positions.
@@ -29,10 +29,6 @@ const SHORT_POSITIONS: usize = 100;
 const SHORT_BATCH: usize = 16;
 /// The RFE denominator epsilon (spec §6.1).
 const RFE_EPSILON: f64 = 1e-8;
-/// Decoder vocabulary size (logit columns), spec §4.7.
-const VOCAB_SIZE: usize = 51_866;
-/// Decoder hidden size (`d_model`), spec §4.1.
-const DECODER_COLS: usize = 1280;
 
 /// The expected encoder and frontend shapes, read from the configuration record.
 #[derive(Clone, Copy)]
@@ -74,6 +70,14 @@ fn checkpoint_preprocessor() -> Result<WhisperPreprocessorConfig, String> {
         .map(PathBuf::from)
         .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
     WhisperPreprocessorConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
+}
+
+/// The checkpoint's model and generation records, built from the `WHISPER_CHECKPOINT` directory.
+fn checkpoint_record() -> Result<WhisperCheckpointConfig, String> {
+    let directory = env::var_os("WHISPER_CHECKPOINT")
+        .map(PathBuf::from)
+        .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
+    WhisperCheckpointConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
 enum ConformMode {
@@ -257,14 +261,18 @@ fn golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     if let Some(directory) = layers_dir {
-        print_layer_table(directory, shapes)?;
+        print_layer_table(directory, shapes, config.encoder_layers as usize)?;
     }
     Ok(pass)
 }
 
-fn print_layer_table(directory: &Path, shapes: Shapes) -> Result<(), String> {
+fn print_layer_table(
+    directory: &Path,
+    shapes: Shapes,
+    encoder_layers: usize,
+) -> Result<(), String> {
     println!("layer  candidate_vs_fp32_rfe  f16_vs_fp32_rfe  ratio");
-    for index in 0..=32 {
+    for index in 0..=encoder_layers {
         let name = format!("hidden_{index:02}.npy");
         let candidate = Npy::load(&directory.join(format!("candidate_{index:02}.npy")))?;
         let reference = Npy::load(&directory.join("fp32").join(&name))?;
@@ -302,7 +310,7 @@ fn loader_check() -> Result<bool, String> {
     let (_encoder, encoder_counts) =
         load_encoder_report(&checkpoint, &device, &config).map_err(|error| error.to_string())?;
     let (_decoder, decoder_counts) =
-        load_decoder_report(&checkpoint, &device).map_err(|error| error.to_string())?;
+        load_decoder_report(&checkpoint, &device, &config).map_err(|error| error.to_string())?;
 
     // Each pass applies its own half of the checkpoint and leaves the other half unused;
     // every tensor one pass leaves unused is applied by the other, so the full load leaves
@@ -479,11 +487,10 @@ fn property(run_id: &str) -> Result<bool, String> {
 }
 
 /// Load the encoder and run it on the committed golden mel (spec §6.1).
-fn encoder_output(device: &Device) -> Result<Tensor<3>, String> {
-    let config = checkpoint_config()?;
-    let shapes = Shapes::from_config(&config);
+fn encoder_output(device: &Device, config: &WhisperModelConfig) -> Result<Tensor<3>, String> {
+    let shapes = Shapes::from_config(config);
     let encoder =
-        load_encoder(checkpoint_file()?, device, &config).map_err(|error| error.to_string())?;
+        load_encoder(checkpoint_file()?, device, config).map_err(|error| error.to_string())?;
     let mel = Npy::load(&golden_dir().join("mel_input_f16.npy"))?;
     mel.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
     let mel_tensor = Tensor::<3>::from_data(
@@ -524,8 +531,9 @@ fn teacher_forced_layers(
     decoder: &WhisperDecoder,
     input_ids: Tensor<2, Int>,
     encoder_hidden_states: Tensor<3>,
+    decoder_layers: usize,
 ) -> Result<(Vec<Tensor<3>>, Tensor<3>), String> {
-    let mut layers: Vec<Option<Tensor<3>>> = vec![None; N_DECODER_LAYERS + 1];
+    let mut layers: Vec<Option<Tensor<3>>> = vec![None; decoder_layers + 1];
     let final_hidden = decoder
         .forward_with_layer_observer(input_ids, encoder_hidden_states, None, |index, hidden| {
             layers[index] = Some(hidden.clone());
@@ -549,11 +557,14 @@ fn incremental_layers(
     tokens: &[i64],
     encoder_hidden_states: Tensor<3>,
     device: &Device,
+    config: &WhisperModelConfig,
     poison: bool,
     collect_logits: bool,
 ) -> Result<(Vec<Tensor<3>>, Tensor<3>, Option<Tensor<3>>), String> {
-    let mut cache = KVCache::new(1, device);
-    let mut layers: Vec<Vec<Tensor<3>>> = (0..=N_DECODER_LAYERS).map(|_| Vec::new()).collect();
+    let mut cache = KVCache::new(1, device, config);
+    let mut layers: Vec<Vec<Tensor<3>>> = (0..=config.decoder_layers as usize)
+        .map(|_| Vec::new())
+        .collect();
     let mut final_steps = Vec::with_capacity(tokens.len());
     let mut logit_steps = Vec::with_capacity(tokens.len());
     for token in tokens {
@@ -562,7 +573,7 @@ fn incremental_layers(
                 .fill_unfilled_self_slots(1.0)
                 .map_err(|error| error.to_string())?;
         }
-        let mut step = Vec::with_capacity(N_DECODER_LAYERS + 1);
+        let mut step = Vec::with_capacity(config.decoder_layers as usize + 1);
         let final_hidden = decoder
             .forward_with_layer_observer(
                 token_tensor(*token, device),
@@ -633,8 +644,12 @@ fn elapsed_seconds(started: SystemTime) -> f64 {
 fn decoder_golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
     let started = SystemTime::now();
     let device = Device::rocm(0);
-    let encoder_hidden = encoder_output(&device)?;
-    let decoder = load_decoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+    let config = checkpoint_config()?;
+    let d_model = config.d_model as usize;
+    let expected_vocab = config.vocab_size as usize;
+    let encoder_hidden = encoder_output(&device, &config)?;
+    let decoder =
+        load_decoder(checkpoint_file()?, &device, &config).map_err(|error| error.to_string())?;
     let (ids, _) = decoder_input_ids(&device)?;
 
     let golden_dir = golden_dir();
@@ -649,9 +664,9 @@ fn decoder_golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, Strin
     let [batch, positions, vocab] = [reference.shape[0], reference.shape[1], reference.shape[2]];
     reference.expect_shape(&[batch, positions, vocab])?;
     baseline.expect_shape(&[batch, positions, vocab])?;
-    if vocab != VOCAB_SIZE {
+    if vocab != expected_vocab {
         return Err(format!(
-            "decoder logits vocabulary {vocab} does not match {VOCAB_SIZE}"
+            "decoder logits vocabulary {vocab} does not match {expected_vocab}"
         ));
     }
     let reference_values = reference.f64_values();
@@ -673,7 +688,7 @@ fn decoder_golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, Strin
                                 if let Err(error) = write_npy_f32(
                                     &directory.join(format!("candidate_{index:02}.npy")),
                                     &values,
-                                    &[batch, positions, DECODER_COLS],
+                                    &[batch, positions, d_model],
                                 ) {
                                     layer_error = Some(error);
                                 }
@@ -728,33 +743,34 @@ fn decoder_golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, Strin
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     if let Some(directory) = layers_dir {
-        print_decoder_layer_table(directory)?;
+        print_decoder_layer_table(directory, &config)?;
     }
     Ok(pass)
 }
 
-fn print_decoder_layer_table(directory: &Path) -> Result<(), String> {
+fn print_decoder_layer_table(directory: &Path, config: &WhisperModelConfig) -> Result<(), String> {
+    let d_model = config.d_model as usize;
     println!("layer  candidate_vs_fp32_rfe  f16_vs_fp32_rfe  ratio");
-    for index in 0..=4 {
+    for index in 0..=config.decoder_layers as usize {
         let name = format!("decoder_hidden_{index:02}.npy");
         let candidate = Npy::load(&directory.join(format!("candidate_{index:02}.npy")))?;
         let reference = Npy::load(&directory.join("fp32").join(&name))?;
         let baseline = Npy::load(&directory.join("f16").join(&name))?;
         let positions = candidate.shape[1];
         for tensor in [&candidate, &reference, &baseline] {
-            tensor.expect_shape(&[1, positions, DECODER_COLS])?;
+            tensor.expect_shape(&[1, positions, d_model])?;
         }
         let candidate_rfe = percentiles(&per_row_rfe(
             &candidate.f32_values(),
             &reference.f64_values(),
             positions,
-            DECODER_COLS,
+            d_model,
         ))[0];
         let baseline_rfe = percentiles(&per_row_rfe(
             &baseline.f32_values(),
             &reference.f64_values(),
             positions,
-            DECODER_COLS,
+            d_model,
         ))[0];
         println!(
             "{index:02}     {candidate_rfe:.8e}          {baseline_rfe:.8e}     {:.4}",
@@ -776,19 +792,27 @@ fn print_decoder_layer_table(directory: &Path) -> Result<(), String> {
 fn decoder_cache_identity(run_id: &str) -> Result<bool, String> {
     let started = SystemTime::now();
     let device = Device::rocm(0);
-    let encoder_hidden = encoder_output(&device)?;
-    let decoder = load_decoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+    let config = checkpoint_config()?;
+    let d_model = config.d_model as usize;
+    let encoder_hidden = encoder_output(&device, &config)?;
+    let decoder =
+        load_decoder(checkpoint_file()?, &device, &config).map_err(|error| error.to_string())?;
     let (ids, tokens) = decoder_input_ids(&device)?;
     let positions = tokens.len();
     let first_position_ids = ids.clone().narrow(1, 0, 1);
 
-    let (teacher_layers, teacher_final) =
-        teacher_forced_layers(&decoder, ids, encoder_hidden.clone())?;
+    let (teacher_layers, teacher_final) = teacher_forced_layers(
+        &decoder,
+        ids,
+        encoder_hidden.clone(),
+        config.decoder_layers as usize,
+    )?;
     let (incremental_per_layer, incremental_final, _) = incremental_layers(
         &decoder,
         &tokens,
         encoder_hidden.clone(),
         &device,
+        &config,
         false,
         false,
     )?;
@@ -797,6 +821,7 @@ fn decoder_cache_identity(run_id: &str) -> Result<bool, String> {
         &tokens,
         encoder_hidden.clone(),
         &device,
+        &config,
         true,
         false,
     )?;
@@ -847,7 +872,7 @@ fn decoder_cache_identity(run_id: &str) -> Result<bool, String> {
                 .map_err(readback_error)?;
             first_diverging_layer = Some(index);
             first_diverging_position =
-                first_diverging_row(&teacher_values, &incremental_values, DECODER_COLS);
+                first_diverging_row(&teacher_values, &incremental_values, d_model);
         }
         let teacher_values = teacher
             .clone()
@@ -868,12 +893,12 @@ fn decoder_cache_identity(run_id: &str) -> Result<bool, String> {
         write_npy_f32(
             &dir.join(format!("teacher_layer_{index:02}.npy")),
             &teacher_values,
-            &[1, positions, DECODER_COLS],
+            &[1, positions, d_model],
         )?;
         write_npy_f32(
             &dir.join(format!("incremental_layer_{index:02}.npy")),
             &incremental_values,
-            &[1, positions, DECODER_COLS],
+            &[1, positions, d_model],
         )?;
     }
 
@@ -952,13 +977,23 @@ fn decoder_cache_identity(run_id: &str) -> Result<bool, String> {
 fn decoder_golden_incremental(run_id: &str) -> Result<bool, String> {
     let started = SystemTime::now();
     let device = Device::rocm(0);
-    let encoder_hidden = encoder_output(&device)?;
-    let decoder = load_decoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+    let config = checkpoint_config()?;
+    let vocab_size = config.vocab_size as usize;
+    let encoder_hidden = encoder_output(&device, &config)?;
+    let decoder =
+        load_decoder(checkpoint_file()?, &device, &config).map_err(|error| error.to_string())?;
     let (_, tokens) = decoder_input_ids(&device)?;
     let positions = tokens.len();
 
-    let (_, _, logits) =
-        incremental_layers(&decoder, &tokens, encoder_hidden, &device, false, true)?;
+    let (_, _, logits) = incremental_layers(
+        &decoder,
+        &tokens,
+        encoder_hidden,
+        &device,
+        &config,
+        false,
+        true,
+    )?;
     let incremental = logits.ok_or("incremental logits were not collected")?;
     let incremental_values = incremental
         .cast(FloatDType::F32)
@@ -968,8 +1003,8 @@ fn decoder_golden_incremental(run_id: &str) -> Result<bool, String> {
     let golden_dir = golden_dir();
     let reference = Npy::load(&golden_dir.join("decoder_logits_fp32.npy"))?;
     let baseline = Npy::load(&golden_dir.join("decoder_logits_f16.npy"))?;
-    reference.expect_shape(&[1, positions, VOCAB_SIZE])?;
-    baseline.expect_shape(&[1, positions, VOCAB_SIZE])?;
+    reference.expect_shape(&[1, positions, vocab_size])?;
+    baseline.expect_shape(&[1, positions, vocab_size])?;
     let reference_values = reference.f64_values();
     let baseline_values = baseline.f32_values();
 
@@ -978,13 +1013,13 @@ fn decoder_golden_incremental(run_id: &str) -> Result<bool, String> {
         &incremental_values,
         &reference_values,
         positions,
-        VOCAB_SIZE,
+        vocab_size,
     ));
     let baseline_p = percentiles(&per_row_rfe(
         &baseline_values,
         &reference_values,
         positions,
-        VOCAB_SIZE,
+        vocab_size,
     ));
     let ratio = std::array::from_fn::<_, 4, _>(|index| candidate_p[index] / baseline_p[index]);
     let pass = ratio.iter().all(|ratio| *ratio <= 2.0) && nan == 0 && inf == 0;
@@ -1037,13 +1072,19 @@ fn within_one_f16_ulp(left: &[f32], right: &[f32]) -> (bool, f64) {
 /// §6.2 — production greedy token identity against the reference's greedy output.
 fn decoder_greedy(run_id: &str) -> Result<bool, String> {
     let device = Device::rocm(0);
-    let encoder_hidden = encoder_output(&device)?;
-    let decoder = load_decoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+    let record = checkpoint_record()?;
+    let encoder_hidden = encoder_output(&device, &record.model)?;
+    let decoder = load_decoder(checkpoint_file()?, &device, &record.model)
+        .map_err(|error| error.to_string())?;
     let expected = Npy::load(&golden_dir().join("decoder_greedy_fp32.npy"))?.i64_values()?;
-    let prefix = [50_258, 50_259, 50_360, 50_364];
+    let prefix = record
+        .generation
+        .forced_prefix()
+        .map_err(|error| error.to_string())?;
+    let max_length = record.generation.max_length as usize;
 
     let started = SystemTime::now();
-    let tokens = greedy_decode(&decoder, encoder_hidden, &prefix, MAX_TARGET_POSITIONS)?;
+    let tokens = greedy_decode(&decoder, encoder_hidden, &record)?;
     let decode_wall = elapsed_seconds(started);
     let generated = &tokens[prefix.len()..];
     let generated_ids: Vec<i64> = generated.iter().map(|token| i64::from(*token)).collect();
@@ -1055,9 +1096,9 @@ fn decoder_greedy(run_id: &str) -> Result<bool, String> {
     let pass = generated_ids.len() == expected.len() && first_difference == generated_ids.len();
     let transcript = whisper_tokenizer()?.decode(generated)?;
     let per_step_seconds = decode_wall / generated.len().max(1) as f64;
-    let stop = if generated.last() == Some(&EOS_TOKEN) {
+    let stop = if generated.last() == Some(&record.generation.eos_token_id) {
         "eos"
-    } else if tokens.len() == MAX_TARGET_POSITIONS {
+    } else if tokens.len() == max_length {
         "max_length"
     } else {
         "other"
@@ -1095,8 +1136,11 @@ fn decoder_greedy(run_id: &str) -> Result<bool, String> {
 fn decoder_batch_invariance(run_id: &str) -> Result<bool, String> {
     let started = SystemTime::now();
     let device = Device::rocm(0);
-    let encoder_hidden = encoder_output(&device)?;
-    let decoder = load_decoder(checkpoint_file()?, &device).map_err(|error| error.to_string())?;
+    let config = checkpoint_config()?;
+    let d_model = config.d_model as usize;
+    let encoder_hidden = encoder_output(&device, &config)?;
+    let decoder =
+        load_decoder(checkpoint_file()?, &device, &config).map_err(|error| error.to_string())?;
     let (ids, _) = decoder_input_ids(&device)?;
     let [_, positions] = ids.dims();
 
@@ -1123,14 +1167,9 @@ fn decoder_batch_invariance(run_id: &str) -> Result<bool, String> {
     let reference: Vec<f64> = single_values.iter().map(|value| *value as f64).collect();
     let mut per_sequence = Vec::with_capacity(2);
     for sequence in 0..2 {
-        let start = sequence * positions * DECODER_COLS;
-        let end = start + positions * DECODER_COLS;
-        let rfe = per_row_rfe(
-            &batched_values[start..end],
-            &reference,
-            positions,
-            DECODER_COLS,
-        );
+        let start = sequence * positions * d_model;
+        let end = start + positions * d_model;
+        let rfe = per_row_rfe(&batched_values[start..end], &reference, positions, d_model);
         per_sequence.push(rfe.iter().copied().fold(0.0_f64, f64::max));
     }
     let max_rfe = per_sequence.iter().copied().fold(0.0_f64, f64::max);

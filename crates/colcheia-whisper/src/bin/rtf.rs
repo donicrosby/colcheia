@@ -15,9 +15,9 @@ use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, Exec
 use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use colcheia_whisper::{
-    greedy_decode, load_decoder, load_encoder, whisper_tokenizer, EncoderBlockStage, EncoderStage,
-    EncoderTimingEvent, WhisperDecoder, WhisperEncoder, WhisperModelConfig, EOS_TOKEN,
-    MAX_TARGET_POSITIONS,
+    greedy_decode, greedy_decode_with_length, load_decoder, load_encoder, whisper_tokenizer,
+    EncoderBlockStage, EncoderStage, EncoderTimingEvent, WhisperCheckpointConfig, WhisperDecoder,
+    WhisperEncoder, WhisperModelConfig,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
@@ -28,10 +28,6 @@ const OBSERVED_BLOCK: usize = 0;
 const DEFAULT_CHECKPOINT: &str = "model.safetensors";
 const DEFAULT_GOLDEN: &str = "golden/mel_input_f16.npy";
 const DEFAULT_OUTPUT: &str = "results/raw/rtf";
-
-/// The forced decoder prefix the greedy loop is primed with: start-of-transcript,
-/// English, transcribe, no-timestamps (spec §7.1).
-const DECODER_PREFIX: [u32; 4] = [50_258, 50_259, 50_360, 50_364];
 
 fn main() -> ExitCode {
     match run() {
@@ -72,20 +68,23 @@ fn run_encoder(mode: &str) -> Result<(), String> {
     let device = Device::rocm(0);
     let config = checkpoint_config()?;
     let features = config.num_mel_bins as usize;
+    // The stem halves the frame axis once, so the mel carries twice the
+    // encoder's source positions.
+    let frames = config.max_source_positions as usize * 2;
     let encoder =
         load_encoder(checkpoint_path()?, &device, &config).map_err(|error| error.to_string())?;
     let cube_device = CubeDevice::rocm(0).map_err(|error| error.to_string())?;
     let client = cube_device.client();
     let input = Npy::load(&golden_path()?)?;
-    input.expect_shape(&[1, features, 3000])?;
+    input.expect_shape(&[1, features, frames])?;
 
     if mode == "serve" {
-        return serve(encoder, &client, &input, &device, features);
+        return serve(encoder, &client, &input, &device, features, frames);
     }
 
     let mut results = Vec::with_capacity(BATCHES.len());
     for batch in BATCHES {
-        let mel = mel_for_batch(&input, batch, &device, features);
+        let mel = mel_for_batch(&input, batch, &device, features, frames);
         let timings = time_forward(&encoder, &client, mel.clone())?;
         let breakdown = time_breakdown(&encoder, &client, mel.clone())?;
         results.push(BatchResult {
@@ -118,6 +117,7 @@ fn serve(
     input: &Npy,
     device: &Device,
     features: usize,
+    frames: usize,
 ) -> Result<(), String> {
     use std::io::{self, BufRead, Write};
 
@@ -168,7 +168,7 @@ fn serve(
         {
             Some((_, mel)) => mel.clone(),
             None => {
-                let mel = mel_for_batch(mel_input, batch, device, features);
+                let mel = mel_for_batch(mel_input, batch, device, features, frames);
                 batches.push((batch, mel.clone()));
                 mel
             }
@@ -370,13 +370,19 @@ fn summarize_columns(samples: &[Vec<f64>]) -> Result<Vec<Statistic>, String> {
         .collect())
 }
 
-fn mel_for_batch(input: &Npy, batch: usize, device: &Device, features: usize) -> Tensor<3> {
+fn mel_for_batch(
+    input: &Npy,
+    batch: usize,
+    device: &Device,
+    features: usize,
+    frames: usize,
+) -> Tensor<3> {
     let mut bytes = Vec::with_capacity(input.bytes.len() * batch);
     for _ in 0..batch {
         bytes.extend_from_slice(&input.bytes);
     }
     Tensor::from_data(
-        TensorData::from_bytes_vec(bytes, [batch, features, 3000], DType::F16),
+        TensorData::from_bytes_vec(bytes, [batch, features, frames], DType::F16),
         (device, DType::F16),
     )
 }
@@ -389,15 +395,15 @@ fn checkpoint_config() -> Result<WhisperModelConfig, String> {
     WhisperModelConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
-/// The model configuration beside a checkpoint file path.
-fn model_config_for(checkpoint: &Path) -> Result<WhisperModelConfig, String> {
+/// The model and generation records beside a checkpoint file path.
+fn model_record_for(checkpoint: &Path) -> Result<WhisperCheckpointConfig, String> {
     let directory = checkpoint.parent().ok_or_else(|| {
         format!(
             "checkpoint path {} has no parent directory",
             checkpoint.display()
         )
     })?;
-    WhisperModelConfig::from_checkpoint_dir(directory).map_err(|error| error.to_string())
+    WhisperCheckpointConfig::from_checkpoint_dir(directory).map_err(|error| error.to_string())
 }
 
 fn checkpoint_path() -> Result<PathBuf, String> {
@@ -788,6 +794,7 @@ struct DecodeRunner {
     decoder: WhisperDecoder,
     mel: Tensor<3>,
     client: cubecl::client::Client,
+    record: WhisperCheckpointConfig,
     #[allow(dead_code)]
     device: Device,
 }
@@ -804,18 +811,20 @@ struct DecodeSample {
 impl DecodeRunner {
     fn load(config: &DecodeConfig) -> Result<Self, String> {
         let device = Device::rocm(0);
-        let model_config = model_config_for(&config.checkpoint)?;
+        let record = model_record_for(&config.checkpoint)?;
+        let model_config = &record.model;
         let features = model_config.num_mel_bins as usize;
-        let encoder = load_encoder(&config.checkpoint, &device, &model_config)
+        let frames = model_config.max_source_positions as usize * 2;
+        let encoder = load_encoder(&config.checkpoint, &device, model_config)
             .map_err(|error| error.to_string())?;
-        let decoder =
-            load_decoder(&config.checkpoint, &device).map_err(|error| error.to_string())?;
+        let decoder = load_decoder(&config.checkpoint, &device, model_config)
+            .map_err(|error| error.to_string())?;
         let cube_device = CubeDevice::rocm(0).map_err(|error| error.to_string())?;
         let client = cube_device.client();
         let input = Npy::load(&config.mel)?;
-        input.expect_shape(&[1, features, 3000])?;
+        input.expect_shape(&[1, features, frames])?;
         let mel = Tensor::from_data(
-            TensorData::from_bytes_vec(input.bytes.clone(), [1, features, 3000], DType::F16),
+            TensorData::from_bytes_vec(input.bytes.clone(), [1, features, frames], DType::F16),
             (&device, DType::F16),
         );
         Ok(Self {
@@ -823,12 +832,19 @@ impl DecodeRunner {
             decoder,
             mel,
             client,
+            record,
             device,
         })
     }
 
     /// Run one encoder forward and one greedy decode, timing each between sync brackets.
     fn decode_once(&self) -> Result<DecodeSample, String> {
+        let prefix = self
+            .record
+            .generation
+            .forced_prefix()
+            .map_err(|error| error.to_string())?;
+        let max_length = self.record.generation.max_length as usize;
         sync(&self.client)?;
         let started = Instant::now();
         let hidden = self.encoder.forward(self.mel.clone());
@@ -837,15 +853,15 @@ impl DecodeRunner {
 
         sync(&self.client)?;
         let started = Instant::now();
-        let tokens = greedy_decode(&self.decoder, hidden, &DECODER_PREFIX, MAX_TARGET_POSITIONS)?;
+        let tokens = greedy_decode(&self.decoder, hidden, &self.record)?;
         sync(&self.client)?;
         let decoder_seconds = started.elapsed().as_secs_f64();
 
-        let generated = &tokens[DECODER_PREFIX.len()..];
+        let generated = &tokens[prefix.len()..];
         let transcript = whisper_tokenizer()?.decode(generated)?;
-        let stop = if generated.last() == Some(&EOS_TOKEN) {
+        let stop = if generated.last() == Some(&self.record.generation.eos_token_id) {
             "eos"
-        } else if tokens.len() == MAX_TARGET_POSITIONS {
+        } else if tokens.len() == max_length {
             "max_length"
         } else {
             "other"
@@ -862,7 +878,7 @@ impl DecodeRunner {
     /// Encode once and run the greedy loop to `max_length` without timing.
     fn generate(&self, max_length: usize) -> Result<Vec<u32>, String> {
         let hidden = self.encoder.forward(self.mel.clone());
-        let tokens = greedy_decode(&self.decoder, hidden, &DECODER_PREFIX, max_length)?;
+        let tokens = greedy_decode_with_length(&self.decoder, hidden, &self.record, max_length)?;
         sync(&self.client)?;
         Ok(tokens)
     }
@@ -874,27 +890,34 @@ impl DecodeRunner {
     /// sets the compilation and autotune levels only, and no compilation or tune
     /// runs in an autotune-off build, so it records no per-launch dispatch.
     fn launch_count(&self, steps: Option<usize>, warm: bool) -> Result<LaunchReport, String> {
+        let prefix_len = self
+            .record
+            .generation
+            .forced_prefix()
+            .map_err(|error| error.to_string())?
+            .len();
         if warm {
             // One untracked decode compiles every kernel the pass reaches.
-            let _ = self.generate(MAX_TARGET_POSITIONS)?;
+            let _ = self.generate(self.record.generation.max_length as usize)?;
         }
         let max_length = match steps {
-            Some(count) => DECODER_PREFIX.len() + count,
-            None => MAX_TARGET_POSITIONS,
+            Some(count) => prefix_len + count,
+            None => self.record.generation.max_length as usize,
         };
         let counts = Arc::new(KernelCounts::default());
         let tokens = {
             let hidden = self.encoder.forward(self.mel.clone());
             sync(&self.client)?;
             let _observation = ExecutionObservation::new(counts.clone());
-            let tokens = greedy_decode(&self.decoder, hidden, &DECODER_PREFIX, max_length)?;
+            let tokens =
+                greedy_decode_with_length(&self.decoder, hidden, &self.record, max_length)?;
             sync(&self.client)?;
             tokens
         };
         let counts = counts.snapshot();
         Ok(LaunchReport {
-            generated: tokens.len() - DECODER_PREFIX.len(),
-            prefix_forwards: DECODER_PREFIX.len() - 1,
+            generated: tokens.len() - prefix_len,
+            prefix_forwards: prefix_len - 1,
             total: counts.values().sum(),
             counts,
         })
