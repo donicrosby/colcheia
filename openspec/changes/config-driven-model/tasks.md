@@ -56,7 +56,7 @@ gated on the one before it.
 
 ## Decoder, cache and generation from the record
 
-- [ ] Rewrite `WhisperDecoder::new`, `WhisperDecoderBlock::new`,
+- [x] Rewrite `WhisperDecoder::new`, `WhisperDecoderBlock::new`,
   `MultiHeadAttention::new` and `KVCache::new` to take
   `&WhisperModelConfig`: `N_DECODER_LAYERS`, `VOCAB_SIZE`,
   `MAX_TARGET_POSITIONS`, `SOT_TOKEN`, `EOS_TOKEN` removed from
@@ -70,7 +70,7 @@ gated on the one before it.
   `whisper-conform decoder-golden`, `decoder-greedy`, `decoder-cache-identity`,
   `decoder-golden-incremental` and `decoder-batch-invariance` pass unchanged.
 
-- [ ] Read `suppress_tokens`, `begin_suppress_tokens`, `forced_decoder_ids`,
+- [x] Read `suppress_tokens`, `begin_suppress_tokens`, `forced_decoder_ids`,
   `no_timestamps_token_id` and `max_length` from `generation_config.json`,
   using the generation file's precedence over config.json when the two
   disagree. Resolve the production prefix from the generation config's
@@ -78,7 +78,7 @@ gated on the one before it.
   generate` passes; the suppression lists read from the generation config on
   the committed checkpoint equal the current constants byte for byte.
 
-- [ ] Cross-check the committed `tokenizer.json`'s vocabulary size against
+- [x] Cross-check the committed `tokenizer.json`'s vocabulary size against
   `config.vocab_size` and the embedding table's row count at construction,
   both on host and device, refusing on mismatch. Gate:
   `cargo test -p colcheia-whisper --lib tokenizer` passes; a host-side test
@@ -87,7 +87,7 @@ gated on the one before it.
 
 ## Loader from the record
 
-- [ ] Rewrite `load_encoder_report` and `load_decoder_report` to take
+- [x] Rewrite `load_encoder_report` and `load_decoder_report` to take
   the config and assert the applied, missing and unused counts against
   `7 + config.encoder_layers × 15` and `4 + config.decoder_layers × 24`.
   Gate: `checkpoint_header_and_flex_load_cover_every_module_path` passes on
@@ -96,7 +96,7 @@ gated on the one before it.
 
 ## Harnesses from the record
 
-- [ ] Rewrite `whisper-conform` and `whisper-rtf` to read their expected
+- [x] Rewrite `whisper-conform` and `whisper-rtf` to read their expected
   shapes from the configuration record: `VOCAB_SIZE`, `ENCODER_ROWS`,
   `ENCODER_COLS`, `FRONTEND_ROWS`, `FRONTEND_COLS`, `DECODER_COLS`, `FEATURES`
   removed from the binaries; every shape assertion reads from the config built
