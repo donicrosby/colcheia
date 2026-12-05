@@ -266,7 +266,7 @@ fn golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
         &[1, shapes.encoder_rows, shapes.encoder_cols],
     )?;
 
-    let summary = Json::new()
+    let summary = summary_json()
         .string("subcommand", "golden")
         .string("run_id", run_id)
         .string("device", "rocm:0")
@@ -348,7 +348,7 @@ fn loader_check() -> Result<bool, String> {
         .checked_add(decoder_counts.missing)
         .ok_or_else(|| "loader missing count overflow".to_owned())?;
     let check_all_keys = unused == 0 && missing == 0;
-    let summary = Json::new()
+    let summary = summary_json()
         .string("subcommand", "loader")
         .int("applied", applied)
         .int("unused", unused)
@@ -407,7 +407,7 @@ fn frontend(run_id: &str) -> Result<bool, String> {
         &[1, shapes.frontend_rows, shapes.frontend_cols],
     )?;
 
-    let summary = Json::new()
+    let summary = summary_json()
         .string("subcommand", "frontend")
         .string("run_id", run_id)
         .string("device", "rocm:0")
@@ -488,7 +488,7 @@ fn property(run_id: &str) -> Result<bool, String> {
         &[SHORT_BATCH, SHORT_POSITIONS, shapes.encoder_cols],
     )?;
 
-    let summary = Json::new()
+    let summary = summary_json()
         .string("subcommand", "property")
         .string("run_id", run_id)
         .string("device", "rocm:0")
@@ -747,7 +747,7 @@ fn decoder_golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, Strin
         &[batch, positions, vocab],
     )?;
 
-    let summary = Json::new()
+    let summary = summary_json()
         .string("subcommand", "decoder-golden")
         .string("run_id", run_id)
         .string("device", "rocm:0")
@@ -953,7 +953,7 @@ fn decoder_cache_identity(run_id: &str) -> Result<bool, String> {
         && nan == 0
         && inf == 0;
 
-    let summary = Json::new()
+    let summary = summary_json()
         .string("subcommand", "decoder-cache-identity")
         .string("run_id", run_id)
         .string("device", "rocm:0")
@@ -1044,7 +1044,7 @@ fn decoder_golden_incremental(run_id: &str) -> Result<bool, String> {
     let pass = ratio.iter().all(|ratio| *ratio <= 2.0) && nan == 0 && inf == 0;
 
     let dir = results_dir("decoder-golden-incremental", run_id)?;
-    let summary = Json::new()
+    let summary = summary_json()
         .string("subcommand", "decoder-golden-incremental")
         .string("run_id", run_id)
         .string("device", "rocm:0")
@@ -1131,7 +1131,7 @@ fn decoder_greedy(run_id: &str) -> Result<bool, String> {
     )?;
     fs::write(dir.join("transcript.txt"), &transcript)
         .map_err(|error| format!("write transcript: {error}"))?;
-    let summary = Json::new()
+    let summary = summary_json()
         .string("subcommand", "decoder-greedy")
         .string("run_id", run_id)
         .string("device", "rocm:0")
@@ -1195,7 +1195,7 @@ fn decoder_batch_invariance(run_id: &str) -> Result<bool, String> {
     let pass = nan == 0 && inf == 0 && batch_nan == 0 && batch_inf == 0;
 
     let dir = results_dir("decoder-batch-invariance", run_id)?;
-    let summary = Json::new()
+    let summary = summary_json()
         .string("subcommand", "decoder-batch-invariance")
         .string("run_id", run_id)
         .string("device", "rocm:0")
@@ -1322,6 +1322,22 @@ fn results_dir(subcommand: &str, run_id: &str) -> Result<PathBuf, String> {
 fn write_summary(directory: &Path, summary: &Json) -> Result<(), String> {
     let path = directory.join("summary.json");
     fs::write(&path, summary.render()).map_err(|error| format!("write {}: {error}", path.display()))
+}
+
+/// A sub-test summary's opening fields: the build, the attention path and the
+/// process-wide decline count read at summary time
+/// (`openspec/specs/rtf-measurement/spec.md`, the summary requirement).
+fn summary_json() -> Json {
+    Json::new()
+        .string("build", "Burn autotune-off")
+        .string(
+            "attention_path",
+            colcheia_whisper::attention_direct::ATTENTION_PATH,
+        )
+        .uint(
+            "decline_count",
+            colcheia_whisper::attention_direct::decline_count(),
+        )
 }
 
 fn percentile_json(values: &[f64; 4]) -> Json {
@@ -1653,6 +1669,10 @@ impl Json {
     }
 
     fn int(self, key: &str, value: usize) -> Self {
+        self.push(key, value.to_string())
+    }
+
+    fn uint(self, key: &str, value: u64) -> Self {
         self.push(key, value.to_string())
     }
 

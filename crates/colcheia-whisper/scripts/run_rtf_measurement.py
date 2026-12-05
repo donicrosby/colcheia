@@ -451,14 +451,21 @@ def main_encoder():
         candidate.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
         baseline.call("warmup", 1)
         raw_results = {"run_id": run_id, "batches": {}}
+        excluded_repetitions = []
         for repetition in range(1, 6):
             candidate_snapshot = snapshot("candidate", 1, repetition, excluded={CANDIDATE_NAME})
             c = candidate.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
-            append_jsonl({"kind": "timing", "arm": "candidate", "batch": 1, "repetition": repetition, "elapsed_seconds": c["elapsed_seconds"], "watchdog_peak": c.get("watchdog_peak"), "snapshot": candidate_snapshot})
+            declines = c.get("decline_count", 0)
+            append_jsonl({"kind": "timing", "arm": "candidate", "batch": 1, "repetition": repetition, "elapsed_seconds": c["elapsed_seconds"], "decline_count": declines, "watchdog_peak": c.get("watchdog_peak"), "snapshot": candidate_snapshot})
             baseline_snapshot = snapshot("baseline", 1, repetition, excluded={BASELINE_NAME})
             b = baseline.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
             append_jsonl({"kind": "timing", "arm": "baseline", "batch": 1, "repetition": repetition, "elapsed_seconds": b["elapsed_seconds"], "watchdog_peak": b.get("watchdog_peak"), "snapshot": baseline_snapshot})
-            raw_results.setdefault("candidate_batch1", []).append(c["elapsed_seconds"])
+            # The routine's figures come only from zero-decline repetitions; a
+            # repetition with a decline is recorded with its count and excluded.
+            if declines:
+                excluded_repetitions.append({"arm": "candidate", "batch": 1, "repetition": repetition, "elapsed_seconds": c["elapsed_seconds"], "decline_count": declines})
+            else:
+                raw_results.setdefault("candidate_batch1", []).append(c["elapsed_seconds"])
             raw_results.setdefault("baseline_batch1", []).append(b["elapsed_seconds"])
 
         candidate_snapshot = snapshot("candidate_breakdown", 1, 1, excluded={CANDIDATE_NAME})
@@ -480,16 +487,25 @@ def main_encoder():
         for repetition in range(1, 6):
             row = snapshot("candidate", 16, repetition, excluded={CANDIDATE_NAME})
             result = candidate.call("measure", 16, (MAX_RSS_BATCH16, MAX_GTT_BATCH16))
-            candidate_times.append(result["elapsed_seconds"])
-            append_jsonl({"kind": "timing", "arm": "candidate", "batch": 16, "repetition": repetition, "elapsed_seconds": result["elapsed_seconds"], "watchdog_peak": result.get("watchdog_peak"), "snapshot": row})
+            declines = result.get("decline_count", 0)
+            if declines:
+                excluded_repetitions.append({"arm": "candidate", "batch": 16, "repetition": repetition, "elapsed_seconds": result["elapsed_seconds"], "decline_count": declines})
+            else:
+                candidate_times.append(result["elapsed_seconds"])
+            append_jsonl({"kind": "timing", "arm": "candidate", "batch": 16, "repetition": repetition, "elapsed_seconds": result["elapsed_seconds"], "decline_count": declines, "watchdog_peak": result.get("watchdog_peak"), "snapshot": row})
         raw_results["candidate_batch16"] = candidate_times
         row = snapshot("candidate_breakdown", 16, 1, excluded={CANDIDATE_NAME})
         breakdown = candidate.call("breakdown", 16, (MAX_RSS_BATCH16, MAX_GTT_BATCH16))
         raw_results["breakdown_batch16"] = breakdown["data"]
         append_jsonl({"kind": "breakdown", "batch": 16, "data": breakdown["data"], "snapshot": row})
 
-        c1 = raw_results["candidate_batch1"]
+        c1 = raw_results.get("candidate_batch1", [])
         b1 = raw_results["baseline_batch1"]
+        if not c1 or not candidate_times:
+            raise RuntimeError(
+                "every candidate repetition recorded a decline; there is no "
+                f"zero-decline routine figure (excluded: {excluded_repetitions})"
+            )
         result = {
             "run_id": run_id,
             "candidate": {"image": IMAGE_CANDIDATE, "hip": "7.13.26183", "min_seconds": min(c1), "median_seconds": median(c1), "rtf_median": median(c1) / 30.0, "repetitions_seconds": c1},
@@ -498,6 +514,7 @@ def main_encoder():
             "decision_rule": "worth building" if median(c1) / median(b1) < 2.0 else "ASSESS",
             "candidate_batch16": {"min_seconds": min(candidate_times), "median_seconds": median(candidate_times), "rtf_median": median(candidate_times) / 30.0, "repetitions_seconds": candidate_times},
             "baseline_batch16": "not measured: WhisperModel.encode takes one (128, 3000) input and internally adds batch size 1; caller must not pre-batch.",
+            "excluded_repetitions": excluded_repetitions,
             "breakdown": {"batch1": raw_results["breakdown_batch1"], "batch16": raw_results["breakdown_batch16"]},
         }
 
@@ -540,16 +557,25 @@ def main_decode(line):
 
         candidate_totals, candidate_encoder, candidate_decoder = [], [], []
         baseline_totals = []
+        excluded_repetitions = []
         for repetition in range(1, 6):
             candidate_snapshot = snapshot("candidate", 1, repetition, excluded={CANDIDATE_NAME})
             c = candidate.call("decode", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            declines = c.get("decline_count", 0)
             append_jsonl({"kind": "timing", "arm": "candidate", "line": "decode", "batch": 1, "repetition": repetition,
                           "encoder_seconds": c["encoder_seconds"], "decoder_seconds": c["decoder_seconds"],
                           "total_seconds": c["total_seconds"], "generated": c["generated"],
+                          "decline_count": declines,
                           "watchdog_peak": c.get("watchdog_peak"), "snapshot": candidate_snapshot})
-            candidate_totals.append(c["total_seconds"])
-            candidate_encoder.append(c["encoder_seconds"])
-            candidate_decoder.append(c["decoder_seconds"])
+            # The routine's figures come only from zero-decline repetitions; a
+            # repetition with a decline is recorded with its count and excluded.
+            if declines:
+                excluded_repetitions.append({"arm": "candidate", "line": "decode", "batch": 1, "repetition": repetition,
+                                             "total_seconds": c["total_seconds"], "decline_count": declines})
+            else:
+                candidate_totals.append(c["total_seconds"])
+                candidate_encoder.append(c["encoder_seconds"])
+                candidate_decoder.append(c["decoder_seconds"])
 
             baseline_snapshot = snapshot("baseline", 1, repetition, excluded={BASELINE_NAME})
             b = baseline.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
@@ -572,6 +598,11 @@ def main_decode(line):
         baseline.close()
         baseline = None
 
+        if not candidate_totals:
+            raise RuntimeError(
+                "every candidate repetition recorded a decline; there is no "
+                f"zero-decline routine figure (excluded: {excluded_repetitions})"
+            )
         ratio = median(candidate_totals) / median(baseline_totals)
         result = {
             "run_id": run_id,
@@ -590,6 +621,7 @@ def main_decode(line):
             "ratio_candidate_over_baseline": ratio,
             "ratio_by_minima": min(candidate_totals) / min(baseline_totals),
             "decision_rule": "worth building" if ratio < 2.0 else "ASSESS",
+            "excluded_repetitions": excluded_repetitions,
             "launch_count": launch,
         }
         (RAW / "decode-timing-summary.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")

@@ -22,7 +22,13 @@ softmax, a second matmul, near a hundred launches per decoder layer. The fused
 tile-DSL routine exists only under the autotune feature, behind a tuner whose
 attention candidates compile at minutes each on this device; no tune has
 completed for these shapes. cubek's selection and launch API is public at the
-pin, and burn's tuner is one caller of it. This change makes the engine a
+pin. burn's tuner never calls `select`: the tile path builds the inputs
+through the public constructor (`AttentionTuneInputs::new`,
+`crates/burn-cubecl/src/kernel/attention/tile.rs:146, 169`) and the tuner
+races the routines' candidates through cubecl's `LocalTuner`
+(`launch_tuned`, `crates/burn-cubecl/src/kernel/attention/tune/forward.rs:90-114`;
+the candidate lists `:128-218`) — the two paths share the routine-launch
+machinery, not the selector. This change makes the engine a
 direct caller: the rule plan launches the fused routine, and a decline — an
 input the routines do not take, a selection or launch refusal — runs burn's
 attention for that call, counted, never a panic.
@@ -381,14 +387,28 @@ decline obligations and the numerics contract are ADDED requirements beside the
 scale requirement, and the record's content requirements are ADDED to
 `rtf-measurement`.
 
+**Batch above one is closed against the suite's existing oracles.** Every
+measured cell of the basis is batch 1, and the module carries no batch literal,
+so the path is shape-agnostic by construction. The numerics above one are
+settled by oracles the suite already holds: `property` runs the encoder at
+batch 16 and `decoder-batch-invariance` the decoder at batch 2
+(`crates/colcheia-whisper/src/bin/conform.rs`), and the record stage's full
+suite is what settles them; the batch-16 timing the engine's protocol already
+requires completes it. Production stays batch 1 (a non-goal).
+
 ## Alternatives discarded
 
 - **A panic on a decline** (the throwaway patches' `expect`): production serves
   every call; a decline is data. The engine runs burn's attention for that call
   and counts it.
 - **A fork of burn exposing the tuner's launch**: `launch_tuned` is
-  `pub(crate)` at the pin, but cubek's public `select` + `Plan::launch` is the
-  same machinery the tuner calls; a fork would carry a maintenance surface and
+  `pub(crate)` at the pin, but cubek's public `select` + `Plan::launch` drives
+  the same routine-launch machinery the tuner's candidates launch through
+  (`AttentionTuneCandidate::launch`,
+  `crates/burn-cubecl/src/kernel/attention/tune/forward.rs:128-218`); the
+  tuner itself never calls `select` — it races its candidate lists through
+  cubecl's `LocalTuner` (`launch_tuned`, `tune/forward.rs:90-114`). A fork
+  would carry a maintenance surface and
   still face the tuner's minutes-long candidate compiles. The public API
   suffices, verified at the pin.
 - **Autotune on**: the attention candidates compile at minutes each on this
@@ -445,11 +465,6 @@ scale requirement, and the record's content requirements are ADDED to
   covers it and the verdict does not depend on it. Settled by a cold/warm pair
   under the engine's protocol, recording the cache's byte and file counts
   beside each wall.
-- **Batch above one.** Every measured cell is batch 1. The module carries no
-  batch literal, so the path is shape-agnostic by construction, but its
-  numerics and timing at batch 2 or 16 are ASSUMED until run. Settled by a
-  batch-2 conformance run and a batch-16 timing under the engine's protocol;
-  production stays batch 1 (a non-goal).
 - **The decoder-side figures under the routine.** The measurement took the
   encoder golden and the transcript identity; the teacher-forced ratio, the
   incremental logits and the batched-against-incremental per-layer maxima were
