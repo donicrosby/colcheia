@@ -2,8 +2,9 @@
 //!
 //! The pipeline is f32 throughout — the sole exception to the engine's F16
 //! policy (spec §3) — and the result is cast to F16 at the output boundary.
-//! It mirrors the reference pipeline verified by the pin-bump harness (spec
-//! §4.1; `spikes/013-pin-bump/harness/src/runner.rs:290-305`).
+//! It mirrors the reference pipeline the pin-bump spike's harness ran as its
+//! Whisper STFT cell at the bumped pins (spec §4.1): measured 2026-12-01, the
+//! cell passed parity against the torch reference (RFE 3.830e-07).
 
 use std::fmt;
 
