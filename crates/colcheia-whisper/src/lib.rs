@@ -17,9 +17,8 @@ pub use config::{
 };
 
 pub use decoder::{
-    greedy_decode, whisper_tokenizer, CacheError, DecoderPositions, KVCache, MultiHeadAttention,
-    WhisperDecoder, WhisperDecoderBlock, WhisperTokenizer, EOS_TOKEN, MAX_TARGET_POSITIONS,
-    N_DECODER_LAYERS, SOT_TOKEN, VOCAB_SIZE,
+    greedy_decode, greedy_decode_with_length, whisper_tokenizer, CacheError, DecoderPositions,
+    KVCache, MultiHeadAttention, WhisperDecoder, WhisperDecoderBlock, WhisperTokenizer,
 };
 
 pub use encoder::{

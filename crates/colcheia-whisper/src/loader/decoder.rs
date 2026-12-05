@@ -7,28 +7,35 @@ use burn_store::{
     KeyRemapper, ModuleSnapshot, PyTorchToBurnAdapter, SafetensorsStore, SafetensorsStoreError,
 };
 
+use crate::config::{cross_check_safetensors_header, WhisperModelConfig};
 use crate::decoder::WhisperDecoder;
 use crate::loader::LoadCounts;
-
-const DECODER_TENSOR_COUNT: usize = 100;
-const ENCODER_TENSOR_COUNT: usize = 487;
 
 /// Load the decoder parameters from a full Whisper safetensors checkpoint.
 pub fn load_decoder(
     path: impl AsRef<Path>,
     device: &Device,
+    config: &WhisperModelConfig,
 ) -> Result<WhisperDecoder, SafetensorsStoreError> {
-    load_decoder_report(path, device).map(|(decoder, _)| decoder)
+    load_decoder_report(path, device, config).map(|(decoder, _)| decoder)
 }
 
 /// Load the decoder and report the applied, missing and unused tensor counts.
 ///
-/// The reported counts come from the store's own application result, so a caller can
-/// assert what the load measured rather than restating the loader's expectations.
+/// The record is cross-checked against the safetensors header before any tensor
+/// moves, and the reported counts come from the store's own application result,
+/// so a caller can assert what the load measured rather than restating the
+/// loader's expectations.
 pub fn load_decoder_report(
     path: impl AsRef<Path>,
     device: &Device,
+    config: &WhisperModelConfig,
 ) -> Result<(WhisperDecoder, LoadCounts), SafetensorsStoreError> {
+    // The header is the oracle: refuse a header the record does not describe
+    // before any tensor is read.
+    cross_check_safetensors_header(config, path.as_ref())
+        .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
+
     let mut decoder_device = device.clone();
     if decoder_device.settings().float_dtype != FloatDType::F16 {
         decoder_device
@@ -39,24 +46,30 @@ pub fn load_decoder_report(
         .remap(key_remapper())
         .with_from_adapter(PyTorchToBurnAdapter)
         .allow_partial(true);
-    let mut decoder = WhisperDecoder::new(&decoder_device)
+    let mut decoder = WhisperDecoder::new(&decoder_device, config)
         .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
     let result = ModuleSnapshot::load_from(&mut decoder, &mut store)?;
+
+    let expected_applied = 4 + config.decoder_layers as usize * 24;
+    let expected_unused = 7 + config.encoder_layers as usize * 15;
     if !result.errors.is_empty()
         || !result.missing.is_empty()
-        || result.applied.len() != DECODER_TENSOR_COUNT
-        || result.unused.len() != ENCODER_TENSOR_COUNT
+        || result.applied.len() != expected_applied
+        || result.unused.len() != expected_unused
         || result
             .unused
             .iter()
             .any(|name| !name.starts_with("model.encoder."))
     {
         return Err(SafetensorsStoreError::ValidationFailed(format!(
-            "decoder checkpoint application mismatch: applied={}, missing={}, unused={}, errors={:?}",
+            "decoder checkpoint application mismatch: applied={}, missing={}, unused={}, errors={:?}; \
+             expected applied={expected_applied} (4 + {} × 24), unused={expected_unused} (7 + {} × 15), missing=0",
             result.applied.len(),
             result.missing.len(),
             result.unused.len(),
             result.errors,
+            config.decoder_layers,
+            config.encoder_layers,
         )));
     }
     Ok((

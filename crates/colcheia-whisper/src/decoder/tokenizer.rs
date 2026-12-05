@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::VOCAB_SIZE;
+use crate::config::WhisperModelConfig;
 
 const TOKENIZER_JSON: &str = include_str!("../../tokenizer/tokenizer.json");
 /// Token-ID to text decoder for the checkpoint's byte-level BPE vocabulary.
@@ -25,7 +25,7 @@ impl WhisperTokenizer {
             return Err("tokenizer decoder is not ByteLevel".to_owned());
         }
 
-        let mut id_to_token = vec![None; VOCAB_SIZE];
+        let mut entries: Vec<(u32, String)> = Vec::new();
         let vocab = tokenizer
             .pointer("/model/vocab")
             .and_then(serde_json::Value::as_object)
@@ -35,12 +35,7 @@ impl WhisperTokenizer {
                 .as_u64()
                 .ok_or_else(|| format!("token {token:?} has a non-integer id"))?;
             let id = u32::try_from(raw_id).map_err(|_| "token id is outside u32 range")?;
-            let Some(slot) = id_to_token.get_mut(id as usize) else {
-                return Err(format!("token id {id} is outside vocabulary"));
-            };
-            if slot.replace(token.clone()).is_some() {
-                return Err(format!("duplicate token id {id}"));
-            }
+            entries.push((id, token.clone()));
         }
 
         let mut special_ids = HashSet::new();
@@ -58,18 +53,28 @@ impl WhisperTokenizer {
                 .get("content")
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| format!("added token {id} has no string content"))?;
-            let Some(slot) = id_to_token.get_mut(id as usize) else {
-                return Err(format!("added token id {id} is outside vocabulary"));
-            };
-            if slot.replace(content.to_owned()).is_some() {
-                return Err(format!("duplicate token id {id}"));
-            }
+            entries.push((id, content.to_owned()));
             if token
                 .get("special")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false)
             {
                 special_ids.insert(id);
+            }
+        }
+
+        // The vocabulary size is the number of id slots the file defines; the
+        // ids must be contiguous from zero, so a gap is a malformed vocabulary.
+        let size = entries
+            .iter()
+            .map(|(id, _)| *id as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let mut id_to_token = vec![None; size];
+        for (id, token) in entries {
+            let slot = &mut id_to_token[id as usize];
+            if slot.replace(token).is_some() {
+                return Err(format!("duplicate token id {id}"));
             }
         }
 
@@ -88,6 +93,33 @@ impl WhisperTokenizer {
             id_to_token,
             special_ids,
         })
+    }
+
+    /// Build the committed tokenizer and cross-check its vocabulary size against the record.
+    ///
+    /// The vocabulary size is the number of id slots the committed
+    /// `tokenizer.json` defines; the embedding table's row count is
+    /// `config.vocab_size`, so one comparison covers both.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming both sizes when the tokenizer's vocabulary size
+    /// differs from `config.vocab_size`.
+    pub fn from_config(config: &WhisperModelConfig) -> Result<Self, String> {
+        let tokenizer = Self::from_json(TOKENIZER_JSON)?;
+        let vocab_size = tokenizer.vocab_size();
+        if vocab_size != config.vocab_size as usize {
+            return Err(format!(
+                "tokenizer vocabulary size {vocab_size} does not match config.vocab_size {}",
+                config.vocab_size
+            ));
+        }
+        Ok(tokenizer)
+    }
+
+    /// The number of token ids the vocabulary defines.
+    pub fn vocab_size(&self) -> usize {
+        self.id_to_token.len()
     }
 
     /// Decode IDs using the tokenizer's byte-level decoder and omit special tokens.
@@ -192,9 +224,34 @@ pub fn whisper_tokenizer() -> Result<WhisperTokenizer, String> {
 #[cfg(test)]
 mod tests {
     use super::{whisper_tokenizer, WhisperTokenizer, TOKENIZER_JSON};
+    use crate::config::WhisperModelConfig;
+
+    /// The committed checkpoint's `config.json`, verbatim.
+    const COMMITTED_CONFIG_JSON: &str =
+        include_str!("../../tests/fixtures/whisper-large-v3-turbo/config.json");
 
     fn decoder() -> WhisperTokenizer {
         whisper_tokenizer().expect("committed tokenizer should parse")
+    }
+
+    #[test]
+    fn tokenizer_vocab_matches_config() {
+        let config = WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("the committed config parses");
+        let tokenizer = WhisperTokenizer::from_config(&config)
+            .expect("the committed tokenizer matches the record");
+        assert_eq!(tokenizer.vocab_size(), 51_866);
+    }
+
+    #[test]
+    fn tokenizer_vocab_mismatch_is_refused() {
+        let mut config = WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("the committed config parses");
+        config.vocab_size = 100;
+        let error = WhisperTokenizer::from_config(&config)
+            .expect_err("a mismatching vocabulary is refused");
+        assert!(error.contains("100"), "{error}");
+        assert!(error.contains("51866"), "{error}");
     }
 
     /// Expected strings VERIFIED against `WhisperTokenizer.decode(..., skip_special_tokens=True)`

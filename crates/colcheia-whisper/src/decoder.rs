@@ -1,4 +1,8 @@
 //! Whisper decoder modules, checkpoint state, and incremental cache.
+//!
+//! Every dimension the tree is built to is read from the checkpoint's
+//! configuration record ([`WhisperModelConfig`]); the decoder holds no
+//! checkpoint constant of its own.
 
 mod attention;
 mod block;
@@ -9,39 +13,14 @@ mod tokenizer;
 pub use attention::MultiHeadAttention;
 pub use block::WhisperDecoderBlock;
 pub use cache::{CacheError, KVCache};
-pub use generate::greedy_decode;
+pub use generate::{greedy_decode, greedy_decode_with_length};
 pub use tokenizer::{whisper_tokenizer, WhisperTokenizer};
 
 use burn::module::{Module, Param};
 use burn::nn::{Embedding, EmbeddingConfig, LayerNorm, LayerNormConfig};
 use burn::tensor::{DType, Device, DeviceError, Tensor};
 
-/// Decoder blocks in Whisper-large-v3-turbo.
-pub const N_DECODER_LAYERS: usize = 4;
-
-/// Decoder vocabulary entries.
-pub const VOCAB_SIZE: usize = 51_866;
-
-/// Maximum decoder positions.
-pub const MAX_TARGET_POSITIONS: usize = 448;
-
-/// Start-of-transcript token.
-pub const SOT_TOKEN: u32 = 50_258;
-
-/// End-of-sequence token (also pad).
-pub const EOS_TOKEN: u32 = 50_257;
-
-/// Hidden size (`d_model`) the decoder's production modules are built to.
-pub(crate) const D_MODEL: usize = 1280;
-
-/// Attention heads.
-pub(crate) const N_HEADS: usize = 20;
-
-/// Per-head dimension, `D_MODEL / N_HEADS`.
-pub(crate) const HEAD_DIM: usize = 64;
-
-/// Feed-forward inner size.
-pub(crate) const FFN_DIM: usize = 5120;
+use crate::config::WhisperModelConfig;
 
 /// Whisper's token embedding, learned position table, blocks, and final normalization.
 #[derive(Module, Debug)]
@@ -50,7 +29,7 @@ pub struct WhisperDecoder {
     pub embed_tokens: Embedding,
     /// Learned positional table loaded from the checkpoint.
     pub embed_positions: DecoderPositions,
-    /// Four pre-LN decoder blocks.
+    /// `config.decoder_layers` pre-LN decoder blocks.
     pub layers: Vec<WhisperDecoderBlock>,
     /// Final normalization after all decoder blocks.
     pub layer_norm: LayerNorm,
@@ -59,29 +38,35 @@ pub struct WhisperDecoder {
 /// Wrapped position weights so the module visitor exposes `embed_positions.weight`.
 #[derive(Module, Debug)]
 pub struct DecoderPositions {
-    /// Learned `[448, 1280]` position table from the checkpoint.
+    /// Learned `[max_target_positions, d_model]` position table from the checkpoint.
     pub weight: Param<Tensor<2>>,
 }
 
 impl WhisperDecoder {
-    /// Initialize decoder modules on `device` with F16 parameters.
-    pub fn new(device: &Device) -> Result<Self, DeviceError> {
+    /// Initialize decoder modules on `device` from the checkpoint's record with F16 parameters.
+    ///
+    /// Every dimension — the vocabulary, the hidden width, the positional table,
+    /// the block count and the feed-forward width — comes from `config`. The real
+    /// weights are loaded from the safetensors checkpoint by the weight loader.
+    pub fn new(device: &Device, config: &WhisperModelConfig) -> Result<Self, DeviceError> {
+        let d_model = config.d_model as usize;
         let mut decoder_device = device.clone();
         if decoder_device.settings().float_dtype != burn::tensor::FloatDType::F16 {
             decoder_device.configure(burn::tensor::FloatDType::F16)?;
         }
         Ok(Self {
-            embed_tokens: EmbeddingConfig::new(VOCAB_SIZE, D_MODEL).init(&decoder_device),
+            embed_tokens: EmbeddingConfig::new(config.vocab_size as usize, d_model)
+                .init(&decoder_device),
             embed_positions: DecoderPositions {
                 weight: Param::from_tensor(Tensor::zeros(
-                    [MAX_TARGET_POSITIONS, D_MODEL],
+                    [config.max_target_positions as usize, d_model],
                     (&decoder_device, DType::F16),
                 )),
             },
-            layers: (0..N_DECODER_LAYERS)
-                .map(|_| WhisperDecoderBlock::new(&decoder_device))
+            layers: (0..config.decoder_layers as usize)
+                .map(|_| WhisperDecoderBlock::new(&decoder_device, config))
                 .collect(),
-            layer_norm: LayerNormConfig::new(D_MODEL).init(&decoder_device),
+            layer_norm: LayerNormConfig::new(d_model).init(&decoder_device),
         })
     }
 
@@ -101,9 +86,10 @@ impl WhisperDecoder {
     /// Run a forward pass and observe the embedding output and each block's output.
     ///
     /// Observer index 0 is the token-and-position embedding sum; indices 1 through
-    /// [`N_DECODER_LAYERS`] are the outputs of blocks 0 through 3. The final `layer_norm`
-    /// runs after the last observation, as in the encoder. `cache` follows [`Self::forward`]:
-    /// `None` is the teacher-forced pass, `Some` the incremental step at `cache.len()`.
+    /// `config.decoder_layers` are the outputs of blocks 0 through
+    /// `config.decoder_layers - 1`. The final `layer_norm` runs after the last
+    /// observation, as in the encoder. `cache` follows [`Self::forward`]: `None` is
+    /// the teacher-forced pass, `Some` the incremental step at `cache.len()`.
     pub fn forward_with_layer_observer(
         &self,
         input_ids: Tensor<2, burn::tensor::Int>,
@@ -126,9 +112,11 @@ impl WhisperDecoder {
             return Err(CacheError::InvalidSelfInput);
         }
         let offset = cache.as_ref().map_or(0, |cache| cache.len());
-        let capacity = cache
-            .as_ref()
-            .map_or(MAX_TARGET_POSITIONS, |cache| cache.capacity());
+        // Without a cache the capacity is the positional table's row count.
+        let capacity = cache.as_ref().map_or_else(
+            || self.embed_positions.weight.val().dims()[0],
+            |cache| cache.capacity(),
+        );
         offset
             .checked_add(seq)
             .filter(|end| *end <= capacity)
@@ -158,10 +146,11 @@ impl WhisperDecoder {
     /// Project hidden states to vocabulary logits using the tied token table.
     pub fn logits(&self, hidden_states: Tensor<3>) -> Tensor<3> {
         let weight = self.embed_tokens.weight.val();
+        let [vocab_size, d_model] = weight.dims();
         let [batch, seq, _] = hidden_states.dims();
-        let hidden: Tensor<2> = hidden_states.reshape([batch * seq, D_MODEL]);
+        let hidden: Tensor<2> = hidden_states.reshape([batch * seq, d_model]);
         let logits: Tensor<2> = hidden.matmul(weight.transpose());
-        logits.reshape([batch, seq, VOCAB_SIZE])
+        logits.reshape([batch, seq, vocab_size])
     }
 
     /// Number of decoder blocks.
@@ -176,10 +165,34 @@ pub(crate) mod tests {
     use burn::nn::{EmbeddingConfig, LayerNormConfig};
     use burn::tensor::{DType, Device, Tensor};
 
-    use super::{
-        DecoderPositions, WhisperDecoder, WhisperDecoderBlock, D_MODEL, FFN_DIM, HEAD_DIM,
-        MAX_TARGET_POSITIONS, N_DECODER_LAYERS, N_HEADS, VOCAB_SIZE,
-    };
+    use crate::config::WhisperModelConfig;
+
+    use super::{DecoderPositions, WhisperDecoder, WhisperDecoderBlock};
+
+    /// The committed checkpoint's `config.json`, verbatim.
+    const COMMITTED_CONFIG_JSON: &str =
+        include_str!("../tests/fixtures/whisper-large-v3-turbo/config.json");
+
+    /// The committed checkpoint's own configuration record.
+    fn checkpoint_config() -> WhisperModelConfig {
+        WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("the committed config parses")
+    }
+
+    /// A toy-width twin of the checkpoint record: the checkpoint's field names
+    /// and decoder layer count with 4-wide hidden and feed-forward dimensions and
+    /// a tiny vocabulary so the state-name proof stays cheap.
+    ///
+    /// State names are a property of the field names and the layer count, not of
+    /// the tensor shapes, so the twin's paths are exactly the production tree's.
+    fn toy_config() -> WhisperModelConfig {
+        let mut config = checkpoint_config();
+        config.d_model = 4;
+        config.decoder_ffn_dim = 8;
+        config.decoder_attention_heads = 2;
+        config.vocab_size = 8;
+        config
+    }
 
     #[derive(Default)]
     struct StateNames {
@@ -208,53 +221,34 @@ pub(crate) mod tests {
         visitor.names
     }
 
-    fn toy_decoder(device: &Device) -> WhisperDecoder {
-        let d_model = 4;
-        let ffn_dim = 8;
+    /// A toy decoder built directly from a record (no device configuration), so
+    /// the state-name proof runs on the host `flex` backend.
+    fn toy_decoder(device: &Device, config: &WhisperModelConfig) -> WhisperDecoder {
+        let d_model = config.d_model as usize;
         WhisperDecoder {
-            embed_tokens: EmbeddingConfig::new(8, d_model).init(device),
+            embed_tokens: EmbeddingConfig::new(config.vocab_size as usize, d_model).init(device),
             embed_positions: DecoderPositions {
-                weight: Param::from_tensor(Tensor::zeros([5, d_model], (device, DType::F32))),
+                weight: Param::from_tensor(Tensor::zeros(
+                    [config.max_target_positions as usize, d_model],
+                    (device, DType::F32),
+                )),
             },
-            layers: (0..N_DECODER_LAYERS)
-                .map(|_| WhisperDecoderBlock::with_dimensions(device, d_model, ffn_dim, 2))
+            layers: (0..config.decoder_layers as usize)
+                .map(|_| WhisperDecoderBlock::new(device, config))
                 .collect(),
             layer_norm: LayerNormConfig::new(d_model).init(device),
         }
     }
 
-    /// Decoder vocabularies contain 51,866 values.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(crate) struct DecoderTokenId(pub u32);
-
-    impl TryFrom<i64> for DecoderTokenId {
-        type Error = String;
-
-        fn try_from(value: i64) -> Result<Self, Self::Error> {
-            let token = u32::try_from(value).map_err(|_| "token id is outside u32 range")?;
-            if token as usize >= crate::decoder::VOCAB_SIZE {
-                return Err(format!("token id {token} is outside decoder vocabulary"));
-            }
-            Ok(Self(token))
-        }
-    }
-
-    #[test]
-    fn decoder_token_ids_reject_out_of_vocabulary_values() {
-        assert!(DecoderTokenId::try_from(0).is_ok());
-        assert!(DecoderTokenId::try_from(51_865).is_ok());
-        assert!(DecoderTokenId::try_from(51_866).is_err());
-        assert!(DecoderTokenId::try_from(-1).is_err());
-    }
-
     #[test]
     fn decoder_state_paths_match_every_checkpoint_key_once() {
         let device = Device::flex();
-        let decoder = toy_decoder(&device);
+        let config = toy_config();
+        let decoder = toy_decoder(&device, &config);
         let names = collect_names(&decoder);
-        let expected = checkpoint_paths();
+        let expected = checkpoint_paths(&config);
         assert_eq!(names, expected);
-        assert_eq!(names.len(), 2 + 2 + N_DECODER_LAYERS * 24);
+        assert_eq!(names.len(), 2 + 2 + config.decoder_layers as usize * 24);
         assert!(!names.iter().any(|name| name.ends_with("k_proj.bias")));
         assert_eq!(
             names
@@ -269,10 +263,10 @@ pub(crate) mod tests {
 
     pub(crate) fn module_state_names_for_loader_test() -> Vec<String> {
         let device = Device::flex();
-        collect_names(&toy_decoder(&device))
+        collect_names(&toy_decoder(&device, &toy_config()))
     }
 
-    fn checkpoint_paths() -> Vec<String> {
+    fn checkpoint_paths(config: &WhisperModelConfig) -> Vec<String> {
         let mut paths = vec![
             "embed_tokens.weight".to_owned(),
             "embed_positions.weight".to_owned(),
@@ -305,23 +299,12 @@ pub(crate) mod tests {
             "fc2.weight",
             "fc2.bias",
         ];
-        for layer in 0..N_DECODER_LAYERS {
+        for layer in 0..config.decoder_layers as usize {
             for suffix in per_layer {
                 paths.push(format!("layers.{layer}.{suffix}"));
             }
         }
         paths.sort();
         paths
-    }
-
-    #[test]
-    fn production_decoder_constants_match_checkpoint_dimensions() {
-        assert_eq!(N_DECODER_LAYERS, 4);
-        assert_eq!(HEAD_DIM, 64);
-        assert_eq!(VOCAB_SIZE, 51_866);
-        assert_eq!(MAX_TARGET_POSITIONS, 448);
-        assert_eq!(D_MODEL, 1280);
-        assert_eq!(N_HEADS, 20);
-        assert_eq!(FFN_DIM, 5120);
     }
 }

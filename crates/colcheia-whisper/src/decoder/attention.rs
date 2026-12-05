@@ -18,7 +18,7 @@ use burn::tensor::module::attention;
 use burn::tensor::ops::{AttentionModuleOptions, CausalAlignment};
 use burn::tensor::{Device, Tensor};
 
-use super::{D_MODEL, N_HEADS};
+use crate::config::WhisperModelConfig;
 
 use super::cache::{CacheError, KVCache};
 
@@ -38,13 +38,9 @@ pub struct MultiHeadAttention {
 }
 
 impl MultiHeadAttention {
-    /// Initialize attention projections with the requested hidden and head sizes.
-    pub fn new(device: &Device) -> Self {
-        Self::with_dimensions(device, D_MODEL, N_HEADS)
-    }
-
-    pub(super) fn with_dimensions(device: &Device, d_model: usize, heads: usize) -> Self {
-        let head_dim = d_model / heads;
+    /// Initialize attention projections from the checkpoint's record.
+    pub fn new(device: &Device, config: &WhisperModelConfig) -> Self {
+        let d_model = config.d_model as usize;
         Self {
             q_proj: LinearConfig::new(d_model, d_model).init(device),
             k_proj: LinearConfig::new(d_model, d_model)
@@ -52,8 +48,8 @@ impl MultiHeadAttention {
                 .init(device),
             v_proj: LinearConfig::new(d_model, d_model).init(device),
             out_proj: LinearConfig::new(d_model, d_model).init(device),
-            heads,
-            head_dim,
+            heads: config.decoder_attention_heads as usize,
+            head_dim: config.decoder_head_dim(),
         }
     }
 
