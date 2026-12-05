@@ -221,9 +221,27 @@ pub fn whisper_tokenizer() -> Result<WhisperTokenizer, String> {
     WhisperTokenizer::from_json(TOKENIZER_JSON)
 }
 
+/// Turn generated token ids into text through the checkpoint's tokenizer, checked
+/// against the record.
+///
+/// The harnesses' decode paths call this rather than [`whisper_tokenizer`]: they
+/// hold the checkpoint record, so the tokenizer's vocabulary size is cross-checked
+/// against `config.vocab_size` before any id is turned into text. A checkpoint
+/// whose configuration names a different vocabulary is refused rather than decoded
+/// through the wrong table.
+///
+/// # Errors
+///
+/// Returns the tokenizer's parse error, the vocabulary-size mismatch error from
+/// [`WhisperTokenizer::from_config`], or a decode error for an id outside the
+/// vocabulary.
+pub fn decode_transcript(config: &WhisperModelConfig, token_ids: &[u32]) -> Result<String, String> {
+    WhisperTokenizer::from_config(config)?.decode(token_ids)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{whisper_tokenizer, WhisperTokenizer, TOKENIZER_JSON};
+    use super::{decode_transcript, whisper_tokenizer, WhisperTokenizer, TOKENIZER_JSON};
     use crate::config::WhisperModelConfig;
 
     /// The committed checkpoint's `config.json`, verbatim.
@@ -252,6 +270,31 @@ mod tests {
             .expect_err("a mismatching vocabulary is refused");
         assert!(error.contains("100"), "{error}");
         assert!(error.contains("51866"), "{error}");
+    }
+
+    /// The refusal is reachable from the decode path: `decode_transcript` is the
+    /// harnesses' transcript step, and a configuration whose `vocab_size` differs
+    /// from the committed tokenizer's is refused naming both values before any id
+    /// is turned into text.
+    #[test]
+    fn decode_transcript_refuses_a_mismatched_vocabulary_before_decoding() {
+        let mut config = WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("the committed config parses");
+        config.vocab_size = 51865;
+        let error = decode_transcript(&config, &[50_258, 50_259, 50_360, 50_364])
+            .expect_err("a config whose vocabulary differs is refused");
+        assert!(
+            error.contains("51865"),
+            "the error names the record's size: {error}"
+        );
+        assert!(
+            error.contains("51866"),
+            "the error names the tokenizer's size: {error}"
+        );
+        assert!(
+            error.contains("tokenizer vocabulary size"),
+            "the error is the vocabulary cross-check: {error}"
+        );
     }
 
     /// Expected strings VERIFIED against `WhisperTokenizer.decode(..., skip_special_tokens=True)`

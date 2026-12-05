@@ -16,6 +16,12 @@ Run the ignored encoder smoke test in a throwaway ROCm container. Set
 `WHISPER_IMAGE` to the pinned ROCm image. `WHISPER_GPU_GID` is the host group
 that can access `/dev/kfd` and `/dev/dri`.
 
+`whisper-conform` refuses a checkpoint whose `config.json` sha256 is not the one
+`golden/PROVENANCE.json` records: the expected shapes it reads from the record
+belong to the committed golden fixture, so the guard names both hashes and exits
+before any sub-test runs a forward. The field is the generator's `config_sha256`
+(`scripts/make_golden.py` records it beside `model_revision`).
+
 The smoke-test container has a 6 GiB memory limit and no swap allowance. Its
 watchdog aborts at the 3 GiB process-tree RSS budget or 6 GiB of GTT growth
 (whichever is reached first); the host must have at least 40 GiB
@@ -53,6 +59,18 @@ non-device checkpoint test in one host command:
 WHISPER_CHECKPOINT=<checkpoint dir> \
   cargo test --locked -p colcheia-whisper --no-default-features -- \
   --ignored --skip zero_mel_forward_produces_finite_encoder_output
+```
+
+That command also runs the second-configuration state-name proof
+(`second_checkpoint_state_names_match_reference`): it builds the encoder and
+decoder from the committed `openai/whisper-small` configuration and compares the
+module tree's state paths against the reference's own `state_dict()` keys
+(committed under `golden/second_config/`). It reads the fixture and needs no
+`WHISPER_CHECKPOINT`; run it alone with:
+
+```sh
+cargo test --locked -p colcheia-whisper --no-default-features -- \
+  --ignored second_checkpoint_state_names_match_reference
 ```
 
 Then the device smoke test alone, in the throwaway ROCm container:

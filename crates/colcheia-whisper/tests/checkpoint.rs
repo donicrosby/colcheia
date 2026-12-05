@@ -3,10 +3,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use burn::module::{Module, ModuleVisitor, Param};
-use burn::tensor::{Device, Tensor};
+use burn::tensor::{Device, FloatDType, Tensor};
 use burn_store::burn_pack::{Bytes, DType as PackDType, Tensor as PackTensor};
 use burn_store::{KeyRemapper, StoreTensor};
-use colcheia_whisper::{load_decoder, load_encoder, WhisperModelConfig};
+use colcheia_whisper::{
+    load_decoder, load_encoder, WhisperDecoder, WhisperEncoder, WhisperModelConfig,
+};
 
 fn checkpoint_file() -> PathBuf {
     std::env::var_os("WHISPER_CHECKPOINT")
@@ -245,5 +247,146 @@ fn checkpoint_header_and_flex_load_cover_every_module_path() {
         decoder_keys.len(),
         decoder_names.len(),
         encoder_names.len() + decoder_names.len(),
+    );
+}
+
+/// The first element of the symmetric difference between two name sets.
+fn first_difference(left: &BTreeSet<String>, right: &BTreeSet<String>) -> Option<String> {
+    if let Some(name) = left.difference(right).next() {
+        return Some(format!("checkpoint-only {name}"));
+    }
+    right
+        .difference(left)
+        .next()
+        .map(|name| format!("module-only {name}"))
+}
+
+/// Assert that `checkpoint_keys`, remapped by `remapper`, are exactly `module_names`.
+fn assert_names_match(
+    context: &str,
+    checkpoint_keys: &[String],
+    module_names: &[String],
+    remapper: KeyRemapper,
+) {
+    let mapped = remap_keys(checkpoint_keys, remapper);
+    let mapped_names: BTreeSet<String> = mapped.iter().cloned().collect();
+    let module_set: BTreeSet<String> = module_names.iter().cloned().collect();
+    if let Some(difference) = first_difference(&mapped_names, &module_set) {
+        panic!(
+            "{context}: first difference {difference} (checkpoint {} names, module {} names)",
+            mapped_names.len(),
+            module_set.len()
+        );
+    }
+    assert_eq!(
+        mapped.len(),
+        checkpoint_keys.len(),
+        "{context}: every checkpoint key is remapped"
+    );
+    assert_eq!(
+        mapped_names.len(),
+        mapped.len(),
+        "{context}: remapped paths are unique"
+    );
+    assert_eq!(
+        module_set.len(),
+        module_names.len(),
+        "{context}: module paths are unique"
+    );
+    assert_eq!(
+        mapped_names.len(),
+        module_set.len(),
+        "{context}: equal counts"
+    );
+    assert_eq!(mapped_names, module_set, "{context}: equal sets");
+}
+
+/// The reference's own `state_dict()` keys for `openai/whisper-small`, compared
+/// against the module tree the engine builds from the same configuration.
+///
+/// Nine fields differ from the committed checkpoint (layer counts, head counts,
+/// vocabulary, `d_model`, both feed-forward widths and `num_mel_bins`); the
+/// module tree is built through the record with all nine. The frontend is not
+/// constructed — whisper-small's 80 mel bins are refused by the embedded
+/// filterbank by design — so only the encoder and decoder module trees are
+/// compared. `proj_out.weight` in the fixture is the tied output projection the
+/// reference lists beside the embedding it is tied to; a saved checkpoint stores
+/// the weight once and the engine has no separate output-projection module, so
+/// the alias is dropped before the comparison (design, "No separate
+/// output-projection module").
+#[test]
+#[ignore = "host Flex backend; reads the committed whisper-small state-name fixture"]
+fn second_checkpoint_state_names_match_reference() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fixture = manifest.join("golden/second_config/state_names.json");
+    let text = std::fs::read_to_string(&fixture).expect("read the second-config fixture");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("the fixture parses");
+    let keys: Vec<String> = value["state_dict_keys"]
+        .as_array()
+        .expect("state_dict_keys is an array")
+        .iter()
+        .map(|key| key.as_str().expect("a state name is a string").to_owned())
+        .collect();
+
+    let config = WhisperModelConfig::from_json_file(
+        manifest.join("tests/fixtures/whisper-small/config.json"),
+    )
+    .expect("the whisper-small config parses through the record");
+    assert_eq!(config.d_model, 768);
+    assert_eq!(config.encoder_layers, 12);
+    assert_eq!(config.decoder_layers, 12);
+    assert_eq!(config.encoder_attention_heads, 12);
+    assert_eq!(config.decoder_attention_heads, 12);
+    assert_eq!(config.encoder_ffn_dim, 3072);
+    assert_eq!(config.decoder_ffn_dim, 3072);
+    assert_eq!(config.vocab_size, 51865);
+    assert_eq!(config.num_mel_bins, 80);
+
+    let mut device = Device::flex();
+    device
+        .configure(FloatDType::F16)
+        .expect("configure the Flex device to F16 before building the modules");
+    let encoder = WhisperEncoder::new(&device, &config);
+    let decoder =
+        WhisperDecoder::new(&device, &config).expect("the decoder builds from the record");
+    let encoder_names = module_names(&encoder);
+    let decoder_names = module_names(&decoder);
+
+    let (encoder_keys, rest): (Vec<String>, Vec<String>) = keys
+        .iter()
+        .cloned()
+        .partition(|key| key.starts_with("model.encoder."));
+    let (decoder_keys, other): (Vec<String>, Vec<String>) = rest
+        .iter()
+        .cloned()
+        .partition(|key| key.starts_with("model.decoder."));
+    assert_eq!(
+        other,
+        vec!["proj_out.weight".to_owned()],
+        "only the tied output projection is outside the module tree"
+    );
+
+    assert_names_match(
+        "encoder",
+        &encoder_keys,
+        &encoder_names,
+        key_remapper("model.encoder.", true),
+    );
+    assert_names_match(
+        "decoder",
+        &decoder_keys,
+        &decoder_names,
+        key_remapper("model.decoder.", false),
+    );
+
+    assert_eq!(
+        encoder_names.len(),
+        7 + config.encoder_layers as usize * 15,
+        "the engine's encoder module paths are the encoder formula"
+    );
+    assert_eq!(
+        decoder_names.len(),
+        4 + config.decoder_layers as usize * 24,
+        "the engine's decoder module paths are the decoder formula"
     );
 }

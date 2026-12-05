@@ -1,4 +1,5 @@
 {
+  "config_sha256": "c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a",
   "decoder": {
     "begin_suppress_tokens": [
       220,
