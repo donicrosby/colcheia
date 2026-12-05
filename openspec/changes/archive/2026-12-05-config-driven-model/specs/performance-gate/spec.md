@@ -9,12 +9,12 @@ and never stacked inside an encoder layer.
 #### Scenario: Twelve cells at the original pins
 - **WHEN** the gate runs over the three shapes at batch 1, 4, 8 and 16
 - **THEN** the shapes are projection (K = config.d_model 1280, N = 1280), MLP up (K = 1280, N = config.encoder_ffn_dim 5120) and MLP down (K = 5120, N = 1280), with M = batch × config.max_source_positions 1500, each cell counted as 2 × M × K × N operations (4.915 GFLOPs for the projection shape at batch 1, 314.573 GFLOPs for each MLP shape at batch 16), batches 4 and 16 gated
-- Proved by: `spikes/001-gemm-parity/RESULTS.md` at the evidence repository's pin (twelve rows) and `spikes/001-gemm-parity/src/main.rs` (the flop count)
+- Proved by: the GEMM parity spike's record, measured 2026-11-27 on the Strix Halo gfx1151 (baseline torch 2.10.0+rocm7.13.0a20260513 on HIP 7.13.26183; candidate cubecl 0.11.4, cubek 0.3.1, Rust 1.98.1): twelve rows, one per shape × batch, each cell's operations counted as 2 × M × K × N by its harness
 
 #### Scenario: Six gated cells at the bumped pins
 - **WHEN** the gate was re-run at the bumped pins
 - **THEN** the three shapes were timed at batch 4 and batch 16 for the verdict, and batch 1 and 8 were recorded without being gated
-- Proved by: `spikes/013-pin-bump/README.md`, the perf gate table and "What was not measured"
+- Proved by: the pin-bump spike's record, measured 2026-12-01 on the same box and image at the bumped pins: its perf gate table times the three shapes at batch 4 and 16, and its not-measured note records batch 1 and 8 as recorded but ungated
 
 ### Requirement: Kernel comparisons outside the gate always run and record ratios only
 
@@ -26,17 +26,17 @@ timing and repetition discipline SHALL apply.
 #### Scenario: Stem conv1d cases and decode shapes
 - **WHEN** conv1d and decode-shaped GEMM are compared
 - **THEN** conv1d covers the two stem cases (config.num_mel_bins → config.d_model, kernel 3, stride 1; config.d_model → config.d_model, kernel 3, stride 2), and the forty decode-shaped GEMM cells use M = tokens per sequence × batch over the four decoder shapes
-- Proved by: `spikes/002-attention-conv-stft-parity/RESULTS.md`
+- Proved by: the kernel-comparison spike's record (measured 2026-11-27 on the same box): the two stem conv1d cases at batch 8 and the forty decode-shaped GEMM cells over the four decoder shapes
 
 #### Scenario: Four kernel types recorded at the original pins
 - **WHEN** the kernel comparisons ran at the original pins
 - **THEN** attention, conv1d, STFT and decode-shaped GEMM each recorded ratios with no threshold, and the verdict carried one line per type
-- Proved by: `spikes/perf-gate-results.md` and `spikes/002-attention-conv-stft-parity/RESULTS.md`
+- Proved by: the consolidated perf-gate verdict and the kernel-comparison spike's record (2026-11-27): attention, conv1d, STFT and decode-shaped GEMM each recorded a median ratio with no threshold — 0.80, 0.02, 0.89 and 0.73 — and the verdict carried one line per type
 
 #### Scenario: Forty decode-shaped cells
 - **WHEN** the decode-shaped GEMMs ran
 - **THEN** forty cells covered tokens per sequence {1, 2, 4, 8, 16} × batch {1, 4} over the four decoder shapes
-- Proved by: `spikes/002-attention-conv-stft-parity/RESULTS.md`, the forty-row GEMM table
+- Proved by: the kernel-comparison spike's record (measured 2026-11-27), its forty-row GEMM table: tokens per sequence {1, 2, 4, 8, 16} × batch {1, 4} over the four decoder shapes
 
 ### Requirement: Attention comparison records both strategies and takes the faster median
 
@@ -51,7 +51,7 @@ recorded, an unavailable variant with its error.
 #### Scenario: One strategy launchable
 - **WHEN** attention was compared at batch 4 and batch 16
 - **THEN** `Unit` ran at 0.809 and 0.785 of torch SDPA, `BlackboxAccelerated` was recorded as unavailable with its error, and the plane size was 32
-- Proved by: `spikes/002-attention-conv-stft-parity/RESULTS.md`, "Attention strategy variants"
+- Proved by: the kernel-comparison spike's record (measured 2026-11-27), its strategy-variant tables: `Unit` ran at 0.809 of torch SDPA at batch 4 and 0.785 at batch 16, `BlackboxAccelerated` was recorded as unavailable with its error ("Stage seq_q must divide problem seq_q"), the attention autotune key was recorded, and the device plane size was 32
 
 ### Requirement: Encoder-line baseline is the CTranslate2 encoder-only forward
 
