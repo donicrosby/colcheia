@@ -141,7 +141,7 @@ longer crossed at batch 1 and is at the line at batch 16). Every attention
 figure in this breakdown is the composed fallback's: with the autotune
 feature off the default `AttentionStrategy` is `Fallback`, which
 materializes the scores, not the fused tile-DSL routine
-(`spec/m1-whisper-encoder.md` §4.4, build attribution, 2026-12-04).
+(`openspec/specs/whisper-encoder/spec.md`, build attribution, 2026-12-04).
 
 ### Projection check
 
@@ -488,7 +488,7 @@ op, the output projection) is about four fifths of the block. The final
 LayerNorm is noise at both batches. Every attention figure in this breakdown
 is the composed fallback's — the autotune-off build's default strategy, which
 materializes the scores, not the fused tile-DSL routine
-(`spec/m1-whisper-encoder.md` §4.4, 2026-12-04).
+(`openspec/specs/whisper-encoder/spec.md`, 2026-12-04).
 
 Spec §7.4's stem reversal line is 300 ms (1.0 % of 30 s) at batch 1 or 16: the
 stem measures 0.305 s at batch 1 and 4.390 s at batch 16, so the line is

@@ -146,7 +146,7 @@ each GPU-holding container.
 The runner SHALL gate the measurement on no GPU-device-holding container other
 than the arm's own exceeding 10 % CPU, retrying every 2 s for up to 180 s and
 refusing otherwise. `gpu_busy_percent` SHALL be recorded and never gated,
-because a resident HIP context holds it at 100 on this device while the clock
+because an idle resident context can hold it at its maximum while the clock
 idles.
 
 #### Scenario: A busy co-tenant blocks the measurement

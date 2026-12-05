@@ -259,7 +259,7 @@ candidate reported `cubecl_hip_sys_version` 7.14.6085002 (record).
   cache pair for the greedy decode.
 - `crates/colcheia-whisper/src/encoder/stem.rs`: the stem as an F32 unfold plus
   one matmul per convolution, the construction the second encoder-line record
-  measured (design and its VERIFIED line in `spec/m1-whisper-encoder.md`).
+  measured (the design and its VERIFIED line in the encoder backfill's `design.md`).
 - The gate arithmetic itself is computed by the evidence repository's harness
   (`spikes/001-gemm-parity/run_spike.py`); nothing in this repository computes
   the GEMM gate.
@@ -616,7 +616,7 @@ is closed; the block loop is now essentially the whole forward, and inside a
 block the attention branch is about four fifths. Every attention figure in
 both breakdowns is the composed fallback's: with the autotune feature off the
 default attention strategy is `Fallback`, which materializes the scores, not
-the fused tile-DSL routine (`spec/m1-whisper-encoder.md`, build attribution).
+the fused tile-DSL routine (`openspec/specs/whisper-encoder/spec.md`, build attribution).
 
 ### Decoder line: decision ASSESS for the decoder (2026-12-04)
 
@@ -705,7 +705,8 @@ batch and on the decoder line, is written not measured.
 
 The first three rows are `spikes/perf-gate-results.md` (generated from the
 committed per-cell JSON and the gate summary) and `notes/roadmap-replan.md`;
-the last three are the addenda in `spec/perf-gate.md` and the sections of
+the last three are the records in this document (the gate's addenda) and the
+sections of
 `crates/colcheia-whisper/results/rtf.md` cited above.
 
 ## History

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Generate the committed Whisper conformance golden fixture under `golden/`.
 
-The fixture is the reference side of the conformance harness (spec
-`spec/m1-whisper-encoder.md` §6 and `spec/m2.1-whisper-decoder.md` §6). It is
+The fixture is the reference side of the conformance harness
+(`openspec/specs/conformance-harness/spec.md`). It is
 generated once from the pinned reference stack and committed; this script
 regenerates it byte-for-byte and asserts every recorded sha256 on every run, so a
 drift in the environment or the code is caught here rather than in the harness.

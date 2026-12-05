@@ -200,7 +200,7 @@ encoder figure is on the autotune-off build.
   reads `[fft,hip,persistence,std]` and the resolved package list carries no
   fusion crate
 - Proved by: that command as recorded in the build attribution of
-  `spec/m1-whisper-encoder.md`; not re-run for this change
+  `openspec/changes/archive/2026-12-05-whisper-encoder/design.md`; not re-run for this change
 
 #### Scenario: The timing summary names its build
 - **WHEN** `whisper-rtf` writes its summary

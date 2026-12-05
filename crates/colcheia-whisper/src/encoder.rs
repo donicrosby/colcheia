@@ -1,7 +1,7 @@
 //! The Whisper encoder: log-mel in, encoder hidden states out.
 //!
-//! The tree mirrors the checkpoint key hierarchy (spec
-//! `spec/m1-whisper-encoder.md` §4.2–§4.5, §4.6): `stem`, `embed_positions`,
+//! The tree mirrors the checkpoint key hierarchy (`openspec/specs/whisper-encoder/spec.md`
+//! and `openspec/specs/whisper-checkpoint-loader/spec.md`): `stem`, `embed_positions`,
 //! `layers.{n}` and the final `layer_norm`.
 
 use burn::module::{Module, Param};

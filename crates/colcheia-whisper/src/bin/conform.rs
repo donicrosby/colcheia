@@ -1,4 +1,4 @@
-//! The conformance harness binary (spec `spec/m1-whisper-encoder.md` §6).
+//! The conformance harness binary (`openspec/specs/conformance-harness/spec.md`).
 //!
 //! Conformance subcommands print a JSON summary to stdout, write their candidate tensor under
 //! `results/raw/<subcommand>/<run-id>/`, and exit nonzero on failure:

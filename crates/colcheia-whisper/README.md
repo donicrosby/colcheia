@@ -171,7 +171,7 @@ and batch-16 tables, the breakdown and the peaks. Every attention figure in
 the record is the composed fallback's: with the Burn-CubeCL attention
 autotuner disabled (`--no-default-features`), the default attention strategy
 is the fallback, which materializes the scores, not the fused tile-DSL
-routine (`spec/m1-whisper-encoder.md` §4.4, build attribution, 2026-12-04).
+routine (`openspec/specs/whisper-encoder/spec.md`, build attribution, 2026-12-04).
 
 `whisper-rtf decode` measures the decoder line: the same window's encoder
 forward plus the production greedy decode of the fixture's 444 tokens against

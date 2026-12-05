@@ -110,15 +110,11 @@ different conditions whose gap is not yet explained.
 - **THEN** its 117.8 ms per step (52.285 s for 444 steps) is labelled an unoptimized-binary figure against the release harness's 12.737 ms, the same quantity 9.2× apart, and the cause of the harness-versus-conform warm gap is listed as not measured
 - Proved by: `results/rtf.md`, "The step against the conformance record"; `results/conformance.md`, "End-to-end greedy transcription through the production loop"
 
-### Requirement: Every decoder-line rep carries the benchmark protocol and the co-tenant snapshot
+### Requirement: A decoder-line repetition runs alone on the accelerator
 
-Each timed rep MUST run alone on the GPU after a ten-call warm-up per arm, be
-one of at least five repetitions reported as min and median, and record `docker
-stats --no-stream` for the GPU-holding containers plus `mem_info_vram_used`,
-`mem_info_gtt_used` and `gpu_busy_percent`. The busy counter MUST be recorded
-and never gated (a resident HIP context holds it at 100 on this box); the
-quiet-window gate MUST be no GPU-device-holding co-tenant above 10 % CPU and no
-other bench or build.
+Each timed decoder-line repetition MUST run with no other work on the
+accelerator, after a ten-call warm-up of each arm, under the measurement
+protocol's rules for repetitions, the co-tenant snapshot and the quiet window.
 
 #### Scenario: Co-tenant record for the decoder line
 - **WHEN** the five candidate and five baseline reps are snapshotted
