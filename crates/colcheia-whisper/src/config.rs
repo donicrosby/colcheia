@@ -33,6 +33,14 @@ fn default_gelu() -> String {
     "gelu".to_owned()
 }
 
+/// The reference default for `max_length` at transformers 4.57.3.
+///
+/// `GenerationConfig.__init__` pops the key with a default of 20:
+/// `self.max_length = kwargs.pop("max_length", 20)`.
+fn default_max_length() -> u32 {
+    20
+}
+
 /// The model dimensions and construction flags a checkpoint's `config.json` names.
 ///
 /// Required fields carry the checkpoint's types; optional fields take the
@@ -201,11 +209,21 @@ pub struct WhisperGenerationConfig {
     #[serde(default)]
     pub forced_decoder_ids: Vec<(i64, Option<i64>)>,
     /// Maximum generated length.
-    #[serde(default)]
+    ///
+    /// Absent from the file, the reference default at transformers 4.57.3
+    /// (`GenerationConfig.__init__`) is 20:
+    /// `self.max_length = kwargs.pop("max_length", 20)`.
+    #[serde(default = "default_max_length")]
     pub max_length: u32,
-    /// The token that disables timestamp output.
+    /// The token that disables timestamp output, as the file carries it.
+    ///
+    /// The reference default at transformers 4.57.3
+    /// (`GenerationConfig.__init__`) sets this attribute only when the file
+    /// carries the key (a plain `setattr` of the remaining kwargs, no
+    /// default), so its absence is modelled as `None`: [`Self::forced_prefix`]
+    /// refuses rather than fabricating a token id.
     #[serde(default)]
-    pub no_timestamps_token_id: u32,
+    pub no_timestamps_token_id: Option<u32>,
     /// Language token to id.
     #[serde(default)]
     pub lang_to_id: BTreeMap<String, u32>,
@@ -260,15 +278,20 @@ impl WhisperGenerationConfig {
     /// # Errors
     ///
     /// Returns [`ConfigError::Prefix`] when the language or task table lacks the
-    /// token the production prefix needs.
+    /// token the production prefix needs, and
+    /// [`ConfigError::NoTimestampsTokenAbsent`] when the file carries no
+    /// `no_timestamps_token_id`.
     pub fn forced_prefix(&self) -> Result<Vec<u32>, ConfigError> {
         let language = self.lookup(&self.lang_to_id, PRODUCTION_LANGUAGE, "lang_to_id")?;
         let task = self.lookup(&self.task_to_id, PRODUCTION_TASK, "task_to_id")?;
+        let no_timestamps = self
+            .no_timestamps_token_id
+            .ok_or(ConfigError::NoTimestampsTokenAbsent)?;
         Ok(vec![
             self.decoder_start_token_id,
             language,
             task,
-            self.no_timestamps_token_id,
+            no_timestamps,
         ])
     }
 
@@ -314,20 +337,7 @@ impl WhisperCheckpointConfig {
         let model = WhisperModelConfig::from_json_file(dir.join("config.json"))?;
         let generation =
             WhisperGenerationConfig::from_json_file(dir.join("generation_config.json"))?;
-        if model.decoder_start_token_id != generation.decoder_start_token_id {
-            return Err(ConfigError::TokenMismatch {
-                field: "decoder_start_token_id",
-                model: model.decoder_start_token_id,
-                generation: generation.decoder_start_token_id,
-            });
-        }
-        if model.eos_token_id != generation.eos_token_id {
-            return Err(ConfigError::TokenMismatch {
-                field: "eos_token_id",
-                model: model.eos_token_id,
-                generation: generation.eos_token_id,
-            });
-        }
+        validate_token_agreement(&model, &generation)?;
         Ok(Self { model, generation })
     }
 }
@@ -422,14 +432,20 @@ pub fn cross_check_header(
     if encoder_keys != expected_encoder {
         return Err(ConfigError::HeaderKeyCount {
             group: "encoder",
-            expected: expected_encoder,
+            field: "encoder_layers",
+            base: 7,
+            per_layer: 15,
+            layers: config.encoder_layers,
             actual: encoder_keys,
         });
     }
     if decoder_keys != expected_decoder {
         return Err(ConfigError::HeaderKeyCount {
             group: "decoder",
-            expected: expected_decoder,
+            field: "decoder_layers",
+            base: 4,
+            per_layer: 24,
+            layers: config.decoder_layers,
             actual: decoder_keys,
         });
     }
@@ -504,6 +520,32 @@ fn parse_model_config(json: &str, origin: &Path) -> Result<WhisperModelConfig, C
         })?;
     config.validate()?;
     Ok(config)
+}
+
+/// Refuse when the model and generation records name different start or end tokens.
+///
+/// # Errors
+///
+/// [`ConfigError::TokenMismatch`] for the first start or end token that differs.
+fn validate_token_agreement(
+    model: &WhisperModelConfig,
+    generation: &WhisperGenerationConfig,
+) -> Result<(), ConfigError> {
+    if model.decoder_start_token_id != generation.decoder_start_token_id {
+        return Err(ConfigError::TokenMismatch {
+            field: "decoder_start_token_id",
+            model: model.decoder_start_token_id,
+            generation: generation.decoder_start_token_id,
+        });
+    }
+    if model.eos_token_id != generation.eos_token_id {
+        return Err(ConfigError::TokenMismatch {
+            field: "eos_token_id",
+            model: model.eos_token_id,
+            generation: generation.eos_token_id,
+        });
+    }
+    Ok(())
 }
 
 fn expect_false(field: &'static str, value: bool) -> Result<(), ConfigError> {
@@ -588,14 +630,22 @@ pub enum ConfigError {
         /// The token key that is absent.
         key: String,
     },
+    /// The generation config carries no `no_timestamps_token_id`.
+    NoTimestampsTokenAbsent,
     /// The safetensors header could not be read.
     Header(String),
     /// The safetensors header key count differs from the formula.
     HeaderKeyCount {
         /// The tensor group, `"encoder"` or `"decoder"`.
         group: &'static str,
-        /// The count the configuration implies.
-        expected: usize,
+        /// The configured layer-count field, `"encoder_layers"` or `"decoder_layers"`.
+        field: &'static str,
+        /// The fixed top-level key count in the group's formula.
+        base: usize,
+        /// The per-layer key count in the group's formula.
+        per_layer: usize,
+        /// The configured layer count.
+        layers: u32,
         /// The count the header holds.
         actual: usize,
     },
@@ -650,15 +700,27 @@ impl fmt::Display for ConfigError {
             Self::Prefix { table, key } => {
                 write!(f, "{table}: missing the {key:?} entry")
             }
+            Self::NoTimestampsTokenAbsent => {
+                write!(
+                    f,
+                    "no_timestamps_token_id: absent from generation_config.json"
+                )
+            }
             Self::Header(message) => write!(f, "safetensors header: {message}"),
             Self::HeaderKeyCount {
                 group,
-                expected,
+                field,
+                base,
+                per_layer,
+                layers,
                 actual,
-            } => write!(
-                f,
-                "safetensors header: {group} keys expected {expected}, got {actual}"
-            ),
+            } => {
+                let expected = *base + *layers as usize * *per_layer;
+                write!(
+                    f,
+                    "safetensors header: {group} keys expected {base} + {layers} × {per_layer} = {expected} ({field} {layers}), got {actual}"
+                )
+            }
             Self::HeaderShape {
                 key,
                 expected,
@@ -776,6 +838,98 @@ mod tests {
             generation.forced_prefix().expect("prefix resolves"),
             vec![50258, 50259, 50360, 50364]
         );
+    }
+
+    /// A generation config parsed from the committed file with `mutate` applied.
+    fn mutated_generation(
+        mutate: impl FnOnce(&mut serde_json::Value),
+    ) -> Result<WhisperGenerationConfig, ConfigError> {
+        let mut value: serde_json::Value = serde_json::from_str(COMMITTED_GENERATION_JSON)
+            .expect("committed generation config parses");
+        mutate(&mut value);
+        WhisperGenerationConfig::from_json_str(
+            &serde_json::to_string(&value).expect("re-serialize"),
+        )
+    }
+
+    #[test]
+    fn missing_max_length_defaults_to_20() {
+        let generation = mutated_generation(|value| {
+            value
+                .as_object_mut()
+                .expect("generation config is an object")
+                .remove("max_length");
+        })
+        .expect("the generation config parses without max_length");
+        assert_eq!(generation.max_length, 20);
+    }
+
+    #[test]
+    fn missing_no_timestamps_token_id_is_refused_at_prefix() {
+        let generation = mutated_generation(|value| {
+            value
+                .as_object_mut()
+                .expect("generation config is an object")
+                .remove("no_timestamps_token_id");
+        })
+        .expect("the generation config parses without the no-timestamps token");
+        assert_eq!(generation.no_timestamps_token_id, None);
+        let error = generation
+            .forced_prefix()
+            .expect_err("the prefix refuses when the no-timestamps token is absent");
+        assert_eq!(error, ConfigError::NoTimestampsTokenAbsent);
+        assert!(
+            error.to_string().contains("no_timestamps_token_id"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn prefix_missing_task_entry_is_refused() {
+        let generation = mutated_generation(|value| {
+            value["task_to_id"]
+                .as_object_mut()
+                .expect("task_to_id is an object")
+                .remove("transcribe");
+        })
+        .expect("the generation config parses without the transcribe entry");
+        let error = generation
+            .forced_prefix()
+            .expect_err("the prefix refuses when the task table lacks an entry");
+        assert_eq!(
+            error,
+            ConfigError::Prefix {
+                table: "task_to_id",
+                key: "transcribe".to_owned(),
+            }
+        );
+        let message = error.to_string();
+        assert!(message.contains("task_to_id"), "{message}");
+        assert!(message.contains("transcribe"), "{message}");
+    }
+
+    #[test]
+    fn generation_token_mismatch_is_refused() {
+        let model = WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("the committed config parses");
+        let generation = mutated_generation(|value| {
+            value["eos_token_id"] = serde_json::Value::from(1u32);
+        })
+        .expect("the generation config parses with a changed eos token");
+        let error = validate_token_agreement(&model, &generation)
+            .expect_err("differing tokens are refused");
+        assert_eq!(
+            error,
+            ConfigError::TokenMismatch {
+                field: "eos_token_id",
+                model: 50257,
+                generation: 1,
+            }
+        );
+        let message = error.to_string();
+        assert!(message.contains("eos_token_id"), "{message}");
+        assert!(message.contains("50257"), "{message}");
+        assert!(message.contains("1"), "{message}");
     }
 
     #[test]
@@ -964,11 +1118,18 @@ mod tests {
             error,
             ConfigError::HeaderKeyCount {
                 group: "encoder",
-                expected: 487,
+                field: "encoder_layers",
+                base: 7,
+                per_layer: 15,
+                layers: 32,
                 actual: 457,
             }
         );
-        assert!(error.to_string().contains("487"), "{error}");
+        let message = error.to_string();
+        assert!(message.contains("encoder_layers"), "{message}");
+        assert!(message.contains("32"), "{message}");
+        assert!(message.contains("7 + 32 × 15 = 487"), "{message}");
+        assert!(message.contains("got 457"), "{message}");
     }
 
     #[test]
