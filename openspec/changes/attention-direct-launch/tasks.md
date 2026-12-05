@@ -10,7 +10,7 @@ autotune off, alone on the GPU, under the memory probe.
 
 ## Stage 1 — the module, the manifest and the call sites
 
-- [ ] Add the cubek dependency to `crates/colcheia-whisper/Cargo.toml`:
+- [x] Add the cubek dependency to `crates/colcheia-whisper/Cargo.toml`:
   `cubek = { git = "https://github.com/tracel-ai/cubek", rev =
   "736edc96064e5a5e8ac3cd19d47dd41dfef842dd", default-features = false,
   features = ["attention", "attention-tiled", "matmul", "std", "stdlib"] }` —
@@ -23,7 +23,7 @@ autotune off, alone on the GPU, under the memory probe.
   `git grep -n 'cubek' HEAD -- crates/colcheia-whisper/Cargo.toml` prints the
   dependency line.
 
-- [ ] Implement `crates/colcheia-whisper/src/attention_direct.rs` and register
+- [x] Implement `crates/colcheia-whisper/src/attention_direct.rs` and register
   it in `src/lib.rs`: the entry mirrors burn's public attention signature
   `(query, key, value, mask, attn_bias, cache, options)`; a served-check
   declines any mask, bias, cache or softcap and a visibility burn's tile path
@@ -43,7 +43,7 @@ autotune off, alone on the GPU, under the memory probe.
   sequence literal anywhere in the module. Gate:
   `git cat-file -e HEAD:crates/colcheia-whisper/src/attention_direct.rs`.
 
-- [ ] Move both call sites to the module:
+- [x] Move both call sites to the module:
   `crates/colcheia-whisper/src/encoder/block.rs` and
   `crates/colcheia-whisper/src/decoder/attention.rs` call
   `crate::attention_direct`'s entry with the same tensors and options they pass
@@ -56,7 +56,7 @@ autotune off, alone on the GPU, under the memory probe.
   git grep -q attention_direct HEAD -- crates/colcheia-whisper/src/encoder/block.rs &&
   git grep -q attention_direct HEAD -- crates/colcheia-whisper/src/decoder/attention.rs`.
 
-- [ ] Add the host decline tests in
+- [x] Add the host decline tests in
   `crates/colcheia-whisper/tests/attention_direct.rs`, on the host `flex`
   backend, run with `--test-threads=1`: an injected attempt returning `Err`
   (the entry takes the attempt as a parameter), an attention bias the
@@ -69,7 +69,7 @@ autotune off, alone on the GPU, under the memory probe.
   colcheia-whisper --no-default-features --test attention_direct --
   --test-threads=1` passes.
 
-- [ ] Carry the decline count and the attention path in the harnesses: every
+- [x] Carry the decline count and the attention path in the harnesses: every
   `whisper-conform` sub-test summary carries `decline_count()` read at summary
   time (the `Json` builder); `whisper-rtf`'s `Summary` carries the count and the
   attention path beside `candidate_build`, each decode sample carries the
@@ -79,7 +79,7 @@ autotune off, alone on the GPU, under the memory probe.
   `git grep -n -i 'decline' HEAD -- crates/colcheia-whisper/src/bin/conform.rs
   crates/colcheia-whisper/src/bin/rtf.rs` prints the new fields.
 
-- [ ] Update the crate README's build-feature sentences: the attention call
+- [x] Update the crate README's build-feature sentences: the attention call
   launches the fused routine directly on every build; `--no-default-features`
   still disables the tuner for the other ops and remains the measured build;
   the invocation itself is unchanged. Gate:
