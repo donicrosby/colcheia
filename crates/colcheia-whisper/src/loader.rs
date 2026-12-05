@@ -7,10 +7,8 @@ use burn_store::{
     KeyRemapper, ModuleSnapshot, PyTorchToBurnAdapter, SafetensorsStore, SafetensorsStoreError,
 };
 
+use crate::config::{cross_check_safetensors_header, WhisperModelConfig};
 use crate::encoder::WhisperEncoder;
-
-const ENCODER_TENSOR_COUNT: usize = 487;
-const DECODER_TENSOR_COUNT: usize = 100;
 
 /// Counts reported by one checkpoint application pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,18 +31,27 @@ pub struct LoadCounts {
 pub fn load_encoder(
     path: impl AsRef<Path>,
     device: &Device,
+    config: &WhisperModelConfig,
 ) -> Result<WhisperEncoder, SafetensorsStoreError> {
-    load_encoder_report(path, device).map(|(encoder, _)| encoder)
+    load_encoder_report(path, device, config).map(|(encoder, _)| encoder)
 }
 
 /// Load the encoder and report the applied, missing and unused tensor counts.
 ///
-/// The reported counts come from the store's own application result, so a caller can
-/// assert what the load measured rather than restating the loader's expectations.
+/// The record is cross-checked against the safetensors header before any tensor
+/// moves, and the reported counts come from the store's own application result,
+/// so a caller can assert what the load measured rather than restating the
+/// loader's expectations.
 pub fn load_encoder_report(
     path: impl AsRef<Path>,
     device: &Device,
+    config: &WhisperModelConfig,
 ) -> Result<(WhisperEncoder, LoadCounts), SafetensorsStoreError> {
+    // The header is the oracle: refuse a header the record does not describe
+    // before any tensor is read.
+    cross_check_safetensors_header(config, path.as_ref())
+        .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
+
     let mut encoder_device = device.clone();
     if encoder_device.settings().float_dtype != FloatDType::F16 {
         encoder_device
@@ -55,24 +62,29 @@ pub fn load_encoder_report(
         .remap(key_remapper())
         .with_from_adapter(PyTorchToBurnAdapter)
         .allow_partial(true);
-    let mut encoder = WhisperEncoder::new(&encoder_device);
+    let mut encoder = WhisperEncoder::new(&encoder_device, config);
     let result = ModuleSnapshot::load_from(&mut encoder, &mut store)?;
 
+    let expected_applied = 7 + config.encoder_layers as usize * 15;
+    let expected_unused = 4 + config.decoder_layers as usize * 24;
     if !result.errors.is_empty()
         || !result.missing.is_empty()
-        || result.applied.len() != ENCODER_TENSOR_COUNT
-        || result.unused.len() != DECODER_TENSOR_COUNT
+        || result.applied.len() != expected_applied
+        || result.unused.len() != expected_unused
         || result
             .unused
             .iter()
             .any(|name| !name.starts_with("model.decoder."))
     {
         return Err(SafetensorsStoreError::ValidationFailed(format!(
-            "checkpoint application mismatch: applied={}, missing={}, unused={}, errors={:?}",
+            "checkpoint application mismatch: applied={}, missing={}, unused={}, errors={:?}; \
+             expected applied={expected_applied} (7 + {} × 15), unused={expected_unused} (4 + {} × 24), missing=0",
             result.applied.len(),
             result.missing.len(),
             result.unused.len(),
             result.errors,
+            config.encoder_layers,
+            config.decoder_layers,
         )));
     }
 
@@ -86,7 +98,7 @@ pub fn load_encoder_report(
     ))
 }
 
-fn key_remapper() -> KeyRemapper {
+pub(crate) fn key_remapper() -> KeyRemapper {
     // KeyRemapper applies each pattern to the previous path; see
     // `crates/burn-store/src/keyremapper.rs` at burn b4c723732f2819c5952df1a54b9f587b6a3e477a.
     KeyRemapper::from_patterns(vec![
