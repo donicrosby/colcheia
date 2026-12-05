@@ -103,7 +103,7 @@ gated on the one before it.
   from the checkpoint directory. Gate: every sub-test of `whisper-conform`
   passes; `whisper-rtf run` reports the same shapes as before.
 
-- [ ] Guard the harness against config drift: assert that `config.json`'s
+- [x] Guard the harness against config drift: assert that `config.json`'s
   sha256 matches a new field `config_sha256` in `golden/PROVENANCE.json`, or
   until the generator is re-run, assert `config.json`'s sha256 matches
   the pinned value `c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a`
@@ -113,7 +113,7 @@ gated on the one before it.
 
 ## Second-configuration state-name proof
 
-- [ ] Build the encoder and decoder from the published `config.json` of
+- [x] Build the encoder and decoder from the published `config.json` of
   `openai/whisper-small` at Hub revision `973afd24965f72e36ca33b3055d56a652f456b4d` (`d_model` 768,
   `encoder_layers` 12, `decoder_layers` 12, `encoder_attention_heads` 12,
   `decoder_attention_heads` 12, `encoder_ffn_dim` 3072, `decoder_ffn_dim`

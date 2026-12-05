@@ -18,9 +18,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
 use colcheia_whisper::{
-    greedy_decode, load_decoder, load_decoder_report, load_encoder, load_encoder_report,
-    whisper_tokenizer, KVCache, WhisperCheckpointConfig, WhisperDecoder, WhisperFrontend,
-    WhisperModelConfig, WhisperPreprocessorConfig,
+    decode_transcript, greedy_decode, guard_config_provenance, load_decoder, load_decoder_report,
+    load_encoder, load_encoder_report, KVCache, WhisperCheckpointConfig, WhisperDecoder,
+    WhisperFrontend, WhisperModelConfig, WhisperPreprocessorConfig,
 };
 
 /// The short (2 s) mel used by the property tests: 200 frames -> 100 positions.
@@ -78,6 +78,21 @@ fn checkpoint_record() -> Result<WhisperCheckpointConfig, String> {
         .map(PathBuf::from)
         .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
     WhisperCheckpointConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
+}
+
+/// Refuse a run when the checkpoint's `config.json` is not the golden fixture's.
+///
+/// The guard reads `golden/PROVENANCE.json`'s `config_sha256` (or the pinned value
+/// while the field is absent) and compares it against the checkpoint's `config.json`
+/// before any sub-test runs a forward. Without `WHISPER_CHECKPOINT` there is nothing
+/// to guard; the sub-test's own argument check reports the missing variable.
+fn enforce_config_provenance() -> Result<(), String> {
+    let Some(directory) = env::var_os("WHISPER_CHECKPOINT").map(PathBuf::from) else {
+        return Ok(());
+    };
+    let provenance = golden_dir().join("PROVENANCE.json");
+    guard_config_provenance(directory.join("config.json"), &provenance)
+        .map_err(|error| error.to_string())
 }
 
 enum ConformMode {
@@ -146,6 +161,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Err(error) = enforce_config_provenance() {
+        eprintln!("error: {error}");
+        return ExitCode::from(2);
+    }
     let run_id = run_id();
     let outcome = match mode {
         ConformMode::Golden(layers_dir) => golden(&run_id, layers_dir.as_deref()),
@@ -1094,7 +1113,7 @@ fn decoder_greedy(run_id: &str) -> Result<bool, String> {
         .position(|(candidate, reference)| candidate != reference)
         .unwrap_or_else(|| generated_ids.len().min(expected.len()));
     let pass = generated_ids.len() == expected.len() && first_difference == generated_ids.len();
-    let transcript = whisper_tokenizer()?.decode(generated)?;
+    let transcript = decode_transcript(&record.model, generated)?;
     let per_step_seconds = decode_wall / generated.len().max(1) as f64;
     let stop = if generated.last() == Some(&record.generation.eos_token_id) {
         "eos"

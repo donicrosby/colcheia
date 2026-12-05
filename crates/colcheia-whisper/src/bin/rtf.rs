@@ -15,7 +15,7 @@ use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, Exec
 use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use colcheia_whisper::{
-    greedy_decode, greedy_decode_with_length, load_decoder, load_encoder, whisper_tokenizer,
+    decode_transcript, greedy_decode, greedy_decode_with_length, load_decoder, load_encoder,
     EncoderBlockStage, EncoderStage, EncoderTimingEvent, WhisperCheckpointConfig, WhisperDecoder,
     WhisperEncoder, WhisperModelConfig,
 };
@@ -865,7 +865,7 @@ impl DecodeRunner {
         let decoder_seconds = started.elapsed().as_secs_f64();
 
         let generated = &tokens[prefix.len()..];
-        let transcript = whisper_tokenizer()?.decode(generated)?;
+        let transcript = decode_transcript(&self.record.model, generated)?;
         let stop = if generated.last() == Some(&self.record.generation.eos_token_id) {
             "eos"
         } else if tokens.len() == max_length {

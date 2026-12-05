@@ -32,8 +32,9 @@ Tensors written (all little-endian, C order, `.npy`):
   and never gated.
 
 ``PROVENANCE.json`` records the versions, the image digest, the model revision,
-the seeds, the per-tensor device, the sha256 of every array, and the decoder's
-forced prefix, suppression lists and greedy lengths.
+``config_sha256`` (the checkpoint's ``config.json``, which the harness's drift
+guard compares against), the seeds, the per-tensor device, the sha256 of every
+array, and the decoder's forced prefix, suppression lists and greedy lengths.
 
 Usage::
 
@@ -487,6 +488,7 @@ def main() -> None:
         "numpy": np.__version__,
         "image_digest": IMAGE_DIGEST,
         "model_revision": MODEL_REVISION,
+        "config_sha256": sha256_file(os.path.join(args.checkpoint, "config.json")),
         "seeds": {"mel": MEL_SEED, "waveform": WAVEFORM_SEED},
         "devices": {name: "cpu" for name in TENSORS},
         "decoder": decoder_meta,
@@ -539,7 +541,14 @@ def main() -> None:
     if os.path.exists(provenance_path):
         with open(provenance_path, encoding="utf-8") as handle:
             recorded = json.load(handle)
-        for key in ("torch", "transformers", "numpy", "image_digest", "model_revision", "decoder"):
+        for key in (
+            "torch",
+            "transformers",
+            "numpy",
+            "image_digest",
+            "model_revision",
+            "decoder",
+        ):
             if recorded.get(key) != provenance[key]:
                 raise SystemExit(
                     f"regeneration changed {key}: {provenance[key]!r} != {recorded.get(key)!r}"
@@ -549,7 +558,21 @@ def main() -> None:
                 raise SystemExit(
                     f"regeneration changed {name}: {hashes[name]} != {recorded['sha256'].get(name)}"
                 )
-        print("regeneration reproduced every recorded sha256")
+        if "config_sha256" in recorded:
+            if recorded["config_sha256"] != provenance["config_sha256"]:
+                raise SystemExit(
+                    "regeneration changed config_sha256: "
+                    f"{provenance['config_sha256']} != {recorded['config_sha256']}"
+                )
+            print("regeneration reproduced every recorded sha256")
+        else:
+            # The field was added after the fixture was first committed; the
+            # regeneration populates it here and asserts it on every later run.
+            recorded["config_sha256"] = provenance["config_sha256"]
+            with open(provenance_path, "w", encoding="utf-8") as handle:
+                json.dump(recorded, handle, indent=2, sort_keys=True)
+                handle.write("\n")
+            print(f"regeneration populated config_sha256 {provenance['config_sha256']}")
     else:
         with open(provenance_path, "w", encoding="utf-8") as handle:
             json.dump(provenance, handle, indent=2, sort_keys=True)

@@ -10,15 +10,22 @@ pub mod decoder;
 mod encoder;
 mod frontend;
 mod loader;
+pub mod provenance;
 
 pub use config::{
     cross_check_safetensors_header, read_safetensors_header, ConfigError, WhisperCheckpointConfig,
     WhisperGenerationConfig, WhisperModelConfig, WhisperPreprocessorConfig,
 };
 
+pub use provenance::{
+    expected_config_sha256, file_sha256, guard_config_provenance, sha256_hex, ProvenanceError,
+    PINNED_CONFIG_SHA256,
+};
+
 pub use decoder::{
-    greedy_decode, greedy_decode_with_length, whisper_tokenizer, CacheError, DecoderPositions,
-    KVCache, MultiHeadAttention, WhisperDecoder, WhisperDecoderBlock, WhisperTokenizer,
+    decode_transcript, greedy_decode, greedy_decode_with_length, whisper_tokenizer, CacheError,
+    DecoderPositions, KVCache, MultiHeadAttention, WhisperDecoder, WhisperDecoderBlock,
+    WhisperTokenizer,
 };
 
 pub use encoder::{
