@@ -199,19 +199,22 @@ breakdown; `scripts/run_rtf_measurement.py` drives it against the CTranslate2
 baseline in a throwaway container and writes the raw per-rep evidence under
 `results/raw/rtf-host/`. The measured record is `results/rtf.md`; the stem
 runs as an F32 unfold + GEMM (spec §4.2) and the record carries the batch-1
-and batch-16 tables, the breakdown and the peaks. Every attention figure in
-the record is the composed fallback's: with the Burn-CubeCL attention
-autotuner disabled (`--no-default-features`), the default attention strategy
-is the fallback, which materializes the scores, not the fused tile-DSL
-routine (`openspec/specs/whisper-encoder/spec.md`, build attribution, 2026-12-04).
+and batch-16 tables, the breakdown and the peaks. The record's older sections
+are the composed fallback's figures; the "Direct-launch attention" section is
+the current build's — on every build the attention call launches the fused
+routine directly through cubek's selection, and a call the routines decline
+runs burn's attention for that call and is counted
+(`openspec/specs/whisper-encoder/spec.md`).
 
 `whisper-rtf decode` measures the decoder line: the same window's encoder
 forward plus the production greedy decode of the fixture's 444 tokens against
 CTranslate2 `Whisper.generate(beam_size=1)` on the same mel, one interleaved
-session. Its tables — the end-to-end RTF and ratio (5.276×, ASSESS), the
-encoder/decoder breakdown and the measured 380 kernel launches per step — are
-the "Decoder line (greedy, autotune off)" section of the same
-`results/rtf.md`.
+session. Its tables are in the same `results/rtf.md`: the "Direct-launch
+attention" section carries the current build's — the end-to-end ratio 2.187×
+(ASSESS, the line against twice the baseline not cleared), the encoder/decoder
+breakdown at 4.221 ms a step and the measured 288 kernel launches per step,
+all with zero declines — and the "Decoder line (greedy, autotune off)" section
+carries the fallback build's (5.276×, 380 launches).
 
 Build the candidate binary inside the pinned ROCm image as a release build with
 `--no-default-features` (the autotune-off path every conformance number uses):

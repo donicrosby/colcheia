@@ -88,7 +88,7 @@ autotune off, alone on the GPU, under the memory probe.
 
 ## Stage 2 — conformance, re-measurement and the records
 
-- [ ] Run the engine's full conformance suite on the direct-launch build in one
+- [x] Run the engine's full conformance suite on the direct-launch build in one
   session under the crate README's documented invocation: every sub-test the
   README names, autotune off, alone on the GPU, under the memory probe, the
   release-built harness where the README names it. Require: the encoder golden
@@ -104,7 +104,7 @@ autotune off, alone on the GPU, under the memory probe.
   `git grep -n '^## Direct-launch attention' HEAD --
   crates/colcheia-whisper/results/conformance.md` prints the section.
 
-- [ ] Re-measure the encoder line and the decoder line under the engine's own
+- [x] Re-measure the encoder line and the decoder line under the engine's own
   protocol: ten warm-ups, five timed repetitions interleaved with the
   same-session CTranslate2 baseline, the quiet window, co-tenant snapshots
   before and after every repetition, the memory watchdogs, the release build,
@@ -119,7 +119,7 @@ autotune off, alone on the GPU, under the memory probe.
   `git grep -n '^## Direct-launch attention' HEAD --
   crates/colcheia-whisper/results/rtf.md` prints the section.
 
-- [ ] Count the launches per step with the routine in place: one production
+- [x] Count the launches per step with the routine in place: one production
   decode observed through the runtime's execution observer
   (`burn::cubecl::logging`, `ExecutionKind::Kernel`) after the warm-up and
   outside the timed reps; record the total dispatches over the prefix-prefill
@@ -132,7 +132,7 @@ autotune off, alone on the GPU, under the memory probe.
 
 ## Close-out
 
-- [ ] Tick every box whose gate holds, run `scripts/openspec-validate.sh` and
+- [x] Tick every box whose gate holds, run `scripts/openspec-validate.sh` and
   the commit-time checks (`uvx --from pre-commit pre-commit run --all-files`),
   then `tools/check-public-surface.sh repo main` over the landed range; archive
   through the CLI (`npx -y @fission-ai/openspec@2.2.0 archive

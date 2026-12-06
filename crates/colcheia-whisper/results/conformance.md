@@ -639,3 +639,92 @@ Raw evidence: each of the eight sub-tests wrote a `summary.json` and its
 candidate tensors, and the probe recorded per-run RSS and GTT-delta peaks,
 co-tenant snapshots and per-run wall times; the raw is not published.
 
+---
+
+## Direct-launch attention (2026-12-05)
+
+The change `openspec/changes/attention-direct-launch/` moved both attention
+call sites off burn's composed fallback onto cubek's fused tile routine,
+launched through the selection's rule plan with a counted decline path. This
+section is the regression guard for that construction: every `whisper-conform`
+sub-test the crate README names ran on the committed checkpoint in one session,
+each alone in the README's documented invocation (the 6 GiB cgroup with no
+swap, the memory probe at its 3 GiB RSS and 6 GiB GTT-delta budgets, the 40 GiB
+host `MemAvailable` floor, autotune off through `--no-default-features`), a
+co-tenant snapshot before and after each sub-test, no other GPU work in the
+session and no other card of the board running. The binary is the dev-profile
+`whisper-conform` the README's conformance invocation mounts; every wall time
+below is that profile's record of how long the evidence took, not a benchmark,
+and no step cost is quoted from it. The checkpoint's `config.json` sha256 is
+`c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a`, the value
+`golden/PROVENANCE.json` records, so the provenance guard ran on the field.
+The build's feature readback (`cargo tree --locked --no-default-features -e
+features -i burn-cubecl --depth 0 -f '{p} [{f}]'`) reads
+`[fft,hip,persistence,std]`, with one cubek at the pinned revision and no
+fusion crate on the resolved path.
+
+Every sub-test's summary names its build `Burn autotune-off` and its attention
+path `direct-launch`, and carries the process-wide decline count read at
+summary time: **zero in every sub-test** — every attention call launched the
+fused routine; the fallback never ran.
+
+| sub-test | pass | wall time (s, dev-profile record) | peak RSS | peak GTT delta |
+|---|---|---:|---:|---:|
+| `golden` | PASS | 18 | 1.72 GB (1.60 GiB) | 1.62 GB (1.50 GiB) |
+| `frontend` | PASS | 4 | 0.45 GB (0.42 GiB) | 0.29 GB (0.27 GiB) |
+| `property` | PASS | 28 | 1.75 GB (1.63 GiB) | 1.75 GB (1.63 GiB) |
+| `decoder-golden` | PASS | 24 | 1.73 GB (1.61 GiB) | 2.02 GB (1.88 GiB) |
+| `decoder-golden-incremental` | PASS | 20 | 1.75 GB (1.63 GiB) | 2.02 GB (1.88 GiB) |
+| `decoder-cache-identity` | PASS | 20 | 1.75 GB (1.63 GiB) | 2.02 GB (1.88 GiB) |
+| `decoder-greedy` | PASS | 40 | 1.75 GB (1.63 GiB) | 2.02 GB (1.88 GiB) |
+| `decoder-batch-invariance` | PASS | 24 | 1.72 GB (1.61 GiB) | 2.02 GB (1.88 GiB) |
+
+Peaks are the probe summaries' (one probe record per sub-test, eight in the
+session, each recording its RSS and GTT-delta peaks; the raw records are not
+published); wall times are host-side around each container run, and each
+sub-test's own `summary.json` carries its device-side wall where it records
+one.
+
+Beside each golden, its figure against the existing record's under the golden
+rule (`candidate ≤ 2 × baseline`; the same ratios within the rule is the
+pass):
+
+| sub-test | this run | existing record | within the rule |
+|---|---|---|---|
+| `golden` ratio | 1.0148 | 1.0492 (stem as unfold + GEMM, the fallback's) | yes — below the fallback's |
+| `frontend` ratio | 1.811 | 1.811 | yes — identical |
+| `property` | determinism byte-equal; NaN 0, Inf 0; all sixteen per-window RFEs 0.0 | the same | yes |
+| `decoder-golden` ratio (P50) | 1.1178 | 1.3177 (the fallback's) | yes — below the fallback's |
+| `decoder-golden-incremental` ratios (P50/P95/P99/P100) | 1.1455 / 0.9848 / 0.8441 / 0.8224 | 1.2666 / 0.8128 / 0.5614 / 0.5225 (the fallback's) | yes |
+| `decoder-cache-identity` | cache-length invariance bitwise; one-position query bitwise equal, difference 0; every observed layer within one F16 ulp at magnitude 1 (max ulp ratio 1) | the same | yes |
+| `decoder-greedy` | 444 of 444 tokens identical, `first_difference` 444, stop `max_length`, transcript sha256 `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` | 444/444, the same transcript sha256 | yes — identical |
+| `decoder-batch-invariance` | max per-row RFE 0 (bitwise) | 0 | yes |
+
+The encoder golden ratio — the one figure this change intends to move — fell
+from the fallback build's recorded 1.0492 to **1.0148** under the direct
+launch, inside the 2× line and below the fallback's. The decoder-side figures
+moved with it: the teacher-forced ratio from 1.3177 to 1.1178, and the
+incremental logits' P50 from 1.2666 to 1.1455; the incremental tail ratios
+rose toward the baseline's (P95 0.8128 → 0.9848, P99 0.5614 → 0.8441, P100
+0.5225 → 0.8224), still within the rule at every percentile — a moving figure
+recorded, not a tolerance adjusted. The cache's controls hold under the
+routine: the poison protocol and the one-position query stay bitwise, and the
+batched-against-incremental bound holds at one F16 ulp at magnitude 1 (max ulp
+ratio 1; the per-layer maxima are 0, 1, 1, 1, 0.5, the largest absolute
+difference 2⁻¹⁰ = 0.0009765625). The transcript is identical to the record's
+(444 tokens, the sha256 the greedy-decoding spec names). No NaN, no Inf in any
+sub-test, and no tolerance was widened.
+
+Co-tenant record (sixteen snapshots, before and after each sub-test): every
+GPU-using co-tenant at or below 10 % CPU throughout — `comfyui` 0.42–0.54 %,
+`lemonade-server` 0.01–0.72 %, `lemonade` 0.01–5.72 %, `speakeasy` 0.08–7.67 %,
+the live whisper container 0.08–0.15 %. Box-wide GTT used steady at 8.73 GiB,
+VRAM 0.238 GiB, `gpu_busy_percent` 0–8 (recorded, never gated), host
+`MemAvailable` 100.2–100.6 GiB. No live container was stopped, restarted or
+reconfigured.
+
+Raw evidence: each of the eight sub-tests wrote a `summary.json` and its
+candidate tensors under `results/raw/<sub-test>/`, and the probe recorded
+per-run RSS and GTT-delta peaks, co-tenant snapshots and per-run wall times;
+the raw is not published.
+
