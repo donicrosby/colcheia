@@ -36,9 +36,10 @@ authorized, witnessed window the design names.
   blocks, `src/decoder.rs:143`) to `layernorm_direct::layernorm(input, &module)`, reading the
   module's gamma, beta and epsilon and declining to `module.forward(input)`. The burn
   LayerNorm modules stay the parameter holders, so the module tree and its state paths are
-  unchanged and `decoder_state_paths_match_every_checkpoint_key_once` stays green. Gate:
-  `git grep -n 'layernorm_direct::layernorm' -- crates/colcheia-whisper/src/decoder/block.rs crates/colcheia-whisper/src/decoder.rs`
-  finds both files.
+  unchanged and `decoder_state_paths_match_every_checkpoint_key_once` stays green. Gates, one
+  per file: `git grep -n 'layernorm_direct::layernorm' -- crates/colcheia-whisper/src/decoder/block.rs`
+  prints three lines, and the same command on `crates/colcheia-whisper/src/decoder.rs` prints
+  one.
 
 ## The attention-counts hoist
 
