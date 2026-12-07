@@ -166,7 +166,7 @@ The restated bound is an absolute per-element difference of at most 2^-8 = 4·2^
   step attend over a wrong or missing key; the poison protocol's poison value is 1.0, and
   a read window that included an unfilled slot would attend over a key of magnitude 1.0,
   perturbing the attention-weighted value sum by a fraction of the hidden state's own
-  scale (the block outputs carry elements of magnitude up to ~1.7, VERIFIED). 2^-4 is a
+  scale (the block outputs carry elements of magnitude up to 4.03125, VERIFIED). 2^-4 is a
   conservative floor well below that scale yet well above the rounding noise. **This
   signature is not measured today.** The implementation stage measures it: a mutation of
   the cache's write, the oracle run on the mutated build, the measured signature recorded;
