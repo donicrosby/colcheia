@@ -11,7 +11,7 @@ authorized, witnessed window the design names.
 
 ## The fused LayerNorm kernel and its decline path
 
-- [ ] Write `crates/colcheia-whisper/src/layernorm_direct.rs`: a `#[cube(launch)]` kernel
+- [x] Write `crates/colcheia-whisper/src/layernorm_direct.rs`: a `#[cube(launch)]` kernel
   computing the composed path's two-pass arithmetic (mean over the last dimension,
   centered variance, epsilon, sqrt, divide, gamma, beta) in F32 from F16 input, gamma and
   beta, writing F16, one cube a row; the launch bridge (`try_into_primitive` →
@@ -23,7 +23,7 @@ authorized, witnessed window the design names.
   vendor or runtime literal. Gate:
   `git grep -n 'pub fn layernorm_with_attempt' -- crates/colcheia-whisper/src` finds it.
 
-- [ ] Add the host decline tests `crates/colcheia-whisper/tests/layernorm_direct.rs`: a
+- [x] Add the host decline tests `crates/colcheia-whisper/tests/layernorm_direct.rs`: a
   forced decline (an attempt returning `Err`, or a non-CubeBackend tensor on the host `flex`
   backend) runs burn's composed LayerNorm for that call, the process-wide count steps by
   exactly one, and the call returns without panicking; serialized on a lock, run with
@@ -34,7 +34,7 @@ authorized, witnessed window the design names.
 
 ## The call sites
 
-- [ ] Dispatch all thirteen LayerNorm call sites (`src/decoder/block.rs:56,63,73` across the
+- [x] Dispatch all thirteen LayerNorm call sites (`src/decoder/block.rs:56,63,73` across the
   blocks, `src/decoder.rs:143`) to `layernorm_direct::layernorm(input, &module)`, reading the
   module's gamma and beta and the engine's epsilon and declining to `module.forward(input)`.
   Every decoder LayerNorm is built through the engine's constructor with
