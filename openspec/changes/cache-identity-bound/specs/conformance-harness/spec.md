@@ -41,5 +41,5 @@ own magnitude.
 
 #### Scenario: Per-element local-ulp form does not hold
 - **WHEN** the block-1 output's differences are measured in local ulps
-- **THEN** the median element differs by about 2 local ulps and near-zero elements by up to 1024 local ulps, so the absolute bound is the assertion
+- **THEN** the median element differs by about 2 local ulps and near-zero elements by more than a thousand local ulps (1024 in the record's 2026-12-04 diagnostic, 2048 in the runs of 2026-12-07), so the absolute bound is the assertion
 - Proved by: the same record (a diagnostic recorded with the run, not a gate)

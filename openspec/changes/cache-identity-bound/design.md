@@ -241,12 +241,18 @@ its record**, rather than pinning the passing run's figures. Reason: the passing
 the restated bound does not exist at authoring time — it is the implementation stage's.
 Pinning figures that do not exist yet would either backfill numbers (forbidden) or leave a
 hole the implementation stage must edit the spec to fill, making the review's oracle a
-moving target. The bound is the contract; the record is where one run's figures live. The
-restated scenario's THEN states the bound (every observed layer ≤ 2^-8, `layer_within_bound`
-true everywhere, `max_ulp_ratio` ≤ 4, no NaN or Inf, the final-LayerNorm difference recorded
-never gated) and its proof names the dated record section "Fused LayerNorm numerics" that
-carries the passing run's per-layer figures. The local-ulp scenario carries forward
-byte-identical as the measured reason the absolute form stays.
+moving target. The bound is the contract; the record is where one run's figures live.
+The restated scenario's THEN states the bound (every observed layer ≤ 2^-8,
+`layer_within_bound` true everywhere, `max_ulp_ratio` ≤ 4, no NaN or Inf, the
+final-LayerNorm difference recorded never gated) and its proof names the dated
+record section "Fused LayerNorm numerics" that carries the passing run's per-layer
+figures. Decision: the local-ulp scenario carries the measured diagnostic, not just
+the 2026-12-04 record's earlier tail: a median of about 2 local ulps and near-zero
+elements by more than a thousand local ulps (1024 in the 2026-12-04 diagnostic,
+2048 in the runs of 2026-12-07). Reason: the two 2026-12-07 runs re-derive 2048;
+carrying both dated figures states what the record measured without implying 1024
+is the maximum across runs. This remains the measured reason the absolute form
+stays.
 
 ### The record
 
