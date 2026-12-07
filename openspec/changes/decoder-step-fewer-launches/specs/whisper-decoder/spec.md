@@ -68,4 +68,4 @@ a memo miss SHALL rebuild byte-identically.
 #### Scenario: Byte-identical to the per-call upload
 - **WHEN** the reused counts are compared with `PlainTensor::of_u32s`'s output for the same batch and extent
 - **THEN** the bytes are identical
-- Proved by: the host hoist test (planned)
+- Proved by: the ignored device test `hoisted_counts_are_byte_identical`, run by the numerics guard (planned); the memo's logic is proven host-side by the injected-builder tests

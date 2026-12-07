@@ -58,12 +58,16 @@ checkpoint tests are split so no two share a process: the header, key-proof and
 host `flex` loader tests run together on the host, and the device smoke test
 runs alone in the container (a sibling `flex` test would lock the process-wide
 default float dtype before the F16 load configuration). First, every
-non-device checkpoint test in one host command:
+non-device checkpoint test in one host command, the two `--skip`s naming the
+device tests (the encoder smoke test and the attention-counts byte-identity
+test, whose container invocation is written above it in
+`tests/attention_counts_memo.rs`):
 
 ```sh
 WHISPER_CHECKPOINT=<checkpoint dir> \
   cargo test --locked -p colcheia-whisper --no-default-features -- \
-  --ignored --skip zero_mel_forward_produces_finite_encoder_output
+  --ignored --skip zero_mel_forward_produces_finite_encoder_output \
+  --skip hoisted_counts_are_byte_identical
 ```
 
 That command also runs the second-configuration state-name proof

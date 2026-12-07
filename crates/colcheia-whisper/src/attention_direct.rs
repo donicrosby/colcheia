@@ -36,12 +36,14 @@
 
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
+use burn::cubecl::client::Client;
 use burn::tensor::module::AttentionCache;
 use burn::tensor::ops::{AttentionModuleOptions, CausalAlignment};
 use burn::tensor::{Bool, Tensor};
 use burn_cubecl::tensor::CubeTensor;
-use burn_cubecl::CubeBackend;
+use burn_cubecl::{CubeBackend, CubeDevice};
 use cubek::attention::kernels::plan::{
     AttentionCall, AttentionPlan, CacheRead, FloatAttentionCall, KernelLead,
 };
@@ -69,6 +71,108 @@ static DECLINES: AtomicU64 = AtomicU64::new(0);
 /// summaries at summary time and differenced across a timed repetition.
 pub fn decline_count() -> u64 {
     DECLINES.load(Ordering::Relaxed)
+}
+
+/// The counts memo's key: the device the buffer lives on, the batch and the
+/// attended KV length the counts carry.
+type CountsKey = (CubeDevice, usize, usize);
+
+/// The memo's bound: eight entries. A decode's steady state touches two keys
+/// a step — the encoder extent (the cross-attention counts) and the current
+/// self-attention length — alternating four calls each, so those two must
+/// survive a step; the prefix prefill adds its own length, and the batched
+/// tests interleave two batch sizes. Eight holds the stable keys of two
+/// interleaved decodes (the extent, the prefill length and the current length
+/// at two batch sizes) with headroom, while the per-step length stream — a
+/// fresh key every step, stale at once — is evicted as it grows: the memo
+/// holds at most eight `[batch]` u32 buffers, a few hundred bytes, however
+/// long the decode.
+const COUNTS_MEMO_CAP: usize = 8;
+
+/// A value-keyed least-recently-used memo of built counts tensors. Generic
+/// over the key and value so the host tests inject a builder that counts its
+/// calls with no device; production instantiates it with the counts key and
+/// cubek's `PlainTensor`.
+pub struct CountsMemo<K, V> {
+    cap: usize,
+    /// Recency order: the least recently used entry first, the most recently
+    /// used last.
+    entries: Vec<(K, V)>,
+}
+
+impl<K: PartialEq, V: Clone> CountsMemo<K, V> {
+    /// A memo holding at most `cap` entries.
+    pub const fn new(cap: usize) -> Self {
+        assert!(cap > 0, "a counts memo holds at least one entry");
+        Self {
+            cap,
+            entries: Vec::new(),
+        }
+    }
+
+    /// The value for `key`: a clone of the held value on a hit (the entry
+    /// becomes the most recently used), a built one on a miss, inserted as
+    /// the most recently used with the least recently used entry evicted when
+    /// the memo is full. The build runs under the caller's lock, so
+    /// concurrent callers on one key build once.
+    pub fn get_or_build(&mut self, key: K, build: impl FnOnce() -> V) -> V {
+        if let Some(position) = self.entries.iter().position(|(held, _)| *held == key) {
+            let (_, value) = self.entries.remove(position);
+            let out = value.clone();
+            self.entries.push((key, value));
+            return out;
+        }
+        let value = build();
+        if self.entries.len() == self.cap {
+            self.entries.remove(0);
+        }
+        let out = value.clone();
+        self.entries.push((key, value));
+        out
+    }
+
+    /// The number of held entries.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the memo holds no entry.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// The process-wide counts memo, a static behind a lock rather than a
+/// caller-held handle: the greedy loop's structure and the KV cache stay
+/// untouched, and the engine's tests run in parallel in one process, so every
+/// caller shares one memo and the lock serializes a build — concurrent
+/// callers on one key build once. The build (one upload of `[batch]` u32s)
+/// runs under the lock; the hold is microseconds and one build per key is the
+/// guarantee the hoist exists for.
+static COUNTS: Mutex<CountsMemo<CountsKey, PlainTensor>> =
+    Mutex::new(CountsMemo::new(COUNTS_MEMO_CAP));
+
+/// The counts tensor for (device, batch, seq_kv), built once and reused: the
+/// cross-attention counts once per decode, the self-attention counts once per
+/// cache length and shared across the block loop. A hit clones the held
+/// handle — a host-side clone, no launch, no upload (`PlainTensor` derives
+/// `Clone`, VERIFIED — `crates/cubek-matmul/src/kernels/tensor/plain.rs:22-23`
+/// at cubek `736edc96064e5a5e8ac3cd19d47dd41dfef842dd`); a miss rebuilds
+/// through `PlainTensor::of_u32s` exactly as the per-call path did, so
+/// correctness never depends on the memo.
+pub fn counts(
+    client: &Client,
+    device: &CubeDevice,
+    batch: usize,
+    seq_kv: usize,
+) -> Result<PlainTensor, String> {
+    let seq_kv_u32 = u32::try_from(seq_kv)
+        .map_err(|_| format!("the key sequence extent {seq_kv} exceeds u32"))?;
+    let key = (device.clone(), batch, seq_kv);
+    let mut memo = COUNTS.lock().unwrap_or_else(|error| error.into_inner());
+    Ok(memo.get_or_build(key, || {
+        PlainTensor::of_u32s(client, &[batch], &vec![seq_kv_u32; batch])
+    }))
 }
 
 /// One attention call's launch attempt: the cubecl bridge in production, a
@@ -206,10 +310,10 @@ fn routine(
     // upload is not a launch (VERIFIED — `PlainTensor::of_u32s`,
     // `crates/cubek-matmul/src/kernels/tensor/plain.rs:85-101` at the cubek
     // pin) — where burn's tile path fills a device tensor (`tile.rs:161-168`
-    // at the burn pin); both state the same lengths.
-    let seq_kv_u32 = u32::try_from(seq_kv)
-        .map_err(|_| format!("the key sequence extent {seq_kv} exceeds u32"))?;
-    let lengths = PlainTensor::of_u32s(&client, &[batch], &vec![seq_kv_u32; batch]);
+    // at the burn pin); both state the same lengths. The upload is hoisted
+    // out of the per-step loop: the memo builds each (device, batch, seq_kv)
+    // once and clones the held handle per call.
+    let lengths = counts(&client, &device, batch, seq_kv)?;
     let inputs = AttentionTuneInputs::new(
         &client,
         query.plain(),

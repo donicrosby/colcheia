@@ -42,7 +42,7 @@ authorized, witnessed window the design names.
 
 ## The attention-counts hoist
 
-- [ ] Hoist the direct attention's counts tensors in `src/attention_direct.rs`: a value-keyed
+- [x] Hoist the direct attention's counts tensors in `src/attention_direct.rs`: a value-keyed
   memo (device, batch, seq_kv) with a bounded least-recently-used cap, holding the device
   handle and cloning it per call; cross-attention counts built once per decode, self-attention
   counts once per cache length and shared across the block loop; a miss rebuilds via
@@ -51,8 +51,13 @@ authorized, witnessed window the design names.
   KV cache are untouched. Gate:
   `git grep -n 'struct CountsMemo' -- crates/colcheia-whisper/src/attention_direct.rs` finds it.
 
-- [ ] Add the host hoist test: the reused counts tensor's bytes equal `PlainTensor::of_u32s`'s
-  output for the same (batch, seq_kv), and a memo miss rebuilds byte-identically. Gate:
+- [x] Prove the hoist in two parts. The memo's logic is proven by host tests with an injected
+  builder that counts its calls: the same key returns the same value without a rebuild, another
+  key rebuilds, a capped memo evicts its least-recently-used entry, and concurrent callers on one
+  key build once. The byte identity needs a CubeCL client, which exists only with the device:
+  `hoisted_counts_are_byte_identical`, an ignored device test the numerics guard runs, asserts
+  the reused counts tensor's bytes equal `PlainTensor::of_u32s`'s output for the same (batch,
+  seq_kv) and that a memo miss rebuilds byte-identically. Gate:
   `git grep -n 'fn hoisted_counts_are_byte_identical' -- crates/colcheia-whisper/tests` finds it.
 
 ## The numerics guard on the device
