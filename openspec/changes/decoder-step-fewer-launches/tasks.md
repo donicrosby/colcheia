@@ -42,7 +42,7 @@ authorized, witnessed window the design names.
 
 ## The attention-counts hoist
 
-- [ ] Hoist the direct attention's counts tensors in `src/attention_direct.rs`: a value-keyed
+- [x] Hoist the direct attention's counts tensors in `src/attention_direct.rs`: a value-keyed
   memo (device, batch, seq_kv) with a bounded least-recently-used cap, holding the device
   handle and cloning it per call; cross-attention counts built once per decode, self-attention
   counts once per cache length and shared across the block loop; a miss rebuilds via
