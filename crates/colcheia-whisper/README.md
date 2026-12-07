@@ -40,7 +40,9 @@ server holds tens of GiB of GTT resident. The GTT bound is sampled against
 `/sys/class/drm` inside the container. The attention call launches the fused
 routine directly on every build; a call the routines decline runs burn's
 attention (the fallback) for that call and is counted, and the conformance and
-timing summaries carry the count. Build the
+timing summaries carry the count. Each decoder LayerNorm launches the engine's
+fused kernel on every build; a call it declines runs burn's composed LayerNorm
+for that call and is counted. Build the
 test with `--no-default-features`, which still disables the tuner for the
 other ops and remains the measured build.
 `burn.toml` bounds kernel compile parallelism to one and enables the persistent

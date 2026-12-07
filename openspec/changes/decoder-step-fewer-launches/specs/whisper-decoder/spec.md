@@ -20,8 +20,8 @@ and count the decline; a decline SHALL NOT panic.
 
 #### Scenario: One code path for every shape
 - **WHEN** the prefix-prefill, batched and one-row incremental forwards run
-- **THEN** one kernel source serves each, the extent and epsilon comptime from the configuration and the row count read from the input metadata, with no shape, vendor or runtime literal
-- Proved by: code reading of `crates/colcheia-whisper/src/layernorm_direct.rs` and the host tests (planned)
+- **THEN** one kernel source serves each, the extent (the module's gamma dimension) and the epsilon (the engine's constant, every served module built through the engine's constructor with it — the module's own epsilon is not readable at the pinned revision) comptime and the row count read from the input metadata, with no shape, vendor or runtime literal
+- Proved by: code reading of `crates/colcheia-whisper/src/layernorm_direct.rs`, the host tests, and `git grep -n 'LayerNormConfig' -- crates/colcheia-whisper/src/decoder.rs crates/colcheia-whisper/src/decoder/` printing nothing (planned)
 
 ### Requirement: The fused LayerNorm keeps the landed decoder numerics and widens no tolerance
 

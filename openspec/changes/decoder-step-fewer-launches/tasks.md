@@ -11,17 +11,19 @@ authorized, witnessed window the design names.
 
 ## The fused LayerNorm kernel and its decline path
 
-- [ ] Write `crates/colcheia-whisper/src/layernorm_direct.rs`: a `#[cube(launch)]` kernel
+- [x] Write `crates/colcheia-whisper/src/layernorm_direct.rs`: a `#[cube(launch)]` kernel
   computing the composed path's two-pass arithmetic (mean over the last dimension,
   centered variance, epsilon, sqrt, divide, gamma, beta) in F32 from F16 input, gamma and
   beta, writing F16, one cube a row; the launch bridge (`try_into_primitive` →
   `TensorHandle::empty` → the generated launcher on the client → `CubeTensor::new` →
   `from_primitive`); an injectable `layernorm_with_attempt`; a process-wide `decline_count()`;
-  a `LAYERNORM_PATH` constant. Extent and epsilon comptime from the configuration, row count
-  from the input metadata; no shape, vendor or runtime literal. Gate:
+  a `LAYERNORM_PATH` constant. The extent is the module's gamma dimension and the epsilon
+  is the engine's constant `LAYER_NORM_EPSILON` (the module's own epsilon is not readable
+  at the pinned revision), both comptime, the row count from the input metadata; no shape,
+  vendor or runtime literal. Gate:
   `git grep -n 'pub fn layernorm_with_attempt' -- crates/colcheia-whisper/src` finds it.
 
-- [ ] Add the host decline tests `crates/colcheia-whisper/tests/layernorm_direct.rs`: a
+- [x] Add the host decline tests `crates/colcheia-whisper/tests/layernorm_direct.rs`: a
   forced decline (an attempt returning `Err`, or a non-CubeBackend tensor on the host `flex`
   backend) runs burn's composed LayerNorm for that call, the process-wide count steps by
   exactly one, and the call returns without panicking; serialized on a lock, run with
@@ -32,13 +34,17 @@ authorized, witnessed window the design names.
 
 ## The call sites
 
-- [ ] Dispatch all thirteen LayerNorm call sites (`src/decoder/block.rs:56,63,73` across the
+- [x] Dispatch all thirteen LayerNorm call sites (`src/decoder/block.rs:56,63,73` across the
   blocks, `src/decoder.rs:143`) to `layernorm_direct::layernorm(input, &module)`, reading the
-  module's gamma, beta and epsilon and declining to `module.forward(input)`. The burn
+  module's gamma and beta and the engine's epsilon and declining to `module.forward(input)`.
+  Every decoder LayerNorm is built through the engine's constructor with
+  `LAYER_NORM_EPSILON`, so the fused path and the decline path share one epsilon by
+  construction and `LayerNormConfig` is named nowhere in the decoder's files. The burn
   LayerNorm modules stay the parameter holders, so the module tree and its state paths are
-  unchanged and `decoder_state_paths_match_every_checkpoint_key_once` stays green. Gate:
-  `git grep -n 'layernorm_direct::layernorm' -- crates/colcheia-whisper/src/decoder/block.rs crates/colcheia-whisper/src/decoder.rs`
-  finds both files.
+  unchanged and `decoder_state_paths_match_every_checkpoint_key_once` stays green. Gates, one
+  per file: `git grep -n 'layernorm_direct::layernorm' -- crates/colcheia-whisper/src/decoder/block.rs`
+  prints three lines, and the same command on `crates/colcheia-whisper/src/decoder.rs` prints
+  one.
 
 ## The attention-counts hoist
 

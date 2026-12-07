@@ -10,6 +10,7 @@ pub mod config;
 pub mod decoder;
 mod encoder;
 mod frontend;
+pub mod layernorm_direct;
 mod loader;
 pub mod provenance;
 

@@ -17,10 +17,11 @@ pub use generate::{greedy_decode, greedy_decode_with_length};
 pub use tokenizer::{decode_transcript, whisper_tokenizer, WhisperTokenizer};
 
 use burn::module::{Module, Param};
-use burn::nn::{Embedding, EmbeddingConfig, LayerNorm, LayerNormConfig};
+use burn::nn::{Embedding, EmbeddingConfig, LayerNorm};
 use burn::tensor::{DType, Device, DeviceError, Tensor};
 
 use crate::config::WhisperModelConfig;
+use crate::layernorm_direct;
 
 /// Whisper's token embedding, learned position table, blocks, and final normalization.
 #[derive(Module, Debug)]
@@ -66,7 +67,7 @@ impl WhisperDecoder {
             layers: (0..config.decoder_layers as usize)
                 .map(|_| WhisperDecoderBlock::new(&decoder_device, config))
                 .collect(),
-            layer_norm: LayerNormConfig::new(d_model).init(&decoder_device),
+            layer_norm: layernorm_direct::layer_norm(d_model, &decoder_device),
         })
     }
 
@@ -140,7 +141,7 @@ impl WhisperDecoder {
             )?;
             observe_layer(layer_index + 1, &hidden);
         }
-        Ok(self.layer_norm.forward(hidden))
+        Ok(layernorm_direct::layernorm(hidden, &self.layer_norm))
     }
 
     /// Project hidden states to vocabulary logits using the tied token table.
@@ -162,10 +163,11 @@ impl WhisperDecoder {
 #[cfg(test)]
 pub(crate) mod tests {
     use burn::module::{Module, ModuleVisitor, Param};
-    use burn::nn::{EmbeddingConfig, LayerNormConfig};
+    use burn::nn::EmbeddingConfig;
     use burn::tensor::{DType, Device, Tensor};
 
     use crate::config::WhisperModelConfig;
+    use crate::layernorm_direct;
 
     use super::{DecoderPositions, WhisperDecoder, WhisperDecoderBlock};
 
@@ -236,7 +238,7 @@ pub(crate) mod tests {
             layers: (0..config.decoder_layers as usize)
                 .map(|_| WhisperDecoderBlock::new(device, config))
                 .collect(),
-            layer_norm: LayerNormConfig::new(d_model).init(device),
+            layer_norm: layernorm_direct::layer_norm(d_model, device),
         }
     }
 
