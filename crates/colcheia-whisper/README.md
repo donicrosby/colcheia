@@ -63,13 +63,14 @@ default float dtype before the F16 load configuration). First, every
 non-device checkpoint test in one host command, the two `--skip`s naming the
 device tests (the encoder smoke test and the attention-counts byte-identity
 test, whose container invocation is written above it in
-`tests/attention_counts_memo.rs`):
+`tests/attention_counts_memo.rs`), plus `device_fused_layernorm_matches_composed`
+from `tests/layernorm_direct.rs`:
 
 ```sh
 WHISPER_CHECKPOINT=<checkpoint dir> \
   cargo test --locked -p colcheia-whisper --no-default-features -- \
   --ignored --skip zero_mel_forward_produces_finite_encoder_output \
-  --skip hoisted_counts_are_byte_identical
+  --skip hoisted_counts_are_byte_identical --skip device_
 ```
 
 That command also runs the second-configuration state-name proof
