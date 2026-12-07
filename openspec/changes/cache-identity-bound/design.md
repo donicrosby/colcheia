@@ -278,6 +278,16 @@ restatement into the sibling active change so the two do not contradict; it touc
 the bound phrase, not the sibling's other tasks or requirements. The lane's close-out
 archives both changes.
 
+### The timing requirement's cross-reference
+
+The timing requirement "No decoder timing number is taken before the four cache
+assertions pass" names assertion 3 "the one-ulp regression bound". Decision: change
+that cross-reference to "the batched-against-incremental regression bound". Reason:
+this change restates the bound, so the former phrase names a bound that no longer
+exists; naming what the bound compares remains accurate if its value is restated
+again. This changes only the cross-reference, not the timing requirement's four
+assertions or their ordering.
+
 ## Alternatives discarded
 
 - **Holding the bound and searching for a kernel formulation whose realization happens to
@@ -316,12 +326,6 @@ archives both changes.
   two would be fitted to the worst noise. Settled by the measured wrong-cache signature: if
   it leaves ample separation above 2^-8, four stands; the change is written at four, the
   authorized value, regardless.
-- **The timing requirement's stale cross-reference.** The capability's requirement "No
-  decoder timing number is taken before the four cache assertions pass" names "the one-ulp
-  regression bound". This change restates the bound but every other requirement of the
-  capability stays byte-identical, so that phrase stands as written. Settled by a follow-up
-  change restating the timing requirement's cross-reference to the restated bound, once
-  authorized; it is not touched here.
 
 ## What is not built
 

@@ -76,7 +76,8 @@ guard set at the noise's maximum has no margin for the next equally valid roundi
 - The requirement: `openspec/specs/conformance-harness/spec.md`, through this change's
   delta and its archive. The two bitwise controls beside the restated requirement —
   cache-length invariance under the poison protocol and the first-step one-position
-  query — stay byte-identical, as does every other requirement of the capability.
+  query — stay byte-identical; one more requirement is MODIFIED, its cross-reference
+  only.
 - The sibling change `decoder-step-fewer-launches` names the former one-ulp bound in
   its numerics-guard task and its design's numerics contract. The implementation stage
   amends both to cite the restated requirement and ticks its numerics-guard item by the

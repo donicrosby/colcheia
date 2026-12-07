@@ -1,3 +1,16 @@
+## MODIFIED Requirements
+
+### Requirement: No decoder timing number is taken before the four cache assertions pass
+
+A decoder timing number MUST be taken only after cache-length invariance, the
+bitwise first step, the batched-against-incremental regression bound and the incremental logits
+against the reference all pass without widening any numerical tolerance.
+
+#### Scenario: Timing withheld while an assertion fails
+- **WHEN** the original bitwise batched-versus-incremental oracle failed before the restatement
+- **THEN** the conformance record took no decoder timing number and listed it under not measured
+- Proved by: `results/conformance.md`, decoder conformance "Not measured" (the record's own account); `results/rtf.md` "Decoder line" was taken after the restated oracle passed
+
 ## REMOVED Requirements
 
 ### Requirement: Batched and incremental forwards agree within one F16 ulp at magnitude 1 at every observed layer
