@@ -201,8 +201,9 @@ estimate, none built or timed. In/out status is the decision below.
 **Where the code lives.** A new module `crates/colcheia-whisper/src/layernorm_direct.rs`,
 written in CubeCL's language (`#[cube(launch)]`, reached through `burn::cubecl`) and
 compiled by CubeCL's runtime. No shape, vendor or runtime constant in the engine's code:
-the reduction extent and epsilon are read from the module's configuration and the row
-count from the input tensor's metadata at launch. The module mirrors `attention_direct`:
+the reduction extent is the module's gamma dimension, read as the composed forward reads
+it, the row count is read from the input tensor's metadata at launch, and the epsilon is
+the engine's own constant, decided below. The module mirrors `attention_direct`:
 a public `layernorm` entry, an injectable `layernorm_with_attempt`, a process-wide
 `decline_count()` the harness summaries read, and a `LAYERNORM_PATH` constant.
 
@@ -231,8 +232,9 @@ set. The host proof forces a decline by construction (an injectable attempt retu
 output and the count's step, serialized on a lock with `--test-threads=1`.
 
 **The call sites keep the burn module.** Each site dispatches to
-`layernorm_direct::layernorm(input, &module)`, which reads the module's gamma, beta and
-epsilon, attempts the kernel, and declines to `module.forward(input)`. The burn LayerNorm
+`layernorm_direct::layernorm(input, &module)`, which reads the module's gamma and beta,
+attempts the kernel with the engine's epsilon, and declines to `module.forward(input)`.
+The burn LayerNorm
 modules stay the parameter holders, so the module tree and its state paths are unchanged
 and `decoder_state_paths_match_every_checkpoint_key_once` stays green.
 
@@ -245,16 +247,29 @@ order untouched.
 
 **One code path for every shape.** The kernel serves the prefix-prefill forwards
 (multi-row), the batched tests and the one-row incremental step from one source. The
-extent and epsilon are comptime (config-derived); the row count is read from the input
-tensor's metadata. Each distinct comptime shape is one kernel identity, compiled once and
-cached; the source is one path.
+extent (the module's gamma dimension) and the epsilon (the engine's constant) are
+comptime; the row count is read from the input tensor's metadata. Each distinct comptime
+shape is one kernel identity, compiled once and cached; the source is one path.
 
 ### The comptime decision and the launch-info finding
 
-**Decision: extent and epsilon comptime, row count from metadata.** Making them comptime
-removes the runtime scalar info words the composed reduction carries (its two
-`ReduceSplitExtents` scalars) and lets the kernel use compile-time loop bounds. The cost
-is one kernel identity per distinct (rows, extent, epsilon), compiled once and cached.
+**Decision: extent and epsilon comptime, row count from metadata.** The extent is the
+module's gamma dimension, read as the composed forward reads it
+(`crates/burn-nn/src/modules/norm/layer.rs:101` at the burn pin). The epsilon is the
+engine's constant `LAYER_NORM_EPSILON`, and every decoder LayerNorm is built through the
+engine's constructor with it, so the fused path and the decline path share one epsilon by
+construction: the module's own epsilon is a private field with no public accessor at the
+pinned revision (`crates/burn-nn/src/modules/norm/layer.rs:46-53`), so the bridge cannot
+read it. Making the extent and epsilon comptime removes the runtime scalar info words the
+composed reduction carries (its two `ReduceSplitExtents` scalars) and lets the kernel use
+compile-time loop bounds. The cost is one kernel identity per distinct (extent, epsilon),
+compiled once and cached.
+
+Two alternatives were declined. Reconstructing `LayerNormConfig::new(extent)` to read its
+default epsilon reads the configuration type's default, not the module's value: it
+diverges silently the day a construction site sets another epsilon. Carrying the epsilon
+through the call sites as a signature parameter makes the decoder store it, a
+construction change for no gain over one constructor.
 
 **Finding: comptime scalars alone do not guarantee zero uploads.** A launch's info words
 also carry each tensor argument's buffer length, and that length is the allocation's

@@ -17,8 +17,10 @@ authorized, witnessed window the design names.
   beta, writing F16, one cube a row; the launch bridge (`try_into_primitive` →
   `TensorHandle::empty` → the generated launcher on the client → `CubeTensor::new` →
   `from_primitive`); an injectable `layernorm_with_attempt`; a process-wide `decline_count()`;
-  a `LAYERNORM_PATH` constant. Extent and epsilon comptime from the configuration, row count
-  from the input metadata; no shape, vendor or runtime literal. Gate:
+  a `LAYERNORM_PATH` constant. The extent is the module's gamma dimension and the epsilon
+  is the engine's constant `LAYER_NORM_EPSILON` (the module's own epsilon is not readable
+  at the pinned revision), both comptime, the row count from the input metadata; no shape,
+  vendor or runtime literal. Gate:
   `git grep -n 'pub fn layernorm_with_attempt' -- crates/colcheia-whisper/src` finds it.
 
 - [ ] Add the host decline tests `crates/colcheia-whisper/tests/layernorm_direct.rs`: a
@@ -34,7 +36,10 @@ authorized, witnessed window the design names.
 
 - [ ] Dispatch all thirteen LayerNorm call sites (`src/decoder/block.rs:56,63,73` across the
   blocks, `src/decoder.rs:143`) to `layernorm_direct::layernorm(input, &module)`, reading the
-  module's gamma, beta and epsilon and declining to `module.forward(input)`. The burn
+  module's gamma and beta and the engine's epsilon and declining to `module.forward(input)`.
+  Every decoder LayerNorm is built through the engine's constructor with
+  `LAYER_NORM_EPSILON`, so the fused path and the decline path share one epsilon by
+  construction and `LayerNormConfig` is named nowhere in the decoder's files. The burn
   LayerNorm modules stay the parameter holders, so the module tree and its state paths are
   unchanged and `decoder_state_paths_match_every_checkpoint_key_once` stays green. Gates, one
   per file: `git grep -n 'layernorm_direct::layernorm' -- crates/colcheia-whisper/src/decoder/block.rs`
