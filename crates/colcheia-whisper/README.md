@@ -55,21 +55,22 @@ forward with autotuning disabled completed at 1.79 GB RSS and 1.72 GB GTT
 delta under a 12 GiB cgroup. The 40 GiB `MemAvailable` floor is rechecked by
 the watchdog throughout the run.
 
-Both commands run with autotuning disabled (`--no-default-features`). The
-checkpoint tests are split so no two share a process: the header, key-proof and
-host `flex` loader tests run together on the host, and the device smoke test
-runs alone in the container (a sibling `flex` test would lock the process-wide
-default float dtype before the F16 load configuration). First, every
-non-device checkpoint test in one host command, the two `--skip`s naming the
-device tests (the encoder smoke test and the attention-counts byte-identity
-test, whose container invocation is written above it in
-`tests/attention_counts_memo.rs`):
+Both commands run with autotuning disabled (`--no-default-features`). A
+new ignored device test, `device_fused_layernorm_matches_composed`, lives in
+`tests/layernorm_direct.rs` and is run separately. The checkpoint tests are
+split so no two share a process: the header, key-proof and host `flex` loader
+tests run together on the host, and the device smoke test runs alone in the
+container (a sibling `flex` test would lock the process-wide default float
+dtype before the F16 load configuration). First, every non-device checkpoint
+test runs in one host command; `--skip device_` names the new device test, and
+the other skips name the encoder smoke test and attention-counts byte-identity
+test for their separate invocations below:
 
 ```sh
 WHISPER_CHECKPOINT=<checkpoint dir> \
   cargo test --locked -p colcheia-whisper --no-default-features -- \
   --ignored --skip zero_mel_forward_produces_finite_encoder_output \
-  --skip hoisted_counts_are_byte_identical
+  --skip hoisted_counts_are_byte_identical --skip device_
 ```
 
 That command also runs the second-configuration state-name proof
