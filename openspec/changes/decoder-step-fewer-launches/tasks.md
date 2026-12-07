@@ -51,7 +51,7 @@ authorized, witnessed window the design names.
   KV cache are untouched. Gate:
   `git grep -n 'struct CountsMemo' -- crates/colcheia-whisper/src/attention_direct.rs` finds it.
 
-- [ ] Prove the hoist in two parts. The memo's logic is proven by host tests with an injected
+- [x] Prove the hoist in two parts. The memo's logic is proven by host tests with an injected
   builder that counts its calls: the same key returns the same value without a rebuild, another
   key rebuilds, a capped memo evicts its least-recently-used entry, and concurrent callers on one
   key build once. The byte identity needs a CubeCL client, which exists only with the device:
