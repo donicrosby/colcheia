@@ -217,12 +217,14 @@ runs burn's attention for that call and is counted
 `whisper-rtf decode` measures the decoder line: the same window's encoder
 forward plus the production greedy decode of the fixture's 444 tokens against
 CTranslate2 `Whisper.generate(beam_size=1)` on the same mel, one interleaved
-session. Its tables are in the same `results/rtf.md`: the "Direct-launch
-attention" section carries the current build's — the end-to-end ratio 2.187×
-(ASSESS, the line against twice the baseline not cleared), the encoder/decoder
-breakdown at 4.221 ms a step and the measured 288 kernel launches per step,
-all with zero declines — and the "Decoder line (greedy, autotune off)" section
-carries the fallback build's (5.276×, 380 launches).
+session. Its tables are in the same `results/rtf.md`: the "Decoder line with
+the fused LayerNorm" section carries the current build's — the end-to-end
+ratio 1.438× (worth building, the line clearing twice the baseline), the
+encoder/decoder breakdown at 2.795 ms a step and the measured 132 kernel
+launches per step, all with zero declines — the "Direct-launch attention"
+section carries the previous build's (2.187×, 4.221 ms a step, 288 launches)
+— and the "Decoder line (greedy, autotune off)" section carries the
+fallback build's (5.276×, 380 launches).
 
 Build the candidate binary inside the pinned ROCm image as a release build with
 `--no-default-features` (the autotune-off path every conformance number uses):
