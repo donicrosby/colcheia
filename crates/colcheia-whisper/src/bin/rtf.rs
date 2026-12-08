@@ -15,6 +15,9 @@ use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, Exec
 use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use colcheia_whisper::attention_direct::{decline_count, ATTENTION_PATH};
+use colcheia_whisper::layernorm_direct::{
+    decline_count as layernorm_decline_count, LAYERNORM_PATH,
+};
 use colcheia_whisper::{
     decode_transcript, greedy_decode, greedy_decode_with_length, load_decoder, load_encoder,
     EncoderBlockStage, EncoderStage, EncoderTimingEvent, WhisperCheckpointConfig, WhisperDecoder,
@@ -101,6 +104,8 @@ fn run_encoder(mode: &str) -> Result<(), String> {
         candidate_build: "Burn autotune-off".to_owned(),
         attention_path: ATTENTION_PATH,
         decline_count: decline_count(),
+        layernorm_path: LAYERNORM_PATH,
+        layernorm_decline_count: layernorm_decline_count(),
         timings: results,
     };
     let output = output_dir(&summary.run_id)?;
@@ -187,10 +192,12 @@ fn serve(
             }
             "measure" => {
                 let declines_before = decline_count();
+                let layernorm_declines_before = layernorm_decline_count();
                 let elapsed = time_one_forward(&encoder, client, mel)?;
                 let declines = decline_count() - declines_before;
+                let layernorm_declines = layernorm_decline_count() - layernorm_declines_before;
                 format!(
-                    "{{\"event\":\"sample\",\"batch\":{batch},\"elapsed_seconds\":{elapsed},\"decline_count\":{declines}}}"
+                    "{{\"event\":\"sample\",\"batch\":{batch},\"elapsed_seconds\":{elapsed},\"decline_count\":{declines},\"layernorm_decline_count\":{layernorm_declines}}}"
                 )
             }
             "breakdown" => {
@@ -466,6 +473,8 @@ struct Summary {
     candidate_build: String,
     attention_path: &'static str,
     decline_count: u64,
+    layernorm_path: &'static str,
+    layernorm_decline_count: u64,
     timings: Vec<BatchResult>,
 }
 
@@ -514,12 +523,14 @@ impl Summary {
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "{{\"run_id\":{},\"device\":{},\"candidate_build\":{},\"attention_path\":{},\"decline_count\":{},\"warmup_calls\":{},\"timed_repetitions\":{},\"instrumented_breakdown\":true,\"batches\":{{{batches}}}}}",
+            "{{\"run_id\":{},\"device\":{},\"candidate_build\":{},\"attention_path\":{},\"decline_count\":{},\"layernorm_path\":{},\"layernorm_decline_count\":{},\"warmup_calls\":{},\"timed_repetitions\":{},\"instrumented_breakdown\":true,\"batches\":{{{batches}}}}}",
             json_string(&self.run_id),
             json_string(&self.device),
             json_string(&self.candidate_build),
             json_string(self.attention_path),
             self.decline_count,
+            json_string(self.layernorm_path),
+            self.layernorm_decline_count,
             WARMUPS,
             REPETITIONS,
         )
@@ -819,6 +830,8 @@ struct DecodeSample {
     stop: &'static str,
     /// The process-wide decline count's difference across the repetition.
     decline_count: u64,
+    /// The process-wide LayerNorm decline count's difference across the repetition.
+    layernorm_decline_count: u64,
 }
 
 impl DecodeRunner {
@@ -866,6 +879,7 @@ impl DecodeRunner {
             .map_err(|error| error.to_string())?;
         let max_length = self.record.generation.max_length as usize;
         let declines_before = decline_count();
+        let layernorm_declines_before = layernorm_decline_count();
         sync(&self.client)?;
         let started = Instant::now();
         let hidden = self.encoder.forward(self.mel.clone());
@@ -878,6 +892,7 @@ impl DecodeRunner {
         sync(&self.client)?;
         let decoder_seconds = started.elapsed().as_secs_f64();
         let declines = decline_count() - declines_before;
+        let layernorm_declines = layernorm_decline_count() - layernorm_declines_before;
 
         let generated = &tokens[prefix.len()..];
         let transcript = decode_transcript(&self.record.model, generated)?;
@@ -895,6 +910,7 @@ impl DecodeRunner {
             transcript,
             stop,
             decline_count: declines,
+            layernorm_decline_count: layernorm_declines,
         })
     }
 
@@ -1003,7 +1019,7 @@ impl DecodeSample {
         let per_step = self.decoder_seconds / self.generated.max(1) as f64;
         let tokens_per_second = self.generated as f64 / self.decoder_seconds.max(f64::MIN_POSITIVE);
         format!(
-            "{{\"event\":\"decode_sample\",\"encoder_seconds\":{},\"decoder_seconds\":{},\"total_seconds\":{},\"generated\":{},\"per_step_seconds\":{},\"tokens_per_second\":{},\"stop\":{},\"transcript\":{},\"decline_count\":{}}}",
+            "{{\"event\":\"decode_sample\",\"encoder_seconds\":{},\"decoder_seconds\":{},\"total_seconds\":{},\"generated\":{},\"per_step_seconds\":{},\"tokens_per_second\":{},\"stop\":{},\"transcript\":{},\"decline_count\":{},\"layernorm_decline_count\":{}}}",
             self.encoder_seconds,
             self.decoder_seconds,
             total,
@@ -1013,6 +1029,7 @@ impl DecodeSample {
             json_string(self.stop),
             json_string(&self.transcript),
             self.decline_count,
+            self.layernorm_decline_count,
         )
     }
 }
@@ -1153,6 +1170,8 @@ mod tests {
             candidate_build: "Burn autotune-off".to_owned(),
             attention_path: ATTENTION_PATH,
             decline_count: 3,
+            layernorm_path: LAYERNORM_PATH,
+            layernorm_decline_count: 2,
             timings: vec![BatchResult {
                 batch: 1,
                 timings: vec![1.0, 2.0, 3.0, 4.0, 5.0],
@@ -1178,10 +1197,12 @@ mod tests {
         assert_eq!(json["candidate_build"], "Burn autotune-off");
         assert_eq!(json["attention_path"], "direct-launch");
         assert_eq!(json["decline_count"], 3);
+        assert_eq!(json["layernorm_path"], "fused-layernorm");
+        assert_eq!(json["layernorm_decline_count"], 2);
     }
 
     #[test]
-    fn decode_sample_carries_the_repetitions_decline_count() {
+    fn decode_sample_carries_the_repetitions_decline_counts() {
         let sample = DecodeSample {
             encoder_seconds: 0.5,
             decoder_seconds: 1.5,
@@ -1189,10 +1210,12 @@ mod tests {
             transcript: "transcript".to_owned(),
             stop: "eos",
             decline_count: 2,
+            layernorm_decline_count: 1,
         };
         let json: serde_json::Value =
             serde_json::from_str(&sample.json()).expect("decode sample serializes as JSON");
         assert_eq!(json["decline_count"], 2);
+        assert_eq!(json["layernorm_decline_count"], 1);
         assert_eq!(json["generated"], 4);
     }
 }

@@ -456,14 +456,15 @@ def main_encoder():
             candidate_snapshot = snapshot("candidate", 1, repetition, excluded={CANDIDATE_NAME})
             c = candidate.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
             declines = c.get("decline_count", 0)
-            append_jsonl({"kind": "timing", "arm": "candidate", "batch": 1, "repetition": repetition, "elapsed_seconds": c["elapsed_seconds"], "decline_count": declines, "watchdog_peak": c.get("watchdog_peak"), "snapshot": candidate_snapshot})
+            layernorm_declines = c.get("layernorm_decline_count", 0)
+            append_jsonl({"kind": "timing", "arm": "candidate", "batch": 1, "repetition": repetition, "elapsed_seconds": c["elapsed_seconds"], "decline_count": declines, "layernorm_decline_count": layernorm_declines, "watchdog_peak": c.get("watchdog_peak"), "snapshot": candidate_snapshot})
             baseline_snapshot = snapshot("baseline", 1, repetition, excluded={BASELINE_NAME})
             b = baseline.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
             append_jsonl({"kind": "timing", "arm": "baseline", "batch": 1, "repetition": repetition, "elapsed_seconds": b["elapsed_seconds"], "watchdog_peak": b.get("watchdog_peak"), "snapshot": baseline_snapshot})
             # The routine's figures come only from zero-decline repetitions; a
             # repetition with a decline is recorded with its count and excluded.
-            if declines:
-                excluded_repetitions.append({"arm": "candidate", "batch": 1, "repetition": repetition, "elapsed_seconds": c["elapsed_seconds"], "decline_count": declines})
+            if declines or layernorm_declines:
+                excluded_repetitions.append({"arm": "candidate", "batch": 1, "repetition": repetition, "elapsed_seconds": c["elapsed_seconds"], "decline_count": declines, "layernorm_decline_count": layernorm_declines})
             else:
                 raw_results.setdefault("candidate_batch1", []).append(c["elapsed_seconds"])
             raw_results.setdefault("baseline_batch1", []).append(b["elapsed_seconds"])
@@ -488,11 +489,12 @@ def main_encoder():
             row = snapshot("candidate", 16, repetition, excluded={CANDIDATE_NAME})
             result = candidate.call("measure", 16, (MAX_RSS_BATCH16, MAX_GTT_BATCH16))
             declines = result.get("decline_count", 0)
-            if declines:
-                excluded_repetitions.append({"arm": "candidate", "batch": 16, "repetition": repetition, "elapsed_seconds": result["elapsed_seconds"], "decline_count": declines})
+            layernorm_declines = result.get("layernorm_decline_count", 0)
+            if declines or layernorm_declines:
+                excluded_repetitions.append({"arm": "candidate", "batch": 16, "repetition": repetition, "elapsed_seconds": result["elapsed_seconds"], "decline_count": declines, "layernorm_decline_count": layernorm_declines})
             else:
                 candidate_times.append(result["elapsed_seconds"])
-            append_jsonl({"kind": "timing", "arm": "candidate", "batch": 16, "repetition": repetition, "elapsed_seconds": result["elapsed_seconds"], "decline_count": declines, "watchdog_peak": result.get("watchdog_peak"), "snapshot": row})
+            append_jsonl({"kind": "timing", "arm": "candidate", "batch": 16, "repetition": repetition, "elapsed_seconds": result["elapsed_seconds"], "decline_count": declines, "layernorm_decline_count": layernorm_declines, "watchdog_peak": result.get("watchdog_peak"), "snapshot": row})
         raw_results["candidate_batch16"] = candidate_times
         row = snapshot("candidate_breakdown", 16, 1, excluded={CANDIDATE_NAME})
         breakdown = candidate.call("breakdown", 16, (MAX_RSS_BATCH16, MAX_GTT_BATCH16))
@@ -562,16 +564,18 @@ def main_decode(line):
             candidate_snapshot = snapshot("candidate", 1, repetition, excluded={CANDIDATE_NAME})
             c = candidate.call("decode", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
             declines = c.get("decline_count", 0)
+            layernorm_declines = c.get("layernorm_decline_count", 0)
             append_jsonl({"kind": "timing", "arm": "candidate", "line": "decode", "batch": 1, "repetition": repetition,
                           "encoder_seconds": c["encoder_seconds"], "decoder_seconds": c["decoder_seconds"],
                           "total_seconds": c["total_seconds"], "generated": c["generated"],
-                          "decline_count": declines,
+                          "decline_count": declines, "layernorm_decline_count": layernorm_declines,
                           "watchdog_peak": c.get("watchdog_peak"), "snapshot": candidate_snapshot})
             # The routine's figures come only from zero-decline repetitions; a
             # repetition with a decline is recorded with its count and excluded.
-            if declines:
+            if declines or layernorm_declines:
                 excluded_repetitions.append({"arm": "candidate", "line": "decode", "batch": 1, "repetition": repetition,
-                                             "total_seconds": c["total_seconds"], "decline_count": declines})
+                                             "total_seconds": c["total_seconds"], "decline_count": declines,
+                                             "layernorm_decline_count": layernorm_declines})
             else:
                 candidate_totals.append(c["total_seconds"])
                 candidate_encoder.append(c["encoder_seconds"])
