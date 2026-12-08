@@ -97,7 +97,7 @@ authorized, witnessed window the design names.
 
 ## Close-out
 
-- [ ] Run `scripts/openspec-validate.sh` (it prints `openspec: OK`), the commit-time checks
+- [x] Run `scripts/openspec-validate.sh` (it prints `openspec: OK`), the commit-time checks
   (`uvx --from pre-commit pre-commit run --all-files`) and `tools/check-public-surface.sh repo`
   over the range; then archive the change through the CLI
   (`openspec archive decoder-step-fewer-launches --yes`) and run
