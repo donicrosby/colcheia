@@ -10,6 +10,9 @@ cap — the fixture emits no end-of-text token, so this is the worst case for a
 30-second window, not a typical one). The CTranslate2 baseline's greedy run ends
 early, and its length varies between repetitions:
 
+- Session of 2026-12-04 (the composed-fallback decoder-line record): the
+  baseline generated **224 in every repetition**, while the candidate generated
+  444 in each.
 - Session of 2026-12-05 (the direct-launch attention record, release
   `whisper-rtf`, autotune off, interleaved arms, ten warm-ups and five timed
   repetitions): the baseline generated **183, 224, 224, 151, 224** tokens across

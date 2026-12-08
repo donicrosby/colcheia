@@ -27,16 +27,23 @@ arms decoded different lengths.
 
 ## Facts with sources
 
-### The divergence (re-derived from the two sessions' raw)
+### The divergence (re-derived from the three sessions' raw)
 
-Both sessions: the release `whisper-rtf` binary built `--no-default-features`
-(autotune off) in the pinned ROCm image, ten warm-ups and five timed repetitions
-per arm interleaved with the same-session CTranslate2 baseline, the quiet window
-awaited, a co-tenant snapshot before every repetition, the memory watchdogs, each
-device run alone on the GPU. The candidate is identical in tokens to the torch
-F16 reference (444/444) and runs to the 448-position length cap because the
-fixture emits no end-of-text token — the worst case for a 30-second window.
+The sessions of 2026-12-05 and 2026-12-08: the release `whisper-rtf` binary
+built `--no-default-features` (autotune off) in the pinned ROCm image, ten
+warm-ups and five timed repetitions per arm interleaved with the same-session
+CTranslate2 baseline, the quiet window awaited, a co-tenant snapshot before
+every repetition, the memory watchdogs, each device run alone on the GPU. The
+candidate is identical in tokens to the torch F16 reference (444/444) and runs
+to the 448-position length cap because the fixture emits no end-of-text token —
+the worst case for a 30-second window.
 
+- **Session of 2026-12-04** (the composed-fallback decoder-line record): candidate
+  generated **444 in every repetition**; baseline generated **224 in every
+  repetition**. — VERIFIED, re-derived from the session's raw JSONL `timing`
+  records' `generated` field (the raw is not published); the candidate and
+  baseline repetition times match the record's table when rounded to its
+  six-decimal precision.
 - **Session of 2026-12-05** (the direct-launch attention record): candidate
   generated **444 in every repetition**; baseline generated **183, 224, 224, 151,
   224**. — VERIFIED, re-derived from the session's raw JSONL `timing` records'
@@ -55,12 +62,11 @@ fixture emits no end-of-text token — the worst case for a 30-second window.
   count**; **1.438×** (fused LayerNorm) states both arms' counts in its paragraph
   carrying the phrase "generated tokens, arm by arm". — VERIFIED, read in
   `crates/colcheia-whisper/results/rtf.md` at `main`.
-- The 5.276× record's own session predates both raws cited here; its record
-  states no baseline generated count, and its session's raw is not among the
-  evidence this change re-derives from, so its baseline count is **not re-derived
-  here**. The divergence it compared is the fixture's standing condition,
-  demonstrated in both sessions whose raw survives. — the count is not on record;
-  written as not re-derived, never backfilled.
+- The 5.276× record's dated section states no baseline generated count. Its
+  2026-12-04 session's raw `timing` records, read for this change, give baseline
+  generated **224 in each of five repetitions**. — VERIFIED, re-derived above;
+  the dated record's omission remains a fact, while the count is now grounded
+  in the retained raw rather than inferred from a later session.
 
 ### The timing brackets (VERIFIED at main, file and line)
 
