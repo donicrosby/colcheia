@@ -1089,7 +1089,25 @@ fn within_cache_identity_bound(left: &[f32], right: &[f32]) -> (bool, f64) {
 
 #[cfg(test)]
 mod tests {
+    use super::summary_json;
     use super::within_cache_identity_bound;
+
+    #[test]
+    fn summary_carries_the_layernorm_path_and_both_decline_counts() {
+        let json: serde_json::Value = serde_json::from_str(&summary_json().render())
+            .expect("the sub-test summary serializes as JSON");
+        assert_eq!(json["attention_path"], "direct-launch");
+        assert_eq!(
+            json["decline_count"],
+            colcheia_whisper::attention_direct::decline_count()
+        );
+        assert_eq!(json["layernorm_path"], "fused-layernorm");
+        assert_eq!(
+            json["layernorm_decline_count"],
+            colcheia_whisper::layernorm_direct::decline_count()
+        );
+        assert!(json.get("engine_commit").is_none());
+    }
 
     #[test]
     fn bound_passes_at_four_ulps_and_fails_above() {
@@ -1355,10 +1373,11 @@ fn write_summary(directory: &Path, summary: &Json) -> Result<(), String> {
 }
 
 /// A sub-test summary's opening fields: the build, the attention path and the
-/// process-wide decline count read at summary time
+/// process-wide decline count read at summary time, and the LayerNorm path
+/// with its decline count beside them
 /// (`openspec/specs/rtf-measurement/spec.md`, the summary requirement).
 fn summary_json() -> Json {
-    let summary = Json::new()
+    Json::new()
         .string("build", "Burn autotune-off")
         .string(
             "attention_path",
@@ -1367,12 +1386,15 @@ fn summary_json() -> Json {
         .uint(
             "decline_count",
             colcheia_whisper::attention_direct::decline_count(),
-        );
-    if let Some(engine_commit) = option_env!("COLCHEIA_ENGINE_COMMIT") {
-        summary.string("engine_commit", engine_commit)
-    } else {
-        summary
-    }
+        )
+        .string(
+            "layernorm_path",
+            colcheia_whisper::layernorm_direct::LAYERNORM_PATH,
+        )
+        .uint(
+            "layernorm_decline_count",
+            colcheia_whisper::layernorm_direct::decline_count(),
+        )
 }
 
 fn percentile_json(values: &[f64; 4]) -> Json {

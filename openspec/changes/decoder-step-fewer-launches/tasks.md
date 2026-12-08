@@ -83,7 +83,7 @@ authorized, witnessed window the design names.
 
 ## The record on the device
 
-- [ ] Measure the decoder line interleaved with the CTranslate2 greedy baseline in one session
+- [x] Measure the decoder line interleaved with the CTranslate2 greedy baseline in one session
   under the landed protocol: ten warm-ups and five timed repetitions with min and median, a
   co-tenant snapshot before and after every repetition, the quiet window awaited, the memory
   watchdogs, the encoder and decoder timed apart inside one repetition, the launches a step

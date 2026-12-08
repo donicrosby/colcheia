@@ -901,3 +901,224 @@ published.
 - The per-launch count is measured through the runtime's execution observer,
   not through `CUBECL_DEBUG_LOG`: the debug log sets the compilation and
   autotune log levels only, and neither runs in this autotune-off build.
+
+## Decoder line with the fused LayerNorm (2026-12-08)
+
+The change `openspec/changes/decoder-step-fewer-launches/` runs each of the
+decoder's thirteen LayerNorms as one engine kernel launch
+(`crates/colcheia-whisper/src/layernorm_direct.rs`) with a counted decline,
+and hoists the direct attention's counts tensors out of the per-step loop.
+This section is the change's record: the decoder line and the encoder line
+re-measured under the protocol the rest of this document uses — the
+release-built `whisper-rtf` (`--no-default-features`, the autotune-off build
+every figure here is taken on) at engine commit
+`1e995d5bf52381b2e629ec3342267d90db03a465` (release `whisper-rtf` SHA-256
+`77a33b069c5c4c542119d9dd304a59ab07d002bbc4a1fa48788836b49e93c0ad`), ten
+warm-ups and five timed repetitions per arm interleaved with the
+same-session CTranslate2 baseline, the quiet window awaited behind the
+bounded wait, a co-tenant snapshot before every repetition, the memory
+watchdogs as the crate README documents, each device run alone on the GPU.
+The candidate image is the pinned ROCm image
+(`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c38750…b3f697`,
+HIP 7.13.26183); the baseline is CTranslate2 4.8.2 (faster-whisper 1.2.1,
+torch 2.14.0+rocm10.1.0, HIP 7.16.26385) on the faster-whisper-large-v3-turbo
+snapshot, the models volume read-only. Every summary names its build
+`Burn autotune-off`, its attention path `direct-launch` and its LayerNorm
+path `fused-layernorm`, and every timed repetition's recorded attention and
+LayerNorm decline counts are **zero** — the figures below come only from
+zero-decline repetitions, and there were no excluded repetitions.
+
+### Encoder line, batch 1
+
+| Arm | Min (s) | Median (s) | RTF (median) = median / 30 | Repetitions (s) |
+|---|---:|---:|---:|---|
+| Burn encoder, autotune off, F16, fused-LayerNorm build | 0.184756 | 0.187274 | 0.006242 | 0.190644, 0.185524, 0.187274, 0.192242, 0.184756 |
+| CTranslate2 4.8.2, float16 | 0.220894 | 0.221661 | 0.007389 | 0.223671, 0.220894, 0.221661, 0.222136, 0.221456 |
+
+Ratio candidate / baseline in this session, medians: **0.845×**; by minima:
+**0.836×**. Decision rule — below 2× is "worth building", at or above is ASSESS →
+**worth building**. Beside the direct-launch record's encoder window
+(0.193455 s median, ratio 0.880×) the encoder is unchanged within the
+session's spread (0.968× the median) — this change is decoder-side, and the
+encoder's LayerNorms stay burn's composed modules.
+
+### Encoder line, batch 16
+
+| Arm | Min (s) | Median (s) | RTF (median) | Repetitions (s) |
+|---|---:|---:|---:|---|
+| Burn encoder, autotune off, F16, fused-LayerNorm build | 3.388640 | 3.496121 | 0.116537 | 3.507718, 3.454750, 3.498753, 3.388640, 3.496121 |
+| CTranslate2 4.8.2, float16 | not measured | not measured | not measured | — |
+
+Batch 16 for the baseline is not measured because `WhisperModel.encode`
+accepts one unbatched `(128, 3000)` mel. Beside the direct-launch record's
+batch-16 median (3.511140 s) the new median is 0.996×.
+
+### Decoder line, batch 1 (encoder + greedy decoder)
+
+| Arm | Min (s) | Median (s) | RTF (median) = median / 30 | Repetitions (s) |
+|---|---:|---:|---:|---|
+| Burn encoder + greedy decoder, autotune off, F16, fused LayerNorm | 1.411127 | 1.428066 | 0.047602 | 1.434193, 1.436785, 1.411127, 1.428066, 1.422978 |
+| CTranslate2 4.8.2, greedy (`beam_size=1`), float16 | 0.946024 | 0.993046 | 0.033102 | 1.070520, 0.993046, 1.079149, 0.992043, 0.946024 |
+
+Ratio candidate / baseline, medians: **1.438×**; by minima: 1.492×. Decision
+rule — below 2× is "worth building", at or above is ASSESS → **worth
+building**.
+
+**The line's verdict, stated as measured: the decoder line clears twice its
+baseline.** The candidate's end-to-end median 1.428066 s stands against
+2 × the same-session baseline median = 1.986092 s; the ratio is 1.438× by
+medians (1.492× by minima), below the 2× line, so the decision rule reads
+"worth building" — where the direct-launch attention record measured 2.187×
+(ASSESS) and the composed fallback's 5.276× (ASSESS). Beside the
+direct-launch record — the 444-token decode was 1.874240 s at 4.221 ms a
+step and the line 2.187× — the fused LayerNorm moves the decode to
+**1.240857 s** at **2.795 ms** a step (min 1.234453 s, 2.780 ms a step) and
+the line to **1.438×**: a 1.51× improvement of the decode (1.51× on the
+step time) and a 0.66× ratio that closes the line.
+
+The candidate's encoder and decoder are timed apart in the same rep:
+
+| Quantity | Value |
+|---|---|
+| Encoder median | 0.187208 s (min 0.176673) |
+| Decoder median (444 generated tokens) | 1.240857 s (min 1.234453) |
+| Per-step mean (decoder median / 444) | 2.795 ms |
+| Tokens per second (444 / decoder median) | 357.82 |
+| End-to-end median | 1.428066 s |
+| RTF, end to end (median / 30) | 0.047602 |
+
+The decoder is 86.9 % of the end-to-end median; the encoder re-measure
+inside the decode line (0.187208 s median) is 0.9996× the encoder line's
+0.187274 s — the same build and binary in the same session.
+
+### Launch accounting with the fused LayerNorm
+
+One production decode was run with the runtime's execution observer
+installed (`burn::cubecl::logging`, `ExecutionKind::Kernel`), after the
+warm-up and outside the timed reps, on the release build. 447 forwards (the
+3 prefix-prefill forwards plus 444 generated) issued **59 021** kernel
+dispatches → **132.0 per forward**, i.e. per step. Beside the landed counts:
+**288.0** per forward with the direct launch alone, **380.0** on the composed
+fallback. The protocol's decoder median (1.240857 s for 444 steps) is
+2.795 ms per step → **21.2 µs per launch** — arithmetic over the un-timed
+logging run, not a timed figure.
+
+By kernel over the run: elemwise binary Add 18 331; matmul 14 748 +
+8 (`PlaneShuffleMatmulKernel` + `CubeStagedMatmulKernel`); the engine's
+`LayernormKernel` **5 811 = 13 × 447** — one launch per LayerNorm per
+forward, every forward; elemwise-scalar 3 576; slice-assign 3 576; identity
+copy 3 576; zeros-fill 3 576; the fused attention routine 3 576 (8 calls per
+forward — 4 layers × self- and cross-attention); unary-float 1 788; select
+447; fill 8. The composed LayerNorm's families are gone from the count — no
+cast kernels and no reduce kernels remain in the step (the fallback's 23 244
+casts and 18 774 reductions a run, and the direct-launch record's 23 244
+casts, measured the composed norms).
+
+The per-step upload count comes from a trace of the same build (below),
+because the execution observer counts launches only: **2 host-to-device
+uploads a generated step**, beside the landed **35**.
+
+### The per-step upload count from a trace
+
+The trace the profile's method takes — `rocprofv3` with the HIP API, kernel
+dispatch and memory-copy traces, a time-windowed collection over two timed
+decodes of the same release binary under the crate's process-tree probe, no
+baseline arm — holds 888 generated-token steps. Per step, from the trace:
+**132 kernel launches** (reconciling the observer's 132.0 per forward; the
+trace's kernel rows include the 2 `__amd_rocclr_copyBuffer` copies, so a
+step is 134 GPU work items), **13 `layernorm_kernel` launches and 8
+`hypercube_attention_arrival` launches**, and **2 `hipMemcpyHtoDAsync`
+uploads a step** (median; the two copies in a step sit at the attention
+section — the self-attention counts at the new cache length and the token
+input — and one `hipMemcpyDtoHAsync` readback a step is the token id). The
+step's LayerNorm host-to-device copies are **zero**: all thirteen fused
+launches a step hit the launch-info cache, so the zero-copy clause of the
+cut holds as built — the composed reduction's 26 per-step metadata uploads
+and the per-call attention-counts uploads (8 a step) are gone, the hoist
+leaving the one self-counts upload a step and the cross counts once a
+decode. The design's launch-info finding recorded that a residual copy a
+launch was possible; the trace decides it: none for the LayerNorms. The
+trace's own two timed decodes ran 3.000 and 3.021 ms a step — 7-8 % above
+the untraced 2.795 ms, tracer overhead as the profile measured (14-21 % at
+its own build; the untraced figure is the record's).
+
+### Peaks
+
+- Decoder line, the runner's own per-rep watchdogs: the candidate arm's
+  per-rep RSS peak read 0.422 GB and its GTT delta 0 against its per-call
+  baseline (the model loads at service start, before the timed calls); the
+  baseline arm's reads reached 2.2 GB in its reps (its own container's
+  memory, watchdog-bounded like the candidate's). No watchdog abort occurred
+  in either arm of either line; no excluded repetitions.
+- The trace run (candidate alone under the probe, the documented 12 GiB
+  cgroup): process-tree RSS peak **1.494 GB**, GTT-delta peak **2.100 GB (1.956 GiB)**,
+  return code 0 (the probe's record; the raw JSONL is not published).
+- A whole-run probe figure for the timed session itself was not taken: the
+  protocol's in-run guard is the runner's per-rep watchdog above.
+
+### Co-tenant snapshots per rep
+
+Every timed rep of both lines carried the bench-rule snapshot;
+`co_tenant_cpu_violations` is empty throughout. The ranges across the ten
+decoder-line reps:
+
+| Field | Range |
+|---|---|
+| `docker stats --no-stream`, GPU holders (co-tenants) | comfyui 0.42–0.55 %, insanely-fast-whisper-rocm 0.09–0.16 %, lemonade 0.00–5.79 %, lemonade-server 0.13–0.97 %, speakeasy 0.07–0.14 % |
+| co-tenant CPU violations (> 10 %) | none |
+| `gpu_busy_percent` (recorded, not gated) | 100 |
+| `pp_dpm_sclk` active level | 2889–2900 MHz |
+| `mem_info_gtt_used` | 20 643 131 392 bytes (constant) |
+| `mem_info_vram_used` | 333 864 960 bytes (constant) |
+| host `MemAvailable` | 91.8–92.2 GB |
+| host load average (1 min) | 2.08–2.43 |
+
+The encoder line's reps ran in the same band (GTT 20 049 768 448–20 271
+468 544 bytes, VRAM 331 816 960–337 330 176 bytes, clock 2874–2900 MHz,
+`MemAvailable` 92.3–94.7 GB, load 1.09–2.00). One host sandbox holding no
+GPU device sampled 0–10 % CPU across the snapshots; it holds no GPU node,
+so the quiet predicate is unaffected.
+
+### The step's warm conditions
+
+The 2.795 ms step is the harness-arm figure: five timed reps of the release
+build after ten warm-up decodes per arm, the integrated runner polling the
+candidate's cgroup memory through `docker stats` inside every timed rep, the
+persistent CubeCL kernel cache mounted across the session (the fused kernel
+identities compiled in these runs' warm-ups; no cold/warm pair was run), the
+clock at 2889–2900 MHz across the reps.
+
+### Not measured (fused LayerNorm record)
+
+- The decode line at batch > 1 and the lines with the autotuner on (the
+  pre-tune does not complete, as the record above states).
+- A cold-compilation-cache figure for this build (the warm-up covers it).
+- A whole-run probe pass over the timed session (the per-rep watchdogs are
+  the in-run guard; the trace run's probe figures stand beside them).
+- An isolated per-launch floor: 21.2 µs per launch is the step time divided
+  by the measured launch count, arithmetic as the direct-launch record's.
+- The upload count's per-step attribution at the decode boundary: the trace
+  records a median of 2 uploads a generated step, and some boundary steps
+  read 0 or carry a prefill upload; the figure stated is the per-step median
+  over 888 steps.
+- The first generated step of a decode separately (cross counts upload once
+  a decode; not isolated per step).
+- Any numerics figure: the conformance oracles on this build are the
+  change's numerics-guard record (`results/conformance.md`, "Fused
+  LayerNorm numerics"), not re-run here.
+
+### Deviations (fused LayerNorm record)
+
+- The upload count comes from a separate trace run, not from inside the
+  timed session: the tracer wraps the binary, so it cannot share the
+  interleaved session. The profile took its trace the same way; the timed
+  figures are the timed session's, the structure figures are the trace's.
+- The traced decodes ran 3.000/3.021 ms a step against the untraced
+  2.795 ms; tracer overhead, not a warm-condition difference.
+- The launch count is measured through the runtime's execution observer,
+  not through `CUBECL_DEBUG_LOG`: the debug log sets the compilation and
+  autotune log levels only, and neither runs in this autotune-off build.
+- The baseline arm's first and third decoder-line reps (1.070520 s,
+  1.079149 s against 0.946024–0.993046 s) are its slowest; the candidate's
+  reps are stable (1.411127–1.436785 s) and min and median agree on the
+  verdict.
