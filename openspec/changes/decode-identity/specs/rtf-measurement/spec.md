@@ -104,19 +104,35 @@ the golden root.
 
 ### Requirement: The decoder line records token identity between the arms
 
-The record SHALL state, per repetition, whether the arms' post-prefix generated
-tokens are identical, the count of identical leading tokens, the first differing
-index with both token ids, and each arm's stop reason. The comparison SHALL be a
-pure function with a host test that needs no device. A decode cut by a length cap
-SHALL be reported with its stop reason, never as a disagreement of transcription.
+The record SHALL state identity, common leading count, first difference/ids
+(null for a proper prefix), and each stop. Compare `transcription_ids`: candidate
+post-prefix `token_ids` without trailing EOS when present; baseline aligned ids omit
+EOS (VERIFIED: candidate `src/bin/rtf.rs:897`; CTranslate2 v4.8.2
+`src/models/whisper.cc:309`). For proper prefixes, common length is
+`identical_leading`, `first_difference` null, `identical` false. Cap stop SHALL not
+imply disagreement.
+#### Scenario: The end-token tail is not compared as transcription
+- **WHEN** the candidate's sample `token_ids` ends with an end token and the
+  baseline's aligned `token_ids` contain the same transcription tokens without it
+- **THEN** `token_identity` derives the candidate's `transcription_ids` by
+  stripping the trailing end token, reports the transcriptions identical, and
+  preserves each arm's stop reason
+- Proved by: the end-token-tail host test and the record's identity sentence
 
-#### Scenario: Identity is computed from the returned ids
-- **WHEN** the runner has both arms' post-prefix ids for a repetition
+#### Scenario: Identity is computed from transcription tokens
+- **WHEN** the runner has both arms' aligned post-prefix `token_ids` for a repetition
 - **THEN** a pure function returns `identical`, `identical_leading`, the
-  `first_difference` index with both ids, and each arm's `stop`, and the record's
-  dated subsection states the result in one sentence
+  `first_difference` index and both ids (or null for a prefix pair), and each
+  arm's `stop` from `transcription_ids` (candidate tail stripped, baseline ids
+  already exclude it); the record's dated subsection states the result in one sentence
 - Proved by: `token_identity` and its host test in
   `scripts/run_rtf_measurement.py`; the record's voice-fixture subsection
+
+#### Scenario: One transcription is a proper prefix of the other
+- **WHEN** the shorter transcription agrees with the corresponding prefix of the longer sequence
+- **THEN** `identical_leading` is the common length, `first_difference` is null,
+  and `identical` is false
+- Proved by: the unequal-length prefix-pair host test
 
 #### Scenario: A cap-cut decode is not a transcription disagreement
 - **WHEN** one arm ends at its length cap and the other at the end token
@@ -148,17 +164,20 @@ made of it, not a benchmark score.
 
 ### Requirement: An untimed diagnostic records the leading candidates at the first difference
 
-After the timed repetitions the harness SHALL record, in an untimed call per arm,
-the leading candidates and the gap between them around the first differing index
-— the engine from its read-back logits, the baseline from its per-step
-log-probabilities. The diagnostic SHALL NOT run inside a timed repetition and
-SHALL NOT change the engine's suppression, length cap or numerics.
+After timed reps, the harness SHALL make one untimed call per arm to record
+leading candidates and their gap around the first difference: engine read-back
+logits; baseline post-suppression, pre-log-softmax per-step logits (VERIFIED:
+CTranslate2 v4.8.2 `src/decoding.cc:527–545`). Log-softmax subtracts one scalar
+per step, preserving rankings and top-two gaps. The diagnostic SHALL NOT enter
+timed reps or change engine suppression, cap or numerics.
 
 #### Scenario: The diagnostic runs after the timed reps
 - **WHEN** the arms' first differing index is known
-- **THEN** one untimed call per arm records the top candidates and the gap between
-  the leading two at that index (and its neighbours), the baseline through
-  `return_logits_vocab=True` and the engine through its read-back logits
+- **THEN** one untimed call per arm records the top candidates and their gap at
+  that index (and neighbours); the baseline uses `return_logits_vocab=True` and
+  its raw, post-suppression, pre-log-softmax logits (`src/decoding.cc:527–545`,
+  CTranslate2 v4.8.2), while the engine uses its read-back logits. The per-step
+  log-softmax shift preserves rankings and top-two gaps
 - Proved by: the diagnostic mode in `src/bin/rtf.rs` and the baseline diagnostic
   call in `scripts/rtf_baseline.py`; the record's first-difference diagnostic
 

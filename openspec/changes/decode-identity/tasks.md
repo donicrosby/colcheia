@@ -16,15 +16,19 @@ the last item.
   and `git grep -n 'suppress_tokens_sha256' main -- crates/colcheia-whisper/scripts/rtf_baseline.py`
   (both exit 1 today).
 
-- [ ] 1.2 The candidate's decode sample carries its post-prefix token ids
-  (`token_ids`), beside the existing `generated`, `transcript` and `stop`.
+- [ ] 1.2 The candidate's decode sample carries its post-prefix `token_ids`
+  (including a trailing end token when emitted), beside `generated`, `transcript`
+  and `stop`; the comparison uses distinct `transcription_ids`, with that tail
+  stripped.
   Gate: `git grep -n '"token_ids"' main -- crates/colcheia-whisper/src/bin/rtf.rs`
   (exit 1 today).
 
 - [ ] 1.3 Pin the baseline's returned-sequence layout (print `sequences_ids[0][:8]`
   on the synthetic fixture), then write the prompt-alignment and `token_identity`
   pure functions with host tests covering identical, mid-difference,
-  leading-difference, unequal-length and cap-cut cases.
+  leading-difference, unequal-length proper-prefix (common length, null difference,
+  false identity), end-token-tail (matching transcription after stripping candidate EOS),
+  and cap-cut cases.
   Gate: `git grep -n 'def token_identity' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
   (exit 1 today).
 

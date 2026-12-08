@@ -218,21 +218,30 @@ run:
 
 Per repetition, from the two arms' post-prefix generated ids:
 
-- The candidate's decode sample gains `token_ids` = `tokens[prefix.len()..]`
+- The candidate's decode sample gains raw `token_ids` = `tokens[prefix.len()..]`
   (including the end token when emitted, as `rtf.rs` already slices). The
-  baseline's sample gains `token_ids` = `sequences_ids[0]` verbatim; the runner
-  aligns away the leading prompt tokens the library returns and notes the end token
-  is already excluded (`include_eos_in_hypotheses=false`). The alignment rule is
-  pinned against the observed layout (the ASSUMED fact above) and host-tested.
+  baseline's sample gains its returned `sequences_ids[0]` verbatim; the runner
+  aligns away the leading prompt tokens and records the post-prefix ids, whose end
+  token is already excluded (`include_eos_in_hypotheses=false`). The alignment rule
+  is pinned against the observed layout (the ASSUMED fact above) and host-tested.
+- Identity compares distinct `transcription_ids`: derive them from post-prefix
+  `token_ids` by stripping a trailing candidate end token (its presence remains in
+  that arm's stop reason); the baseline's aligned `token_ids` already omit it. If
+  one transcription is a proper prefix of the other, `identical_leading` is their
+  common length, `first_difference` is null, and `identical` is false.
 - A pure function `token_identity(candidate_ids, baseline_ids)` returns
   `identical` (bool), `identical_leading` (count), `first_difference` (index with
-  both ids, or null), and each arm's `stop`. It needs no device; a host test covers
-  identical sequences, a mid-sequence difference, a leading difference, unequal
-  lengths, and a cap-cut arm.
+  both ids, or null when one transcription is a prefix of the other), and each
+  arm's `stop`. It needs no device; a host test covers identical transcription
+  tokens with a candidate end-token tail, a mid-sequence difference, a leading
+  difference, an unequal-length prefix pair, and a cap-cut arm.
 - The baseline's stop reason is derived: `eos` when its generated count is below
   the library's effective bound, `max_length` when at the bound (the end token is
   excluded from the returned ids, so the count against the bound is the signal).
-  The candidate's stop comes from its sample (`eos`/`max_length`/`other`).
+  An end token emitted on the last allowed step is indistinguishable from a cap cut
+  and also derives as `max_length`; when that distinction matters, the untimed
+  diagnostic can settle the stop. The candidate's stop comes from its sample
+  (`eos`/`max_length`/`other`).
 - A decode cut by a length cap is reported with its stop reason, never as a
   disagreement of transcription. The record's one-sentence result states whether
   the arms agree token for token, the identical leading count, and the first
@@ -244,9 +253,13 @@ After the timed repetitions, one untimed call per arm records the leading
 candidates and the gap between the top two around the first differing index (and
 its neighbours): the engine from its read-back logits (the loop already reads the
 full logits each step), the baseline through `return_logits_vocab=True` (per-step
-log-probabilities, VERIFIED in the signature). The diagnostic is a distinct
-operation, never inside a timed repetition's sync brackets, and changes none of
-the engine's suppression, length cap or numerics.
+raw logits captured after suppression and before log-softmax; VERIFIED by
+CTranslate2 v4.8.2 `src/decoding.cc:527–545`
+([source](https://raw.githubusercontent.com/OpenNMT/CTranslate2/v4.8.2/src/decoding.cc)).
+Log-softmax subtracts one scalar per step from every vocabulary value, preserving
+rankings and top-two gaps. The diagnostic is a distinct operation, never inside a
+timed repetition's sync brackets, and changes none of the engine's suppression,
+length cap or numerics.
 
 Reason: it is what turns "they differ" into "they differ here, by this much" — a
 bare identity result cannot distinguish a one-ulp rounding divergence from a
