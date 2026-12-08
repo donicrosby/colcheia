@@ -34,8 +34,8 @@ close-out card archives both changes.
   `crates/colcheia-whisper/src/decoder/cache.rs`, run `whisper-conform decoder-cache-identity`
   alone under the crate README's documented invocation with autotune off, the memory probe
   and a co-tenant snapshot before and after, and record the per-element absolute difference
-  the mutation produces at the observed layers (the design's ASSUMED ≥ 2^-4 floor is
-  replaced by the measured figure). Revert the mutation (`git checkout -- crates/colcheia-whisper/src/decoder/cache.rs`)
+  the mutation produces at the observed layers; the design's former assumed floor is
+  replaced by the measured figure. Revert the mutation (`git checkout -- crates/colcheia-whisper/src/decoder/cache.rs`)
   and prove the restored build (`git status --short` prints nothing for that file; the bound
   function and the kernel are unchanged). Nothing of the mutation is committed. Proof: the
   mutated run's raw summary and the restored tree's clean status. Gate:
