@@ -161,19 +161,7 @@ The restated bound is an absolute per-element difference of at most 2^-8 = 4·2^
   per-layer root-mean-square differences agree to within ~5 % across builds at every
   block (VERIFIED table). The noise is the same distribution; only the magnitude its
   tail lands on differs.
-- **Below a wrong cache's signature.** ASSUMED: a wrong cache write produces a
-  per-element absolute difference of at least 2^-4 (0.0625) at some observed layer —
-  sixteen times the restated bound. Where the figure comes from: it is an assumed
-  order-of-magnitude floor, not a measurement. A wrong cache write makes the incremental
-  step attend over a wrong or missing key; the poison protocol's poison value is 1.0, and
-  a read window that included an unfilled slot would attend over a key of magnitude 1.0,
-  perturbing the attention-weighted value sum by a fraction of the hidden state's own
-  scale (the block outputs carry elements of magnitude up to 4.03125, VERIFIED). 2^-4 is a
-  conservative floor well below that scale yet well above the rounding noise. **This
-  signature is not measured today.** The implementation stage measures it: a mutation of
-  the cache's write, the oracle run on the mutated build, the measured signature recorded;
-  the mutation is then reverted and the restored build proven. If the measured signature
-  is below 2^-4, the bound's lower side is re-examined (open question below).
+- **Below a wrong cache's signature.** VERIFIED by the implementation mutation run: shifting both cache writes one position late produces a maximum observed per-layer difference of 2.2265625 (570 times the `2^-8` bound) and a final-output difference of 35.2890625. The per-layer ratios to `2^-8` are `[0,261,562,570,428.25]`; first divergence is layer 1, position 0. The signature is well above the bound. This evidence replaces the former ASSUMED `>= 2^-4` floor; the measured wrong-cache signature is recorded with the conformance run.
 
 The value is four, the value authorized for this restatement. A bound of two ulps
 (2^-9) would exactly fit the worst observed noise — fitted, not met, the same defect as
@@ -260,33 +248,11 @@ stays.
 
 ### The record
 
-The implementation stage writes a dated section of
-`crates/colcheia-whisper/results/conformance.md`, heading `## Fused LayerNorm numerics
-(<the date>)`, carrying: the first run and its failure under the former bound (the
-2026-12-07 fused run, block-3 ratio 2, one element of 17,920); the restatement (this
-change, four ulps); the passing run under the restated bound on the final build; the wrong
-cache's measured signature (the cache-write mutation run); every other oracle's figures
-beside the landed ones; the decline counts as the summaries carry them (the summaries carry
-the attention path and count; the LayerNorm decline count joins them in the sibling
-change's record stage, so this record states what the summaries carry and names the
-LayerNorm decline evidence as the device test's zero-delta assertion); the wall times with
-their profile (the oracles ran the release binary); the conditions and the deviations. The
-dated sections already in the record stay byte-identical: they describe their own builds.
-A number not measured is written as not measured, never backfilled.
+VERIFIED: this implementation stage wrote `## Fused LayerNorm numerics (2026-12-08)` in `crates/colcheia-whisper/results/conformance.md`. It includes the 2026-12-07 first-run failure, the restated bound and the current passing run, the measured wrong-cache signature, every oracle beside its first-run result and landed bound, the local-ulp diagnostic rederived from both sets of arrays, the decline evidence, run conditions and deviations. Existing dated sections are unchanged. A number not measured is written as not measured, never backfilled.
 
 ### The sibling change's stale bound phrase
 
-The sibling change `decoder-step-fewer-launches` names the former one-ulp bound in its
-numerics-guard task (`tasks.md`, "the batched bound at one F16 ulp at magnitude 1") and its
-design's numerics contract ("Batched and incremental forwards agreeing within one F16 ulp
-at magnitude 1"). Decision: the implementation stage amends both to cite the restated
-requirement (four F16 ulps at magnitude 1) and ticks the sibling's numerics-guard item by
-the same passing run. Reason: ticking an item that names a one-ulp bound for a run that
-enforced four ulps would be dishonest, and leaving the stale phrase in an active change is
-exactly the uncorrected copy a later reader cites. The amendment is a sweep of this
-restatement into the sibling active change so the two do not contradict; it touches only
-the bound phrase, not the sibling's other tasks or requirements. The lane's close-out
-archives both changes.
+The sibling change `decoder-step-fewer-launches` named the former one-ulp bound in its numerics-guard task and design's numerics contract. VERIFIED at implementation time: its task now names four F16 ulps at magnitude 1, its design states `2^-8` with the ratio still relative to `2^-10`, and the numerics-guard item is ticked by the passing run. The two active changes no longer contradict; only the bound phrase and that task checkbox changed. The lane's close-out archives both changes.
 
 ### The timing requirement's cross-reference
 
@@ -325,22 +291,9 @@ assertions or their ordering.
 
 ## Open questions
 
-- **The wrong cache's measured signature.** ASSUMED ≥ 2^-4 today. Settled by the
-  implementation stage's cache-write mutation run and the oracle on the mutated build. If
-  the measured signature is below 2^-4, the separation between the restated bound (2^-8) and
-  the fault is narrower than assumed and the bound's lower side is re-examined; the record
-  carries the measured figure either way.
-- **Whether a value other than four better separates noise from fault.** The evidence
-  (worst noise 2·2^-10, both tails 4 local ulps) supports four as a round power-of-two
-  multiple with a factor of two over the worst noise. Three ulps would give 1.5× headroom;
-  two would be fitted to the worst noise. Settled by the measured wrong-cache signature: if
-  it leaves ample separation above 2^-8, four stands; the change is written at four, the
-  authorized value, regardless.
+The implementation evidence closes the wrong-cache signature and bound-value questions recorded here.
 
-## What is not built
+- **The wrong cache's measured signature.** VERIFIED by the implementation mutation run: the cache-write mutation yields a maximum observed per-layer difference of 2.2265625, over 570 times the `2^-8` bound, with a final-output difference of 35.2890625. The measured per-layer ratios are recorded in the conformance section. The signature is not below the restated bound.
+- **The cache-identity bound's value.** The authorized restatement is four F16 ulps at magnitude 1; the observed rounding noise reaches ratio 2 to 2^-10 in both first and passing runs, while the one-slot-late cache-write mutation reaches 570 times the `2^-8` bound. The measured separation supports keeping four.
 
-No code is changed by this change's authoring. The bound function, its fields, its doc
-comments and its unit tests are the implementation stage's; the wrong-cache signature is
-not measured; the passing run under the restated bound does not exist yet; the dated record
-section is not written. Nothing here is archived until the implementation lands and the
-lane's close-out archives both changes.
+- The requirements changed by this work are implemented and pass their recorded gates. The active OpenSpec changes are not archived by this implementation stage.

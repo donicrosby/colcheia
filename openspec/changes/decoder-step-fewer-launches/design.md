@@ -337,9 +337,10 @@ record (`crates/colcheia-whisper/results/conformance.md`):
   direct-launch re-run 1.1178).
 - Incremental logits within twice the baseline's error at every percentile
   (`decoder-golden-incremental`; landed worst 1.27, direct-launch 1.1455 at P50).
-- Batched and incremental forwards agreeing within one F16 ulp at magnitude 1
-  (2⁻¹⁰) at every observed layer, the measured absolute bound
-  (`decoder-cache-identity` assertion 3; max ulp ratio 1).
+- Batched and incremental forwards agreeing within four F16 ulps at magnitude 1
+  (2⁻⁸) at every observed layer (`decoder-cache-identity` assertion 3); the
+  diagnostic ratio remains measured against 2⁻¹⁰ (one F16 ulp at magnitude 1),
+  so the pass is at max ratio 4.
 - The first incremental step bitwise identical to a one-position teacher-forced query
   (`decoder-cache-identity` assertion 4, `one_position_query_bitwise_equal`).
 - Cache-length invariance under the poison protocol, bitwise

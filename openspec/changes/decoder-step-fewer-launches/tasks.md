@@ -1,13 +1,6 @@
 # Tasks
 
-The implementation follows the design's cut list: the fused LayerNorm kernel and its
-decline path, the thirteen call sites, the attention-counts hoist, then the device
-numerics guard and the record. Every box is open. Tasks run in order, each gated on the
-one before it. Every `Gate:` is a host command that fails on `main` today — a `git grep`
-for what must exist; none is a device run or a number. The device runs (the numerics
-guard, the record) are items whose proof is a raw file and a summary; their gate names the
-text the record must carry. The first device run of the new kernel code waits for the
-authorized, witnessed window the design names.
+The implementation follows the design's cut list: the fused LayerNorm kernel and its decline path, the thirteen call sites, the attention-counts hoist, then the device numerics guard and the record. The cache-identity oracle now uses the restated four-F16-ulp-at-magnitude-1 bound, with ratios remaining relative to 2^-10. Tasks run in order, each gated on the one before it. Every `Gate:` is a host command that fails on `main` today — a `git grep` for what must exist; none is a device run or a number. The device runs (the numerics guard, the record) are items whose proof is a raw file and a summary; their gate names the text the record must carry. The first device run of the new kernel code waits for the authorized, witnessed window the design names.
 
 ## The fused LayerNorm kernel and its decline path
 
@@ -68,12 +61,12 @@ authorized, witnessed window the design names.
 
 ## The numerics guard on the device
 
-- [ ] Re-run every conformance oracle on the fused-kernel build, each alone under the crate
+- [x] Re-run every conformance oracle on the fused-kernel build, each alone under the crate
   README's documented invocation with autotune off, a co-tenant snapshot before and after, and
   the memory probe: `decoder-golden`, `decoder-golden-incremental`, `decoder-cache-identity`,
   `decoder-greedy`, `decoder-batch-invariance` and the encoder golden. Require the landed
   bounds — the logits rules at every percentile, the cache controls bitwise, the batched bound
-  at one F16 ulp at magnitude 1, the 444-token transcript identity, the encoder figures
+  at four F16 ulps at magnitude 1, the 444-token transcript identity, the encoder figures
   untouched. A bound that fails is recorded with its per-layer trace and left standing; no
   tolerance is widened. Proof: the raw summaries and candidate tensors under `results/raw/`
   and a dated subsection of `results/conformance.md`. The first device run of the kernel waits
