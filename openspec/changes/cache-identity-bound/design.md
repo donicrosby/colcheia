@@ -80,6 +80,8 @@ Per observed layer, teacher-forced against incremental, fused / composed:
 
 ### The local-ulp diagnostic (VERIFIED, re-derived; the record's earlier figure noted)
 
+For this diagnostic, a local F16 ulp is the spacing of the binade containing each element's magnitude, applied at every magnitude.
+
 On the block-1 output (observer index 2), the teacher-forced-against-incremental
 difference measured in local F16 ulps of each element's own magnitude: the median
 element differs by 2.0 local ulps and the near-zero elements by up to 2048 local ulps,
@@ -249,7 +251,9 @@ record section "Fused LayerNorm numerics" that carries the passing run's per-lay
 figures. Decision: the local-ulp scenario carries the measured diagnostic, not just
 the 2026-12-04 record's earlier tail: a median of about 2 local ulps and near-zero
 elements by more than a thousand local ulps (1024 in the 2026-12-04 diagnostic,
-2048 in the runs of 2026-12-07). Reason: the two 2026-12-07 runs re-derive 2048;
+2048 in both compared runs: the 2026-12-05 composed run and the 2026-12-07 fused
+run). Reason: the two compared runs (the 2026-12-07 fused run and the 2026-12-05
+composed run) re-derive 2048;
 carrying both dated figures states what the record measured without implying 1024
 is the maximum across runs. This remains the measured reason the absolute form
 stays.
