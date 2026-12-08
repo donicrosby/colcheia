@@ -123,6 +123,31 @@ All read or re-run 2026-12-08. Repo paths are relative to the repository root.
   HONOURABLE AND INFLUENTIAL PLACE AMONG THE COLONIAL MAGISTRACY". From The Scarlet
   Letter (Nathaniel Hawthorne, 1850, public domain), LibriVox speaker 1221. Chosen
   from 83 test-clean clips in the 20–30 s band for its clear ordinary prose.
+- **VERIFIED** — the acceptance probe, re-run 2026-12-08, CPU only through the
+  pinned reference image's transformers 4.57.3 (greedy, fp32, the engine's
+  four-token prompt, timestamps off; command form `model-decode.sh <extracted
+  test-clean dir> <scratch dir> <utterance id>...`): `1221-135767-0000` decodes to
+  83 tokens including the end token and ends on it; `4507-16021-0047` (34.95 s,
+  77 transcript words) decodes to 69 tokens and ends on the end token after 55
+  words, skipping the clip's tail; `4077-13754-0012` (22.09 s, 59 words) decodes to
+  74 tokens, ends on the end token, and writes `$300` and `six months'` where the
+  transcript says THREE HUNDRED DOLLARS and SIX MONTHS. The probe's own in-order
+  count (case and punctuation folded, apostrophes kept) stalls at the first
+  difference: 17 of 72, 12 of 77 and 16 of 59 words matched, its closing check
+  true, false, true. It is a diagnostic, not the acceptance figure.
+- **VERIFIED** — the coverage rule's figures on those decodes, computed 2026-12-08
+  by a host-only stdlib reference implementation of the rule the acceptance
+  section defines (the fixture stage implements it from the delta):
+  `1221-135767-0000` covers 72 of 72 normalized words, 71 exact and one
+  substitution (she→he), closing true — accepted; `4507-16021-0047` covers 55 of
+  77, 52 exact and three substitutions (day→today, morrow→tomorrow twice), 22
+  uncovered, closing false — rejected; `4077-13754-0012` covers 60 of 60
+  normalized words (the currency rewrite turns `$300` into `300 dollars`, so the
+  normalized transcript carries 60 words against the corpus's 59), closing true —
+  accepted.
+- **VERIFIED** — the replacement band re-derived 2026-12-08 from the corpus rows:
+  83 test-clean clips at 20–30 s; the chosen clip is 11th of the 83 in
+  lexicographic utterance-id order.
 - **ASSUMED** — the baseline's returned `sequences_ids[0]` begins with the start
   token (the forced prefix's last token, 50364) followed by the generated tokens,
   end token excluded. The end-token exclusion is VERIFIED (`whisper.cc:309`); the
@@ -324,7 +349,9 @@ sample rate 16000 Hz, the FLAC sha256. Synthesized-specific: the model
 `kokoro-fastapi/kokoro` and Apache-2.0, the service image digest resolved at
 generation, the voice `af_heart`, speed 1.0, the request JSON's sha256, the audio's
 sha256, the resample method and version. Both: the fp32 reference decode ending
-with the end token, the f16 decode and whether the two agree, both greedy lengths.
+with the end token, the f16 decode and whether the two agree, both greedy lengths,
+and the acceptance figures (the coverage counts, the closing check and the
+acceptance verdict, named in the acceptance section).
 
 ## What is reproducible and what is an input
 
@@ -342,14 +369,169 @@ with the end token, the f16 decode and whether the two agree, both greedy length
 
 ## The acceptance rule for a fixture
 
-A voice fixture is accepted only when its fp32 reference greedy decode ends with
-the end token (50257) before the 448-position cap — a real transcription, not a
-run to the cap. The f16 decode's agreement with fp32 is recorded
-(`f16_matches_fp32`, both greedy lengths). Decision: a fixture whose f16 decode
+A voice fixture is accepted only on two proofs and a closing check: its fp32
+reference greedy decode ends with the end token (50257) before the 448-position
+cap — a real transcription, not a run to the cap; its text covers the transcript
+under the coverage rule below; and the transcript's last three words end the
+decode. The f16 clause stands as decided: the f16 decode's agreement with fp32 is
+recorded (`f16_matches_fp32`, both greedy lengths); a fixture whose f16 decode
 disagrees is **replaced**; if a replacement is not available it is kept with the
 disagreement stated in the record and the provenance and **excluded from the f16
 token-identity comparison** — a disagreeing f16 decode is never a silent oracle.
 The fp32 decode remains the token-identity reference regardless.
+
+The fixture stage's own reference loop decides acceptance. The probe figures in
+the facts section are design evidence that the chosen clip passes and that the
+rule catches the early stop; they are not the repository's reference loop.
+
+### The coverage rule
+
+One shared definition, `scripts/voice_text.py` (stdlib only), imported by the
+acceptance check in `make_golden.py` and the word-agreement function in
+`run_rtf_measurement.py` — one function used by two scripts, never one definition
+written twice: two copies of a normalization drift, and the record's agreement
+figure and the acceptance figure must describe the same text the same way. Each
+script imports it as a sibling module (each runs with `scripts/` as its own
+directory, the generator inside the CPU-only container with the crate mounted).
+
+Normalization, applied to the decode's text and the transcript alike:
+
+1. Lower case.
+2. Currency rewrite: a currency symbol immediately before a digit run becomes the
+   unit word immediately after the run — the pinned table `$`→dollars, `£`→pounds,
+   `€`→euros, `%`→percent; `$300` becomes `300 dollars`. A digit run keeps its
+   internal commas and decimal points (`1,000` is one run).
+3. Punctuation removal: every character outside `[a-z0-9 ]` becomes a space,
+   apostrophes included — `six months'` becomes `six months`, `MAN'S` becomes
+   `mans`. No contraction expansion: a contraction against its expansion is a
+   substitution, covered; an expansion table carries ambiguities (`he's` = he is /
+   he has) a completeness check does not need.
+4. Numeral fold: a maximal run of number words from the pinned closed list (zero
+   through ninety, hundred, thousand, million, billion, trillion) becomes one
+   placeholder `<num>`; any token containing a digit becomes one `<num>`. THREE
+   HUNDRED DOLLARS becomes `<num> dollars`, and `$300` becomes `300 dollars`
+   becomes `<num> dollars` — the case that settles the numeral treatment. The fold
+   is value-blind by design: the raw text stands beside every figure, and a wrong
+   value is a hearing error the record describes, not skipped speech. Ambiguous
+   forms are not folded: `and` is not a number word, so THREE HUNDRED AND FIFTY
+   folds to two placeholders with a spoken `and` between, and a digit-form decode
+   of it leaves `and` uncovered — a false miss the replacement procedure answers,
+   never a false pass. The list is pinned; extending it is a change.
+
+Comparison: an order-preserving Needleman-Wunsch alignment of the normalized
+transcript words T and decode words D — match +1, substitution 0, gap -1 on either
+side; traceback from (|T|, |D|) prefers diagonal match, then diagonal substitution,
+then a transcript-side gap, then a decode-side gap, pinned so the figure is
+reproducible. Each transcript word is matched (equal), substituted (aligned to a
+different decode word) or uncovered (aligned to a gap). A substitution consumes a
+decode word at that position — the decode spoke something there; an uncovered word
+has no decode word at its position — the decode passed it by or stopped. That is
+the whole distinction the floor rests on. Decode-side insertions are recorded, not
+gated: extra words mid-decode are hearing errors the record describes.
+
+Figure: `exact_matches`, `substitutions`, `uncovered`, `insertions`, and
+`covered = exact_matches + substitutions`, with the identities the host test pins:
+covered + uncovered = |T| and exact_matches + substitutions = covered. The
+denominator is the normalized transcript word count — the currency rewrite can add
+a word (`$300` → `300 dollars`), so the normalized count can exceed the corpus's
+raw count (60 against 59 on the probe's third clip).
+
+Floor: **uncovered = 0**, with the closing check beside it. Reason: the failure
+mode is skipped speech — greedy decoding emits the end token mid-window and stops
+cleanly (the probe's 35 s clip: 69 tokens, a clean end-token stop, 55 decode words
+for 77 transcript words). Every covered word consumes a distinct decode word in
+order, so a decode that stops early can never cover the tail: the zero-uncovered
+floor catches exactly that, at any clip length, with no tuned constant.
+Substitutions are not the failure mode: the chosen clip carries one in 72 words
+(she→he), and a zero-substitution rule would reject the clip the change chose. The
+discarded reading — every transcript word matched, zero unmatched, on exact
+matches — fails the chosen clip at that one substitution (71 of 72 exact), and the
+probe's own in-order count is stricter still, stalling at the first difference
+(17 of 72): it is a diagnostic, not the acceptance figure.
+
+Closing check: the transcript's last three normalized words equal the decode's
+last three (both sides at least three words). The floor already rejects an early
+stop; the closing check adds the tail guard the floor alone cannot see — a decode
+that covers every transcript word and then carries extra words before the end
+token passes the floor and fails the closing check. Three words, not one: a single
+final word can coincide by chance.
+
+The rule's figures on the probe's three clips (computed 2026-12-08, the facts
+section's VERIFIED entry):
+
+| clip | tokens | end token | probe in-order | covered | exact | sub | uncovered | closing | verdict |
+|---|---|---|---|---|---|---|---|---|---|
+| 1221-135767-0000 | 83 | yes | 17/72 | 72/72 | 71 | 1 | 0 | true | accepted |
+| 4507-16021-0047 | 69 | yes | 12/77 | 55/77 | 52 | 3 | 22 | false | rejected |
+| 4077-13754-0012 | 74 | yes | 16/59 | 60/60 | 60 | 0 | 0 | true | accepted |
+
+The 4507 clip's 22 uncovered words are the 19-word tail plus the three `to`s of
+the corpus's TO DAY / TO MORROW spellings (the decode merges each pair into one
+word: day→today and morrow→tomorrow, substituted twice). The rule must pass the
+first clip and fail the second; it does, by these figures.
+
+### What happens to a fixture that fails
+
+Human clip: the committed choice stands — chosen for its clear ordinary prose
+among the 83 clips of the 20–30 s band, a recorded judgment the procedure does not
+re-derive. If it fails acceptance at the fixture stage, the replacement is ordered
+and deterministic: search the same corpus (LibriSpeech test-clean, the md5-verified
+archive) and the same 20–30 s band in lexicographic utterance-id order, run the
+fp32 reference decode and the acceptance rule on each candidate, and take the
+first that passes; the candidates examined and their figures are recorded in the
+provenance. The band's reason: the decoder line measures a 30-second window, so
+the fixture fills most of one window without exceeding it. If the band is
+exhausted with no passer, stop and report a finding — never loosen the rule, never
+silently widen the band. The chosen clip is 11th of the 83 in that order; the ten
+before it were not decoded, because the initial choice was by prose and the rule
+gates it.
+
+Synthesized passage: the audio is an input (two calls, different bytes), so a
+failure is answered by a stated text change, never a re-draw of the same text
+hoping for different speech. If the fixture fails acceptance, replace the passage
+with its first sentence — the pinned shorter text "It is a truth universally
+acknowledged, that a single man in possession of a good fortune, must be in want
+of a wife." — synthesize once as a new input (new request JSON, new sha256, new
+audio), and re-apply acceptance; the transcript is the new input text, and every
+derived array is re-derived and re-asserted. If that fails too, stop and report a
+finding. The provenance records the failed input's figures and the replacement
+with its date.
+
+### Where the figures are recorded
+
+The provenance voice section carries, per fixture, beside `f16_matches_fp32` and
+both greedy lengths: `transcript_words`, `decode_words`, `covered_words`,
+`uncovered_words`, `substitutions`, `exact_matches`, `closing_matches` (bool) and
+`accepted` (bool). The record's voice-fixture sections (the dated `results/rtf.md`
+subsections and the `results/conformance.md` voice section) carry the same figures
+per fixture, so a reader sees the fixture was accepted complete without opening
+the provenance.
+
+The regeneration **recomputes and asserts** the figures: each is a pure function
+of the committed transcript, the regenerated decode (already sha-asserted byte
+for byte) and the rule's code, so recomputing them on every regeneration and
+asserting them equal to the recorded figures makes a drift in the rule's
+implementation stop the regeneration exactly as an array drift does, and keeps
+acceptance a live claim rather than a historical one. The cost is an alignment
+over fewer than a hundred words. A regeneration whose recomputed figures fail
+acceptance stops naming the fixture.
+
+### Checks made for this amendment
+
+- The rtf-measurement delta's text-agreement requirement read divergent once the
+  coverage rule existed: its normalization "(case and punctuation folded)" is a
+  subset of the acceptance normalization (apostrophes, numerals, currency), so the
+  record and the acceptance would describe one decode two ways. Its parenthetical
+  now names the acceptance rule's shared normalization; the rest of the
+  requirement and its scenario are byte-identical.
+- The proposal's sentence "the reference greedy decode at fp32 that ends with the
+  end token by itself", the conformance delta's carry requirement and the decision
+  list's item 3 state the end-token property, which the amendment keeps and adds
+  to; all three stay byte-identical and read true.
+- The store sweep (`git grep` over `openspec/specs` and `openspec/changes` for the
+  old requirement name and the acceptance phrases) finds the old name only in this
+  change's own delta, design and tasks — all restated here; no other change cites
+  it.
 
 ## How a fixture is selected — the interface
 
@@ -444,6 +626,31 @@ number is a gate; a record item's gate names the text the record must carry.
   reference's, defeating the parity the lane exists to prove.
 - **Keeping a disagreeing f16 fixture as an oracle** — chose replace (or stated
   exclusion): a disagreeing f16 decode is not a silent identity oracle.
+- **An exact match (word for word, zero substitutions)** — rejects the chosen
+  clip's one hearing error (she→he) and every honest substitution; acceptance
+  guards completeness, and accuracy is the record's description. The
+  zero-unmatched reading on exact matches is this alternative: a resyncing exact
+  count gives 71 of 72 on the chosen clip, and the probe's in-order count stalls
+  at 17 of 72 — either fails the clip the change must pass.
+- **A word-error-rate threshold** — a tuned constant with no principled value;
+  it conflates substitutions with deletions, so it either admits an early stop
+  under the threshold or rejects honest hearing errors, and a long clip losing
+  only its tail can stay under any fixed percentage. The zero-uncovered floor
+  separates the two classes without a constant.
+- **No coverage check (the end-token-only rule as first written)** — the 35 s
+  probe clip ends cleanly on the end token after 55 of 77 words and reads as
+  success; nothing else catches it, because by the time a record compares text
+  with the transcript the clip is already a committed oracle.
+- **Choosing only short clips** — a short clip is less likely to trigger a
+  mid-window end token, but the decoder line exists to measure a near-full
+  30-second window, and brevity is not a proof: a short clip can still stop
+  early. The rule holds at any length.
+- **Expanding number words to digit form** — a number-word parser's ambiguous
+  cases (years, ordinals, a written-out `and`) force either false misses or
+  silent guesses; the closed-list placeholder fold is deterministic and
+  value-blind by design, with the raw text beside every figure.
+- **The probe's in-order count as the acceptance figure** — it stalls at the
+  first difference (17 of 72 on the chosen clip); a diagnostic, not a rule.
 
 ## Open questions
 

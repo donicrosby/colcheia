@@ -150,9 +150,10 @@ imply disagreement.
 ### Requirement: The decoder line records each arm's text against the fixture transcript
 
 For a voice fixture the record SHALL state each arm's decoded text against the
-fixture's transcript as word-level agreement under a stated normalization (case
-and punctuation folded), a description of what the fixture holds and what each arm
-made of it, not a benchmark score.
+fixture's transcript as word-level agreement under the fixture acceptance rule's
+shared normalization (case and punctuation folded, apostrophes included, numeral
+and currency forms unified), a description of what the fixture holds and what each
+arm made of it, not a benchmark score.
 
 #### Scenario: The text agreement is described, not scored
 - **WHEN** a voice-fixture decoder-line record is written

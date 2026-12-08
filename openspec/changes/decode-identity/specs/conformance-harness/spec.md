@@ -79,20 +79,52 @@ do not return the same bytes.
 - Proved by: the voice path in `scripts/make_golden.py`; the probe's two-call
   observation
 
-### Requirement: A voice fixture is accepted only when its fp32 reference decode ends at the end token
+### Requirement: A voice fixture is accepted only when its fp32 reference decode ends at the end token and covers the transcript
 
 A voice fixture SHALL be accepted only when its fp32 reference greedy decode ends
-with the end token before the length cap. The f16 decode's agreement with the fp32
-decode SHALL be recorded; a fixture whose f16 decode disagrees SHALL be replaced,
-or kept with the disagreement stated and excluded from the f16 identity comparison.
+with the end token before the length cap and covers the transcript: zero uncovered
+transcript words under the coverage rule's order-preserving alignment, and the
+transcript's last three words end the decode. The f16 decode's agreement with the
+fp32 decode SHALL be recorded; a fixture whose f16 decode disagrees SHALL be
+replaced, or kept with the disagreement stated and excluded from the f16 identity
+comparison.
 
 #### Scenario: The acceptance rule
 - **WHEN** a voice fixture is generated
 - **THEN** its fp32 reference decode ends with token 50257 before the 448-position
-  cap, and `f16_matches_fp32` and both greedy lengths are recorded; a fixture whose
-  fp32 decode runs to the cap is rejected
+  cap, the coverage alignment leaves zero uncovered transcript words, the
+  transcript's last three normalized words are the decode's last three, and
+  `f16_matches_fp32`, both greedy lengths and the coverage figures are recorded; a
+  fixture failing any of these is rejected and replaced by the design's procedure
 - Proved by: the acceptance check in the voice path of `scripts/make_golden.py`;
-  `golden/PROVENANCE.json`
+  its host test; `golden/PROVENANCE.json`
+
+#### Scenario: The coverage rule one host script computes
+- **WHEN** the coverage figure is computed from the decode's text and the transcript
+- **THEN** both sides pass one shared normalization (lower case; punctuation
+  removed, apostrophes included; a currency symbol before a digit run becomes the
+  unit word after it; a maximal run of number words or a digit token becomes one
+  numeral placeholder), and an order-preserving alignment (match +1, substitution
+  0, gap -1, traceback pinned in the design) counts each transcript word matched,
+  substituted or uncovered; a substitution consumes a decode word at that position,
+  an uncovered word has none; the figure is the covered, uncovered, substitution
+  and exact-match counts
+- Proved by: the shared normalization and alignment in `scripts/voice_text.py` and
+  their host tests, including `$300` against THREE HUNDRED DOLLARS and the she/he
+  substitution
+
+#### Scenario: A clean early stop is rejected
+- **WHEN** the fp32 decode ends with the end token but skips speech
+- **THEN** the skipped transcript words are uncovered and the fixture fails
+  acceptance however cleanly the decode ended (the probe's 35 s clip: 55 decode
+  words for 77 transcript words, a clean end-token stop, 22 words uncovered)
+- Proved by: the host test on the recorded probe texts; the design's figures
+
+#### Scenario: The closing check catches a trailing tail
+- **WHEN** the decode covers every transcript word but carries extra words after
+  the transcript's last word
+- **THEN** the last-three-words check fails and the fixture is rejected
+- Proved by: the closing-check host test
 
 #### Scenario: A disagreeing f16 decode is not a silent oracle
 - **WHEN** a fixture's f16 decode differs from its fp32 decode

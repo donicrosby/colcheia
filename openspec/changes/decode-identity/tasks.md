@@ -44,11 +44,15 @@ the last item.
   Gate: `git grep -n -- '--fixture' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
   (exit 1 today).
 
-- [ ] 1.6 The word-agreement function compares each arm's decoded text with the
-  fixture transcript under a stated normalization (case and punctuation folded),
+- [ ] 1.6 The shared normalization and coverage alignment live once in
+  `scripts/voice_text.py` (stdlib only); the word-agreement function in
+  `run_rtf_measurement.py` and the acceptance check in `make_golden.py` both import
+  that one definition — never one definition written twice. The word-agreement
+  function compares each arm's decoded text with the fixture transcript under it,
   with a host test; it returns a description, not a score.
   Gate: `git grep -n 'def word_agreement' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
-  (exit 1 today).
+  and `git grep -n 'def normalize_words' main -- crates/colcheia-whisper/scripts/voice_text.py`
+  (both exit 1 today).
 
 - [ ] 1.7 The untimed first-difference diagnostic: a distinct operation per arm
   (the baseline through `return_logits_vocab=True`, the engine from its read-back
@@ -61,7 +65,9 @@ the last item.
 - [ ] 2.1 `make_golden.py` gains a voice path: derive the waveform, frontend mel
   and encoder outputs from each committed audio, run the fp32 and f16 reference
   greedy decodes, assert every derived sha256, and apply the acceptance rule (fp32
-  ends at the end token; a disagreeing f16 decode replaced or stated-and-excluded).
+  ends at the end token and covers the transcript — zero uncovered words under the
+  shared alignment, the transcript's last three words end the decode; a disagreeing
+  f16 decode replaced or stated-and-excluded).
   Gate: `git grep -n 'voice' main -- crates/colcheia-whisper/scripts/make_golden.py`
   (exit 1 today).
 
@@ -69,7 +75,8 @@ the last item.
   clip `1221-135767-0000` FLAC (md5-verified archive), `mel_input_f16.npy`,
   `decoder_greedy_fp32.npy`, `decoder_greedy_f16.npy`, `transcript.txt`, and the
   provenance voice section (source, CC BY 4.0 attribution, LibriVox public-domain
-  sentence and US limit, archive md5, clip id, duration, sample rate, every sha256).
+  sentence and US limit, archive md5, clip id, duration, sample rate, every sha256,
+  the acceptance figures).
   Gate: `git cat-file -e main:crates/colcheia-whisper/golden/voice/librispeech-scarlet-letter/mel_input_f16.npy`
   (fails today).
 
@@ -77,11 +84,13 @@ the last item.
   voice `af_heart`, speed 1.0), commit `golden/voice/kokoro-pride-and-prejudice/`
   (the returned WAV, `mel_input_f16.npy`, both greedy-id arrays, `transcript.txt`)
   and its provenance (model and Apache-2.0, service image digest, voice, speed,
-  request JSON sha256, audio sha256, resample method and version).
+  request JSON sha256, audio sha256, resample method and version, the acceptance
+  figures).
   Gate: `git cat-file -e main:crates/colcheia-whisper/golden/voice/kokoro-pride-and-prejudice/mel_input_f16.npy`
   (fails today).
 
-- [ ] 2.4 The regeneration asserts every voice hash and stops on drift; the
+- [ ] 2.4 The regeneration asserts every voice hash and the recorded coverage
+  figures, recomputing them from the regenerated decode, and stops on drift; the
   synthetic set's arrays and provenance stay byte-identical; a host test pins the
   stop on an altered hash.
   Gate: `git grep -n '"voice"' main -- crates/colcheia-whisper/golden/PROVENANCE.json`
@@ -108,8 +117,9 @@ the last item.
 
 - [ ] 4.1 The record states, per voice fixture, whether the two implementations
   agree token for token on natural speech, with the identical leading count, the
-  first difference if any, each arm's stop reason and the text agreement; the
-  synthetic fixture's sections are unchanged.
+  first difference if any, each arm's stop reason, the text agreement under the
+  shared normalization and the fixture's acceptance figures; the synthetic
+  fixture's sections are unchanged.
   Gate: `git grep -n 'agree token for token' main -- crates/colcheia-whisper/results/rtf.md`
   (exit 1 today).
 
