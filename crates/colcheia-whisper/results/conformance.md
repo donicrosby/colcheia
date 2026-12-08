@@ -641,6 +641,48 @@ co-tenant snapshots and per-run wall times; the raw is not published.
 
 ---
 
+## Fused LayerNorm numerics (2026-12-08)
+
+The decoder oracle is the designated quantity that moved under the cache-identity restatement. This record gives the first failing run, the passing run on the final build, the wrong-cache signature, and every other conformance oracle on that final build. Device runs use the README's pinned image and 6 GiB cgroup, no swap, 3 GiB RSS/6 GiB GTT-delta probe, autotune off, and each runs alone; wall times are evidence-collection times, not benchmarks. The box remained shared with GPU-mounted containers. Across 26 before/after snapshots, VRAM used was steady at 170,954,752 B, GTT used at 5,809,410,048 B, and `gpu_busy_percent` ranged 0–9 (recorded, never gated); `MemAvailable` ranged from 109.7 to 110.4 GB. GPU containers on this shared host include six sandboxes; their sampled CPU was 0–11.79% (one sandbox briefly exceeded 10% at a pre-run snapshot; the quiet predicate was rechecked and it was at 0% when that run started), `lemonade-server` 0.01–1.75%, `comfyui` 0.40–1.45%, `lemonade` 0–5.72%, `speakeasy` 0.05–0.15%, and live Whisper 0.07–0.16%. No live container was stopped, restarted or reconfigured.
+
+Build: engine commit `62d96688a676f10ae93150d2c83d290e1d031fc8`; release `whisper-conform` SHA-256 `cdfd886162ead4addfa404f78abeb10e3b6fdf6b6f7ed87e720b50bc1e142965`; image `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697`; checkpoint `config.json` sha256 `c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a`. Feature readback was burn-cubecl `[fft,hip,persistence,std]` and cubek without `autotune`; no fusion crate resolved. Every conform summary reports attention path `direct-launch` and attention decline count 0. The summaries do not carry LayerNorm decline count; the dedicated device assertion observes zero decline-count delta at all three test shapes.
+
+### Cache identity, first run and restatement
+
+The first fused-LayerNorm run (`decoder-cache-identity`, 2026-12-07, release/autotune-off) failed the then-landed one-F16-ulp bound at block 3: one of 17,920 elements exceeded `2^-10`, with maximum absolute difference 0.001953125 and maximum ratio 2. The cache controls passed bitwise; the final-LayerNorm maximum was 0.0625, recorded but not gated. The requirement is now an absolute per-element bound of `2^-8` (four F16 ulps at magnitude 1) at every observed layer. The summary's `layer_within_bound` uses this bound; `layer_max_ulp_ratio` and `max_ulp_ratio` remain ratios to `2^-10`, passing at 4.
+
+The passing final-build run (`run-1796691699-9`, 46.195 s, release profile) reports layer maximum ratios to `2^-10` `[0,1,1,1,2]`, all `layer_within_bound=true`, maximum layer difference 0.001953125 (ratio 0.5 of `2^-8`), final-output difference 0.0625, NaN/Inf 0/0. Poisoned-cache invariance and the first incremental step versus a one-position teacher-forced query both remain bitwise true (the latter difference is 0). The first-run and current arrays rederive the same per-layer maxima and ratios; the first run's block-3 ratio 2 passes the restated bound with headroom 2x.
+
+The block-1 local-F16-ulp diagnostic was rederived from the first-run and passing teacher/incremental arrays. Under the binade-spacing convention, the median is 2.0 local ulps and the tail is 2048; under subnormal-aware F16 spacing the tail is 1280. Twenty-four elements have subnormal magnitudes. The local-ulp form is diagnostic only and is not the asserted bound.
+
+### Wrong-cache signature
+
+The cache-write mutation shifts both key and value writes one slot late (`start..end` to `start+1..end+1`). It compiles. The mutated run (`run-1796692987-9`, 47.602 s) reports maximum absolute differences by layer `[0,1.01953125,2.1953125,2.2265625,1.6728515625]`; ratios to `2^-10` `[0,1044,2248,2280,1713]`, hence ratios to the `2^-8` bound `[0,261,562,570,428.25]`. First divergence is layer 1, position 0; final-output maximum is 35.2890625. Poison and first-step bitwise controls both fail. The signature is far above the bound, not under it. After restoring the source, the rebuilt binary is not byte-identical (mutated SHA-256 `44d21267c5e88d90ebc4da0fb636c74d3d17675368a9815aa7a302fd76ec23d0`; restored SHA-256 `1c2fad87787e4c1fd97112d72dcbcba4039726901f6590b97722bb000be2b8c4`), so the restored oracle was run again: its figures match the first passing final-build run (`[0,1,1,1,2]`, max absolute 0.001953125, final 0.0625, controls true). The mutation diff and both run summaries/arrays are preserved in task evidence, not committed.
+
+### Conformance oracle results
+
+Every oracle below ran on the final fused-LayerNorm build at the engine commit above. First-run comparisons use the 2026-12-07 numerics guard; its cache-identity run is the failure under the former one-ulp bound. Existing bounds are unchanged except the cache-identity restatement.
+
+| oracle | current run | first run (2026-12-07) | landed comparison | profile; wall (s) |
+|---|---|---|---|---|
+| `decoder-cache-identity` | PASS; ratios to `2^-10` `[0,1,1,1,2]`; max difference 0.001953125; final 0.0625; controls bitwise | FAIL old bound; same ratios/max; block-3 ratio 2 failed | new `2^-8` bound, max ratio 2/4 | release; 46.195 |
+| `decoder-golden` | PASS; ratios P50/P95/P99/P100 `1.1105/0.8199/0.5725/0.5342`; NaN/Inf 0/0 | same ratios and result | <=2x each percentile | release; 8.241 |
+| `decoder-golden-incremental` | PASS; ratios `1.2974/1.0490/0.9373/0.9200`; NaN/Inf 0/0 | same ratios and result | <=2x each percentile | release; 7.656 |
+| `decoder-greedy` | PASS; 444/444 tokens, first difference 444, stop `max_length`, transcript SHA-256 `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` | same 444/444 and SHA-256 | landed transcript identity | release; 1.264 |
+| `decoder-batch-invariance` | PASS; max per-row RFE 0, sequence RFEs `[0,0]`, NaN/Inf 0/0 | same result | bitwise | release; 8.109 |
+| `golden` | PASS; ratio 1.014796; candidate P50/P95/P99/P100 `0.0039718/0.0054083/0.0064693/0.0120324`, baseline `0.0039139/0.0054348/0.0064739/0.0144833`; NaN/Inf 0/0 | same ratio 1.014796 | <=2x; prior record 1.014796 | release; not measured (summary omits wall) |
+| `frontend` | PASS; P50 ratio 1.810937; NaN/Inf 0/0 | same ratio 1.810937 | P50 <=2x; prior record 1.810937 | release; not measured (summary omits wall) |
+| `property` | PASS; deterministic bytes equal, all 16 window RFEs 0, max batch RFE 0, NaN/Inf 0/0 | same property results | deterministic, finite, batch invariant | release; not measured (summary omits wall) |
+| encoder smoke | PASS; HIP output `[1,100,1280]`, F16, finite, 32 blocks | same finite result | finite encoder output | debug integration test; 144.27 |
+| loader | PASS; 587 applied, 0 unused, 0 missing | same loader result | all checkpoint keys accounted | release; not measured (summary omits wall) |
+| fused-vs-composed LayerNorm | PASS; one-row 0/1280, prefill 0/8960, batch-two 0/7680 differing; max difference 0; decline delta 0 | same shapes/counts/differences | <=1 local F16 ulp per element; no decline | debug integration test; 0.89 |
+
+Probe peaks across all runs were <=1.82 GB process-tree RSS and <=2.02 GB GTT delta. Raw summaries, candidate arrays, probe records and co-tenant snapshots are preserved with the evidence; no raw files are committed.
+
+### Deviations and not measured
+
+No decoder-line timing, trace launch/upload counts, or min/median performance repetitions were taken; this is a conformance/numerics run, not the timing item. Summary wall times for `golden`, `frontend`, `property` and loader are not provided. The shared GPU remained active with the identified service co-tenants; container CPU snapshots were taken around every run. No conformance oracle failed on the final build. The wrong-cache mutation failed as expected.
+
 ## Direct-launch attention (2026-12-05)
 
 The change `openspec/changes/attention-direct-launch/` moved both attention
