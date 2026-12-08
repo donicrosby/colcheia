@@ -142,8 +142,9 @@ All read or re-run 2026-12-08. Repo paths are relative to the repository root.
   substitution (she→he), closing true — accepted; `4507-16021-0047` covers 55 of
   77, 52 exact and three substitutions (day→today, morrow→tomorrow twice), 22
   uncovered, closing false — rejected; `4077-13754-0012` covers 60 of 60
-  normalized words (the currency rewrite turns `$300` into `300 dollars`, so the
-  normalized transcript carries 60 words against the corpus's 59), closing true —
+  normalized words: the two mid-word apostrophe splits add two words and the
+  numeral fold removes one, giving the transcript 60 against the corpus's 59 raw;
+  the currency rewrite makes the decode 60 normalized words as well, closing true —
   accepted.
 - **VERIFIED** — the replacement band re-derived 2026-12-08 from the corpus rows:
   83 test-clean clips at 20–30 s; the chosen clip is 11th of the 83 in
@@ -403,7 +404,7 @@ Normalization, applied to the decode's text and the transcript alike:
    internal commas and decimal points (`1,000` is one run).
 3. Punctuation removal: every character outside `[a-z0-9 ]` becomes a space,
    apostrophes included — `six months'` becomes `six months`, `MAN'S` becomes
-   `mans`. No contraction expansion: a contraction against its expansion is a
+   `man s`. No contraction expansion: a contraction against its expansion is a
    substitution, covered; an expansion table carries ambiguities (`he's` = he is /
    he has) a completeness check does not need.
 4. Numeral fold: a maximal run of number words from the pinned closed list (zero
