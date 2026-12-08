@@ -936,10 +936,10 @@ zero-decline repetitions, and there were no excluded repetitions.
 | CTranslate2 4.8.2, float16 | 0.220894 | 0.221661 | 0.007389 | 0.223671, 0.220894, 0.221661, 0.222136, 0.221456 |
 
 Ratio candidate / baseline in this session, medians: **0.845×**; by minima:
-0.837×. Decision rule — below 2× is "worth building", at or above is ASSESS →
+**0.836×**. Decision rule — below 2× is "worth building", at or above is ASSESS →
 **worth building**. Beside the direct-launch record's encoder window
 (0.193455 s median, ratio 0.880×) the encoder is unchanged within the
-session's spread (0.996× the median) — this change is decoder-side, and the
+session's spread (0.968× the median) — this change is decoder-side, and the
 encoder's LayerNorms stay burn's composed modules.
 
 ### Encoder line, batch 16
@@ -973,8 +973,8 @@ medians (1.492× by minima), below the 2× line, so the decision rule reads
 direct-launch record — the 444-token decode was 1.874240 s at 4.221 ms a
 step and the line 2.187× — the fused LayerNorm moves the decode to
 **1.240857 s** at **2.795 ms** a step (min 1.234453 s, 2.780 ms a step) and
-the line to **1.438×**: a 1.45× improvement of the decode (1.51× on the step
-time) and a 0.66× ratio that closes the line.
+the line to **1.438×**: a 1.51× improvement of the decode (1.51× on the
+step time) and a 0.66× ratio that closes the line.
 
 The candidate's encoder and decoder are timed apart in the same rep:
 
@@ -1051,7 +1051,7 @@ its own build; the untraced figure is the record's).
   memory, watchdog-bounded like the candidate's). No watchdog abort occurred
   in either arm of either line; no excluded repetitions.
 - The trace run (candidate alone under the probe, the documented 12 GiB
-  cgroup): process-tree RSS peak **1.494 GB**, GTT-delta peak **1.233 GB**,
+  cgroup): process-tree RSS peak **1.494 GB**, GTT-delta peak **2.100 GB (1.956 GiB)**,
   return code 0 (the probe's record; the raw JSONL is not published).
 - A whole-run probe figure for the timed session itself was not taken: the
   protocol's in-run guard is the runner's per-rep watchdog above.
@@ -1064,7 +1064,7 @@ decoder-line reps:
 
 | Field | Range |
 |---|---|
-| `docker stats --no-stream`, GPU holders (co-tenants) | comfyui 0.42–0.55 %, insanely-fast-whisper-rocm 0.06–0.17 %, lemonade 0.00–5.79 %, lemonade-server 0.13–0.97 %, speakeasy 0.07–0.14 % |
+| `docker stats --no-stream`, GPU holders (co-tenants) | comfyui 0.42–0.55 %, insanely-fast-whisper-rocm 0.09–0.16 %, lemonade 0.00–5.79 %, lemonade-server 0.13–0.97 %, speakeasy 0.07–0.14 % |
 | co-tenant CPU violations (> 10 %) | none |
 | `gpu_busy_percent` (recorded, not gated) | 100 |
 | `pp_dpm_sclk` active level | 2889–2900 MHz |
@@ -1073,11 +1073,11 @@ decoder-line reps:
 | host `MemAvailable` | 91.8–92.2 GB |
 | host load average (1 min) | 2.08–2.43 |
 
-The encoder line's reps ran in the same band (GTT 20 049 768 448–20 643
-131 392 bytes, VRAM 331 816 960–337 330 176 bytes, clock 2871–2900 MHz,
-`MemAvailable` 91.8–94.7 GB, load 1.09–2.60). One host sandbox
-(`agent-640cf176`, no GPU device) sampled 0–10 % CPU across the snapshots;
-it holds no GPU node, so the quiet predicate is unaffected.
+The encoder line's reps ran in the same band (GTT 20 049 768 448–20 271
+468 544 bytes, VRAM 331 816 960–337 330 176 bytes, clock 2874–2900 MHz,
+`MemAvailable` 92.3–94.7 GB, load 1.09–2.00). One host sandbox holding no
+GPU device sampled 0–10 % CPU across the snapshots; it holds no GPU node,
+so the quiet predicate is unaffected.
 
 ### The step's warm conditions
 
