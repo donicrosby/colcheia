@@ -1106,6 +1106,7 @@ mod tests {
             json["layernorm_decline_count"],
             colcheia_whisper::layernorm_direct::decline_count()
         );
+        assert!(json.get("engine_commit").is_none());
     }
 
     #[test]
@@ -1376,7 +1377,7 @@ fn write_summary(directory: &Path, summary: &Json) -> Result<(), String> {
 /// with its decline count beside them
 /// (`openspec/specs/rtf-measurement/spec.md`, the summary requirement).
 fn summary_json() -> Json {
-    let summary = Json::new()
+    Json::new()
         .string("build", "Burn autotune-off")
         .string(
             "attention_path",
@@ -1393,12 +1394,7 @@ fn summary_json() -> Json {
         .uint(
             "layernorm_decline_count",
             colcheia_whisper::layernorm_direct::decline_count(),
-        );
-    if let Some(engine_commit) = option_env!("COLCHEIA_ENGINE_COMMIT") {
-        summary.string("engine_commit", engine_commit)
-    } else {
-        summary
-    }
+        )
 }
 
 fn percentile_json(values: &[f64; 4]) -> Json {
