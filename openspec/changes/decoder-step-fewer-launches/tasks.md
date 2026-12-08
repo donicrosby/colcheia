@@ -34,8 +34,8 @@ authorized, witnessed window the design names.
 
 ## The call sites
 
-- [x] Dispatch all thirteen LayerNorm call sites (`src/decoder/block.rs:56,63,73` across the
-  blocks, `src/decoder.rs:143`) to `layernorm_direct::layernorm(input, &module)`, reading the
+- [x] Dispatch all thirteen LayerNorm call sites (the decoder block's calls,
+  across the blocks, and the decoder's own) to `layernorm_direct::layernorm(input, &module)`, reading the
   module's gamma and beta and the engine's epsilon and declining to `module.forward(input)`.
   Every decoder LayerNorm is built through the engine's constructor with
   `LAYER_NORM_EPSILON`, so the fused path and the decline path share one epsilon by
