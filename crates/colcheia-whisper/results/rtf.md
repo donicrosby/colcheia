@@ -991,6 +991,24 @@ The decoder is 86.9 % of the end-to-end median; the encoder re-measure
 inside the decode line (0.187208 s median) is 0.9996× the encoder line's
 0.187274 s — the same build and binary in the same session.
 
+The two arms did not decode the same number of tokens: the raw session
+records, generated tokens, arm by arm, the candidate generating 444 in
+every repetition — the run to the length cap the table above states —
+and the baseline's greedy run ending early, 221 tokens in its first
+repetition and 224 in each of the other four. The per-step arithmetic,
+both ways, labelled arithmetic: the engine's 2.795 ms a step is its
+median decode (1.240857 s) over its 444 generated tokens; the baseline's
+decode is never timed apart — its arm's record carries one wall clock
+for the call, a single bracket around encode and greedy decode, beside
+its generated count — so its per-step figure is an estimate, each
+repetition's `generate` wall clock less the baseline's encoder-line
+figure of the same repetition, over the repetition's own generated
+count: 3.83, 3.45, 3.83, 3.44 and 3.23 ms a step across the five
+repetitions (3.23–3.83 ms a step). The line is therefore two
+transcriptions of the same audio, not the same decode, and the per-step
+comparison in this section is arithmetic on an estimate on the baseline
+side — on that side the timed figure is the end-to-end line alone.
+
 ### Launch accounting with the fused LayerNorm
 
 One production decode was run with the runtime's execution observer
