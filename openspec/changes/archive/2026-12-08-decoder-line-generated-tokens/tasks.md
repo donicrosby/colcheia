@@ -9,7 +9,7 @@ host command that fails on `main` today.
 
 ## Close-out
 
-- [ ] Archive the change through the pinned CLI
+- [x] Archive the change through the pinned CLI
   (`npx -y @fission-ai/openspec@2.2.0 archive decoder-line-generated-tokens --yes`),
   folding the ADDED requirement into `openspec/specs/rtf-measurement/spec.md` with
   every other requirement byte-identical; then run `scripts/openspec-validate.sh`
