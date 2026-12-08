@@ -130,6 +130,8 @@ pub fn layernorm_with_attempt(
     module: &LayerNorm,
     attempt: &Attempt,
 ) -> Tensor<3> {
+    // The attempt's reason is deliberately not recorded: a decline is
+    // counted, not explained — as the attention path's decline is.
     match attempt(input.clone(), module).ok() {
         Some(out) => out,
         None => {

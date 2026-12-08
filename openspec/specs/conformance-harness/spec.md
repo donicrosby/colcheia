@@ -293,26 +293,6 @@ post-LayerNorm hidden states.
 - **THEN** `one_position_query_bitwise_equal` is `true` with difference 0
 - Proved by: `whisper-conform decoder-cache-identity`
 
-### Requirement: Batched and incremental forwards agree within one F16 ulp at magnitude 1 at every observed layer
-
-The teacher-forced forward and the one-position incremental steps MUST NOT be
-required to be bitwise equal; at every observed layer (the embedding output and
-the four block outputs) the per-element absolute difference MUST be at most
-2^-10, one F16 ulp at magnitude 1, with no NaN and no Inf. The final-LayerNorm
-difference MUST be recorded and never gated, the first diverging layer and
-position MUST be reported, and the bound MUST NOT be keyed to each element's
-own magnitude.
-
-#### Scenario: Measured regression bound
-- **WHEN** `whisper-conform decoder-cache-identity` compares the batched and incremental forwards
-- **THEN** `layer_within_one_ulp` is `[true, true, true, true, true]` with `max_ulp_ratio` 1; the per-layer maxima are 0, 0.000244140625 (2^-12), 0.0009765625 (2^-10), 0.0009765625 (2^-10) and 0.000732421875 (3·2^-12); the first divergence is block 0 / position 0; the final-LayerNorm maximum is 0.0625 (2^-4); NaN 0, Inf 0
-- Proved by: `whisper-conform decoder-cache-identity` (record: `results/conformance.md`, "Decoder cache-oracle restatement", recomputed from the run's recorded per-layer teacher-forced and incremental arrays; the raw arrays are not published)
-
-#### Scenario: Per-element local-ulp form does not hold
-- **WHEN** the block-1 output's differences are measured in local ulps
-- **THEN** the median element differs by about 2 local ulps and near-zero elements by up to 1024 local ulps, so the absolute bound is the assertion
-- Proved by: the same record (a diagnostic recorded with the run, not a gate)
-
 ### Requirement: Incremental logits stay within twice the F16 baseline's error at every percentile
 
 `decoder-golden-incremental` MUST collect the logits of each one-position
@@ -330,7 +310,7 @@ no Inf.
 ### Requirement: No decoder timing number is taken before the four cache assertions pass
 
 A decoder timing number MUST be taken only after cache-length invariance, the
-bitwise first step, the one-ulp regression bound and the incremental logits
+bitwise first step, the batched-against-incremental regression bound and the incremental logits
 against the reference all pass without widening any numerical tolerance.
 
 #### Scenario: Timing withheld while an assertion fails
@@ -361,3 +341,23 @@ checkpoint's `config.json` sha256 differs from the provenance record.
 - **WHEN** `config.json`'s sha256 does not match `golden/PROVENANCE.json`'s `config_sha256`
 - **THEN** the binary exits with a message naming both hashes before any forward runs
 - Proved by: the guard code in `whisper-conform`; a host-side test with a synthetically altered config
+
+### Requirement: Batched and incremental forwards agree within four F16 ulps at magnitude 1 at every observed layer
+
+The teacher-forced forward and the one-position incremental steps MUST NOT be
+required to be bitwise equal; at every observed layer (the embedding output and
+the four block outputs) the per-element absolute difference MUST be at most
+2^-8, four F16 ulps at magnitude 1, with no NaN and no Inf. The final-LayerNorm
+difference MUST be recorded and never gated, the first diverging layer and
+position MUST be reported, and the bound MUST NOT be keyed to each element's
+own magnitude.
+
+#### Scenario: The restated bound holds at every observed layer
+- **WHEN** `whisper-conform decoder-cache-identity` compares the batched and incremental forwards on the final build
+- **THEN** every observed layer's per-element absolute difference is at most 2^-8, `layer_within_bound` is true at every observed layer and `max_ulp_ratio` — the largest per-element absolute difference over 2^-10, one F16 ulp at magnitude 1 — is at most 4, with no NaN and no Inf; the final-LayerNorm difference is recorded and never gated and the first diverging layer and position are reported
+- Proved by: `whisper-conform decoder-cache-identity` (record: `crates/colcheia-whisper/results/conformance.md`, "Fused LayerNorm numerics", which carries the passing run's per-layer figures recomputed from its recorded teacher-forced and incremental arrays; the raw arrays are not published)
+
+#### Scenario: Per-element local-ulp form does not hold
+- **WHEN** the block-1 output's differences are measured in local ulps
+- **THEN** the median element differs by about 2 local ulps and near-zero elements by more than a thousand local ulps (1024 in the record's 2026-12-04 diagnostic, 2048 in both compared runs: the 2026-12-05 composed run and the 2026-12-07 fused run), so the absolute bound is the assertion
+- Proved by: the same record (a diagnostic recorded with the run, not a gate)

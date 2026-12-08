@@ -73,8 +73,22 @@ pub fn decline_count() -> u64 {
     DECLINES.load(Ordering::Relaxed)
 }
 
-/// The counts memo's key: the device the buffer lives on, the batch and the
-/// attended KV length the counts carry.
+/// The counts memo's key: the memory pool of the client that built the
+/// buffer — named here by the device's key, the batch and the attended
+/// KV length the counts carry. What a hit's buffer may be reused with is
+/// everything the building client's pools back, not everything the device
+/// names; the strict first key is the pool. The device stands in for it
+/// because at the pins one device runs one service holding the GPU pool
+/// the counts buffer lives in, per process: burn-cubecl reaches the client
+/// only through the device (`crates/burn-cubecl/src/lib.rs:67`,
+/// `crates/cubecl/src/device.rs:333-347`, cubecl
+/// `1f933c32852973c052e2eac3ae08eb62235aa725`), the runtime starts one
+/// server per device and refuses a second registration
+/// (`crates/cubecl-runtime/src/client.rs:272-296` at the cubecl pin), and
+/// the HIP stream's pool is that server's own field, built as "Main GPU
+/// Memory" (`crates/cubecl-hip/src/compute/stream.rs:33-34,98-104` at the
+/// cubecl pin). A device served by two pools — the case the loose term
+/// would misread — is unreachable today.
 type CountsKey = (CubeDevice, usize, usize);
 
 /// The memo's bound: eight entries. A decode's steady state touches two keys
