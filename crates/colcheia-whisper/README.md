@@ -55,9 +55,10 @@ forward with autotuning disabled completed at 1.79 GB RSS and 1.72 GB GTT
 delta under a 12 GiB cgroup. The 40 GiB `MemAvailable` floor is rechecked by
 the watchdog throughout the run.
 
-Both commands run with autotuning disabled (`--no-default-features`). A
+Both commands run with autotuning disabled (`--no-default-features`). The
 new ignored device test, `device_fused_layernorm_matches_composed`, lives in
-`tests/layernorm_direct.rs` and is run separately. The checkpoint tests are
+`tests/layernorm_direct.rs` and is run separately with `--nocapture` to retain its
+per-shape evidence lines. The checkpoint tests are
 split so no two share a process: the header, key-proof and host `flex` loader
 tests run together on the host, and the device smoke test runs alone in the
 container (a sibling `flex` test would lock the process-wide default float

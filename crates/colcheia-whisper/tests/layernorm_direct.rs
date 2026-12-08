@@ -170,7 +170,7 @@ fn constructor_binds_the_architecture_epsilon() {
 ///       /tmp/whisper-memory.jsonl -- \
 ///       /test-bin/layernorm_direct-<test-hash> \
 ///       device_fused_layernorm_matches_composed \
-///       --exact --ignored --test-threads=1'
+///       --exact --ignored --test-threads=1 --nocapture'
 /// ```
 #[test]
 #[ignore = "requires a ROCm/HIP device and the memory-limited container invocation above"]
