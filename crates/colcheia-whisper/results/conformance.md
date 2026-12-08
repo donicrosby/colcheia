@@ -666,7 +666,7 @@ Every oracle below ran on the final fused-LayerNorm build at the engine commit a
 | oracle | current run | first run (2026-12-07) | landed comparison | profile; wall (s) |
 |---|---|---|---|---|
 | `decoder-cache-identity` | PASS; ratios to `2^-10` `[0,1,1,1,2]`; max difference 0.001953125; final 0.0625; controls bitwise | FAIL old bound; same ratios/max; block-3 ratio 2 failed | new `2^-8` bound, max ratio 2/4 | release; 46.195 |
-| `decoder-golden` | PASS; ratios P50/P95/P99/P100 `1.1105/0.8200/0.5725/0.5343`; NaN/Inf 0/0 | same ratios and result | <=2x each percentile | release; 8.241 |
+| `decoder-golden` | PASS; ratios P50/P95/P99/P100 `1.1105/0.8199/0.5725/0.5342`; NaN/Inf 0/0 | same ratios and result | <=2x each percentile | release; 8.241 |
 | `decoder-golden-incremental` | PASS; ratios `1.2974/1.0490/0.9373/0.9200`; NaN/Inf 0/0 | same ratios and result | <=2x each percentile | release; 7.656 |
 | `decoder-greedy` | PASS; 444/444 tokens, first difference 444, stop `max_length`, transcript SHA-256 `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` | same 444/444 and SHA-256 | landed transcript identity | release; 1.264 |
 | `decoder-batch-invariance` | PASS; max per-row RFE 0, sequence RFEs `[0,0]`, NaN/Inf 0/0 | same result | bitwise | release; 8.109 |
@@ -683,6 +683,7 @@ Probe peaks across all runs were <=1.82 GB process-tree RSS and <=2.02 GB GTT de
 
 No decoder-line timing, trace launch/upload counts, or min/median performance repetitions were taken; this is a conformance/numerics run, not the timing item. Summary wall times for `golden`, `frontend`, `property` and loader are not provided. The shared GPU remained active with the identified service co-tenants; container CPU snapshots were taken around every run. No conformance oracle failed on the final build. The wrong-cache mutation failed as expected.
 
+## Direct-launch attention (2026-12-05)
 
 The change `openspec/changes/attention-direct-launch/` moved both attention
 call sites off burn's composed fallback onto cubek's fused tile routine,

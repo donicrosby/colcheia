@@ -1,6 +1,13 @@
 # Tasks
 
-The implementation follows the design's cut list: the fused LayerNorm kernel and its decline path, the thirteen call sites, the attention-counts hoist, then the device numerics guard and the record. The cache-identity oracle now uses the restated four-F16-ulp-at-magnitude-1 bound, with ratios remaining relative to 2^-10. Tasks run in order, each gated on the one before it. Every `Gate:` is a host command that fails on `main` today — a `git grep` for what must exist; none is a device run or a number. The device runs (the numerics guard, the record) are items whose proof is a raw file and a summary; their gate names the text the record must carry. The first device run of the new kernel code waits for the authorized, witnessed window the design names.
+The implementation follows the design's cut list: the fused LayerNorm kernel and its
+decline path, the thirteen call sites, the attention-counts hoist, then the device
+numerics guard and the record. Tasks run in order, each gated on the
+one before it. Every `Gate:` is a host command that fails on `main` today — a `git grep`
+for what must exist; none is a device run or a number. The device runs (the numerics
+guard, the record) are items whose proof is a raw file and a summary; their gate names the
+text the record must carry. The first device run of the new kernel code waits for the
+authorized, witnessed window the design names.
 
 ## The fused LayerNorm kernel and its decline path
 

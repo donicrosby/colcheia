@@ -2,7 +2,7 @@
 
 The implementation restates the cache-identity bound in the oracle, measures the wrong
 cache's signature and the passing run on the device, writes the dated record, and ticks
-the lane's numerics-guard item in the sibling change. Every box is open. Every `Gate:` is
+the lane's numerics-guard item in the sibling change. Every `Gate:` is
 a host command that fails on `main` today — a `git grep` for what must exist; none is a
 device run or a number. The device runs (the mutation signature, the oracles, the record)
 are items whose proof is a raw file and a summary; their gate names the text the record
