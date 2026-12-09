@@ -568,7 +568,7 @@ class Service:
         ready, cause = self._readline(time.monotonic() + ready_deadline)
         if ready is None:
             self._abort_after_failed_start()
-            raise RuntimeError(self._compose_error("reporting ready", cause, started))
+            raise RuntimeError(self._compose_error("while reporting ready", cause, started))
         self.metadata = json.loads(ready)
         if self.metadata.get("event") != "ready":
             self._abort_after_failed_start()
@@ -645,11 +645,11 @@ class Service:
         elapsed = time.monotonic() - started
         kind = cause[0]
         if kind == "exit":
-            what = f"exited with code {cause[1]} after {elapsed:.1f}s while {operation}"
+            what = f"exited with code {cause[1]} after {elapsed:.1f}s {operation}"
         elif kind == "stdout_closed":
-            what = f"closed stdout after {elapsed:.1f}s while {operation} (the process is still running)"
+            what = f"closed stdout after {elapsed:.1f}s {operation} (the process is still running)"
         else:
-            what = f"reported no line within the deadline; the process is still running after {elapsed:.1f}s while {operation}"
+            what = f"reported no line within the deadline; the process is still running after {elapsed:.1f}s {operation}"
         return f"{self.name} {what}; stderr tail (last {len(tail)} lines): {tail}"
 
     def call(self, operation, batch, memory_budget=None):
@@ -678,7 +678,7 @@ class Service:
             monitor_stop.set()
             monitor.join(timeout=2)
         if line is None:
-            raise RuntimeError(self._compose_error(f"the {operation} operation", cause, started))
+            raise RuntimeError(self._compose_error(f"during the {operation} operation", cause, started))
         if monitor_error:
             raise RuntimeError("memory watchdog: " + monitor_error[0])
         result = json.loads(line)
