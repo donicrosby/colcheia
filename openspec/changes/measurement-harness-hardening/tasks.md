@@ -12,7 +12,7 @@ passes, and the Rust writer tests run CPU-only in the pinned build image
 
 ## 1. Host-only build package (no device)
 
-- [ ] 1.1 A service that exits before ready, or during an operation, is
+- [x] 1.1 A service that exits before ready, or during an operation, is
   reported with its cause — the exit code and the elapsed time, or the
   deadline with the process alive — carrying the service's last stderr
   lines; the stderr drain is joined (bounded) before the error is composed
