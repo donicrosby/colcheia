@@ -92,7 +92,7 @@ passes, and the Rust writer tests run CPU-only in the pinned build image
 
 ## 2. The archive
 
-- [ ] 2.1 Archive the change through the CLI and run the store gate and the
+- [x] 2.1 Archive the change through the CLI and run the store gate and the
   commit-time checks: `bash scripts/openspec-validate.sh` prints
   `openspec: OK`, `uvx --from pre-commit pre-commit run --all-files` passes,
   then `npx -y @fission-ai/openspec@2.2.0 archive measurement-harness-hardening --yes`
