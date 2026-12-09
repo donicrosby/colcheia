@@ -16,7 +16,9 @@ does not exist — see [Autotune on, warm cache](#autotune-on-warm-cache) and
 
 - Candidate: `whisper-rtf` from the pinned ROCm image
   (`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c38750…b3f697`,
-  torch 2.10.0+rocm7.13.0a20260513, HIP 7.13.26183), built `--no-default-features`
+  the engine on HIP 7.13.99004, the toolkit on its loader path; the image's
+  torch 2.10.0+rocm7.13.0a20260513 runs on HIP 7.13.26183, a build the
+  engine does not load), built `--no-default-features`
   (Burn-CubeCL attention autotuner disabled), behind the documented 12 GiB
   cgroup and the 3 GiB RSS / 6 GiB GTT-delta watchdog. Batch 16 re-runs the
   same binary in a 36 GiB cgroup with a 34 GiB RSS / 32 GiB GTT budget; no
@@ -215,8 +217,10 @@ decode loop.
 
 - Candidate: `whisper-rtf decode` from the pinned ROCm image
   (`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c38750…b3f697`,
-  HIP 7.13.26183), built `--no-default-features`. The encoder forward is the
-  same window as the encoder line; the decoder is the production
+  the engine on HIP 7.13.99004, the toolkit on its loader path; the image's
+  torch 2.10.0+rocm7.13.0a20260513 runs on HIP 7.13.26183, a build the
+  engine does not load), built `--no-default-features`. The encoder forward
+  is the same window as the encoder line; the decoder is the production
   `greedy_decode` loop over the fixture's 444 generated tokens (a run to the
   448-position length cap — the fixture emits no end-of-text token, so this is
   the worst case for a 30-second window, not a typical one). The KV cache is
@@ -721,7 +725,8 @@ same-session CTranslate2 baseline, the quiet window awaited behind the bounded
 wait, a co-tenant snapshot before every repetition, the memory watchdogs as
 the crate README documents, each device run alone on the GPU. The candidate
 image is the pinned ROCm image (`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c38750…b3f697`,
-HIP 7.13.26183); the baseline is CTranslate2 4.8.2 (faster-whisper 1.2.1,
+HIP 7.13.99004 on the engine's loader path; the image's torch runs on HIP 7.13.26183,
+a build the engine does not load); the baseline is CTranslate2 4.8.2 (faster-whisper 1.2.1,
 torch 2.14.0+rocm10.1.0, HIP 7.16.26385) on the faster-whisper-large-v3-turbo
 snapshot, the models volume read-only. Every summary names its build
 `Burn autotune-off` and its attention path `direct-launch`, and every timed
@@ -920,7 +925,8 @@ bounded wait, a co-tenant snapshot before every repetition, the memory
 watchdogs as the crate README documents, each device run alone on the GPU.
 The candidate image is the pinned ROCm image
 (`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c38750…b3f697`,
-HIP 7.13.26183); the baseline is CTranslate2 4.8.2 (faster-whisper 1.2.1,
+HIP 7.13.99004 on the engine's loader path; the image's torch runs on HIP 7.13.26183,
+a build the engine does not load); the baseline is CTranslate2 4.8.2 (faster-whisper 1.2.1,
 torch 2.14.0+rocm10.1.0, HIP 7.16.26385) on the faster-whisper-large-v3-turbo
 snapshot, the models volume read-only. Every summary names its build
 `Burn autotune-off`, its attention path `direct-launch` and its LayerNorm
@@ -1151,7 +1157,9 @@ run per fixture, batch 1, autotune off, the engine at commit
 `1fc0f1edaca3b2fa460982ab9642ed73ad70d15d` (the fused LayerNorm, the
 direct-launch attention), the release `whisper-rtf` binary
 (sha256 `4452918cf77173281dd6eabf05a84f657f8e0ed90374957907132e5e140a830a`)
-in the candidate image (HIP 7.13.26183); the baseline is CTranslate2 4.8.2
+in the candidate image (HIP 7.13.99004 on the engine's loader path; the
+image's torch runs on HIP 7.13.26183, a build the engine does not load);
+the baseline is CTranslate2 4.8.2
 (faster-whisper 1.2.1, torch 2.14.0+rocm10.1.0, HIP 7.16.26385) in the
 speakeasy image. The checkpoint is the turbo snapshot
 `0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf`, sha256
