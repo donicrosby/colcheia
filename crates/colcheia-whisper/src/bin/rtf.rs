@@ -119,6 +119,11 @@ fn run_encoder(mode: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The serve protocol's ready line: one JSON object naming the device.
+fn ready_line(device: &str) -> String {
+    format!("{{\"event\":\"ready\",\"device\":{}}}", json_string(device))
+}
+
 fn serve(
     encoder: WhisperEncoder,
     client: &cubecl::client::Client,
@@ -133,10 +138,7 @@ fn serve(
     let mel_input = input;
     let mut commands = io::stdin().lock();
     let mut line = String::new();
-    println!(
-        "{{\"event\":\"ready\",\"device\":{}}}",
-        json_string(client.name())
-    );
+    println!("{}", ready_line(client.name()));
     io::stdout()
         .flush()
         .map_err(|error| format!("flush stdout: {error}"))?;
@@ -196,17 +198,19 @@ fn serve(
                 let elapsed = time_one_forward(&encoder, client, mel)?;
                 let declines = decline_count() - declines_before;
                 let layernorm_declines = layernorm_decline_count() - layernorm_declines_before;
-                format!(
-                    "{{\"event\":\"sample\",\"batch\":{batch},\"elapsed_seconds\":{elapsed},\"decline_count\":{declines},\"layernorm_decline_count\":{layernorm_declines}}}"
-                )
+                EncoderSample {
+                    batch,
+                    elapsed_seconds: elapsed,
+                    decline_count: declines,
+                    layernorm_decline_count: layernorm_declines,
+                }
+                .json()
             }
-            "breakdown" => {
-                let breakdown = time_breakdown(&encoder, client, mel.clone())?;
-                format!(
-                    "{{\"event\":\"breakdown\",\"batch\":{batch},\"data\":{}}}",
-                    breakdown.json()
-                )
+            "breakdown" => BreakdownReply {
+                batch,
+                breakdown: time_breakdown(&encoder, client, mel.clone())?,
             }
+            .json(),
             _ => return Err(format!("unsupported operation {operation}")),
         };
         println!("{response}");
@@ -456,6 +460,39 @@ struct BatchResult {
     batch: usize,
     timings: Vec<f64>,
     breakdown: Breakdown,
+}
+
+/// One timed encoder forward's reply on the serve protocol.
+struct EncoderSample {
+    batch: usize,
+    elapsed_seconds: f64,
+    decline_count: u64,
+    layernorm_decline_count: u64,
+}
+
+impl EncoderSample {
+    fn json(&self) -> String {
+        format!(
+            "{{\"event\":\"sample\",\"batch\":{},\"elapsed_seconds\":{},\"decline_count\":{},\"layernorm_decline_count\":{}}}",
+            self.batch, self.elapsed_seconds, self.decline_count, self.layernorm_decline_count
+        )
+    }
+}
+
+/// The breakdown reply wraps the instrumented stage summary for one batch.
+struct BreakdownReply {
+    batch: usize,
+    breakdown: Breakdown,
+}
+
+impl BreakdownReply {
+    fn json(&self) -> String {
+        format!(
+            "{{\"event\":\"breakdown\",\"batch\":{},\"data\":{}}}",
+            self.batch,
+            self.breakdown.json()
+        )
+    }
 }
 
 struct Breakdown {
@@ -1128,10 +1165,7 @@ fn decode_serve(config: &DecodeConfig) -> Result<(), String> {
     let runner = DecodeRunner::load(config)?;
     let mut commands = io::stdin().lock();
     let mut line = String::new();
-    println!(
-        "{{\"event\":\"ready\",\"device\":{}}}",
-        json_string(runner.client.name())
-    );
+    println!("{}", ready_line(runner.client.name()));
     io::stdout()
         .flush()
         .map_err(|error| format!("flush stdout: {error}"))?;
