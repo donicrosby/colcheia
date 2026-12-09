@@ -185,6 +185,32 @@ def summarize_baseline_bound(generated, ready):
     }
 
 
+def candidate_decode_sample(reply, bound):
+    """Build the candidate record sample from the fields its reply carries."""
+    token_ids = [int(token) for token in reply["token_ids"]]
+    return {
+        "token_ids": token_ids,
+        "generated": reply["generated"],
+        "last_token_id": token_ids[-1] if token_ids else None,
+        "stop": reply["stop"],
+        "baseline_effective_generated_bound": bound,
+        "transcript": reply.get("transcript", ""),
+    }
+
+
+def baseline_decode_sample(reply, summary):
+    """Build the baseline record sample from the fields its reply carries."""
+    token_ids = [int(token) for token in reply["token_ids"]]
+    return {
+        "token_ids": token_ids,
+        "generated": reply["generated"],
+        "last_token_id": token_ids[-1] if token_ids else None,
+        "stop": summary["stop"],
+        "effective_generated_bound": summary["effective_generated_bound"],
+        "transcript": reply.get("transcript", ""),
+    }
+
+
 def first_difference_diagnostic(candidate_diagnostic, baseline_diagnostic, identity, radius=1):
     difference = identity["first_difference"]
     if difference is None:
@@ -738,10 +764,7 @@ def main_decode(line, fixture=None):
             c = candidate.call("decode", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
             declines = c.get("decline_count", 0)
             layernorm_declines = c.get("layernorm_decline_count", 0)
-            candidate_sample = {"token_ids": c["token_ids"], "generated": c["generated"],
-                                "last_token_id": c["last_token_id"], "stop": c["stop"],
-                                "baseline_effective_generated_bound": bound,
-                                "transcript": c.get("transcript", "")}
+            candidate_sample = candidate_decode_sample(c, bound)
             append_jsonl({"kind": "timing", "arm": "candidate", "line": "decode", "batch": 1,
                           "repetition": repetition, **candidate_sample,
                           "encoder_seconds": c["encoder_seconds"], "decoder_seconds": c["decoder_seconds"],
@@ -761,10 +784,9 @@ def main_decode(line, fixture=None):
             b = baseline.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
             baseline_ids = assert_baseline_layout(b["token_ids"], reference["forced_prefix"])
             baseline_summary = summarize_baseline_bound(b["generated"], baseline.metadata)
-            baseline_sample = {"token_ids": baseline_ids, "generated": b["generated"],
-                               "last_token_id": b["last_token_id"], "stop": baseline_summary["stop"],
-                               "effective_generated_bound": baseline_summary["effective_generated_bound"],
-                               "transcript": b.get("transcript", "")}
+            baseline_sample = baseline_decode_sample(
+                {**b, "token_ids": baseline_ids}, baseline_summary
+            )
             append_jsonl({"kind": "timing", "arm": "baseline", "line": "decode", "batch": 1,
                           "repetition": repetition, **baseline_sample,
                           "elapsed_seconds": b["elapsed_seconds"], "watchdog_peak": b.get("watchdog_peak"),

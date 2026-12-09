@@ -66,7 +66,7 @@ def load_model(golden):
     features = np.squeeze(array, axis=0).astype(np.float32)
     if features.shape != (128, 3000):
         raise RuntimeError(f"encode input must be (128, 3000), got {features.shape}")
-    return model, features, snapshot.name
+    return model, features, snapshot.name, snapshot
 
 
 def greedy_prompt(model):
@@ -79,8 +79,8 @@ def greedy_features(features):
     return ctranslate2.StorageView.from_array(features[None, ...])
 
 
-def model_suppression_ids(model):
-    config = json.loads((Path(model.model_path) / "config.json").read_text(encoding="utf-8"))
+def model_suppression_ids(snapshot):
+    config = json.loads((Path(snapshot) / "config.json").read_text(encoding="utf-8"))
     return ([int(token) for token in config["suppress_ids"]],
             [int(token) for token in config["suppress_ids_begin"]])
 
@@ -93,8 +93,8 @@ def greedy_decode(model, storage, prompt, suppress_tokens, diagnostic=False):
     )
 
 
-def ready_record(model, revision, prompt, suppress_tokens, begin_suppress_tokens):
-    suppress_ids, begin_ids = model_suppression_ids(model)
+def ready_record(model, revision, snapshot, prompt, suppress_tokens, begin_suppress_tokens):
+    suppress_ids, begin_ids = model_suppression_ids(snapshot)
     assert suppress_ids == suppress_tokens, (
         "converted model suppression differs from reference: "
         f"{sha256_ids(suppress_ids)} != {sha256_ids(suppress_tokens)}"
@@ -160,11 +160,11 @@ def decode_text(model, token_ids):
     return model.hf_tokenizer.decode(text_ids)
 
 
-def serve_decode(model, features, revision):
+def serve_decode(model, features, revision, snapshot):
     prompt = greedy_prompt(model)
     storage = greedy_features(features)
     suppress_tokens, begin_suppress_tokens, eos_token_id = load_reference()
-    emit(**ready_record(model, revision, prompt, suppress_tokens, begin_suppress_tokens))
+    emit(**ready_record(model, revision, snapshot, prompt, suppress_tokens, begin_suppress_tokens))
     for line in sys.stdin:
         command = json.loads(line)
         operation = command.get("operation")
@@ -238,9 +238,9 @@ def main():
     parser.add_argument("--decode", choices=["greedy"], default=None)
     args = parser.parse_args()
     golden = Path(os.environ.get("WHISPER_GOLDEN_INPUT", "/repo/golden/mel_input_f16.npy"))
-    model, features, revision = load_model(golden)
+    model, features, revision, snapshot = load_model(golden)
     if args.decode == "greedy":
-        serve_decode(model, features, revision)
+        serve_decode(model, features, revision, snapshot)
     else:
         serve_encoder(model, features, revision)
 

@@ -18,6 +18,7 @@ voice_text = load_module("voice_text", SCRIPTS / "voice_text.py")
 runner = load_module("run_rtf_measurement", SCRIPTS / "run_rtf_measurement.py")
 BASELINE_PATH = SCRIPTS / "rtf_baseline.py"
 VECTORS_PATH = SCRIPTS / "tests" / "coverage_vectors.json"
+CANDIDATE_SAMPLE_PATH = SCRIPTS / "tests" / "candidate_decode_sample.json"
 
 
 class CoverageRuleTests(unittest.TestCase):
@@ -46,6 +47,46 @@ class CoverageRuleTests(unittest.TestCase):
 
     def test_decode_word_agreement_is_the_shared_function(self):
         self.assertIs(runner.word_agreement, voice_text.word_agreement)
+
+
+class DecodeSampleTests(unittest.TestCase):
+    def test_candidate_reply_file_produces_timing_sample(self):
+        reply = json.loads(CANDIDATE_SAMPLE_PATH.read_text(encoding="utf-8"))
+
+        sample = runner.candidate_decode_sample(reply, 224)
+
+        self.assertTrue(
+            {"token_ids", "generated", "last_token_id", "stop"}.issubset(sample)
+        )
+        self.assertEqual(sample["token_ids"], [5, 6, 7, 8])
+        self.assertEqual(sample["generated"], 4)
+        self.assertEqual(sample["last_token_id"], 8)
+        self.assertEqual(sample["stop"], "eos")
+        self.assertEqual(sample["baseline_effective_generated_bound"], 224)
+        self.assertEqual(sample["transcript"], "transcript")
+
+    def test_candidate_last_token_id_tracks_ids_with_eos_without_eos_and_empty(self):
+        cases = (([1, 50257], 50257), ([1, 2], 2), ([], None))
+        for token_ids, expected in cases:
+            with self.subTest(token_ids=token_ids):
+                sample = runner.candidate_decode_sample(
+                    {"token_ids": token_ids, "generated": len(token_ids), "stop": "eos"},
+                    224,
+                )
+                self.assertEqual(sample["last_token_id"], expected)
+
+    def test_baseline_last_token_id_tracks_ids_with_eos_without_eos_and_empty(self):
+        summary = {"effective_generated_bound": 224, "stop": "eos"}
+        cases = (([1, 50257], 50257), ([1, 2], 2), ([], None))
+        for token_ids, expected in cases:
+            with self.subTest(token_ids=token_ids):
+                sample = runner.baseline_decode_sample(
+                    {"token_ids": token_ids, "generated": len(token_ids)}, summary
+                )
+                self.assertTrue(
+                    {"token_ids", "generated", "last_token_id", "stop"}.issubset(sample)
+                )
+                self.assertEqual(sample["last_token_id"], expected)
 
 
 class TokenIdentityTests(unittest.TestCase):
@@ -149,7 +190,7 @@ class FixtureAndProtocolTests(unittest.TestCase):
                 json.dumps({"suppress_ids": [2], "suppress_ids_begin": [3]}),
                 encoding="utf-8",
             )
-            model = self.FakeWhisperModel(model_dir)
+            model = self.FakeWhisperModel()
             class Features:
                 def __getitem__(self, item):
                     return [[0.0]]
@@ -162,7 +203,7 @@ class FixtureAndProtocolTests(unittest.TestCase):
             with patch.object(baseline, "load_reference", return_value=([2], [3], 50257)), \
                  patch.object(baseline.sys, "stdin", io.StringIO(commands)), \
                  patch.object(baseline, "emit", side_effect=lambda **fields: emitted.append(fields)):
-                baseline.serve_decode(model, Features(), "revision")
+                baseline.serve_decode(model, Features(), "revision", Path(model_dir))
 
         ready = emitted[0]
         self.assertEqual(ready["suppress_tokens_len"], 1)
@@ -174,6 +215,12 @@ class FixtureAndProtocolTests(unittest.TestCase):
         self.assertEqual(sample["last_token_id"], 11)
         self.assertEqual(sample["stop"], "eos")
         self.assertEqual(sample["transcript"], "test transcript")
+        summary = runner.summarize_baseline_bound(
+            sample["generated"], {"effective_generated_bound": ready["effective_generated_bound"]}
+        )
+        baseline_sample = runner.baseline_decode_sample(sample, summary)
+        self.assertEqual(baseline_sample["last_token_id"], 11)
+        self.assertEqual(baseline_sample["effective_generated_bound"], 224)
 
         diagnostic = next(event for event in emitted if event.get("event") == "diagnostic")
         self.assertEqual(diagnostic["token_ids"], [10, 11])
@@ -184,8 +231,7 @@ class FixtureAndProtocolTests(unittest.TestCase):
         self.assertTrue(all(call["suppress_tokens"] == [2] for call in model.calls))
 
     class FakeWhisperModel:
-        def __init__(self, model_dir):
-            self.model_path = model_dir
+        def __init__(self):
             self.hf_tokenizer = types.SimpleNamespace(decode=lambda ids: "test transcript")
             self.calls = []
             self.model = types.SimpleNamespace(is_multilingual=True, generate=self.generate)
@@ -251,7 +297,7 @@ class FixtureAndProtocolTests(unittest.TestCase):
 
     def test_baseline_stop_is_derived_from_library_bound(self):
         baseline, _ = self.load_baseline()
-        model = self.FakeWhisperModel("/unused")
+        model = self.FakeWhisperModel()
         sequences = [
             [types.SimpleNamespace(sequences_ids=[[i for i in range(224)]], logits=[])],
             [types.SimpleNamespace(sequences_ids=[[i for i in range(223)]], logits=[])],
@@ -270,35 +316,35 @@ class FixtureAndProtocolTests(unittest.TestCase):
             patch.object(baseline, "greedy_decode", side_effect=sequences),
             patch.object(baseline, "model_suppression_ids", return_value=([1], [2])),
         ):
-            baseline.serve_decode(model, [[0.0]], "revision")
+            baseline.serve_decode(model, [[0.0]], "revision", Path("."))
         samples = [call.kwargs for call in emit.call_args_list if call.kwargs.get("event") == "sample"]
         self.assertEqual([sample["stop"] for sample in samples], ["max_length", "eos"])
 
-    def test_baseline_ready_hashes_suppressions_from_real_provenance(self):
+    def test_baseline_ready_reads_suppressions_from_snapshot_config(self):
         baseline, _ = self.load_baseline()
-        fake_model = self.FakeWhisperModel("/unused")
-        expected = json.loads((CRATE / "golden" / "PROVENANCE.json").read_text())["decoder"]
-        with patch.object(
-            baseline,
-            "model_suppression_ids",
-            return_value=(expected["suppress_tokens"], expected["begin_suppress_tokens"]),
-        ):
-            ready = baseline.ready_record(
-                fake_model,
-                "revision",
-                expected["forced_prefix"],
-                expected["suppress_tokens"],
-                expected["begin_suppress_tokens"],
+        model = self.FakeWhisperModel()
+        with tempfile.TemporaryDirectory() as snapshot_dir:
+            Path(snapshot_dir, "config.json").write_text(
+                json.dumps({"suppress_ids": [4, 6], "suppress_ids_begin": [5]}),
+                encoding="utf-8",
             )
-        self.assertEqual(ready["suppress_tokens_len"], len(expected["suppress_tokens"]))
+            ready = baseline.ready_record(
+                model, "revision", Path(snapshot_dir), [1, 2], [4, 6], [5]
+            )
+        self.assertEqual(ready["suppress_tokens_len"], 2)
+        self.assertEqual(ready["suppress_tokens_sha256"], baseline.sha256_ids([4, 6]))
+        self.assertEqual(ready["begin_suppress_tokens_len"], 1)
+        self.assertEqual(ready["begin_suppress_tokens_sha256"], baseline.sha256_ids([5]))
+        self.assertEqual(ready["converted_suppress_ids_len"], 2)
+        self.assertEqual(ready["converted_suppress_ids_sha256"], baseline.sha256_ids([4, 6]))
         self.assertEqual(ready["max_length"], 448)
 
     def test_baseline_ready_refuses_converted_suppression_drift(self):
         baseline, _ = self.load_baseline()
-        model = self.FakeWhisperModel("/unused")
+        model = self.FakeWhisperModel()
         with patch.object(baseline, "model_suppression_ids", return_value=([3], [2])):
             with self.assertRaisesRegex(AssertionError, "converted model suppression differs"):
-                baseline.ready_record(model, "revision", [1], [1], [2])
+                baseline.ready_record(model, "revision", Path("/unused"), [1], [1], [2])
 
     def test_first_difference_diagnostic_uses_candidate_leading_pairs(self):
         identity = {"first_difference": {"index": 2, "candidate_id": 7, "baseline_id": 8}}
