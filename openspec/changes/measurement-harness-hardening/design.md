@@ -366,7 +366,7 @@ Baseline ready, decode line (`ready_record`):
 | `faster_whisper` | runner:813 | baseline:108 | none |
 | `torch` | runner:813 | baseline:108 | none |
 | `hip` | runner:813 | baseline:109 | none |
-| `prompt` | runner:813–814 | baseline:110 | none |
+| `prompt` | runner:813–814 | baseline:113 | none |
 
 Emitted but not read by the runner (logged in `service_ready` only):
 `beam_size`, `max_length`, `model_snapshot`, `input_shape`, `input_dtype`,
@@ -389,7 +389,7 @@ Baseline operation replies:
 | Reply / field | Runner read | Writer emit | Pinned today |
 | --- | --- | --- | --- |
 | decode measure `token_ids` | runner:785 | baseline:191 | real emit code driven into the runner read (fake library) |
-| decode measure `generated` | runner:786 | baseline:190 | same |
+| decode measure `generated` | runner:786 | baseline:191 | same |
 | decode measure `elapsed_seconds` | runner:792, 794 | baseline:190 | emitted; the read is not asserted |
 | decode measure `transcript` | runner:210 (`.get`) | baseline:193 | real emit code driven |
 | encoder measure `elapsed_seconds` | runner:664 | baseline:230 | none |

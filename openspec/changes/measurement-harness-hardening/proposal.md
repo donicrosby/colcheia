@@ -9,7 +9,7 @@ container exited thirteen seconds in (run id `run-1796806395-23426`,
 2026-12-09), and the runner reported a ten-minute wait that never happened,
 hiding the traceback; and the runner indexed `last_token_id`, which the
 candidate's binary never emitted — the host fake had, so the suite passed. A
-CPU-only probe reproduced the first in seconds; nothing on `main` carries
+CPU-only probe reproduced the first, outside the repository; nothing on `main` carries
 one. Four smaller facts: host tests leave module and path residue, and one
 test's truth depends on the tree's state; the candidate's HIP version is
 typed in two records; the loader path is a literal in four scripts; every run
