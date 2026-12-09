@@ -178,6 +178,27 @@ def require_suppression_parity(ready, reference):
         raise RuntimeError("baseline suppression parity refused: " + "; ".join(mismatches))
 
 
+# Every field the measurement runner reads from each baseline reply, in one
+# place: the ready probe checks the ready sets against the real library
+# before a device session, and the host tests assert the operation replies
+# carry their set — a writer that drops a field the runner reads fails.
+OWED_BASELINE_READY_DECODE_KEYS = (
+    "event", "decode",
+    "suppress_tokens_len", "suppress_tokens_sha256",
+    "begin_suppress_tokens_len", "begin_suppress_tokens_sha256",
+    "effective_generated_bound",
+    "ctranslate2", "faster_whisper", "torch", "hip", "prompt",
+)
+OWED_BASELINE_READY_ENCODER_KEYS = (
+    "event", "input_shape", "input_dtype", "ctranslate2", "torch", "hip",
+)
+OWED_BASELINE_ENCODER_MEASURE_KEYS = ("event", "elapsed_seconds")
+OWED_BASELINE_DECODE_MEASURE_KEYS = (
+    "event", "token_ids", "generated", "elapsed_seconds", "transcript",
+)
+OWED_BASELINE_NOT_MEASURED_KEYS = ("event",)
+
+
 def summarize_baseline_bound(generated, ready):
     """Attach the library's effective generated bound and derived stop reason."""
     bound = int(ready["effective_generated_bound"])
