@@ -141,5 +141,103 @@
     "waveform_f32.npy": "81f72d03ed280f4b0d04b0ce0ec2cf434847a7f61bfcf2d3e97fdc6cbd4bc61f"
   },
   "torch": "2.10.0+rocm7.13.0a20260513",
+  "voice": {
+    "librispeech-scarlet-letter": {
+      "kind": "human",
+      "audio_file": "1221-135767-0000.flac",
+      "audio_sha256": "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079",
+      "source_url": "https://openslr.org/12",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "license_sentence": "License: CC BY 4.0",
+      "license_read": "2026-12-09",
+      "attribution": "You must give appropriate credit, provide a link to the license, and indicate if changes were made",
+      "sample_rate_hz": 16000,
+      "sha256": {
+        "1221-135767-0000.flac": "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079",
+        "mel_input_f16.npy": "488cd452713d4fb8cd6b2ae1e70bc13fa5c5bb59ae5b47883afb81e371ba134c",
+        "decoder_greedy_fp32.npy": "0dfa6fb08debd08888e43634bacdc8c264b12b75131e4e7dc76d2380e4ba853a",
+        "decoder_greedy_f16.npy": "0dfa6fb08debd08888e43634bacdc8c264b12b75131e4e7dc76d2380e4ba853a",
+        "transcript.txt": "06fd7c89178bd7d06c0935527657747868156d79883b38769f492518c4ebfb86"
+      },
+      "devices": {
+        "1221-135767-0000.flac": "cpu",
+        "mel_input_f16.npy": "cpu",
+        "decoder_greedy_fp32.npy": "cpu",
+        "decoder_greedy_f16.npy": "cpu",
+        "transcript.txt": "cpu"
+      },
+      "greedy_fp32_len": 83,
+      "greedy_f16_len": 83,
+      "fp32_ends_with_eos": true,
+      "f16_matches_fp32": true,
+      "acceptance": {
+        "transcript_words": 72,
+        "decode_words": 72,
+        "covered_words": 72,
+        "uncovered_words": 0,
+        "substitutions": 1,
+        "exact_matches": 71,
+        "insertions": 0,
+        "closing_matches": true,
+        "accepted": true
+      },
+      "librivox_public_domain_sentence": "All texts in the LibriVox project are in the Public Domain. All LibriVox recordings will also be in the Public Domain.",
+      "librivox_us_limit_sentence": "our files are free and public domain in the USA, but not necessarily everywhere in the world",
+      "archive_md5": "32fa31d27d2e1cad72775fee3f4849a9",
+      "clip_id": "1221-135767-0000",
+      "duration_seconds": 24.85
+    },
+    "kokoro-pride-and-prejudice": {
+      "kind": "synthesized",
+      "audio_file": "speech.wav",
+      "audio_sha256": "c487919cc88cfa5973a8c9e55d7c813b5c0ab21aa34ec833844ed35ce2e68478",
+      "source_url": "https://huggingface.co/hexgrad/Kokoro-82M",
+      "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "license_sentence": "license: apache-2.0",
+      "license_read": "2026-12-09",
+      "attribution": "You must give any other recipients of the Work or Derivative Works a copy of this License; You must retain, in the Source form of any Derivative Works that You distribute, all copyright, patent, trademark, and attribution notices from the Source form of the Work",
+      "sample_rate_hz": 24000,
+      "sha256": {
+        "speech.wav": "c487919cc88cfa5973a8c9e55d7c813b5c0ab21aa34ec833844ed35ce2e68478",
+        "mel_input_f16.npy": "bd2f5a9ab6f551dade952b418d6148e3f50861762d97a258948ba80c15b91cf5",
+        "decoder_greedy_fp32.npy": "d91c6e684112f4893a0f6a89727b45b2fff2e8614d340ac1f7b11ce424cb740e",
+        "decoder_greedy_f16.npy": "d91c6e684112f4893a0f6a89727b45b2fff2e8614d340ac1f7b11ce424cb740e",
+        "transcript.txt": "3af4739ab8302570828c1cd72ab357c074c4cede9aaefedae58b3459ef23cc61"
+      },
+      "devices": {
+        "speech.wav": "cpu",
+        "mel_input_f16.npy": "cpu",
+        "decoder_greedy_fp32.npy": "cpu",
+        "decoder_greedy_f16.npy": "cpu",
+        "transcript.txt": "cpu"
+      },
+      "greedy_fp32_len": 78,
+      "greedy_f16_len": 78,
+      "fp32_ends_with_eos": true,
+      "f16_matches_fp32": true,
+      "acceptance": {
+        "transcript_words": 71,
+        "decode_words": 71,
+        "covered_words": 71,
+        "uncovered_words": 0,
+        "substitutions": 1,
+        "exact_matches": 70,
+        "insertions": 0,
+        "closing_matches": true,
+        "accepted": true
+      },
+      "model": "kokoro-fastapi/kokoro",
+      "model_card_url": "https://huggingface.co/hexgrad/Kokoro-82M",
+      "model_license": "Apache-2.0",
+      "service_image_digest": "ghcr.io/remsky/kokoro-fastapi-cpu@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44",
+      "voice": "af_heart",
+      "speed": 1.0,
+      "request_json_sha256": "bcf07b3c351bb9e2d4988f36a06f5e69420c0970a4431b25c01e6c5003440e90",
+      "resample_method": "torchaudio.transforms.Resample",
+      "resample_version": "2.10.0+rocm7.13.0a20260513",
+      "audio_read": "the payload after the 44-byte header read by hand as int16 mono: the streamed WAV carries a placeholder data size, so soundfile reported 517015 frames against 517032 payload samples",
+      "audio_bytes": 1034108
+    }
+  },
   "transformers": "4.57.3"
 }

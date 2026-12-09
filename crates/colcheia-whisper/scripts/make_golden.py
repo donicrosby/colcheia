@@ -43,6 +43,17 @@ Usage::
 ``--out`` defaults to ``crates/colcheia-whisper/golden/``.
 ``--layers`` defaults to ``$CONFORM_LAYERS_DIR`` and must be outside the crate;
 it stores per-layer arrays that are intentionally not committed.
+
+Voice fixtures::
+
+    WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py --voice <fixture> [--out DIR]
+
+``--voice`` regenerates one fixture under ``golden/voice/<fixture>/`` from its
+committed audio and transcript (the inputs): it derives the frontend mel and
+the two greedy-id arrays, runs the acceptance rule on the fp32 decode's text,
+and populates the provenance ``voice`` entry on the first run or asserts every
+recorded hash and figure on later runs, stopping on drift. The root set's
+command and behaviour are unchanged.
 """
 
 from __future__ import annotations
@@ -59,6 +70,8 @@ import numpy as np
 import torch
 import transformers
 from transformers import AutoModelForSpeechSeq2Seq, WhisperFeatureExtractor
+
+import golden_voice
 
 # The pinned reference image and checkpoint revision (spec §6.1).
 IMAGE_DIGEST = "sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697"
@@ -393,6 +406,183 @@ def decoder_golden(checkpoint: str, out_dir: str, layers_dir: str | None) -> tup
     return hashes, meta, layer_hashes
 
 
+def voice_golden(checkpoint: str, out_dir: str, name: str) -> None:
+    """Regenerate one voice fixture under ``golden/voice/<name>/``.
+
+    The committed audio and transcript are the inputs; every array is derived
+    from them. The acceptance rule runs on the fp32 decode's text, and the
+    provenance ``voice`` entry is populated on the first run and asserted
+    field by field on every later run.
+    """
+    import soundfile as sf
+    import torchaudio
+    from transformers import AutoTokenizer
+
+    if name not in golden_voice.FIXTURES:
+        raise SystemExit(
+            f"unknown voice fixture {name!r}: {sorted(golden_voice.FIXTURES)}"
+        )
+    spec = golden_voice.FIXTURES[name]
+    fixture_dir = os.path.join(out_dir, "voice", name)
+    audio_path = os.path.join(fixture_dir, spec["audio_file"])
+    transcript_path = os.path.join(fixture_dir, golden_voice.TRANSCRIPT_FILE)
+    for path in (audio_path, transcript_path):
+        if not os.path.isfile(path):
+            raise SystemExit(f"the committed input {path} is missing")
+
+    torch.use_deterministic_algorithms(True)
+
+    # 1. The waveform. The human clip is already 16 kHz; the synthesized
+    #    audio is 24 kHz and is resampled with torchaudio (the method and
+    #    version are recorded in the entry).
+    waveform, rate = sf.read(audio_path, dtype="float32")
+    if waveform.ndim != 1:
+        raise SystemExit(f"{spec['audio_file']} is not mono")
+    if rate != spec["sample_rate_hz"]:
+        raise SystemExit(
+            f"{spec['audio_file']} is {rate} Hz, expected {spec['sample_rate_hz']}"
+        )
+    audio_read = "soundfile"
+    if spec["kind"] == "synthesized":
+        with open(audio_path, "rb") as handle:
+            raw = handle.read()
+        payload_samples = (len(raw) - 44) // 2
+        sf_frames = len(waveform)
+        if sf_frames != payload_samples:
+            # The service streams the WAV with a placeholder for its data
+            # size, so the reader's frame count disagrees with the payload:
+            # the payload after the 44-byte header is read by hand.
+            pcm = np.frombuffer(raw[44:], dtype="<i2")
+            waveform = pcm.astype(np.float32) / 32768.0
+            rate = 24000
+            audio_read = (
+                "the payload after the 44-byte header read by hand as int16 "
+                "mono: the streamed WAV carries a placeholder data size, so "
+                f"soundfile reported {sf_frames} frames against "
+                f"{payload_samples} payload samples"
+            )
+    resample = None
+    if rate == 24000:
+        resampler = torchaudio.transforms.Resample(orig_freq=24000, new_freq=16000)
+        waveform = resampler(torch.from_numpy(waveform)).numpy()
+        resample = {
+            "method": "torchaudio.transforms.Resample",
+            "version": torchaudio.__version__,
+        }
+        rate = 16000
+    if "duration_seconds" in spec:
+        expected_samples = int(round(spec["duration_seconds"] * rate))
+        if len(waveform) != expected_samples:
+            raise SystemExit(
+                f"{spec['audio_file']} is {len(waveform)} samples, "
+                f"expected {expected_samples}"
+            )
+
+    # 2. The frontend mel. WhisperFeatureExtractor at the pinned transformers
+    #    pads with padding="max_length" (the pinned default, stated here) to
+    #    the checkpoint's n_samples = 480000 (30 s at 16 kHz -> 3000 frames);
+    #    max_length stays at its None default, which falls back to n_samples.
+    extractor = WhisperFeatureExtractor.from_pretrained(checkpoint)
+    features = extractor(
+        waveform, sampling_rate=16000, padding="max_length", return_tensors="np"
+    )["input_features"]
+    if features.shape != (1, N_MELS, N_FRAMES):
+        raise SystemExit(
+            f"the frontend mel is {features.shape}, expected (1, {N_MELS}, {N_FRAMES})"
+        )
+    save(fixture_dir, golden_voice.MEL_FILE, features.astype(np.float16))
+    mel_loaded = torch.from_numpy(
+        np.load(os.path.join(fixture_dir, golden_voice.MEL_FILE))
+    )
+
+    # 3. The fp32 and f16 encoder runs on the committed mel cast up, as the
+    #    root set does, and the two greedy decodes through the same
+    #    greedy_decode the root set uses, the encoder states in memory.
+    generated = {}
+    for dtype_name, dtype in (("fp32", torch.float32), ("f16", torch.float16)):
+        model = load_model(checkpoint, dtype)
+        with torch.no_grad():
+            cast = mel_loaded.float() if dtype == torch.float32 else mel_loaded.half()
+            encoder_states = model.get_encoder()(cast).last_hidden_state
+        generated[dtype_name] = greedy_decode(model, encoder_states)
+        del model, encoder_states
+        gc.collect()
+
+    f16_matches = generated["f16"] == generated["fp32"]
+    if not f16_matches:
+        raise SystemExit(
+            f"the f16 decode disagrees with the fp32 decode on {name}: "
+            f"{len(generated['f16'])} tokens against {len(generated['fp32'])}; "
+            "the fixture is replaced or excluded by a project decision, "
+            "never kept as a silent oracle"
+        )
+
+    # 4. The fp32 ids decoded to text with the checkpoint's tokenizer,
+    #    special tokens skipped; that text goes to the rule.
+    tokenizer = AutoTokenizer.from_pretrained(checkpoint)
+    decoded_text = tokenizer.decode(generated["fp32"], skip_special_tokens=True)
+    with open(transcript_path, encoding="utf-8") as handle:
+        transcript = handle.read()
+    verdict = golden_voice.acceptance_verdict(transcript, decoded_text, generated["fp32"])
+    if not verdict["accepted"]:
+        raise SystemExit(f"fixture {name} fails acceptance: {verdict}")
+
+    # 5. The id arrays, the inventory and the hash table.
+    save(
+        fixture_dir,
+        golden_voice.GREEDY_FP32_FILE,
+        np.asarray(generated["fp32"], dtype=np.int64),
+    )
+    save(
+        fixture_dir,
+        golden_voice.GREEDY_F16_FILE,
+        np.asarray(generated["f16"], dtype=np.int64),
+    )
+    golden_voice.check_inventory(fixture_dir, name)
+    sha256 = golden_voice.sha256_table(fixture_dir, name)
+    devices = {filename: "cpu" for filename in sha256}
+
+    # 6. The provenance voice entry: populated on the first run, asserted
+    #    against the recorded entry on every later run.
+    entry = golden_voice.fixture_entry(
+        name,
+        sha256=sha256,
+        devices=devices,
+        greedy_fp32_len=len(generated["fp32"]),
+        greedy_f16_len=len(generated["f16"]),
+        f16_matches_fp32=f16_matches,
+        fp32_eos=golden_voice.fp32_ends_with_eos(generated["fp32"]),
+        acceptance=verdict,
+        resample=resample,
+        audio_read=audio_read,
+        audio_bytes=os.path.getsize(audio_path),
+    )
+    provenance_path = os.path.join(out_dir, "PROVENANCE.json")
+    with open(provenance_path, encoding="utf-8") as handle:
+        provenance = json.load(handle)
+    if "voice" not in provenance:
+        # The voice section is inserted before the last top-level key and the
+        # file is written without sort_keys: the committed file's last line
+        # carries no comma, so the diff that adds the section is pure
+        # addition and the root set's recorded lines are never touched.
+        items = list(provenance.items())
+        last_key, last_value = items.pop()
+        provenance = dict(items)
+        provenance["voice"] = {}
+        provenance[last_key] = last_value
+    voice = provenance["voice"]
+    if name in voice:
+        golden_voice.assert_no_drift(voice[name], entry)
+        print(f"regeneration reproduced every recorded hash and figure for {name}")
+    else:
+        voice[name] = entry
+        with open(provenance_path, "w", encoding="utf-8") as handle:
+            json.dump(provenance, handle, indent=2)
+            handle.write("\n")
+        print(f"populated the voice entry for {name}")
+    print(json.dumps(entry["acceptance"], indent=2, sort_keys=True))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default=DEFAULT_OUT)
@@ -407,9 +597,22 @@ def main() -> None:
         default=os.environ.get("WHISPER_CHECKPOINT"),
         help="checkpoint directory (default: $WHISPER_CHECKPOINT)",
     )
+    parser.add_argument(
+        "--voice",
+        metavar="FIXTURE",
+        help="regenerate one voice fixture under golden/voice/FIXTURE "
+        "(the committed audio and transcript are the inputs)",
+    )
     args = parser.parse_args()
     if not args.checkpoint:
         raise SystemExit("set WHISPER_CHECKPOINT to the checkpoint directory")
+    if args.voice:
+        if args.layers:
+            raise SystemExit(
+                "--layers is the root set's; the voice path writes no per-layer arrays"
+            )
+        voice_golden(args.checkpoint, args.out, args.voice)
+        return
     if args.layers:
         layer_path = Path(args.layers).resolve()
         crate_path = Path(CRATE_ROOT).resolve()
