@@ -139,7 +139,7 @@ the last item.
   Gate: `git grep -n 'agree token for token' main -- crates/colcheia-whisper/results/rtf.md`
   (exit 1 today).
 
-- [ ] 4.2 Archive the change through the CLI and run the store gate and the
+- [x] 4.2 Archive the change through the CLI and run the store gate and the
   commit-time checks: `bash scripts/openspec-validate.sh` prints `openspec: OK`,
   `uvx --from pre-commit pre-commit run --all-files` passes, then
   `npx -y @fission-ai/openspec@2.2.0 archive decode-identity --yes` and
