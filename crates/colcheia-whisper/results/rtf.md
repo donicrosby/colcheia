@@ -1140,3 +1140,201 @@ clock at 2889–2900 MHz across the reps.
   1.079149 s against 0.946024–0.993046 s) are its slowest; the candidate's
   reps are stable (1.411127–1.436785 s) and min and median agree on the
   verdict.
+
+## Decoder line on the voice fixtures (2026-12-09)
+
+The decoder line of the decode-identity change, run on the two committed
+voice fixtures under the measurement spec: ten warm-up decodes per arm, five
+interleaved timed repetitions, the quiet window, the co-tenant snapshots, the
+per-repetition watchdogs, the decline counts and the launch accounting. One
+run per fixture, batch 1, autotune off, the engine at commit
+`1fc0f1edaca3b2fa460982ab9642ed73ad70d15d` (the fused LayerNorm, the
+direct-launch attention), the release `whisper-rtf` binary
+(sha256 `4452918cf77173281dd6eabf05a84f657f8e0ed90374957907132e5e140a830a`)
+in the candidate image (HIP 7.13.26183); the baseline is CTranslate2 4.8.2
+(faster-whisper 1.2.1, torch 2.14.0+rocm10.1.0, HIP 7.16.26385) in the
+speakeasy image. The checkpoint is the turbo snapshot
+`0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf`, sha256
+`542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1`.
+Both arms read the fixture mel through `WHISPER_GOLDEN_INPUT`; the baseline's
+ready record carries its forced prompt `[50258, 50259, 50360, 50364]`, its
+applied suppression (the reference's every-step list, 88 tokens, sha256
+`f726fbe0a6dca45caa2028ac3584464684710a51040e1d1da176271c22184a6c`; the
+begin list, 2 tokens, sha256
+`5361010e57b1f08ec8360f097ea3063cf72e41f048203f694631e36bdd569a98`), its
+`max_length` 448, its effective generated bound 224, `beam_size` 1 and
+`suppress_blank=True`. The baseline cannot express per-token suppression
+sequences; what the library cannot express is stated, never bridged. The
+effective generated bound 224 is the library's own halving of `max_length`,
+`decoding_options.max_length = std::min(total_max_length / 2, total_max_length
+- start_step)` (CTranslate2 v4.8.2 `src/models/whisper.cc`:303, read at the
+tag): with the four-token prompt `start_step` is 3, so the bound is
+`min(224, 445) = 224`, beside the engine's 444 generated under the same
+`max_length` on the synthetic window. `Whisper.generate` at CTranslate2 4.8.2
+(faster-whisper 1.2.1) exposes `suppress_tokens` and `suppress_blank` and no
+`suppress_sequences`; the first-step list is the converted model's
+`suppress_ids_begin`, applied inside the library through `suppress_blank`
+(`whisper.cc`:320–323); the reference applies only per-token suppression, so
+nothing the engine expresses is missing from the call — VERIFIED, the
+signature read at faster-whisper 1.2.1 and `whisper.cc`:311–323 at the tag.
+
+Both figures below are the engine's, measured. The baseline's end-to-end is
+measured; its decoder time is not measured on its own — a baseline per-token
+figure below is the baseline's end-to-end total less the engine's encoder
+time of the same repetition, the median taken over the five, a subtraction
+named as such.
+
+### librispeech-scarlet-letter
+
+The human fixture (LibriSpeech clip `1221-135767-0000`, 24.85 s, the
+provenance's voice section). Five interleaved timed repetitions per arm; run
+id `run-1796830447-33821`.
+
+**Times.**
+
+| Arm | total median (s) | total min (s) | encoder median (s) | decoder median (s) | RTF median |
+|---|---|---|---|---|---|
+| candidate | 0.428367 | 0.419013 | 0.184910 | 0.243464 | 0.014279 |
+| baseline (end-to-end, measured) | 0.510763 | 0.509010 | — | — | 0.017025 |
+
+The candidate's decoder is 2.9333 ms a token (median over the five
+repetitions), 340.91 tokens/s. The baseline's estimated decoder, the
+subtraction named above, is 3.9738 ms a token (median), 251.65 tokens/s.
+The ratio of candidate total to baseline end-to-end total is 0.8387 at the
+median and 0.8232 at the minima (the candidate is faster). The candidate
+generated 83 tokens every repetition, stop `eos`, last token id 50257. The
+candidate's encoder median is 0.9874× the encoder line's recorded 0.187274 s,
+the standing comparison the earlier decoder-line tables carry. The table's
+RTF median divides the total median by the 30-second window, RTF = median /
+30, as the earlier decoder-line tables annotate it.
+
+**Token identity.** The two implementations agree token for token on this
+clip. Every one of the five repetitions is identical between the arms, with
+`first_difference` null and an identical leading count of 82. The engine's
+`token_ids` carry the trailing end token (50257), which the baseline's
+returned sequence excludes; token identity is stated on the transcription
+ids, the engine's with that last id removed, and the baseline equals the
+engine with the end token stripped. The untimed first-difference
+diagnostic did not run: the arms showed no first difference, so there was
+nothing to localise. The baseline's exclusion of the trailing end token from
+its returned sequence is VERIFIED — CTranslate2 v4.8.2
+`src/models/whisper.cc`:309, `include_eos_in_hypotheses = false`, read at the
+tag. The engine's recorded ids, the trailing end token included, equal the
+fixture's committed `decoder_greedy_fp32.npy` id for id (83 ids), and the
+transcription ids equal the array with its trailing end token removed (82
+ids).
+
+**Text agreement.** Under the shared word-level normalization each arm's
+decoded text covers 72 of 72 transcript words, 71 exact with 1 substitution,
+0 uncovered, 0 insertions; the closing words match. Both arms read "he" where
+the fixture transcript reads "she" — a word-level description, not a score.
+Each arm's decode is 72 words, every decoded word covered, none inserted, and
+the fixture stands accepted complete — `transcript_words` 72, `decode_words`
+72, `covered_words` 72, `uncovered_words` 0, `substitutions` 1,
+`exact_matches` 71, `closing_matches` true, `accepted` true (the provenance's
+voice section; the conformance voice section carries the same figures per
+fixture). Under the token identity above, each arm's decoded text is the
+committed transcript `golden/voice/librispeech-scarlet-letter/transcript.txt`
+verbatim, modulo the one named word.
+
+**Launch accounting.** Measured through the runtime's execution observer
+(outside the timed repetitions): 86 forwards (3 prefix + 83 generated),
+11 369 total kernel launches. The total is 132.2 kernel launches per forward
+(11 369 over 86). The per-repetition watchdogs read zero peaks;
+the decline counts are zero throughout.
+
+### kokoro-pride-and-prejudice
+
+The synthesized fixture (the Kokoro `af_heart` voice at speed 1.0 reading the
+Pride and Prejudice sentence, the provenance's voice section). Five
+interleaved timed repetitions per arm. Run id `run-1796830651-62396`.
+
+**Times.**
+
+| Arm | total median (s) | total min (s) | encoder median (s) | decoder median (s) | RTF median |
+|---|---|---|---|---|---|
+| candidate | 0.418926 | 0.410878 | 0.188373 | 0.230794 | 0.013964 |
+| baseline (end-to-end, measured) | 0.497329 | 0.490708 | — | — | 0.016578 |
+
+The candidate's decoder is 2.9589 ms a token (median), 337.96 tokens/s. The
+baseline's estimated decoder, the subtraction named above, is 4.0336 ms a
+token (median), 247.92 tokens/s. The ratio of candidate total to baseline
+end-to-end total is 0.8424 at the median and 0.8373 at the minima. The
+candidate generated 78 tokens every repetition, stop `eos`, last token id
+50257. The candidate's encoder median is 1.0059× the encoder line's recorded
+0.187274 s. The table's RTF median divides the total median by the 30-second
+window, RTF = median / 30, as the earlier decoder-line tables annotate it.
+
+**Token identity.** The two implementations agree token for token on this
+passage. Every one of the five repetitions is identical between the arms,
+with `first_difference` null and an identical leading count of 77. The
+engine's `token_ids` carry the trailing end token (50257), which the
+baseline's returned sequence excludes; token identity is stated on the
+transcription ids, the engine's with that last id removed, and the baseline
+equals the engine with the end token stripped. The untimed
+first-difference diagnostic did not run: the arms showed no first difference.
+The baseline's exclusion of the trailing end token from its returned sequence
+is VERIFIED — CTranslate2 v4.8.2 `src/models/whisper.cc`:309,
+`include_eos_in_hypotheses = false`, read at the tag. The engine's recorded
+ids, the trailing end token included, equal the fixture's committed
+`decoder_greedy_fp32.npy` id for id (78 ids), and the transcription ids equal
+the array with its trailing end token removed (77 ids).
+
+**Text agreement.** Under the shared word-level normalization each arm's
+decoded text covers 71 of 71 transcript words, 70 exact with 1 substitution,
+0 uncovered, 0 insertions; the closing words match. Both arms spell
+"neighborhood" where the fixture transcript spells "neighbourhood" and drop
+the comma after "fortune" — word-level descriptions, not a score. Each arm's
+decode is 71 words, every decoded word covered, none inserted, and the
+fixture stands accepted complete — `transcript_words` 71, `decode_words` 71,
+`covered_words` 71, `uncovered_words` 0, `substitutions` 1, `exact_matches`
+70, `closing_matches` true, `accepted` true (the provenance's voice section;
+the conformance voice section carries the same figures per fixture). Under
+the token identity above, each arm's decoded text is the committed transcript
+`golden/voice/kokoro-pride-and-prejudice/transcript.txt` verbatim, modulo the
+two named differences.
+
+**Launch accounting.** Measured through the runtime's execution observer:
+81 forwards (3 prefix + 78 generated), 10 709 total kernel launches. The
+total is 132.2 kernel launches per forward (10 709 over 81). The
+per-repetition watchdogs read zero peaks; the decline counts are zero
+throughout.
+
+### The quiet window and the co-tenants
+
+The pre-run reading before the human clip's run (15:34:05Z) shows one
+device-holding container above the 10 % CPU line, and the run began without
+the 60-second re-check the protocol prescribes; the record states this where
+it speaks of the quiet window and does not say the window was awaited before
+the first run. Every `snapshot` record inside both runs carries the quiet
+predicate true. Across the timed repetitions the co-tenant CPU sat at or
+below the line (comfyui, the live whisper container, lemonade, speakeasy all
+quiet), `gpu_busy_percent` read 100 (recorded, never gated). Read from this
+session's own 22 `snapshot` records: the clock held 2892–2900 MHz, box-wide
+GTT used held constant at 20 571 512 832 bytes (20.6 GB), VRAM held at
+370 647 040–372 375 552 bytes (0.35 GiB), and host `MemAvailable` held
+95.6–96.8 GB (95 571 230 720 to 96 841 400 320 bytes). No live container was
+stopped, restarted or reconfigured.
+
+### Not measured (voice-fixture record)
+
+- The baseline's encoder inside the decoder line, and the baseline's decoder
+  time on its own — a baseline per-token figure above is the subtraction the
+  record names, not a measurement of the baseline's decoder.
+- The decoder line on the synthesized passage in a second session (one run
+  per fixture, this session).
+- The autotune-on decoder line (the pre-tune does not complete, as the record
+  above states).
+
+### Deviations (voice-fixture record)
+
+- The human clip's run began without the 60-second quiet-window re-check; the
+  in-run snapshots are the quiet evidence, and every one reads true.
+- The baseline's decoder figures are estimates by subtraction, named as such;
+  only the engine's decoder and both arms' end-to-end are measured.
+
+A later review session reproduced the human clip's decoder line and its
+conformance from its own build of the same engine commit, with the identity,
+the text agreement and the stop reasons unchanged; its candidate total median
+0.418756 s and baseline end-to-end median 0.506703 s sit beside the figures
+above and replace none of them.

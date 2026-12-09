@@ -770,3 +770,63 @@ candidate tensors under `results/raw/<sub-test>/`, and the probe recorded
 per-run RSS and GTT-delta peaks, co-tenant snapshots and per-run wall times;
 the raw is not published.
 
+## Voice fixtures: decoder-greedy conformance (2026-12-09)
+
+The `decoder-greedy` sub-test of the conformance harness against each
+committed voice set through `CONFORM_GOLDEN_DIR`, on the engine at commit
+`aec40b538aaaa693c9809ee8fbd239a09ec89112` (the fused LayerNorm, the
+direct-launch attention), autotune off, the candidate device `rocm:0`. The
+wall times record how long the evidence took; they are not benchmarks.
+
+### librispeech-scarlet-letter — **PASS**
+
+| quantity | value |
+|---|---|
+| generated / reference length | 83 / 83 |
+| `first_difference` | 83 (beyond the last index) |
+| stop | `eos` |
+| decode wall time | 1.3678 s |
+| per-step mean | 16.480 ms |
+| decline count | 0 (LayerNorm decline count 0) |
+| `transcript_words` | 72 |
+| `decode_words` | 72 |
+| `covered_words` | 72 |
+| `uncovered_words` | 0 |
+| `substitutions` | 1 |
+| `exact_matches` | 71 |
+| `closing_matches` | true |
+| `accepted` | true |
+
+The generated ids equal the fixture's committed `decoder_greedy_fp32.npy`
+element for element, ending at the end token by itself; the transcript is
+the fixture's acceptance text. Run id `run-1796806039-8`.
+
+### kokoro-pride-and-prejudice — **PASS**
+
+| quantity | value |
+|---|---|
+| generated / reference length | 78 / 78 |
+| `first_difference` | 78 (beyond the last index) |
+| stop | `eos` |
+| decode wall time | 0.2359 s |
+| per-step mean | 3.025 ms |
+| decline count | 0 (LayerNorm decline count 0) |
+| `transcript_words` | 71 |
+| `decode_words` | 71 |
+| `covered_words` | 71 |
+| `uncovered_words` | 0 |
+| `substitutions` | 1 |
+| `exact_matches` | 70 |
+| `closing_matches` | true |
+| `accepted` | true |
+
+The generated ids equal the fixture's committed `decoder_greedy_fp32.npy`
+element for element, ending at the end token by itself. Run id
+`run-1796806092-8`.
+
+A later review session reproduced the human clip's `decoder-greedy`
+conformance from its own build of the same engine commit with the generated
+length, the reference length, the `first_difference` and the stop unchanged;
+it replaces no figure above.
+
+

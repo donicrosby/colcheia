@@ -114,7 +114,7 @@ the last item.
 
 ## 3. The device stage (alone on the GPU, autotune off, the documented invocation)
 
-- [ ] 3.1 Run the decoder line on each voice fixture under the design's protocol
+- [x] 3.1 Run the decoder line on each voice fixture under the design's protocol
   list (ten warm-ups, five interleaved timed reps, the quiet window, the snapshots,
   the watchdogs, the decline counts, the launch accounting); the dated
   `results/rtf.md` subsections carry each arm's generated counts and token ids, the
@@ -123,7 +123,7 @@ the last item.
   Gate: `git grep -n 'voice fixture' main -- crates/colcheia-whisper/results/rtf.md`
   (exit 1 today; the record text the item must carry).
 
-- [ ] 3.2 Run `whisper-conform decoder-greedy` against each voice set through
+- [x] 3.2 Run `whisper-conform decoder-greedy` against each voice set through
   `CONFORM_GOLDEN_DIR`; the `results/conformance.md` voice section reports
   `generated_len`, `reference_len`, `first_difference` and `stop` per fixture.
   Gate: `git grep -n 'voice' main -- crates/colcheia-whisper/results/conformance.md`
@@ -131,7 +131,7 @@ the last item.
 
 ## 4. The record and the archive
 
-- [ ] 4.1 The record states, per voice fixture, whether the two implementations
+- [x] 4.1 The record states, per voice fixture, whether the two implementations
   agree token for token on natural speech, with the identical leading count, the
   first difference if any, each arm's stop reason, the text agreement under the
   shared normalization and the fixture's acceptance figures; the synthetic
