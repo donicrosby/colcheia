@@ -1164,7 +1164,19 @@ begin list, 2 tokens, sha256
 `5361010e57b1f08ec8360f097ea3063cf72e41f048203f694631e36bdd569a98`), its
 `max_length` 448, its effective generated bound 224, `beam_size` 1 and
 `suppress_blank=True`. The baseline cannot express per-token suppression
-sequences; what the library cannot express is stated, never bridged.
+sequences; what the library cannot express is stated, never bridged. The
+effective generated bound 224 is the library's own halving of `max_length`,
+`decoding_options.max_length = std::min(total_max_length / 2, total_max_length
+- start_step)` (CTranslate2 v4.8.2 `src/models/whisper.cc`:303, read at the
+tag): with the four-token prompt `start_step` is 3, so the bound is
+`min(224, 445) = 224`, beside the engine's 444 generated under the same
+`max_length` on the synthetic window. `Whisper.generate` at CTranslate2 4.8.2
+(faster-whisper 1.2.1) exposes `suppress_tokens` and `suppress_blank` and no
+`suppress_sequences`; the first-step list is the converted model's
+`suppress_ids_begin`, applied inside the library through `suppress_blank`
+(`whisper.cc`:320–323); the reference applies only per-token suppression, so
+nothing the engine expresses is missing from the call — VERIFIED, the
+signature read at faster-whisper 1.2.1 and `whisper.cc`:311–323 at the tag.
 
 Both figures below are the engine's, measured. The baseline's end-to-end is
 measured; its decoder time is not measured on its own — a baseline per-token
@@ -1190,7 +1202,11 @@ repetitions), 340.91 tokens/s. The baseline's estimated decoder, the
 subtraction named above, is 3.9738 ms a token (median), 251.65 tokens/s.
 The ratio of candidate total to baseline end-to-end total is 0.8387 at the
 median and 0.8232 at the minima (the candidate is faster). The candidate
-generated 83 tokens every repetition, stop `eos`, last token id 50257.
+generated 83 tokens every repetition, stop `eos`, last token id 50257. The
+candidate's encoder median is 0.9874× the encoder line's recorded 0.187274 s,
+the standing comparison the earlier decoder-line tables carry. The table's
+RTF median divides the total median by the 30-second window, RTF = median /
+30, as the earlier decoder-line tables annotate it.
 
 **Token identity.** The two implementations agree token for token on this
 clip. Every one of the five repetitions is identical between the arms, with
@@ -1201,23 +1217,38 @@ ids, the engine's with that last id removed. On those ids the engine equals
 the fixture's committed `decoder_greedy_fp32.npy` id for id, and the baseline
 equals the engine with the end token stripped. The untimed first-difference
 diagnostic did not run: the arms showed no first difference, so there was
-nothing to localise.
+nothing to localise. The baseline's exclusion of the trailing end token from
+its returned sequence is VERIFIED — CTranslate2 v4.8.2
+`src/models/whisper.cc`:309, `include_eos_in_hypotheses = false`, read at the
+tag. The array equality's subject is the engine's recorded ids, the trailing
+end token included: the recorded 83 ids equal the committed
+`decoder_greedy_fp32.npy` id for id, and the transcription ids of 82 equal
+the array with its trailing end token removed.
 
 **Text agreement.** Under the shared word-level normalization each arm's
 decoded text covers 72 of 72 transcript words, 71 exact with 1 substitution,
 0 uncovered, 0 insertions; the closing words match. Both arms read "he" where
 the fixture transcript reads "she" — a word-level description, not a score.
+Each arm's decode is 72 words, every decoded word covered, none inserted, and
+the fixture stands accepted complete — `transcript_words` 72, `decode_words`
+72, `covered_words` 72, `uncovered_words` 0, `substitutions` 1,
+`exact_matches` 71, `closing_matches` true, `accepted` true (the provenance's
+voice section; the conformance voice section carries the same figures per
+fixture). Under the token identity above, each arm's decoded text is the
+committed transcript `golden/voice/librispeech-scarlet-letter/transcript.txt`
+verbatim, modulo the one named word.
 
 **Launch accounting.** Measured through the runtime's execution observer
 (outside the timed repetitions): 86 forwards (3 prefix + 83 generated),
-11 369 total kernel launches. The per-repetition watchdogs read zero peaks;
+11 369 total kernel launches. The total is 132.2 kernel launches per forward
+(11 369 over 86). The per-repetition watchdogs read zero peaks;
 the decline counts are zero throughout.
 
 ### kokoro-pride-and-prejudice
 
 The synthesized fixture (the Kokoro `af_heart` voice at speed 1.0 reading the
 Pride and Prejudice sentence, the provenance's voice section). Five
-interleaved timed repetitions per arm.
+interleaved timed repetitions per arm. Run id `run-1796830651-62396`.
 
 **Times.**
 
@@ -1231,7 +1262,9 @@ baseline's estimated decoder, the subtraction named above, is 4.0336 ms a
 token (median), 247.92 tokens/s. The ratio of candidate total to baseline
 end-to-end total is 0.8424 at the median and 0.8373 at the minima. The
 candidate generated 78 tokens every repetition, stop `eos`, last token id
-50257.
+50257. The candidate's encoder median is 1.0059× the encoder line's recorded
+0.187274 s. The table's RTF median divides the total median by the 30-second
+window, RTF = median / 30, as the earlier decoder-line tables annotate it.
 
 **Token identity.** The two implementations agree token for token on this
 passage. Every one of the five repetitions is identical between the arms,
@@ -1242,15 +1275,31 @@ transcription ids, the engine's with that last id removed. On those ids the
 engine equals the fixture's committed `decoder_greedy_fp32.npy` id for id,
 and the baseline equals the engine with the end token stripped. The untimed
 first-difference diagnostic did not run: the arms showed no first difference.
+The baseline's exclusion of the trailing end token from its returned sequence
+is VERIFIED — CTranslate2 v4.8.2 `src/models/whisper.cc`:309,
+`include_eos_in_hypotheses = false`, read at the tag. The array equality's
+subject is the engine's recorded ids, the trailing end token included: the
+recorded 78 ids equal the committed `decoder_greedy_fp32.npy` id for id, and
+the transcription ids of 77 equal the array with its trailing end token
+removed.
 
 **Text agreement.** Under the shared word-level normalization each arm's
 decoded text covers 71 of 71 transcript words, 70 exact with 1 substitution,
 0 uncovered, 0 insertions; the closing words match. Both arms spell
 "neighborhood" where the fixture transcript spells "neighbourhood" and drop
-the comma after "fortune" — word-level descriptions, not a score.
+the comma after "fortune" — word-level descriptions, not a score. Each arm's
+decode is 71 words, every decoded word covered, none inserted, and the
+fixture stands accepted complete — `transcript_words` 71, `decode_words` 71,
+`covered_words` 71, `uncovered_words` 0, `substitutions` 1, `exact_matches`
+70, `closing_matches` true, `accepted` true (the provenance's voice section;
+the conformance voice section carries the same figures per fixture). Under
+the token identity above, each arm's decoded text is the committed transcript
+`golden/voice/kokoro-pride-and-prejudice/transcript.txt` verbatim, modulo the
+two named differences.
 
 **Launch accounting.** Measured through the runtime's execution observer:
 81 forwards (3 prefix + 78 generated), 10 709 total kernel launches. The
+total is 132.2 kernel launches per forward (10 709 over 81). The
 per-repetition watchdogs read zero peaks; the decline counts are zero
 throughout.
 
@@ -1265,7 +1314,16 @@ predicate true. Across the timed repetitions the co-tenant CPU sat at or
 below the line (comfyui, the live whisper container, lemonade, speakeasy all
 quiet), `gpu_busy_percent` read 100 (recorded, never gated), the clock held
 2893–2900 MHz, box-wide GTT used held near 20.6 GiB, VRAM near 0.35 GiB, and
-host `MemAvailable` held near 92 GiB. No live container was stopped,
+host `MemAvailable` held near 92 GiB. Restated from this session's own 22
+`snapshot` records, in the co-tenant table's standing convention: the clock
+held 2892–2900 MHz, box-wide GTT used held constant at 20 571 512 832 bytes
+(20.6 GB), VRAM held at 370 647 040–372 375 552 bytes (near 0.35 GiB, as
+stated above), and host `MemAvailable` held 95.6–96.8 GB (95 571 230 720 to
+96 841 400 320 bytes). The sentence above carried the later review
+session's clock floor (2893 MHz), this session's GB figure under a GiB label
+(20.6 GiB for 20.6 GB), and the earlier fused-LayerNorm session's
+`MemAvailable` (that session's own table reads 91.8–92.2 GB); this session's
+snapshots hold none of those three. No live container was stopped,
 restarted or reconfigured.
 
 ### Not measured (voice-fixture record)

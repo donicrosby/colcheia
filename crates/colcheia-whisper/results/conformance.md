@@ -788,6 +788,14 @@ wall times record how long the evidence took; they are not benchmarks.
 | decode wall time | 1.3678 s |
 | per-step mean | 16.480 ms |
 | decline count | 0 (LayerNorm decline count 0) |
+| `transcript_words` | 72 |
+| `decode_words` | 72 |
+| `covered_words` | 72 |
+| `uncovered_words` | 0 |
+| `substitutions` | 1 |
+| `exact_matches` | 71 |
+| `closing_matches` | true |
+| `accepted` | true |
 
 The generated ids equal the fixture's committed `decoder_greedy_fp32.npy`
 element for element, ending at the end token by itself; the transcript is
@@ -803,6 +811,14 @@ the fixture's acceptance text. Run id `run-1796806039-8`.
 | decode wall time | 0.2359 s |
 | per-step mean | 3.025 ms |
 | decline count | 0 (LayerNorm decline count 0) |
+| `transcript_words` | 71 |
+| `decode_words` | 71 |
+| `covered_words` | 71 |
+| `uncovered_words` | 0 |
+| `substitutions` | 1 |
+| `exact_matches` | 70 |
+| `closing_matches` | true |
+| `accepted` | true |
 
 The generated ids equal the fixture's committed `decoder_greedy_fp32.npy`
 element for element, ending at the end token by itself. Run id
