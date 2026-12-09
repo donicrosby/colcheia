@@ -141,5 +141,52 @@
     "waveform_f32.npy": "81f72d03ed280f4b0d04b0ce0ec2cf434847a7f61bfcf2d3e97fdc6cbd4bc61f"
   },
   "torch": "2.10.0+rocm7.13.0a20260513",
+  "voice": {
+    "librispeech-scarlet-letter": {
+      "kind": "human",
+      "audio_file": "1221-135767-0000.flac",
+      "audio_sha256": "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079",
+      "source_url": "https://openslr.org/12",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "license_sentence": "License: CC BY 4.0",
+      "license_read": "2026-12-09",
+      "attribution": "You must give appropriate credit, provide a link to the license, and indicate if changes were made",
+      "sample_rate_hz": 16000,
+      "sha256": {
+        "1221-135767-0000.flac": "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079",
+        "mel_input_f16.npy": "488cd452713d4fb8cd6b2ae1e70bc13fa5c5bb59ae5b47883afb81e371ba134c",
+        "decoder_greedy_fp32.npy": "0dfa6fb08debd08888e43634bacdc8c264b12b75131e4e7dc76d2380e4ba853a",
+        "decoder_greedy_f16.npy": "0dfa6fb08debd08888e43634bacdc8c264b12b75131e4e7dc76d2380e4ba853a",
+        "transcript.txt": "06fd7c89178bd7d06c0935527657747868156d79883b38769f492518c4ebfb86"
+      },
+      "devices": {
+        "1221-135767-0000.flac": "cpu",
+        "mel_input_f16.npy": "cpu",
+        "decoder_greedy_fp32.npy": "cpu",
+        "decoder_greedy_f16.npy": "cpu",
+        "transcript.txt": "cpu"
+      },
+      "greedy_fp32_len": 83,
+      "greedy_f16_len": 83,
+      "fp32_ends_with_eos": true,
+      "f16_matches_fp32": true,
+      "acceptance": {
+        "transcript_words": 72,
+        "decode_words": 72,
+        "covered_words": 72,
+        "uncovered_words": 0,
+        "substitutions": 1,
+        "exact_matches": 71,
+        "insertions": 0,
+        "closing_matches": true,
+        "accepted": true
+      },
+      "librivox_public_domain_sentence": "All texts in the LibriVox project are in the Public Domain. All LibriVox recordings will also be in the Public Domain.",
+      "librivox_us_limit_sentence": "our files are free and public domain in the USA, but not necessarily everywhere in the world",
+      "archive_md5": "32fa31d27d2e1cad72775fee3f4849a9",
+      "clip_id": "1221-135767-0000",
+      "duration_seconds": 24.85
+    }
+  },
   "transformers": "4.57.3"
 }
