@@ -89,18 +89,19 @@ KOKORO = {
     "license_sentence": "license: apache-2.0",
     "license_read": "2026-12-09",
     "attribution": (
-        "You must give any other recipients of the Work or Derivative Works a "
-        "copy of this License, and retain all copyright, patent, trademark, "
-        "and attribution notices"
+        "You must give any other recipients of the Work or Derivative Works "
+        "a copy of this License; You must retain, in the Source form of any "
+        "Derivative Works that You distribute, all copyright, patent, "
+        "trademark, and attribution notices from the Source form of the Work"
     ),
     "voice": "af_heart",
     "speed": 1.0,
     "request_json": KOKORO_REQUEST_JSON,
     "sample_rate_hz": 24000,
-    # Pinned when the audio is made (the fixture's own commit): the service
-    # image's digest resolved at generation and the audio's sha256.
-    "service_image_digest": None,
-    "audio_sha256": None,
+    # Pinned when the audio was made (2026-12-09): the service image's digest
+    # resolved at generation and the audio's sha256.
+    "service_image_digest": "ghcr.io/remsky/kokoro-fastapi-cpu@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44",
+    "audio_sha256": "c487919cc88cfa5973a8c9e55d7c813b5c0ab21aa34ec833844ed35ce2e68478",
 }
 
 FIXTURES = {
