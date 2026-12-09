@@ -1,6 +1,3 @@
-# per-task worktrees, never committed
-.checkouts/
-
 # rust
 target/
 **/target/

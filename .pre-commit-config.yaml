@@ -1,8 +1,8 @@
 # Commit-time checks, all local: nothing is fetched when they run.
 # Run everything:  uvx --from pre-commit pre-commit run --all-files
 # Run one hook:    uvx --from pre-commit pre-commit run <id> --all-files
-# Commit messages and history are checked at push time by
-# tools/check-public-surface.sh (tools/hooks/pre-push).
+# Commit messages and history are checked before every push by a
+# scan that lives outside this repository.
 repos:
   - repo: local
     hooks:
