@@ -7,7 +7,7 @@ the last item.
 
 ## 1. Host-only packages (no device)
 
-- [ ] 1.1 The baseline records its post-prefix token ids per repetition and its
+- [x] 1.1 The baseline records its post-prefix token ids per repetition and its
   applied suppression in the ready record (`token_ids`, `last_token_id`, `stop`;
   `suppress_tokens_len`/`_sha256`, `begin_suppress_tokens_len`/`_sha256`,
   `max_length`, the effective generated bound). The call passes the reference's
@@ -16,14 +16,14 @@ the last item.
   and `git grep -n 'suppress_tokens_sha256' main -- crates/colcheia-whisper/scripts/rtf_baseline.py`
   (both exit 1 today).
 
-- [ ] 1.2 The candidate's decode sample carries its post-prefix `token_ids`
+- [x] 1.2 The candidate's decode sample carries its post-prefix `token_ids`
   (including a trailing end token when emitted), beside `generated`, `transcript`
   and `stop`; the comparison uses distinct `transcription_ids`, with that tail
   stripped.
   Gate: `git grep -n '"token_ids"' main -- crates/colcheia-whisper/src/bin/rtf.rs`
   (exit 1 today).
 
-- [ ] 1.3 Write the baseline returned-sequence layout assertion
+- [x] 1.3 Write the baseline returned-sequence layout assertion
   (`assert_baseline_layout`) and the `token_identity` pure function with host tests.
   The assertion takes the returned `sequences_ids[0]` as the post-prefix generated
   ids (nothing stripped) and refuses a sequence that begins with the prompt or with
@@ -37,29 +37,29 @@ the last item.
   and `git grep -n 'def token_identity' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
   (both exit 1 today).
 
-- [ ] 1.4 The runner refuses the session on a suppression-parity mismatch (naming
+- [x] 1.4 The runner refuses the session on a suppression-parity mismatch (naming
   the differing list and both hashes) and states the baseline's effective length
   bound beside each arm's count.
-  Gate: `git grep -n 'suppress_tokens_sha256' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
+  Gate: `git grep -n 'def require_suppression_parity' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
   (exit 1 today).
 
-- [ ] 1.5 The runner takes `--fixture <name>` and resolves one mel path both arms
+- [x] 1.5 The runner takes `--fixture <name>` and resolves one mel path both arms
   read through `WHISPER_GOLDEN_INPUT`; a host test pins the resolved path for the
   default and each voice fixture.
   Gate: `git grep -n -- '--fixture' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
   (exit 1 today).
 
-- [ ] 1.6 The shared normalization and coverage alignment live once in
+- [x] 1.6 The shared normalization and coverage alignment live once in
   `scripts/voice_text.py` (stdlib only); the word-agreement function in
   `run_rtf_measurement.py` and the acceptance check in `make_golden.py` both import
   that one definition — never one definition written twice. The word-agreement
   function compares each arm's decoded text with the fixture transcript under it,
   with a host test; it returns a description, not a score.
-  Gate: `git grep -n 'def word_agreement' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
+  Gate: `git grep -n 'from voice_text import word_agreement' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
   and `git grep -n 'def normalize_words' main -- crates/colcheia-whisper/scripts/voice_text.py`
   (both exit 1 today).
 
-- [ ] 1.7 The untimed first-difference diagnostic: a distinct operation per arm
+- [x] 1.7 The untimed first-difference diagnostic: a distinct operation per arm
   (the baseline through `return_logits_vocab=True`, the engine through the additive
   observer `greedy_decode_observed` in `src/decoder/generate.rs`), never inside a
   timed repetition; a host test pins the separation. Build the observer entry point
