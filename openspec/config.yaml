@@ -44,8 +44,8 @@ context: |
     role names or authority phrasing, in commits, code, comments, tests, logs
     or documents. Work is named by what it does.
   - No local machine paths, hostnames or account names.
-  - AGENTS.md states the rules and tools/check-public-surface.sh enforces them;
-    run it over the range before any landing.
+  - AGENTS.md states the rules and a scan kept outside the repository
+    enforces them before every push.
 
   Tooling
   - The OpenSpec CLI is not installed; run it pinned where node exists:

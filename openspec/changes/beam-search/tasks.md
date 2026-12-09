@@ -153,7 +153,7 @@ record item's gate names the text the record must carry.
 
 - [ ] Run `scripts/openspec-validate.sh` and the commit-time checks
   (`uvx --from pre-commit pre-commit run --all-files`), then
-  `tools/check-public-surface.sh repo` over the range, and archive the change
+  the publication scan over the range, and archive the change
   through the CLI (`npx -y @fission-ai/openspec@2.2.0 archive beam-search
   --yes`) once the implementation has landed. Gate: `bash scripts/openspec-validate.sh`
   (the store gate, prints `openspec: OK`) and
