@@ -2,32 +2,29 @@
 
 ## Where you work
 
-- Work only in the worktree you were assigned. The shared checkout at
-  `/work/workspace/colcheia` is where reviewed branches land on `main`;
-  never commit, rebase or change branches there.
+- Work only in the worktree you were assigned. The shared checkout is where
+  reviewed branches land on `main`; never commit, rebase or change branches
+  there.
 - Run git as the repository owner (uid 1000), never as root. If you edited files
   as root, run `chown -R 1000:1000 .` in your worktree before `git add`.
 - Conventional commits.
 
 ## Public surfaces
 
-- How the work is tracked stays out of everything that can be published: no task
-  ids, board names, ticket numbers, review passes, numbered slices or waves, or
-  their findings ("required", "round 2", "slice 3"), agent role names, or "the
-  owner ruled" phrasing in commit subjects
-  or bodies, pull request titles, bodies or comments, code, comments, test names,
-  log lines or docs. A commit message describes the change; a commit fixing a
-  review finding names the defect, never the round that found it.
+- How the work is tracked stays out of everything that can be published: no
+  tracking identifiers, review bookkeeping, numbered work slices, agent role
+  names or authority phrasing in commit subjects or bodies, pull request
+  titles, bodies or comments, code, comments, test names, log lines or docs.
+  A commit message describes the change; a commit fixing a review finding
+  names the defect, never the round that found it.
 - Work headed to another repository (a fork, an upstream pull request) carries
   no trace of this project either: no project name, spike numbers or directories,
   milestone tags, or local machine paths. It reads as work written for that
   repository. A public fork publishes every pushed commit at push time.
-- `tools/check-public-surface.sh` is the gate: `repo` for this repository's
-  history, `external` for forks and anything headed upstream, `external --files`
-  for pull request drafts, `refs` for branch names. Run it over your range before
-  every push; the pre-push hook (`tools/hooks/pre-push`, symlinked into
-  `.git/hooks`) runs it again and refuses the push. `git push --no-verify` is the
-  repository owner's override, and the owner owns what it publishes.
+- A publication scan, kept outside this repository, enforces both rules before
+  every push and refuses a push that breaks them. It is the publisher's
+  tooling: nothing of it lives in this repository. `git push --no-verify` is
+  the repository owner's override, and the owner owns what it publishes.
 
 ## Stack
 
