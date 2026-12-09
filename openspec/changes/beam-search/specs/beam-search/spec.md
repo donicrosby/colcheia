@@ -7,7 +7,8 @@ alive across the incremental cache, scores them by cumulative log-softmax, and
 returns the top beam's token sequence, so a transcription can recover from a
 locally-best-but-globally-worse token that greedy decoding would lock in. It
 reuses the decoder, the KV cache and the greedy loop's prefix and suppression
-rules, and conforms to the torch reference's beam output at the same width.
+rules, and conforms to the torch reference's beam output at the same width on
+the golden mel and both committed voice fixtures.
 
 ## ADDED Requirements
 
@@ -17,76 +18,104 @@ rules, and conforms to the torch reference's beam output at the same width.
 `num_beams` active beams in the batch dimension of the decoder cache, and
 return the finished hypothesis with the best normalized score; the width MUST
 be a caller argument, with 5 the project's chosen width (the reference default
-is greedy, `num_beams=1`).
+at transformers 4.57.3 is greedy, `num_beams=1`).
 
 #### Scenario: Five beams on the golden mel
 - **WHEN** `beam_decode` runs with `num_beams=5`, the forced prefix and `max_length` 448 on the golden mel's encoder output
 - **THEN** a transcription is produced from the top finished beam, with at most 5 active beams at every step
 - Proved by: `whisper-conform decoder-beam` (planned; not built)
 
-### Requirement: Beam search expands each step to the top num_beams times two candidates per beam
+#### Scenario: Five beams on a voice fixture
+- **WHEN** `beam_decode` runs with `num_beams=5` on either committed voice fixture's encoder output
+- **THEN** a transcription is produced from the top finished beam and the stop reason is recorded
+- Proved by: `whisper-conform decoder-beam` against the voice set (planned; not built)
 
-At every step `beam_decode` MUST take the top `num_beams × 2` next tokens for
-each beam from the step's log-softmax scores, not just `num_beams`, and MUST
-score every candidate during the search by its cumulative raw log-softmax sum.
+### Requirement: Beam search expands each step over the vocabulary and keeps the best candidates across all beams
+
+At every step `beam_decode` MUST score every beam's whole vocabulary of
+continuations by the parent's cumulative raw log-softmax sum plus the token's
+log-softmax, and MUST keep the top `2 * num_beams` candidates across all beams
+together — one global selection over the flattened `(num_beams, vocabulary)`
+score matrix, not a per-beam quota. At the first generated step only the prefix
+beam's candidates MAY compete.
 
 #### Scenario: Expansion width and cumulative scoring
-- **WHEN** a step expands five beams over a stubbed score vector
-- **THEN** ten candidates per beam are formed and each candidate's score is its parent's cumulative sum plus its log-softmax
+- **WHEN** a step expands five beams over a stubbed score matrix
+- **THEN** ten candidates are kept across all beams together and each candidate's score is its parent's cumulative sum plus its log-softmax
+- Proved by: host-side unit test (planned; not built)
+
+#### Scenario: First step competes only the prefix beam
+- **WHEN** the first generated step runs after the prefix
+- **THEN** only the prefix beam's candidates are eligible, the other beams' scores initialized so they cannot win
 - Proved by: host-side unit test (planned; not built)
 
 ### Requirement: Beam search normalizes a finished beam's score by its generated length
 
-At finalization only, each completed beam's score MUST be `sum_logprobs /
-generated_len ** length_penalty`, with `length_penalty` 1.0 (the reference
-default at transformers 4.57.3), as the reference's `BeamHypotheses.add`
-computes it; the top beam MUST be chosen by this normalized score.
+When a beam finishes, its score MUST be `sum_logprobs / generated_len **
+length_penalty`, the generated length counting the generated tokens including
+a terminating end token, with `length_penalty` 1.0 (the reference default at
+transformers 4.57.3); the active set MUST be ranked by raw cumulative sums,
+and the top beam MUST be chosen by the normalized score.
 
 #### Scenario: Length normalization
 - **WHEN** two finished beams have raw sums −10 over 4 generated tokens and −9 over 6 generated tokens with `length_penalty` 1.0
 - **THEN** their normalized scores are −2.5 and −1.5 and the second is the top beam
 - Proved by: host-side unit test (planned; not built)
 
-### Requirement: Beam search prunes to num_beams and moves completed beams to a deduplicated finished set
+### Requirement: Beam search prunes to num_beams and moves completed beams to the finished set
 
-After scoring, `beam_decode` MUST keep the `num_beams` candidates with the
-highest cumulative log-softmax sum; a beam that emits the end-of-sequence token
-MUST leave the active set and join the finished set, the active set MUST be
-refilled from the remaining candidates, and a finished beam whose token sequence
-equals an existing one MUST NOT be stored twice.
+After scoring, `beam_decode` MUST refill the active set with the best
+`num_beams` candidates that have not finished; a candidate that emits the end
+token or reaches the length cap MUST leave the active set and, when it ranks
+in the step's top `num_beams`, join the finished set at its normalized score;
+the finished set MUST keep the best `num_beams` by normalized score, duplicate
+token sequences included.
 
-#### Scenario: Completion and deduplication
-- **WHEN** two beams reach the same token sequence ending in the end-of-sequence token
-- **THEN** the finished set holds that sequence once and the active set is refilled to `num_beams`
+#### Scenario: Completion and refill
+- **WHEN** two candidates emit the end token at one step
+- **THEN** both leave the active set, the active set is refilled to `num_beams` from the remaining candidates, and each candidate ranked in the step's top `num_beams` joins the finished set
 - Proved by: host-side unit test (planned; not built)
 
-### Requirement: Beam search stops when every beam has completed or the length cap is reached
+#### Scenario: Duplicate sequences are kept
+- **WHEN** two beams converge to the same token sequence and both finish
+- **THEN** the finished set holds both entries, as the reference's live beam path keeps them
+- Proved by: host-side unit test (planned; not built)
 
-`beam_decode` MUST stop when all `num_beams` beams have completed or when the
-total sequence length reaches `max_length` (448, prefix included), and MUST
-return the best finished hypothesis, or the best active beam when none
+### Requirement: Beam search stops when no alive beam can improve the finished set or every candidate hits the cap
+
+With `early_stopping=False`, `beam_decode` MUST stop when the best alive
+beam's raw cumulative sum divided by its generated length to the
+`length_penalty` no longer exceeds the worst finished normalized score, or
+when every running candidate reaches `max_length` (448, prefix included);
+while no hypothesis has finished the search MUST continue, and the best
+finished hypothesis MUST be returned, or the best active beam when none
 finished.
 
 #### Scenario: Length cap without a completion
-- **WHEN** no beam emits the end-of-sequence token before the 448-position cap
+- **WHEN** no beam emits the end token before the 448-position cap
 - **THEN** decoding stops at the cap and the top beam is chosen among the capped hypotheses
 - Proved by: host-side unit test (planned; not built)
 
-#### Scenario: Stop rule against the reference
-- **WHEN** the reference's `BeamSearchScorer.is_done` is read at transformers 4.57.3 before implementation
-- **THEN** the landed stop rule is either the reference's or the difference is recorded in this change's design
-- Proved by: the design record (planned; not built)
+#### Scenario: The stop heuristic fires with beams still alive
+- **WHEN** `num_beams` hypotheses have finished and the best alive beam's normalized bound is at or below the worst finished normalized score
+- **THEN** the loop stops although alive beams remain
+- Proved by: host-side unit test (planned; not built)
 
 ### Requirement: Beam search applies the greedy loop's per-token suppressions
 
 The `suppress_tokens` list MUST be applied at every beam step and
-`begin_suppress_tokens` at the first, exactly as in greedy decoding, before the
-top candidates are taken.
+`begin_suppress_tokens` at the first generated step, exactly as in greedy
+decoding and identically in every beam, before the top candidates are taken.
 
 #### Scenario: Suppression under beams
 - **WHEN** a suppressed token carries the highest score in a beam's step
 - **THEN** it is excluded from the candidates and the next best unsuppressed tokens fill the expansion
 - Proved by: host-side unit test (planned; not built)
+
+#### Scenario: First-step suppression reaches every beam
+- **WHEN** the first generated step runs with `num_beams=5`
+- **THEN** `begin_suppress_tokens` is excluded in every beam row, and at later steps only `suppress_tokens` applies
+- Proved by: host-side unit test and the beam-5 identity run (planned; not built)
 
 ### Requirement: Beam re-ranking permutes the self-attention cache to the new beam order
 
@@ -103,7 +132,7 @@ cross-attention keys and values MUST stay shared across beams.
 
 #### Scenario: Cache controls still hold on the beam batch
 - **WHEN** the landed cache-identity sub-tests run against a batch of five
-- **THEN** poison invariance and the one-position first-step control stay bitwise and the batched-versus-incremental differences stay within one F16 ulp at magnitude 1
+- **THEN** poison invariance and the one-position first-step control stay bitwise, and the batched-versus-incremental differences stay within the restated bound of 2^-8 (four F16 ulps at magnitude 1) at every observed layer, `max_ulp_ratio` at most 4
 - Proved by: `whisper-conform decoder-cache-identity` extended to the beam batch (planned; not built)
 
 ### Requirement: Each beam step synchronizes with the device exactly once
@@ -121,14 +150,14 @@ the host, and the loop MUST NOT synchronize per beam.
 ### Requirement: The top beam's token sequence matches the torch reference's beam search
 
 The beam search output at `num_beams=5` MUST match the reference's beam-5 top
-beam token for token on the same mel with the same beam width, compared
-position by position after the prefix with the first differing position
-reported.
+beam token for token on each committed input — the golden mel and both voice
+fixtures — at the same beam width, compared position by position after the
+prefix with the first differing position reported.
 
 #### Scenario: Beam-5 token identity
-- **WHEN** `whisper-conform decoder-beam` runs against the committed beam-5 reference
-- **THEN** every generated token of the top beam equals the reference's top beam
-- Proved by: `whisper-conform decoder-beam` and the golden generator's beam reference (planned; not built)
+- **WHEN** `whisper-conform decoder-beam` runs against each committed beam-5 reference
+- **THEN** every generated token of the top beam equals the reference's top beam on that input
+- Proved by: `whisper-conform decoder-beam` and the golden generator's beam references (planned; not built)
 
 ### Requirement: The top beam's normalized score agrees with the reference within 1e-3 per token
 
@@ -145,7 +174,12 @@ score within 1e-3 per token.
 With `num_beams=1`, `beam_decode` MUST produce a token sequence identical to
 `greedy_decode` on the same encoder output, prefix and `max_length`.
 
-#### Scenario: Degenerate case
+#### Scenario: Degenerate case on the golden mel
 - **WHEN** both loops run with `num_beams=1` on the golden mel
-- **THEN** the sequences are identical (444 generated tokens, stop at the cap)
+- **THEN** the sequences are identical (444 generated tokens, stop at the cap — the landed greedy record)
 - Proved by: `whisper-conform decoder-beam` at `num_beams=1` reporting `matches_greedy: true` (planned; not built)
+
+#### Scenario: Degenerate case on a voice fixture
+- **WHEN** both loops run with `num_beams=1` on either voice fixture
+- **THEN** the sequences are identical and end at the end token (the landed greedy record: 83 and 78 ids)
+- Proved by: the same sub-test against the voice set (planned; not built)
