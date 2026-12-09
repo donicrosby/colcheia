@@ -63,9 +63,10 @@ passes, and the Rust writer tests run CPU-only in the pinned build image
   (prints `:398` today; the gate passes when it exits 1).
 
 - [x] 1.4 The candidate's userspace version is read inside the container it
-  ran in (`docker exec <the container> hipconfig --version` while the
-  container is alive, through the runner's `run()` helper; the read settled
-  by a CPU-only read on 2026-12-09, the design's OQ-1) and recorded in both
+  ran in (`docker exec <the container> <the loader-path constant's
+  prefix>/bin/hipconfig --version` while the container is alive, through the
+  runner's `run()` helper; the read settled by a CPU-only read on
+  2026-12-09, the design's OQ-1) and recorded in both
   result records, the container's whole reported line riding the raw stream
   in a record of its own; a failed read refuses the session. The loader path
   is one named constant in
