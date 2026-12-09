@@ -23,8 +23,8 @@ runner = load_module("run_rtf_measurement", SCRIPTS / "run_rtf_measurement.py")
 _PATH_ENTRIES_ADDED = (_TESTS_ENTRY, _SCRIPTS_ENTRY)
 _MODULE_NAMES_ADDED = ("run_rtf_measurement", "voice_text", "import_helpers", "rocm_userspace")
 
-_REPORTED_LINE = "7.13.26183-83e9908b71---"
-_REPORTED_VERSION = "7.13.26183"
+_REPORTED_LINE = "7.13.99004-3309c6114a---"
+_REPORTED_VERSION = "7.13.99004"
 
 _HOST_RAW = CRATE / "results" / "raw" / "rtf-host"
 _PRETUNE_RAW = CRATE / "results" / "raw" / "rtf-pretune"
@@ -121,6 +121,29 @@ class UserspaceReadTests(unittest.TestCase):
         self.assertEqual(record["container"], "stub-candidate")
         self.assertEqual(record["reported_line"], _REPORTED_LINE)
         self.assertEqual(record["userspace_version"], _REPORTED_VERSION)
+
+    def test_read_addresses_the_toolkits_own_program_by_path(self):
+        calls = []
+
+        def recording_run(command, **kwargs):
+            calls.append(command)
+            return subprocess.CompletedProcess(
+                args=command, returncode=0, stdout=_REPORTED_LINE + "\n"
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            self.use_raw_directory(directory)
+            with patch.object(runner, "run", side_effect=recording_run):
+                runner.read_candidate_userspace("stub-candidate")
+        self.assertEqual(
+            calls,
+            [["docker", "exec", "stub-candidate", *rocm_userspace.HIP_VERSION_COMMAND]],
+        )
+        expected_program = str(
+            Path(rocm_userspace.ROCM_CORE_LIB).parent / "bin/hipconfig"
+        )
+        self.assertEqual(rocm_userspace.HIP_VERSION_COMMAND[0], expected_program)
+        self.assertEqual(rocm_userspace.HIP_VERSION_COMMAND[1], "--version")
 
     def test_failed_read_refuses_the_session(self):
         with tempfile.TemporaryDirectory() as directory:

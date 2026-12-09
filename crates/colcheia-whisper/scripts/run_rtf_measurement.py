@@ -280,11 +280,14 @@ def run(command, **kwargs):
 def read_candidate_userspace(container_name):
     """Read the HIP userspace version from the running candidate container.
 
-    The read goes through the same command helper as the container-pid read,
-    so a host test stubs the helper the same way. The recorded version is the
-    first dash-separated field of the reported line; the whole line goes to
-    the run's raw stream in a record of its own. A failed read refuses the
-    session: there is no typed fallback.
+    The read is the loader-path toolkit's own hipconfig, addressed by path
+    (the HIP_VERSION_COMMAND constant) — not the hipconfig the container's
+    PATH resolves, which reports the Python SDK's build for the image's
+    torch. The read goes through the same command helper as the container-pid
+    read, so a host test stubs the helper the same way. The recorded version
+    is the first dash-separated field of the reported line; the whole line
+    goes to the run's raw stream in a record of its own. A failed read
+    refuses the session: there is no typed fallback.
     """
     try:
         completed = run(["docker", "exec", container_name, *HIP_VERSION_COMMAND])
