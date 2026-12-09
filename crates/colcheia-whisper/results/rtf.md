@@ -1213,17 +1213,16 @@ clip. Every one of the five repetitions is identical between the arms, with
 `first_difference` null and an identical leading count of 82. The engine's
 `token_ids` carry the trailing end token (50257), which the baseline's
 returned sequence excludes; token identity is stated on the transcription
-ids, the engine's with that last id removed. On those ids the engine equals
-the fixture's committed `decoder_greedy_fp32.npy` id for id, and the baseline
-equals the engine with the end token stripped. The untimed first-difference
+ids, the engine's with that last id removed, and the baseline equals the
+engine with the end token stripped. The untimed first-difference
 diagnostic did not run: the arms showed no first difference, so there was
 nothing to localise. The baseline's exclusion of the trailing end token from
 its returned sequence is VERIFIED — CTranslate2 v4.8.2
 `src/models/whisper.cc`:309, `include_eos_in_hypotheses = false`, read at the
-tag. The array equality's subject is the engine's recorded ids, the trailing
-end token included: the recorded 83 ids equal the committed
-`decoder_greedy_fp32.npy` id for id, and the transcription ids of 82 equal
-the array with its trailing end token removed.
+tag. The engine's recorded ids, the trailing end token included, equal the
+fixture's committed `decoder_greedy_fp32.npy` id for id (83 ids), and the
+transcription ids equal the array with its trailing end token removed (82
+ids).
 
 **Text agreement.** Under the shared word-level normalization each arm's
 decoded text covers 72 of 72 transcript words, 71 exact with 1 substitution,
@@ -1271,17 +1270,15 @@ passage. Every one of the five repetitions is identical between the arms,
 with `first_difference` null and an identical leading count of 77. The
 engine's `token_ids` carry the trailing end token (50257), which the
 baseline's returned sequence excludes; token identity is stated on the
-transcription ids, the engine's with that last id removed. On those ids the
-engine equals the fixture's committed `decoder_greedy_fp32.npy` id for id,
-and the baseline equals the engine with the end token stripped. The untimed
+transcription ids, the engine's with that last id removed, and the baseline
+equals the engine with the end token stripped. The untimed
 first-difference diagnostic did not run: the arms showed no first difference.
 The baseline's exclusion of the trailing end token from its returned sequence
 is VERIFIED — CTranslate2 v4.8.2 `src/models/whisper.cc`:309,
-`include_eos_in_hypotheses = false`, read at the tag. The array equality's
-subject is the engine's recorded ids, the trailing end token included: the
-recorded 78 ids equal the committed `decoder_greedy_fp32.npy` id for id, and
-the transcription ids of 77 equal the array with its trailing end token
-removed.
+`include_eos_in_hypotheses = false`, read at the tag. The engine's recorded
+ids, the trailing end token included, equal the fixture's committed
+`decoder_greedy_fp32.npy` id for id (78 ids), and the transcription ids equal
+the array with its trailing end token removed (77 ids).
 
 **Text agreement.** Under the shared word-level normalization each arm's
 decoded text covers 71 of 71 transcript words, 70 exact with 1 substitution,
@@ -1312,19 +1309,12 @@ it speaks of the quiet window and does not say the window was awaited before
 the first run. Every `snapshot` record inside both runs carries the quiet
 predicate true. Across the timed repetitions the co-tenant CPU sat at or
 below the line (comfyui, the live whisper container, lemonade, speakeasy all
-quiet), `gpu_busy_percent` read 100 (recorded, never gated), the clock held
-2893–2900 MHz, box-wide GTT used held near 20.6 GiB, VRAM near 0.35 GiB, and
-host `MemAvailable` held near 92 GiB. Restated from this session's own 22
-`snapshot` records, in the co-tenant table's standing convention: the clock
-held 2892–2900 MHz, box-wide GTT used held constant at 20 571 512 832 bytes
-(20.6 GB), VRAM held at 370 647 040–372 375 552 bytes (near 0.35 GiB, as
-stated above), and host `MemAvailable` held 95.6–96.8 GB (95 571 230 720 to
-96 841 400 320 bytes). The sentence above carried the later review
-session's clock floor (2893 MHz), this session's GB figure under a GiB label
-(20.6 GiB for 20.6 GB), and the earlier fused-LayerNorm session's
-`MemAvailable` (that session's own table reads 91.8–92.2 GB); this session's
-snapshots hold none of those three. No live container was stopped,
-restarted or reconfigured.
+quiet), `gpu_busy_percent` read 100 (recorded, never gated). Read from this
+session's own 22 `snapshot` records: the clock held 2892–2900 MHz, box-wide
+GTT used held constant at 20 571 512 832 bytes (20.6 GB), VRAM held at
+370 647 040–372 375 552 bytes (0.35 GiB), and host `MemAvailable` held
+95.6–96.8 GB (95 571 230 720 to 96 841 400 320 bytes). No live container was
+stopped, restarted or reconfigured.
 
 ### Not measured (voice-fixture record)
 
