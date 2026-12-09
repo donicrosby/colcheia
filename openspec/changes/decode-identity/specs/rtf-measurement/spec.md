@@ -172,7 +172,7 @@ arm made of it, not a benchmark score.
 After timed reps, the harness SHALL make one untimed call per arm to record
 leading candidates and their gap around the first difference: engine read-back
 logits; baseline post-suppression, pre-log-softmax per-step logits (VERIFIED:
-CTranslate2 v4.8.2 `src/decoding.cc:527–545`). Log-softmax subtracts one scalar
+CTranslate2 v4.8.2 `src/decoding.cc:866–877`, `:907`, the greedy search's step). Log-softmax subtracts one scalar
 per step, preserving rankings and top-two gaps. The diagnostic SHALL NOT enter
 timed reps or change engine suppression, cap or numerics.
 
@@ -180,7 +180,7 @@ timed reps or change engine suppression, cap or numerics.
 - **WHEN** the arms' first differing index is known
 - **THEN** one untimed call per arm records the top candidates and their gap at
   that index (and neighbours); the baseline uses `return_logits_vocab=True` and
-  its raw, post-suppression, pre-log-softmax logits (`src/decoding.cc:527–545`,
+  its raw, post-suppression, pre-log-softmax logits (`src/decoding.cc:866–877`, `:907`,
   CTranslate2 v4.8.2), while the engine uses its read-back logits. The per-step
   log-softmax shift preserves rankings and top-two gaps
 - Proved by: the diagnostic mode in `src/bin/rtf.rs` and the baseline diagnostic

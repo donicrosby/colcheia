@@ -304,7 +304,9 @@ candidates and the gap between the top two around the first differing index (and
 its neighbours): the engine from its read-back logits through an additive observer
 in the decode loop (below), the baseline through `return_logits_vocab=True`
 (per-step raw logits captured after suppression and before log-softmax; VERIFIED by
-CTranslate2 v4.8.2 `src/decoding.cc:527–545`
+CTranslate2 v4.8.2 `src/decoding.cc:866–877` and `:907`, the step of the greedy
+search that `beam_size == 1` runs (`GreedySearch::search`, chosen at `:1078–1079`; the
+beam search's equivalent lines are `527–545`; read again 2026-12-09)
 ([source](https://raw.githubusercontent.com/OpenNMT/CTranslate2/v4.8.2/src/decoding.cc)).
 Log-softmax subtracts one scalar per step from every vocabulary value, preserving
 rankings and top-two gaps. The diagnostic is a distinct operation, never inside a
