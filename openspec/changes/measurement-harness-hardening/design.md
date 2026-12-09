@@ -27,7 +27,7 @@ else is proposed.
    container, no device.
 2. **A changed service is exercised against the real library before any
    device run.** Both device-stage defects were contract defects found on the
-   accelerator; a CPU-only probe reproduced the first in seconds, outside the
+   accelerator; a CPU-only probe reproduced the first outside the
    repository, and nothing on `main` requires or carries such a probe.
    Decision: a committed CPU-only probe (the pinned baseline image by digest,
    the models volume read-only, no device flags, a memory limit) that loads
@@ -61,9 +61,10 @@ else is proposed.
    line) is a literal in four scripts
    (`run_rtf_measurement.py:456`, `run_conform_decoder_greedy_pair.py:120`,
    `pretune.py:165`, `autotune_characterization.py:130`). Decision: the
-   candidate's userspace version is read inside the container it ran in and
-   recorded (mechanism and layout citation below), and the loader path is one
-   named constant with its reason. Named out, with the reason: the co-tenant
+   candidate's userspace version — the HIP runtime the candidate process
+   loads — is read inside the container it ran in and recorded (mechanism
+   and layout citation below), and the loader path is one named constant
+   with its reason. Named out, with the reason: the co-tenant
    container list (`:34`) and the default sysfs path (`:28`) do not fall under
    this item — they are host-environment configuration, not build facts of
    the run. The sysfs default is already overridable through
@@ -161,11 +162,12 @@ printed what the establishing record said. Nothing was not reproduced.
   under its `core-7.13/lib` directory as unversioned `libamdhip64.so` and
   `libhiprtc.so` beside the `.so.7` files; that directory is not in
   `ldconfig` and the image leaves `LD_LIBRARY_PATH` empty, so the export is
-  required; `hipconfig --version` in this image reports patch `26183`
-  (the performance-gate record,
-  `openspec/changes/archive/2026-12-05-performance-gate/design.md`,
-  "Containers and libraries" and "HIP version selection at build", VERIFIED
-  there by docker exec in the live image, read 2026-11-27).
+  required. The image carries two HIP 7.13 builds, read in the image at its
+  digest on 2026-12-09 (central processing only, no device, no network, no
+  volume): the toolkit on the loader path reports `7.13.99004-3309c6114a`,
+  and the Python SDK's build for the image's torch reports
+  `7.13.26183-83e9908b71`; the recorded figure is the former (VERIFIED in
+  the image at the digest, 2026-12-09).
 - VERIFIED — the baseline image at digest
   `sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e`
   (the session image record, 2026-12-09; the runner's `IMAGE_BASELINE`,
@@ -499,28 +501,46 @@ The pairs with no contract test today, and the pin each gets:
 
 ## Item 4 — the build facts, read
 
-- **The userspace version.** After the candidate service reports ready, the
-  runner reads the version inside that container — `docker exec <name> cat
-  <the .info/version file under the ROCm core prefix>` — through the same
-  `run()` helper the container-pid read uses, so a host test stubs it the
-  same way. The read value replaces the literal in both result records
-  (`:714`, `:832`) and rides the run's `measurement_setup` line. A failed
-  read refuses the session: a typed fallback is the defect being removed.
-  The layout citation: the image at digest `sha256:f1c38750…` carries the
-  HIP 7.13 runtime under its `core-7.13/lib` directory (VERIFIED above);
-  `hipconfig --version` in this image reports patch 26183 (VERIFIED above).
-  ASSUMED — the exact version-file path under the core prefix
-  (`.info/version` is the ROCm layout's convention, not read in this image
-  here): what settles it is a CPU-only read at implementation time
-  (`docker run --rm --network none --entrypoint cat <image@digest> <the
-  candidate path>`, or a listing of the prefix), no device; the
-  implementation records which read succeeded and pins the constant to it.
-  If the file is absent, `hipconfig --version` under the same prefix is the
-  fallback read, and the recorded value is whatever the container's own
-  userspace reports — never a number typed on the host.
+- **The userspace version.** After the candidate service reports ready, and
+  before any operation, the runner reads the version inside that container —
+  `docker exec <the candidate container> hipconfig --version`, run while the
+  container is alive, through the same `run()` helper the container-pid read
+  uses, so a host test stubs the helper the same way. The figure recorded in
+  both result records is the first dash-separated field of the line it
+  prints; the whole line goes to the raw stream in a record of its own, kind
+  `candidate_userspace`, as soon as it is read. The run's setup record stays
+  what it is: written before any service starts, first in the file, so a
+  failed run still carries its setup. A failed read refuses the session: a
+  typed fallback is the defect being removed.
+  Which program the read is: the image at digest `sha256:f1c38750…` carries
+  two HIP 7.13 builds, read in the image at its digest on 2026-12-09
+  (central processing only, no device, no network, no volume). The toolkit
+  the loader path points into is the one the engine loads: a process in the
+  candidate container's environment that loads `libamdhip64` by name maps
+  `libamdhip64.so.7.13.99004-3309c6114a` from that toolkit, that runtime
+  reports `71399004`, and the same load fails with the loader path unset
+  (VERIFIED). The image's Python SDK (`rocm_sdk_core`) ships the other
+  build under its `site-packages`, for its torch: importing torch
+  `2.10.0+rocm7.13.0a20260513` maps that copy and reports `7.13.26183`
+  (VERIFIED), and the `hipconfig` the container's PATH resolves — the
+  package's console script at `/usr/local/bin/hipconfig` — prints that
+  build's line, `7.13.26183-83e9908b71` (VERIFIED). So the read is the
+  toolkit's own program, addressed by path and derived from the
+  loader-path constant — `docker exec <the candidate container> <the
+  loader-path constant's prefix>/bin/hipconfig --version` — never a bare
+  name the container's PATH resolves. It prints `7.13.99004-3309c6114a`
+  (VERIFIED), the figure recorded is its first dash-separated field,
+  `7.13.99004`, and it does not depend on `LD_LIBRARY_PATH`. The toolkit's
+  own `.info/version` file exists and prints `7.13.0`, the package's
+  version, so that read is discarded. ASSUMED — that the engine binary
+  carries no directory reference of its own that outranks the loader path
+  (the documented invocation and the runner's command set the loader
+  path, and the load fails without it); what settles it is the dynamic
+  section of a built `whisper-rtf` (`readelf -d`: NEEDED, RPATH, RUNPATH),
+  which the first card that builds one records.
 - **The loader path.** One shared module,
   `crates/colcheia-whisper/scripts/rocm_userspace.py` (stdlib only), carries
-  the loader-path constant and the version-file path, with the reason in a
+  the loader-path constant and the version-read command, with the reason in a
   comment: the image at the pinned digest keeps its HIP 7.13 runtime there,
   outside `ldconfig`, with `LD_LIBRARY_PATH` empty (the citation above). The
   four exporting scripts import it; the literal lives in exactly one file.
@@ -599,11 +619,12 @@ The pairs with no contract test today, and the pin each gets:
 
 ## Open questions
 
-- **OQ-1 (open):** the exact version-file path under the candidate image's
-  ROCm core prefix. ASSUMED (`.info/version` by convention; `hipconfig
-  --version` reports the patch, VERIFIED). What settles it: the CPU-only
-  read at implementation time named in item 4; the implementation records
-  which read succeeded and pins the constant.
+- **OQ-1 (settled 2026-12-09):** the read is `docker exec <the candidate
+  container> <the loader-path constant's prefix>/bin/hipconfig --version` —
+  the toolkit's own program, addressed by path — run while the container is
+  alive, the recorded version its first dash-separated field, `7.13.99004`;
+  the version file under the core prefix was read and discarded (it prints
+  the package version `7.13.0`, not the userspace patch). See item 4.
   Settled by: the implementer.
 - **OQ-2 (open):** the probe's CPU cost and peak RSS — not measured (the
   archived logs carry no duration, and the model's byte size was not read

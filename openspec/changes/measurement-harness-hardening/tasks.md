@@ -12,7 +12,7 @@ passes, and the Rust writer tests run CPU-only in the pinned build image
 
 ## 1. Host-only build package (no device)
 
-- [ ] 1.1 A service that exits before ready, or during an operation, is
+- [x] 1.1 A service that exits before ready, or during an operation, is
   reported with its cause — the exit code and the elapsed time, or the
   deadline with the process alive — carrying the service's last stderr
   lines; the stderr drain is joined (bounded) before the error is composed
@@ -51,7 +51,7 @@ passes, and the Rust writer tests run CPU-only in the pinned build image
   `git grep -n 'candidate_encoder_sample.json' main -- crates/colcheia-whisper/src/bin/rtf.rs`
   (exit 1 today).
 
-- [ ] 1.3 The host tests restore what they replace: each test module removes
+- [x] 1.3 The host tests restore what they replace: each test module removes
   every `sys.modules` and `sys.path` entry it added (module-level loads at
   module teardown, test-local loads through cleanup), and the import test
   proves the import creates nothing by comparing the raw directory's state
@@ -62,12 +62,14 @@ passes, and the Rust writer tests run CPU-only in the pinned build image
   `git grep -n -F 'assertFalse(runner.RAW.exists())' main -- crates/colcheia-whisper/scripts/tests/test_decode_identity.py`
   (prints `:398` today; the gate passes when it exits 1).
 
-- [ ] 1.4 The candidate's userspace version is read inside the container it
-  ran in (a `docker exec` read of the version file under the ROCm core
-  prefix, through the runner's `run()` helper; the exact path settled by a
-  CPU-only read at implementation, the design's OQ-1) and recorded in both
-  result records and the `measurement_setup` line; a failed read refuses the
-  session. The loader path is one named constant in
+- [x] 1.4 The candidate's userspace version is read inside the container it
+  ran in (`docker exec <the container> <the loader-path constant's
+  prefix>/bin/hipconfig --version` while the container is alive, through the
+  runner's `run()` helper; the read settled by a CPU-only read on
+  2026-12-09, the design's OQ-1) and recorded in both
+  result records, the container's whole reported line riding the raw stream
+  in a record of its own; a failed read refuses the session. The loader path
+  is one named constant in
   `scripts/rocm_userspace.py` with the image-layout reason, imported by all
   four exporting scripts; a host test asserts each script's command carries
   the constant.
@@ -76,7 +78,7 @@ passes, and the Rust writer tests run CPU-only in the pinned build image
   `git cat-file -e main:crates/colcheia-whisper/scripts/rocm_userspace.py`
   (fails today).
 
-- [ ] 1.5 Each run writes its own raw file named by its run id, created
+- [x] 1.5 Each run writes its own raw file named by its run id, created
   exclusively at run start (a reused run id refuses); `append_jsonl` and the
   `runner_error` handler write to the current run's file, nothing appends
   across runs. The summaries keep today's overwrite behaviour; the

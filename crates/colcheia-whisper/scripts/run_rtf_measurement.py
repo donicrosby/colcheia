@@ -2,10 +2,10 @@
 """Run interleaved, guarded encoder-line RTF measurements on the host."""
 
 import argparse
+import collections
 import hashlib
 import json
 import os
-import queue
 import re
 import select
 import subprocess
@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from voice_text import word_agreement
+from rocm_userspace import HIP_VERSION_COMMAND, ROCM_CORE_LIB
 
 ROOT = Path(__file__).resolve().parents[3]
 CRATE = ROOT / "crates" / "colcheia-whisper"
@@ -39,6 +40,8 @@ MAX_GTT_BATCH1 = 6 * 1024**3
 MAX_GTT_BATCH16 = 32 * 1024**3
 MAX_RSS_BATCH16 = 34 * 1024**3
 SAMPLE_SECONDS = 1.0
+
+_current_raw_file = None
 
 def runtime_settings():
     """Read paths supplied by the caller when a measurement actually starts."""
@@ -274,6 +277,39 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, text=True, capture_output=True, **kwargs)
 
 
+def read_candidate_userspace(container_name):
+    """Read the HIP userspace version from the running candidate container.
+
+    The read is the loader-path toolkit's own hipconfig, addressed by path
+    (the HIP_VERSION_COMMAND constant) — not the hipconfig the container's
+    PATH resolves, which reports the Python SDK's build for the image's
+    torch. The read goes through the same command helper as the container-pid
+    read, so a host test stubs the helper the same way. The recorded version
+    is the first dash-separated field of the reported line; the whole line
+    goes to the run's raw stream in a record of its own. A failed read
+    refuses the session: there is no typed fallback.
+    """
+    try:
+        completed = run(["docker", "exec", container_name, *HIP_VERSION_COMMAND])
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(
+            f"reading the candidate userspace version from {container_name} failed: {error}"
+        ) from error
+    line = completed.stdout.strip()
+    if not line:
+        raise RuntimeError(
+            f"reading the candidate userspace version from {container_name} printed nothing"
+        )
+    version = line.split("-", 1)[0]
+    append_jsonl({
+        "kind": "candidate_userspace",
+        "container": container_name,
+        "reported_line": line,
+        "userspace_version": version,
+    })
+    return version
+
+
 def integer(path):
     return int(Path(path).read_text().strip())
 
@@ -426,8 +462,32 @@ def _snapshot_once(arm, batch, repetition, excluded=()):
     return record
 
 
+def start_run(run_id):
+    """Open this run's own raw file; a reused run id refuses.
+
+    The file is created exclusively — `<run id>.jsonl` under the raw
+    directory — so a second run in one tree never appends to the first
+    run's evidence.
+    """
+    global _current_raw_file
+    RAW.mkdir(parents=True, exist_ok=True)
+    path = RAW / f"{run_id}.jsonl"
+    try:
+        with path.open("x", encoding="utf-8"):
+            pass
+    except FileExistsError:
+        raise RuntimeError(f"run id {run_id} already has a raw file: {path}") from None
+    _current_raw_file = path
+    return path
+
+
 def append_jsonl(value):
-    with (RAW / "raw.jsonl").open("a", encoding="utf-8") as handle:
+    if _current_raw_file is None:
+        # An error raised before any run started still owes its record: it
+        # gets a file of its own, named by an id minted at this moment, and
+        # never joins another run's file.
+        start_run(f"run-error-{time.time_ns()}-{os.getpid()}")
+    with _current_raw_file.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(value, sort_keys=True) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
@@ -453,7 +513,7 @@ def container_command(name, image, batch_memory, command, candidate, autotune_lo
     if candidate:
         # The candidate needs the ROCm 7.13 userspace on the loader path; the
         # baseline image already exports its own (the venv's bundled ROCm).
-        docker += ["-e", "LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib"]
+        docker += ["-e", f"LD_LIBRARY_PATH={ROCM_CORE_LIB}"]
         docker += ["-e", "WHISPER_RTF_RESULTS_DIR=/out"]
         binary = RTF_BINARY
         if autotune_log:
@@ -469,9 +529,32 @@ def container_command(name, image, batch_memory, command, candidate, autotune_lo
 
 
 class Service:
-    def __init__(self, name, image, memory, candidate, autotune_log=False, line="encoder", relative_mel="golden/mel_input_f16.npy"):
+    """One measurement service process and its line protocol.
+
+    `process_command` and `container_pid_read` default to the production
+    container path (`docker run` and `docker inspect`); a host test injects a
+    stub command and a stub pid read. The deadlines keep the production
+    defaults and are injectable so a test can wait a short bound.
+    """
+
+    STDERR_TAIL_LINES = 30
+    DRAIN_JOIN_SECONDS = 2.0
+
+    def __init__(self, name, image=None, memory=None, candidate=False, autotune_log=False,
+                 line="encoder", relative_mel="golden/mel_input_f16.npy",
+                 process_command=None, container_pid_read=None,
+                 ready_deadline=600.0, call_deadline=1800.0, autotune_deadline=600.0):
         self.name = name
-        command = container_command(name, image, memory, None, candidate, autotune_log, line, relative_mel)
+        self.ready_deadline = ready_deadline
+        self.call_deadline = call_deadline
+        self.autotune_deadline = autotune_deadline
+        self._managed_container = process_command is None
+        if process_command is None:
+            command = container_command(name, image, memory, None, candidate, autotune_log, line, relative_mel)
+        elif callable(process_command):
+            command = process_command()
+        else:
+            command = process_command
         self.process = subprocess.Popen(
             command,
             stdin=subprocess.PIPE,
@@ -480,33 +563,60 @@ class Service:
             text=True,
             bufsize=1,
         )
-        self.stderr_lines = queue.Queue()
+        self.stderr_tail_lines = collections.deque(maxlen=self.STDERR_TAIL_LINES)
         self.stderr_thread = threading.Thread(target=self._drain_stderr, daemon=True)
         self.stderr_thread.start()
         self.container_pid = None
-        deadline = time.monotonic() + 600
-        ready = self._readline(deadline)
+        started = time.monotonic()
+        ready, cause = self._readline(time.monotonic() + ready_deadline)
         if ready is None:
-            raise RuntimeError(f"{name} did not report ready within ten minutes")
+            self._abort_after_failed_start()
+            raise RuntimeError(self._compose_error("while reporting ready", cause, started))
         self.metadata = json.loads(ready)
         if self.metadata.get("event") != "ready":
-            raise RuntimeError(f"{name} startup failed: {ready}; stderr={self.stderr_tail()}")
-        pid = run(["docker", "inspect", "--format", "{{.State.Pid}}", self.name]).stdout.strip()
-        self.container_pid = int(pid)
+            self._abort_after_failed_start()
+            raise RuntimeError(f"{self.name} startup failed: {ready}; stderr={self.stderr_tail()}")
+        if container_pid_read is None:
+            self.container_pid = self._container_pid()
+        else:
+            self.container_pid = container_pid_read()
         append_jsonl({"kind": "service_ready", "container": name, "metadata": self.metadata})
+
+    def _container_pid(self):
+        pid = run(["docker", "inspect", "--format", "{{.State.Pid}}", self.name]).stdout.strip()
+        return int(pid)
+
+    def _abort_after_failed_start(self):
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=5)
+        if self._managed_container:
+            subprocess.run(["docker", "kill", self.name], capture_output=True, text=True)
+        for pipe in (self.process.stdin, self.process.stdout, self.process.stderr):
+            if pipe is not None:
+                pipe.close()
+        self.stderr_thread.join(timeout=self.DRAIN_JOIN_SECONDS)
 
     def _drain_stderr(self):
         assert self.process.stderr is not None
         for line in self.process.stderr:
-            self.stderr_lines.put(line.rstrip("\n"))
+            self.stderr_tail_lines.append(line.rstrip("\n"))
 
     def stderr_tail(self):
-        items = []
-        while not self.stderr_lines.empty():
-            items.append(self.stderr_lines.get_nowait())
-        return items[-30:]
+        return list(self.stderr_tail_lines)
 
     def _readline(self, deadline):
+        """Wait for one stdout line: return (line, None) or (None, cause).
+
+        The cause names which of the three no-line outcomes happened — the
+        process exited (with its code), stdout closed while the process was
+        alive, or the deadline passed with the process still running — so the
+        composed error never describes one as another.
+        """
         assert self.process.stdout is not None
         fd = self.process.stdout.fileno()
         while time.monotonic() < deadline:
@@ -514,13 +624,36 @@ class Service:
             if ready:
                 line = self.process.stdout.readline()
                 if line == "":
-                    return None
+                    # EOF means every writer closed the pipe: a process that
+                    # just exited may still be finalizing, so reap it briefly
+                    # before concluding stdout closed on a live process.
+                    try:
+                        code = self.process.wait(timeout=1.0)
+                        return None, ("exit", code)
+                    except subprocess.TimeoutExpired:
+                        return None, ("stdout_closed",)
                 line = line.rstrip("\n")
                 if line:
-                    return line
+                    return line, None
             if self.process.poll() is not None:
-                return None
-        return None
+                return None, ("exit", self.process.returncode)
+        return None, ("deadline",)
+
+    def _compose_error(self, operation, cause, started):
+        # The drain thread may still hold the last lines in the pipe when the
+        # exit is noticed: join it (bounded) before reading the tail. The tail
+        # is a deque the drain appends to, so reading it never consumes it.
+        self.stderr_thread.join(timeout=self.DRAIN_JOIN_SECONDS)
+        tail = self.stderr_tail()
+        elapsed = time.monotonic() - started
+        kind = cause[0]
+        if kind == "exit":
+            what = f"exited with code {cause[1]} after {elapsed:.1f}s {operation}"
+        elif kind == "stdout_closed":
+            what = f"closed stdout after {elapsed:.1f}s {operation} (the process is still running)"
+        else:
+            what = f"reported no line within the deadline; the process is still running after {elapsed:.1f}s {operation}"
+        return f"{self.name} {what}; stderr tail (last {len(tail)} lines): {tail}"
 
     def call(self, operation, batch, memory_budget=None):
         if self.process.poll() is not None:
@@ -541,12 +674,14 @@ class Service:
                 daemon=True,
             )
             monitor.start()
-        line = self._readline(time.monotonic() + (600 if operation == "autotune" else 1800))
+        deadline = self.autotune_deadline if operation == "autotune" else self.call_deadline
+        started = time.monotonic()
+        line, cause = self._readline(time.monotonic() + deadline)
         if monitor:
             monitor_stop.set()
             monitor.join(timeout=2)
         if line is None:
-            raise RuntimeError(f"{self.name} timed out during {operation}; stderr={self.stderr_tail()}")
+            raise RuntimeError(self._compose_error(f"during the {operation} operation", cause, started))
         if monitor_error:
             raise RuntimeError("memory watchdog: " + monitor_error[0])
         result = json.loads(line)
@@ -628,6 +763,7 @@ def render_markdown(result):
 def main_encoder():
     configure_runner(runtime_settings())
     run_id = f"run-{int(time.time())}-{os.getpid()}"
+    start_run(run_id)
     build_record = {
         "kind": "measurement_setup",
         "run_id": run_id,
@@ -646,6 +782,7 @@ def main_encoder():
     baseline = None
     try:
         candidate = Service(CANDIDATE_NAME, IMAGE_CANDIDATE, "12g", True)
+        candidate_userspace = read_candidate_userspace(CANDIDATE_NAME)
         baseline = Service(BASELINE_NAME, IMAGE_BASELINE, "12g", False)
         if baseline.metadata.get("input_shape") != [128, 3000] or baseline.metadata.get("input_dtype") != "float32":
             raise RuntimeError(f"baseline input contract mismatch: {baseline.metadata}")
@@ -711,7 +848,7 @@ def main_encoder():
             )
         result = {
             "run_id": run_id,
-            "candidate": {"image": IMAGE_CANDIDATE, "hip": "7.13.26183", "min_seconds": min(c1), "median_seconds": median(c1), "rtf_median": median(c1) / 30.0, "repetitions_seconds": c1},
+            "candidate": {"image": IMAGE_CANDIDATE, "hip": candidate_userspace, "min_seconds": min(c1), "median_seconds": median(c1), "rtf_median": median(c1) / 30.0, "repetitions_seconds": c1},
             "baseline": {"image": IMAGE_BASELINE, **baseline_versions, "min_seconds": min(b1), "median_seconds": median(b1), "rtf_median": median(b1) / 30.0, "repetitions_seconds": b1},
             "batch_1_ratio_candidate_over_baseline": median(c1) / median(b1),
             "decision_rule": "worth building" if median(c1) / median(b1) < 2.0 else "ASSESS",
@@ -738,6 +875,7 @@ def main_decode(line, fixture=None):
     relative_mel = str(golden_input.relative_to(CRATE))
     reference = reference_suppression()
     run_id = f"run-{int(time.time())}-{os.getpid()}"
+    start_run(run_id)
     append_jsonl({"kind": "measurement_setup", "line": "decode", "run_id": run_id,
                   "fixture": fixture or "synthetic", "fixture_mel": relative_mel,
                   "candidate_image": IMAGE_CANDIDATE, "baseline_image": IMAGE_BASELINE,
@@ -746,6 +884,7 @@ def main_decode(line, fixture=None):
     try:
         candidate = Service(CANDIDATE_NAME, IMAGE_CANDIDATE, "12g", True,
                             line=line, relative_mel=relative_mel)
+        candidate_userspace = read_candidate_userspace(CANDIDATE_NAME)
         baseline = Service(BASELINE_NAME, IMAGE_BASELINE, "12g", False,
                            line=line, relative_mel=relative_mel)
         if baseline.metadata.get("decode") != "greedy":
@@ -829,7 +968,7 @@ def main_decode(line, fixture=None):
             ]
         result = {
             "run_id": run_id, "line": "decode", "fixture": fixture or "synthetic",
-            "candidate": {"image": IMAGE_CANDIDATE, "hip": "7.13.26183",
+            "candidate": {"image": IMAGE_CANDIDATE, "hip": candidate_userspace,
                           "total_seconds": {"min": min(candidate_totals), "median": median(candidate_totals),
                                             "repetitions": candidate_totals},
                           "encoder_seconds": {"min": min(candidate_encoder), "median": median(candidate_encoder),
@@ -872,7 +1011,6 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        if "RAW" in globals():
-            append_jsonl({"kind": "runner_error", "error": str(error)})
+        append_jsonl({"kind": "runner_error", "error": str(error)})
         print(f"measurement stopped: {error}", file=sys.stderr)
         raise SystemExit(2)

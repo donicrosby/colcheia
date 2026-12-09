@@ -239,8 +239,9 @@ cargo build --locked --no-default-features --release --bin whisper-rtf
 Then run the guarded host runner with the same host variables the smoke test
 uses plus the checkpoint's sha256 sidecar; it starts the candidate and the
 baseline container in turn, interleaves the arms, applies the quiet-window
-predicate and the memory watchdog to every rep, and writes
-`results/raw/rtf-host/raw.jsonl` plus a summary JSON — `timing-summary.json`
+predicate and the memory watchdog to every rep, and writes each run's raw
+per-rep evidence to its own run-id-named file under `results/raw/rtf-host/`
+plus a summary JSON — `timing-summary.json`
 on the encoder line, `decode-timing-summary.json` on the decode line:
 
 ```sh

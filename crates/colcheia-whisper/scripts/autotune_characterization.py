@@ -22,6 +22,8 @@ import sys
 import time
 from pathlib import Path
 
+from rocm_userspace import ROCM_CORE_LIB
+
 ROOT = Path(__file__).resolve().parents[3]
 CRATE = ROOT / "crates" / "colcheia-whisper"
 RAW = CRATE / "results" / "raw" / "rtf-host"
@@ -103,16 +105,8 @@ def container_rss(init_pid):
                 changed = True
     return sum(rows[pid][1] for pid in descendants)
 
-def main():
-    if mem_available() < HOST_FLOOR:
-        raise SystemExit(f"host floor not met: {mem_available()} < {HOST_FLOOR}")
-
-    subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, text=True)
-    log_path = RAW / "cubecl-autotune.log"
-    if log_path.exists():
-        log_path.unlink()
-
-    command = [
+def container_command():
+    return [
         "docker", "run", "--rm", "-i", "--name", CONTAINER,
         "--network", "none",
         "--device", "/dev/kfd", "--device", "/dev/dri",
@@ -127,12 +121,23 @@ def main():
         "-e", "WHISPER_CHECKPOINT=/checkpoint",
         "-e", "WHISPER_GOLDEN_INPUT=/repo/crates/colcheia-whisper/golden/mel_input_f16.npy",
         "-e", "XDG_CACHE_HOME=/cache",
-        "-e", "LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib",
+        "-e", f"LD_LIBRARY_PATH={ROCM_CORE_LIB}",
         "-e", "CUBECL_DEBUG_LOG=/out/cubecl-autotune.log",
         IMAGE, "sh", "-c", f"mkdir -p /cache/cubecl && exec {BINARY} serve",
     ]
+
+
+def main():
+    if mem_available() < HOST_FLOOR:
+        raise SystemExit(f"host floor not met: {mem_available()} < {HOST_FLOOR}")
+
+    subprocess.run(["docker", "rm", "-f", CONTAINER], capture_output=True, text=True)
+    log_path = RAW / "cubecl-autotune.log"
+    if log_path.exists():
+        log_path.unlink()
+
     process = subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+        container_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
     )
 
     record = {

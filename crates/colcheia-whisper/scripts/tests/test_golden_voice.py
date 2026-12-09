@@ -15,6 +15,21 @@ from import_helpers import load_module
 
 golden_voice = load_module("golden_voice", SCRIPTS / "golden_voice.py")
 
+_PATH_ENTRIES_ADDED = (str(SCRIPTS / "tests"), str(SCRIPTS))
+_MODULE_NAMES_ADDED = ("golden_voice", "import_helpers")
+
+
+def tearDownModule():
+    # Remove exactly what this module added — one occurrence of each path
+    # entry and the module names it loaded. Discovery imports every test
+    # module before any test runs, so a teardown never starves a later
+    # module of an entry it is still importing.
+    for entry in _PATH_ENTRIES_ADDED:
+        if entry in sys.path:
+            sys.path.remove(entry)
+    for name in _MODULE_NAMES_ADDED:
+        sys.modules.pop(name, None)
+
 EOT = 50257
 
 ACCEPTANCE_FIGURES = {

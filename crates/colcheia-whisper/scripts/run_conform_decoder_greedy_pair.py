@@ -9,6 +9,8 @@ import sys
 import time
 from pathlib import Path
 
+from rocm_userspace import ROCM_CORE_LIB
+
 
 ROOT = Path(__file__).resolve().parents[3]
 CRATE = ROOT / "crates" / "colcheia-whisper"
@@ -117,7 +119,7 @@ def conform_command(label, checkpoint, cache_home, binary, gpu_group):
         "-v", f"{binary}:/conform:ro",
         "-v", f"{RAW}:/out",
         "-e", "XDG_CACHE_HOME=/cache",
-        "-e", "LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib",
+        "-e", f"LD_LIBRARY_PATH={ROCM_CORE_LIB}",
         "-e", "WHISPER_CHECKPOINT=/checkpoint",
         "-e", "CONFORM_RESULTS_DIR=/out",
         IMAGE, "sh", "-c",

@@ -92,7 +92,7 @@ absent and present.
 
 ### Requirement: The record's build facts are read from the run, not typed
 
-The candidate's userspace version SHALL be read inside the container it ran
+The candidate's userspace version — the HIP runtime the candidate process loads, read from the toolkit its loader path points into — SHALL be read inside the container it ran
 in and recorded in every result record, never typed as a literal; a failed
 read SHALL refuse the session. The ROCm loader path the candidate containers
 export SHALL be one named constant shared by every script that exports it,
@@ -100,8 +100,8 @@ with the image layout it names cited at the pinned digest.
 
 #### Scenario: The version is read and recorded
 - **WHEN** a candidate service starts
-- **THEN** the runner reads the userspace version from its container and both result records and the run's setup line carry that value; a stubbed read's value appears in the summary, and a failed read refuses the session
-- Proved by: the host test with a stubbed read; the grep gate (the typed literal gone from the runner)
+- **THEN** the runner reads the userspace version from its container and both result records carry that value, while the raw stream carries the container's whole reported line in a record of its own; a stubbed read's value appears in the summary, and a failed read refuses the session
+- Proved by: the host test with a stubbed read; the grep gate (the typed literal gone from the runner), and a host test asserting the read addresses that toolkit's program by path
 
 #### Scenario: One loader constant
 - **WHEN** the scripts are searched for the ROCm core lib path
