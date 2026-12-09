@@ -514,9 +514,15 @@ The pairs with no contract test today, and the pin each gets:
   device, no network, no volume): `/opt/rocm/core-7.13/.info/version`
   exists and prints `7.13.0` — the package's version, not the figure the
   committed records carry, so that read is discarded; `hipconfig --version`
-  prints `7.13.26183-83e9908b71---` with the loader path the candidate
-  container is started with, and `7.13.99004-3309c6114a---` without it —
-  the candidate runs with the loader path set, so the read uses it. The
+  — the `rocm_sdk_core` console-script wrapper PATH resolves at
+  `/usr/local/bin/hipconfig` — prints `7.13.26183-83e9908b71` with the
+  loader path the candidate container is started with and without it
+  alike, and no line it prints carries a trailing `---`; the classic
+  `hipconfig` at `/opt/rocm/bin` prints `7.13.99004-3309c6114a`. The read
+  is loader-insensitive: what distinguishes the two figures is which
+  `hipconfig` PATH resolves, not `LD_LIBRARY_PATH`; the loader path is
+  why the container's HIP runtime loads, not why `hipconfig` prints what
+  it prints. The
   layout citation: the image at digest `sha256:f1c38750…` carries the HIP
   7.13 runtime under its `core-7.13/lib` directory (VERIFIED above);
   `hipconfig --version` in this image reports patch 26183 (VERIFIED above).
