@@ -41,6 +41,8 @@ MAX_GTT_BATCH16 = 32 * 1024**3
 MAX_RSS_BATCH16 = 34 * 1024**3
 SAMPLE_SECONDS = 1.0
 
+_current_raw_file = None
+
 def runtime_settings():
     """Read paths supplied by the caller when a measurement actually starts."""
     return {
@@ -457,8 +459,32 @@ def _snapshot_once(arm, batch, repetition, excluded=()):
     return record
 
 
+def start_run(run_id):
+    """Open this run's own raw file; a reused run id refuses.
+
+    The file is created exclusively — `<run id>.jsonl` under the raw
+    directory — so a second run in one tree never appends to the first
+    run's evidence.
+    """
+    global _current_raw_file
+    RAW.mkdir(parents=True, exist_ok=True)
+    path = RAW / f"{run_id}.jsonl"
+    try:
+        with path.open("x", encoding="utf-8"):
+            pass
+    except FileExistsError:
+        raise RuntimeError(f"run id {run_id} already has a raw file: {path}") from None
+    _current_raw_file = path
+    return path
+
+
 def append_jsonl(value):
-    with (RAW / "raw.jsonl").open("a", encoding="utf-8") as handle:
+    if _current_raw_file is None:
+        # An error raised before any run started still owes its record: it
+        # gets a file of its own, named by an id minted at this moment, and
+        # never joins another run's file.
+        start_run(f"run-error-{time.time_ns()}-{os.getpid()}")
+    with _current_raw_file.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(value, sort_keys=True) + "\n")
         handle.flush()
         os.fsync(handle.fileno())
@@ -734,6 +760,7 @@ def render_markdown(result):
 def main_encoder():
     configure_runner(runtime_settings())
     run_id = f"run-{int(time.time())}-{os.getpid()}"
+    start_run(run_id)
     build_record = {
         "kind": "measurement_setup",
         "run_id": run_id,
@@ -845,6 +872,7 @@ def main_decode(line, fixture=None):
     relative_mel = str(golden_input.relative_to(CRATE))
     reference = reference_suppression()
     run_id = f"run-{int(time.time())}-{os.getpid()}"
+    start_run(run_id)
     append_jsonl({"kind": "measurement_setup", "line": "decode", "run_id": run_id,
                   "fixture": fixture or "synthetic", "fixture_mel": relative_mel,
                   "candidate_image": IMAGE_CANDIDATE, "baseline_image": IMAGE_BASELINE,
@@ -980,7 +1008,6 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        if "RAW" in globals():
-            append_jsonl({"kind": "runner_error", "error": str(error)})
+        append_jsonl({"kind": "runner_error", "error": str(error)})
         print(f"measurement stopped: {error}", file=sys.stderr)
         raise SystemExit(2)

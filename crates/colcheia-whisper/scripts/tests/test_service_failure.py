@@ -78,6 +78,7 @@ class ServiceFailureTests(unittest.TestCase):
     def use_raw_directory(self, directory):
         self._raw_stack.append(runner.RAW)
         runner.RAW = Path(directory)
+        runner.start_run(f"run-service-test-{time.time_ns()}")
 
     def use_stub_sysfs(self, directory):
         # call() reads the GTT counter before every operation; a stub file

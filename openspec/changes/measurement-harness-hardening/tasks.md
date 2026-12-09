@@ -77,7 +77,7 @@ passes, and the Rust writer tests run CPU-only in the pinned build image
   `git cat-file -e main:crates/colcheia-whisper/scripts/rocm_userspace.py`
   (fails today).
 
-- [ ] 1.5 Each run writes its own raw file named by its run id, created
+- [x] 1.5 Each run writes its own raw file named by its run id, created
   exclusively at run start (a reused run id refuses); `append_jsonl` and the
   `runner_error` handler write to the current run's file, nothing appends
   across runs. The summaries keep today's overwrite behaviour; the

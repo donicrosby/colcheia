@@ -108,6 +108,7 @@ class UserspaceReadTests(unittest.TestCase):
     def use_raw_directory(self, directory):
         self._raw_stack.append(runner.RAW)
         runner.RAW = Path(directory)
+        runner.start_run(f"run-build-facts-test-{os.getpid()}-{len(self._raw_stack)}")
 
     def test_read_records_the_first_field_and_the_whole_line(self):
         with tempfile.TemporaryDirectory() as directory:
