@@ -44,6 +44,8 @@ import threading
 import time
 from pathlib import Path
 
+from rocm_userspace import ROCM_CORE_LIB
+
 ROOT = Path(__file__).resolve().parents[3]
 CRATE = ROOT / "crates" / "colcheia-whisper"
 RAW = CRATE / "results" / "raw" / "rtf-pretune"
@@ -162,7 +164,7 @@ def container_command(name, out):
         "-e", "WHISPER_CHECKPOINT=/checkpoint",
         "-e", "WHISPER_GOLDEN_INPUT=/repo/crates/colcheia-whisper/golden/mel_input_f16.npy",
         "-e", "XDG_CACHE_HOME=/cache",
-        "-e", "LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib",
+        "-e", f"LD_LIBRARY_PATH={ROCM_CORE_LIB}",
         "-e", "CUBECL_DEBUG_LOG=/out/cubecl-autotune.log",
         IMAGE, "sh", "-c",
         f"mkdir -p /cache/cubecl && exec timeout -s KILL {CAP_SECONDS + 120} {BINARY} serve",

@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from voice_text import word_agreement
+from rocm_userspace import HIP_VERSION_COMMAND, ROCM_CORE_LIB
 
 ROOT = Path(__file__).resolve().parents[3]
 CRATE = ROOT / "crates" / "colcheia-whisper"
@@ -274,6 +275,36 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, text=True, capture_output=True, **kwargs)
 
 
+def read_candidate_userspace(container_name):
+    """Read the HIP userspace version from the running candidate container.
+
+    The read goes through the same command helper as the container-pid read,
+    so a host test stubs the helper the same way. The recorded version is the
+    first dash-separated field of the reported line; the whole line goes to
+    the run's raw stream in a record of its own. A failed read refuses the
+    session: there is no typed fallback.
+    """
+    try:
+        completed = run(["docker", "exec", container_name, *HIP_VERSION_COMMAND])
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(
+            f"reading the candidate userspace version from {container_name} failed: {error}"
+        ) from error
+    line = completed.stdout.strip()
+    if not line:
+        raise RuntimeError(
+            f"reading the candidate userspace version from {container_name} printed nothing"
+        )
+    version = line.split("-", 1)[0]
+    append_jsonl({
+        "kind": "candidate_userspace",
+        "container": container_name,
+        "reported_line": line,
+        "userspace_version": version,
+    })
+    return version
+
+
 def integer(path):
     return int(Path(path).read_text().strip())
 
@@ -453,7 +484,7 @@ def container_command(name, image, batch_memory, command, candidate, autotune_lo
     if candidate:
         # The candidate needs the ROCm 7.13 userspace on the loader path; the
         # baseline image already exports its own (the venv's bundled ROCm).
-        docker += ["-e", "LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib"]
+        docker += ["-e", f"LD_LIBRARY_PATH={ROCM_CORE_LIB}"]
         docker += ["-e", "WHISPER_RTF_RESULTS_DIR=/out"]
         binary = RTF_BINARY
         if autotune_log:
@@ -564,10 +595,14 @@ class Service:
             if ready:
                 line = self.process.stdout.readline()
                 if line == "":
-                    code = self.process.poll()
-                    if code is not None:
+                    # EOF means every writer closed the pipe: a process that
+                    # just exited may still be finalizing, so reap it briefly
+                    # before concluding stdout closed on a live process.
+                    try:
+                        code = self.process.wait(timeout=1.0)
                         return None, ("exit", code)
-                    return None, ("stdout_closed",)
+                    except subprocess.TimeoutExpired:
+                        return None, ("stdout_closed",)
                 line = line.rstrip("\n")
                 if line:
                     return line, None
@@ -717,6 +752,7 @@ def main_encoder():
     baseline = None
     try:
         candidate = Service(CANDIDATE_NAME, IMAGE_CANDIDATE, "12g", True)
+        candidate_userspace = read_candidate_userspace(CANDIDATE_NAME)
         baseline = Service(BASELINE_NAME, IMAGE_BASELINE, "12g", False)
         if baseline.metadata.get("input_shape") != [128, 3000] or baseline.metadata.get("input_dtype") != "float32":
             raise RuntimeError(f"baseline input contract mismatch: {baseline.metadata}")
@@ -782,7 +818,7 @@ def main_encoder():
             )
         result = {
             "run_id": run_id,
-            "candidate": {"image": IMAGE_CANDIDATE, "hip": "7.13.26183", "min_seconds": min(c1), "median_seconds": median(c1), "rtf_median": median(c1) / 30.0, "repetitions_seconds": c1},
+            "candidate": {"image": IMAGE_CANDIDATE, "hip": candidate_userspace, "min_seconds": min(c1), "median_seconds": median(c1), "rtf_median": median(c1) / 30.0, "repetitions_seconds": c1},
             "baseline": {"image": IMAGE_BASELINE, **baseline_versions, "min_seconds": min(b1), "median_seconds": median(b1), "rtf_median": median(b1) / 30.0, "repetitions_seconds": b1},
             "batch_1_ratio_candidate_over_baseline": median(c1) / median(b1),
             "decision_rule": "worth building" if median(c1) / median(b1) < 2.0 else "ASSESS",
@@ -817,6 +853,7 @@ def main_decode(line, fixture=None):
     try:
         candidate = Service(CANDIDATE_NAME, IMAGE_CANDIDATE, "12g", True,
                             line=line, relative_mel=relative_mel)
+        candidate_userspace = read_candidate_userspace(CANDIDATE_NAME)
         baseline = Service(BASELINE_NAME, IMAGE_BASELINE, "12g", False,
                            line=line, relative_mel=relative_mel)
         if baseline.metadata.get("decode") != "greedy":
@@ -900,7 +937,7 @@ def main_decode(line, fixture=None):
             ]
         result = {
             "run_id": run_id, "line": "decode", "fixture": fixture or "synthetic",
-            "candidate": {"image": IMAGE_CANDIDATE, "hip": "7.13.26183",
+            "candidate": {"image": IMAGE_CANDIDATE, "hip": candidate_userspace,
                           "total_seconds": {"min": min(candidate_totals), "median": median(candidate_totals),
                                             "repetitions": candidate_totals},
                           "encoder_seconds": {"min": min(candidate_encoder), "median": median(candidate_encoder),

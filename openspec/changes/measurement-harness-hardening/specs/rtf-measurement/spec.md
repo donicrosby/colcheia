@@ -100,7 +100,7 @@ with the image layout it names cited at the pinned digest.
 
 #### Scenario: The version is read and recorded
 - **WHEN** a candidate service starts
-- **THEN** the runner reads the userspace version from its container and both result records and the run's setup line carry that value; a stubbed read's value appears in the summary, and a failed read refuses the session
+- **THEN** the runner reads the userspace version from its container and both result records carry that value, while the raw stream carries the container's whole reported line in a record of its own; a stubbed read's value appears in the summary, and a failed read refuses the session
 - Proved by: the host test with a stubbed read; the grep gate (the typed literal gone from the runner)
 
 #### Scenario: One loader constant

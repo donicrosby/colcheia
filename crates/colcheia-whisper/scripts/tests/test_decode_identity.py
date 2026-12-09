@@ -21,7 +21,7 @@ VECTORS_PATH = SCRIPTS / "tests" / "coverage_vectors.json"
 CANDIDATE_SAMPLE_PATH = SCRIPTS / "tests" / "candidate_decode_sample.json"
 
 _PATH_ENTRIES_ADDED = (str(SCRIPTS / "tests"), str(SCRIPTS))
-_MODULE_NAMES_ADDED = ("run_rtf_measurement", "voice_text", "import_helpers")
+_MODULE_NAMES_ADDED = ("run_rtf_measurement", "voice_text", "import_helpers", "rocm_userspace")
 
 
 def tearDownModule():
@@ -431,6 +431,7 @@ class FixtureAndProtocolTests(unittest.TestCase):
                 try:
                     before_exists = raw.exists()
                     before_listing = sorted(p.name for p in raw.iterdir()) if before_exists else None
+                    had_userspace = "rocm_userspace" in sys.modules
                     probe = load_module(
                         "run_rtf_measurement_import_probe", SCRIPTS / "run_rtf_measurement.py"
                     )
@@ -441,6 +442,8 @@ class FixtureAndProtocolTests(unittest.TestCase):
                         self.assertIsNone(probe.GPU_GROUP)
                     finally:
                         sys.modules.pop("run_rtf_measurement_import_probe", None)
+                        if not had_userspace:
+                            sys.modules.pop("rocm_userspace", None)
                     after_exists = raw.exists()
                     after_listing = sorted(p.name for p in raw.iterdir()) if after_exists else None
                     self.assertEqual((after_exists, after_listing), (before_exists, before_listing))

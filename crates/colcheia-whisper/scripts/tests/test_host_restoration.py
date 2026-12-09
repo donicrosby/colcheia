@@ -23,6 +23,10 @@ _SCRIPT_MODULE_NAMES = (
     "voice_text",
     "golden_voice",
     "import_helpers",
+    "rocm_userspace",
+    "pretune",
+    "autotune_characterization",
+    "run_conform_decoder_greedy_pair",
 )
 
 _SUBRUN_FLAG = "HOST_RESTORATION_SUBRUN"

@@ -15,14 +15,14 @@ from import_helpers import load_module
 
 runner = load_module("run_rtf_measurement", SCRIPTS / "run_rtf_measurement.py")
 
-_MODULE_NAMES_ADDED = ("run_rtf_measurement", "voice_text", "import_helpers")
+_MODULE_NAMES_ADDED = ("run_rtf_measurement", "voice_text", "import_helpers", "rocm_userspace")
 
 
 def tearDownModule():
-    # Remove exactly what this module added: one occurrence of each path entry
-    # and the module names it loaded. Discovery imports every test module
-    # before any test runs, so this teardown never starves a later module of
-    # an entry it is still importing.
+    # Remove exactly what this module added — one occurrence of each path
+    # entry and the module names it loaded. Discovery imports every test
+    # module before any test runs, so a teardown never starves a later
+    # module of an entry it is still importing.
     for entry in (_TESTS_ENTRY, _SCRIPTS_ENTRY):
         if entry in sys.path:
             sys.path.remove(entry)
