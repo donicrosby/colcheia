@@ -1,2 +1,6 @@
 # Raw conformance tensors and JSON summaries (regenerable, never committed).
 results/raw/
+
+# The voice fixtures' audio is committed input: the exception to the root rule that keeps audio out of git.
+!golden/voice/*/*.flac
+!golden/voice/*/*.wav
