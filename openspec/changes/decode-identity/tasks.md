@@ -78,7 +78,7 @@ the last item.
 
 ## 2. The fixtures (CPU-only generation)
 
-- [ ] 2.1 `make_golden.py` gains a voice path: derive the waveform, frontend mel
+- [x] 2.1 `make_golden.py` gains a voice path: derive the waveform, frontend mel
   and encoder outputs from each committed audio, run the fp32 and f16 reference
   greedy decodes, assert every derived sha256, and apply the acceptance rule (fp32
   ends at the end token and covers the transcript — zero uncovered words under the
@@ -87,7 +87,7 @@ the last item.
   Gate: `git grep -n 'voice' main -- crates/colcheia-whisper/scripts/make_golden.py`
   (exit 1 today).
 
-- [ ] 2.2 Commit the human fixture `golden/voice/librispeech-scarlet-letter/`: the
+- [x] 2.2 Commit the human fixture `golden/voice/librispeech-scarlet-letter/`: the
   clip `1221-135767-0000` FLAC (md5-verified archive), `mel_input_f16.npy`,
   `decoder_greedy_fp32.npy`, `decoder_greedy_f16.npy`, `transcript.txt`, and the
   provenance voice section (source, CC BY 4.0 attribution, LibriVox public-domain
@@ -96,7 +96,7 @@ the last item.
   Gate: `git cat-file -e main:crates/colcheia-whisper/golden/voice/librispeech-scarlet-letter/mel_input_f16.npy`
   (fails today).
 
-- [ ] 2.3 Make the synthesized audio once (the fixed Pride and Prejudice text,
+- [x] 2.3 Make the synthesized audio once (the fixed Pride and Prejudice text,
   voice `af_heart`, speed 1.0), commit `golden/voice/kokoro-pride-and-prejudice/`
   (the returned WAV, `mel_input_f16.npy`, both greedy-id arrays, `transcript.txt`)
   and its provenance (model and Apache-2.0, service image digest, voice, speed,
@@ -105,7 +105,7 @@ the last item.
   Gate: `git cat-file -e main:crates/colcheia-whisper/golden/voice/kokoro-pride-and-prejudice/mel_input_f16.npy`
   (fails today).
 
-- [ ] 2.4 The regeneration asserts every voice hash and the recorded coverage
+- [x] 2.4 The regeneration asserts every voice hash and the recorded coverage
   figures, recomputing them from the regenerated decode, and stops on drift; the
   synthetic set's arrays and provenance stay byte-identical; a host test pins the
   stop on an altered hash.
