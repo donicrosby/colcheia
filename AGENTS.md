@@ -37,6 +37,13 @@
 - Mark every external-behaviour claim in a spec or a result as VERIFIED (source
   named, read at a tag) or ASSUMED (needs a run to confirm).
 
+## Code layout
+
+- An algorithm that is not specific to one model lives in its own crate or in a
+  shared utility, never inside a model's crate, so every model can reuse it. A
+  model's crate keeps only what is specific to that model.
+- A shared crate or utility names no model and depends on no model's crate.
+
 ## Benchmarks
 
 - Benchmarks run on the local Strix Halo inside a ROCm container, started through
