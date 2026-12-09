@@ -25,9 +25,9 @@ pub use provenance::{
 };
 
 pub use decoder::{
-    decode_transcript, greedy_decode, greedy_decode_with_length, whisper_tokenizer, CacheError,
-    DecoderPositions, KVCache, MultiHeadAttention, WhisperDecoder, WhisperDecoderBlock,
-    WhisperTokenizer,
+    decode_transcript, greedy_decode, greedy_decode_observed, greedy_decode_with_length,
+    whisper_tokenizer, CacheError, DecoderPositions, KVCache, MultiHeadAttention, WhisperDecoder,
+    WhisperDecoderBlock, WhisperTokenizer,
 };
 
 pub use encoder::{

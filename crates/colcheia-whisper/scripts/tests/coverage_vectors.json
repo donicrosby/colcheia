@@ -1,0 +1,20 @@
+[
+  {
+    "uid": "1221-135767-0000",
+    "transcript": "HESTER PRYNNE WENT ONE DAY TO THE MANSION OF GOVERNOR BELLINGHAM WITH A PAIR OF GLOVES WHICH SHE HAD FRINGED AND EMBROIDERED TO HIS ORDER AND WHICH WERE TO BE WORN ON SOME GREAT OCCASION OF STATE FOR THOUGH THE CHANCES OF A POPULAR ELECTION HAD CAUSED THIS FORMER RULER TO DESCEND A STEP OR TWO FROM THE HIGHEST RANK HE STILL HELD AN HONOURABLE AND INFLUENTIAL PLACE AMONG THE COLONIAL MAGISTRACY",
+    "decoded": "hester prynne went one day to the mansion of governor bellingham with a pair of gloves which he had fringed and embroidered to his order and which were to be worn on some great occasion of state for though the chances of a popular election had caused this former ruler to descend a step or two from the highest rank he still held an honourable and influential place among the colonial magistracy",
+    "expected": {"covered": 72, "exact_matches": 71, "substitutions": 1, "uncovered": 0, "insertions": 0, "closing_matches": true, "accepted": true}
+  },
+  {
+    "uid": "4507-16021-0047",
+    "transcript": "YESTERDAY YOU WERE TREMBLING FOR A HEALTH THAT IS DEAR TO YOU TO DAY YOU FEAR FOR YOUR OWN TO MORROW IT WILL BE ANXIETY ABOUT MONEY THE DAY AFTER TO MORROW THE DIATRIBE OF A SLANDERER THE DAY AFTER THAT THE MISFORTUNE OF SOME FRIEND THEN THE PREVAILING WEATHER THEN SOMETHING THAT HAS BEEN BROKEN OR LOST THEN A PLEASURE WITH WHICH YOUR CONSCIENCE AND YOUR VERTEBRAL COLUMN REPROACH YOU AGAIN THE COURSE OF PUBLIC AFFAIRS",
+    "decoded": "Yesterday you were trembling for a health that is dear to you. Today you fear for your own. Tomorrow it will be anxiety about money. The day after tomorrow the diatribe of a slanderer. The day after that the misfortune of some friend. Then the prevailing weather. Then something that has been broken or lost.",
+    "expected": {"covered": 55, "exact_matches": 52, "substitutions": 3, "uncovered": 22, "insertions": 0, "closing_matches": false, "accepted": false}
+  },
+  {
+    "uid": "4077-13754-0012",
+    "transcript": "THIS MEANT THAT FOR AN ALLEGED MISDEMEANOR FOR WHICH CONGRESS PRESCRIBED A MAXIMUM PENALTY OF SIX MONTHS IMPRISONMENT AND A FINE OF THREE HUNDRED DOLLARS A MAN MIGHT BE IMPRISONED FOR LIFE AYE FOR MANY TERMS OF A MAN'S NATURAL LIFE DID THE COURT'S POWER TO ENFORCE ITS SENTENCES EXTEND SO FAR AND MIGHT BE FINED MILLIONS OF DOLLARS",
+    "decoded": "This meant that for an alleged misdemeanor, for which Congress prescribed a maximum penalty of six months' imprisonment and a fine of $300, a man might be imprisoned for life, aye, for many terms of a man's natural life, did the court's power to enforce its sentences extend so far, and might be fined millions of dollars.",
+    "expected": {"covered": 60, "exact_matches": 60, "substitutions": 0, "uncovered": 0, "insertions": 0, "closing_matches": true, "accepted": true}
+  }
+]

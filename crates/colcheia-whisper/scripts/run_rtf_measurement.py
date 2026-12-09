@@ -2,6 +2,7 @@
 """Run interleaved, guarded encoder-line RTF measurements on the host."""
 
 import argparse
+import hashlib
 import json
 import os
 import queue
@@ -13,6 +14,8 @@ import threading
 import time
 from pathlib import Path
 
+from voice_text import word_agreement
+
 ROOT = Path(__file__).resolve().parents[3]
 CRATE = ROOT / "crates" / "colcheia-whisper"
 IMAGE_CANDIDATE = os.environ.get(
@@ -20,16 +23,13 @@ IMAGE_CANDIDATE = os.environ.get(
     "ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697",
 )
 IMAGE_BASELINE = os.environ.get("SPEAKEASY_IMAGE", "ghcr.io/donicrosby/speakeasy:rocm")
-CHECKPOINT = Path(os.environ["WHISPER_CHECKPOINT_HOST"]).resolve()
-CACHE = Path(os.environ["WHISPER_CACHE_HOST"]).resolve()
-TARGET = Path(os.environ["WHISPER_TARGET_HOST"]).resolve()
-GPU_GROUP = os.environ["WHISPER_GPU_GID"]
-GPU_SYSFS = Path(os.environ.get("WHISPER_GPU_SYSFS", "/sys/class/drm/card1/device"))
-MEMBERSHIP = os.environ.get("SPEAKEASY_MODELS_VOLUME", "speakeasy_speakeasy_models")
-RTF_BINARY = os.environ.get("WHISPER_RTF_BINARY", "/target/release/whisper-rtf")
-BUILD_PROFILE = os.environ.get("WHISPER_RTF_PROFILE", "release")
+CHECKPOINT = CACHE = TARGET = None
+GPU_GROUP = None
+GPU_SYSFS = Path("/sys/class/drm/card1/device")
+MEMBERSHIP = "speakeasy_speakeasy_models"
+RTF_BINARY = "/target/release/whisper-rtf"
+BUILD_PROFILE = "release"
 RAW = CRATE / "results" / "raw" / "rtf-host"
-RAW.mkdir(parents=True, exist_ok=True)
 
 GPU_TENANTS = ["comfyui", "lemonade-server", "speakeasy", "insanely-fast-whisper-rocm"]
 CANDIDATE_NAME = f"colcheia-rtf-candidate-{os.getpid()}"
@@ -39,6 +39,180 @@ MAX_GTT_BATCH1 = 6 * 1024**3
 MAX_GTT_BATCH16 = 32 * 1024**3
 MAX_RSS_BATCH16 = 34 * 1024**3
 SAMPLE_SECONDS = 1.0
+
+def runtime_settings():
+    """Read paths supplied by the caller when a measurement actually starts."""
+    return {
+        "checkpoint": Path(os.environ["WHISPER_CHECKPOINT_HOST"]).resolve(),
+        "cache": Path(os.environ["WHISPER_CACHE_HOST"]).resolve(),
+        "target": Path(os.environ["WHISPER_TARGET_HOST"]).resolve(),
+        "gpu_group": os.environ["WHISPER_GPU_GID"],
+        "gpu_sysfs": Path(os.environ.get("WHISPER_GPU_SYSFS", "/sys/class/drm/card1/device")),
+        "membership": os.environ.get("SPEAKEASY_MODELS_VOLUME", "speakeasy_speakeasy_models"),
+        "rtf_binary": os.environ.get("WHISPER_RTF_BINARY", "/target/release/whisper-rtf"),
+        "build_profile": os.environ.get("WHISPER_RTF_PROFILE", "release"),
+        "raw": CRATE / "results" / "raw" / "rtf-host",
+    }
+
+
+def configure_runner(settings):
+    global CHECKPOINT, CACHE, TARGET, GPU_GROUP, GPU_SYSFS, MEMBERSHIP, RTF_BINARY, BUILD_PROFILE, RAW
+    CHECKPOINT = settings["checkpoint"]
+    CACHE = settings["cache"]
+    TARGET = settings["target"]
+    GPU_GROUP = settings["gpu_group"]
+    GPU_SYSFS = settings["gpu_sysfs"]
+    MEMBERSHIP = settings["membership"]
+    RTF_BINARY = settings["rtf_binary"]
+    BUILD_PROFILE = settings["build_profile"]
+    RAW = settings["raw"]
+    RAW.mkdir(parents=True, exist_ok=True)
+
+
+def reference_suppression():
+    provenance = json.loads((CRATE / "golden" / "PROVENANCE.json").read_text(encoding="utf-8"))
+    decoder = provenance["decoder"]
+    return {
+        "suppress_tokens": [int(token) for token in decoder["suppress_tokens"]],
+        "begin_suppress_tokens": [int(token) for token in decoder["begin_suppress_tokens"]],
+        "eos_token_id": 50257,
+        "forced_prefix": [int(token) for token in decoder["forced_prefix"]],
+    }
+
+
+def effective_generated_bound(max_length, prefix_length):
+    start_step = max(prefix_length - 1, 0)
+    return min(max_length // 2, max_length - start_step)
+
+
+def assert_baseline_layout(returned_ids, forced_prefix):
+    """Accept generated-only ids and refuse prompt-led or start-token-led layouts."""
+    returned = [int(token) for token in returned_ids]
+    prefix = [int(token) for token in forced_prefix]
+    if len(returned) >= len(prefix) and returned[:len(prefix)] == prefix:
+        layout = "contains the forced prompt"
+    elif prefix and returned and returned[0] == prefix[-1]:
+        layout = "starts with the start token"
+    else:
+        return returned
+    raise ValueError(f"baseline returned sequence {layout}; first eight ids: {returned[:8]}")
+
+
+def token_identity(candidate_ids, baseline_ids, eos_token_id=50257, candidate_stop="eos", baseline_stop="eos"):
+    """Compare transcriptions, keeping stop causes separate from identity."""
+    candidate = [int(token) for token in candidate_ids]
+    baseline = [int(token) for token in baseline_ids]
+    candidate_transcription = candidate[:-1] if candidate and candidate[-1] == eos_token_id else candidate
+    baseline_transcription = baseline
+    leading = 0
+    for candidate_id, baseline_id in zip(candidate_transcription, baseline_transcription):
+        if candidate_id != baseline_id:
+            break
+        leading += 1
+    difference = None
+    if leading < len(candidate_transcription) and leading < len(baseline_transcription):
+        difference = {"index": leading, "candidate_id": candidate_transcription[leading],
+                      "baseline_id": baseline_transcription[leading]}
+    return {
+        "identical": candidate_transcription == baseline_transcription,
+        "identical_leading": leading,
+        "first_difference": difference,
+        "candidate_stop": candidate_stop,
+        "baseline_stop": baseline_stop,
+        "candidate_transcription_ids": candidate_transcription,
+        "baseline_transcription_ids": baseline_transcription,
+    }
+
+
+def decode_token_identity(candidate_sample, baseline_sample, eos_token_id):
+    """Compare one pair of arm samples and retain their individual stop reasons."""
+    result = token_identity(
+        candidate_sample["token_ids"],
+        baseline_sample["token_ids"],
+        eos_token_id,
+        candidate_sample["stop"],
+        baseline_sample["stop"],
+    )
+    result.pop("candidate_transcription_ids")
+    result.pop("baseline_transcription_ids")
+    return result
+
+
+def resolve_fixture_path(crate_root, fixture=None):
+    """Resolve the default synthetic mel or a named voice fixture mel."""
+    if not fixture:
+        return crate_root / "golden" / "mel_input_f16.npy"
+    if Path(fixture).name != fixture or fixture in {".", ".."}:
+        raise ValueError("fixture name must be one path component")
+    return crate_root / "golden" / "voice" / fixture / "mel_input_f16.npy"
+
+
+def fixture_transcript(crate_root, fixture):
+    """Read the selected voice fixture's committed transcript."""
+    if not fixture:
+        raise ValueError("text agreement requires a voice fixture")
+    return (crate_root / "golden" / "voice" / fixture / "transcript.txt").read_text(encoding="utf-8")
+
+
+def suppression_hashes(token_ids):
+    payload = json.dumps(list(token_ids), separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def require_suppression_parity(ready, reference):
+    mismatches = []
+    for name in ("suppress_tokens", "begin_suppress_tokens"):
+        expected = reference[name]
+        expected_hash = suppression_hashes(expected)
+        actual_hash = ready.get(f"{name}_sha256")
+        actual_len = ready.get(f"{name}_len")
+        if actual_hash != expected_hash or actual_len != len(expected):
+            mismatches.append(
+                f"{name} mismatch: baseline len={actual_len} sha256={actual_hash}; "
+                f"reference len={len(expected)} sha256={expected_hash}"
+            )
+    if mismatches:
+        raise RuntimeError("baseline suppression parity refused: " + "; ".join(mismatches))
+
+
+def summarize_baseline_bound(generated, ready):
+    """Attach the library's effective generated bound and derived stop reason."""
+    bound = int(ready["effective_generated_bound"])
+    return {
+        "generated": generated,
+        "effective_generated_bound": bound,
+        "stop": "max_length" if generated >= bound else "eos",
+    }
+
+
+def first_difference_diagnostic(candidate_diagnostic, baseline_diagnostic, identity, radius=1):
+    difference = identity["first_difference"]
+    if difference is None:
+        return {"first_difference": None, "neighborhood": []}
+    center = difference["index"]
+    neighborhood = []
+    for index in range(max(0, center - radius), center + radius + 1):
+        row = {"index": index}
+        for arm, diagnostic in (("candidate", candidate_diagnostic), ("baseline", baseline_diagnostic)):
+            leading = diagnostic.get("leading", [])
+            if index >= len(leading):
+                row[arm] = None
+                continue
+            row[arm] = leading[index]
+        neighborhood.append(row)
+    return {"first_difference": difference, "neighborhood": neighborhood}
+
+
+def run_first_difference_diagnostic(candidate, baseline, identity, batch=1, memory_budget=None):
+    """Request diagnostic operations only after timed calls have completed."""
+    differences = [item for item in identity if item["first_difference"] is not None]
+    if not differences:
+        return {"first_difference": None, "neighborhood": []}
+    first = differences[0]
+    candidate_diagnostic = candidate.call("diagnostic", batch, memory_budget)
+    baseline_diagnostic = baseline.call("diagnostic", batch, memory_budget)
+    return first_difference_diagnostic(candidate_diagnostic, baseline_diagnostic, first)
+
 
 
 def container_rss(container_name, container_pid):
@@ -233,7 +407,7 @@ def append_jsonl(value):
         os.fsync(handle.fileno())
 
 
-def container_command(name, image, batch_memory, command, candidate, autotune_log=False, line="encoder"):
+def container_command(name, image, batch_memory, command, candidate, autotune_log=False, line="encoder", relative_mel="golden/mel_input_f16.npy"):
     docker = [
         "docker", "run", "--rm", "-i", "--name", name,
         "--network", "none",
@@ -247,7 +421,7 @@ def container_command(name, image, batch_memory, command, candidate, autotune_lo
         "-v", f"{TARGET}:/target:ro",
         "-v", f"{RAW}:/out",
         "-e", "WHISPER_CHECKPOINT=/checkpoint",
-        "-e", "WHISPER_GOLDEN_INPUT=/repo/crates/colcheia-whisper/golden/mel_input_f16.npy",
+        "-e", f"WHISPER_GOLDEN_INPUT=/repo/crates/colcheia-whisper/{relative_mel}",
         "-e", "XDG_CACHE_HOME=/cache",
     ]
     if candidate:
@@ -269,9 +443,9 @@ def container_command(name, image, batch_memory, command, candidate, autotune_lo
 
 
 class Service:
-    def __init__(self, name, image, memory, candidate, autotune_log=False, line="encoder"):
+    def __init__(self, name, image, memory, candidate, autotune_log=False, line="encoder", relative_mel="golden/mel_input_f16.npy"):
         self.name = name
-        command = container_command(name, image, memory, None, candidate, autotune_log, line)
+        command = container_command(name, image, memory, None, candidate, autotune_log, line, relative_mel)
         self.process = subprocess.Popen(
             command,
             stdin=subprocess.PIPE,
@@ -426,6 +600,7 @@ def render_markdown(result):
 
 
 def main_encoder():
+    configure_runner(runtime_settings())
     run_id = f"run-{int(time.time())}-{os.getpid()}"
     build_record = {
         "kind": "measurement_setup",
@@ -528,54 +703,55 @@ def main_encoder():
             candidate.close()
 
 
-def main_decode(line):
-    """The decoder line: the candidate (encoder + greedy decoder) against the
-    CTranslate2 greedy transcription of the same mel, interleaved, one session."""
+def main_decode(line, fixture=None):
+    """Interleave timed decodes, then run an untimed diagnostic if needed."""
+    configure_runner(runtime_settings())
+    golden_input = resolve_fixture_path(CRATE, fixture)
+    if not golden_input.is_file():
+        raise FileNotFoundError(f"fixture mel does not exist: {golden_input}")
+    relative_mel = str(golden_input.relative_to(CRATE))
+    reference = reference_suppression()
     run_id = f"run-{int(time.time())}-{os.getpid()}"
-    build_record = {
-        "kind": "measurement_setup",
-        "line": "decode",
-        "run_id": run_id,
-        "candidate_image": IMAGE_CANDIDATE,
-        "baseline_image": IMAGE_BASELINE,
-        "candidate_checkpoint_sha256": Path(os.environ.get("WHISPER_CHECKPOINT_SHA", "")).read_text().strip()
-        if os.environ.get("WHISPER_CHECKPOINT_SHA") else None,
-        "candidate_build_profile": BUILD_PROFILE,
-        "baseline_decode": "greedy (beam_size=1)",
-        "baseline_prompt_policy": "the candidate's forced prefix (sot, language, task, no-timestamps), read from faster_whisper.tokenizer.Tokenizer",
-        "warmups": 10,
-        "timed_repetitions": 5,
-    }
-    append_jsonl(build_record)
-    candidate = None
-    baseline = None
+    append_jsonl({"kind": "measurement_setup", "line": "decode", "run_id": run_id,
+                  "fixture": fixture or "synthetic", "fixture_mel": relative_mel,
+                  "candidate_image": IMAGE_CANDIDATE, "baseline_image": IMAGE_BASELINE,
+                  "candidate_build_profile": BUILD_PROFILE, "warmups": 10, "timed_repetitions": 5})
+    candidate = baseline = None
     try:
-        candidate = Service(CANDIDATE_NAME, IMAGE_CANDIDATE, "12g", True, line=line)
-        baseline = Service(BASELINE_NAME, IMAGE_BASELINE, "12g", False, line=line)
+        candidate = Service(CANDIDATE_NAME, IMAGE_CANDIDATE, "12g", True,
+                            line=line, relative_mel=relative_mel)
+        baseline = Service(BASELINE_NAME, IMAGE_BASELINE, "12g", False,
+                           line=line, relative_mel=relative_mel)
         if baseline.metadata.get("decode") != "greedy":
             raise RuntimeError(f"baseline decode contract mismatch: {baseline.metadata}")
+        require_suppression_parity(baseline.metadata, reference)
+        bound = baseline.metadata["effective_generated_bound"]
         candidate.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
         baseline.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
 
         candidate_totals, candidate_encoder, candidate_decoder = [], [], []
         baseline_totals = []
+        samples = []
         excluded_repetitions = []
         for repetition in range(1, 6):
             candidate_snapshot = snapshot("candidate", 1, repetition, excluded={CANDIDATE_NAME})
             c = candidate.call("decode", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
             declines = c.get("decline_count", 0)
             layernorm_declines = c.get("layernorm_decline_count", 0)
-            append_jsonl({"kind": "timing", "arm": "candidate", "line": "decode", "batch": 1, "repetition": repetition,
+            candidate_sample = {"token_ids": c["token_ids"], "generated": c["generated"],
+                                "last_token_id": c["last_token_id"], "stop": c["stop"],
+                                "baseline_effective_generated_bound": bound,
+                                "transcript": c.get("transcript", "")}
+            append_jsonl({"kind": "timing", "arm": "candidate", "line": "decode", "batch": 1,
+                          "repetition": repetition, **candidate_sample,
                           "encoder_seconds": c["encoder_seconds"], "decoder_seconds": c["decoder_seconds"],
-                          "total_seconds": c["total_seconds"], "generated": c["generated"],
-                          "decline_count": declines, "layernorm_decline_count": layernorm_declines,
+                          "total_seconds": c["total_seconds"], "decline_count": declines,
+                          "layernorm_decline_count": layernorm_declines,
                           "watchdog_peak": c.get("watchdog_peak"), "snapshot": candidate_snapshot})
-            # The routine's figures come only from zero-decline repetitions; a
-            # repetition with a decline is recorded with its count and excluded.
             if declines or layernorm_declines:
-                excluded_repetitions.append({"arm": "candidate", "line": "decode", "batch": 1, "repetition": repetition,
-                                             "total_seconds": c["total_seconds"], "decline_count": declines,
-                                             "layernorm_decline_count": layernorm_declines})
+                excluded_repetitions.append({"arm": "candidate", "line": "decode", "batch": 1,
+                                             "repetition": repetition, "total_seconds": c["total_seconds"],
+                                             "decline_count": declines, "layernorm_decline_count": layernorm_declines})
             else:
                 candidate_totals.append(c["total_seconds"])
                 candidate_encoder.append(c["encoder_seconds"])
@@ -583,50 +759,72 @@ def main_decode(line):
 
             baseline_snapshot = snapshot("baseline", 1, repetition, excluded={BASELINE_NAME})
             b = baseline.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
-            append_jsonl({"kind": "timing", "arm": "baseline", "line": "decode", "batch": 1, "repetition": repetition,
-                          "elapsed_seconds": b["elapsed_seconds"], "generated": b.get("generated"),
-                          "watchdog_peak": b.get("watchdog_peak"), "snapshot": baseline_snapshot})
+            baseline_ids = assert_baseline_layout(b["token_ids"], reference["forced_prefix"])
+            baseline_summary = summarize_baseline_bound(b["generated"], baseline.metadata)
+            baseline_sample = {"token_ids": baseline_ids, "generated": b["generated"],
+                               "last_token_id": b["last_token_id"], "stop": baseline_summary["stop"],
+                               "effective_generated_bound": baseline_summary["effective_generated_bound"],
+                               "transcript": b.get("transcript", "")}
+            append_jsonl({"kind": "timing", "arm": "baseline", "line": "decode", "batch": 1,
+                          "repetition": repetition, **baseline_sample,
+                          "elapsed_seconds": b["elapsed_seconds"], "watchdog_peak": b.get("watchdog_peak"),
+                          "snapshot": baseline_snapshot})
             baseline_totals.append(b["elapsed_seconds"])
+            samples.append((candidate_sample, baseline_sample))
+
+        identities = []
+        for candidate_sample, baseline_sample in samples:
+            identity = decode_token_identity(candidate_sample, baseline_sample, reference["eos_token_id"])
+            identities.append(identity)
+            append_jsonl({"kind": "token_identity", "candidate": candidate_sample,
+                          "baseline": baseline_sample, "result": identity})
 
         launch_snapshot = snapshot("candidate_launchcount", 1, 1, excluded={CANDIDATE_NAME})
         launch = candidate.call("launchcount", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
         append_jsonl({"kind": "launch_count", "data": launch, "snapshot": launch_snapshot})
 
-        baseline_versions = {
-            "ctranslate2": baseline.metadata.get("ctranslate2"),
-            "faster_whisper": baseline.metadata.get("faster_whisper"),
-            "torch": baseline.metadata.get("torch"),
-            "hip": baseline.metadata.get("hip"),
-            "prompt": baseline.metadata.get("prompt"),
-        }
+        diagnostic = run_first_difference_diagnostic(
+            candidate, baseline, identities, 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1)
+        )
+        append_jsonl({"kind": "first_difference_diagnostic", **diagnostic})
+
+        baseline_versions = {key: baseline.metadata.get(key)
+                             for key in ("ctranslate2", "faster_whisper", "torch", "hip", "prompt")}
         baseline.close()
         baseline = None
-
         if not candidate_totals:
-            raise RuntimeError(
-                "every candidate repetition recorded a decline; there is no "
-                f"zero-decline routine figure (excluded: {excluded_repetitions})"
-            )
+            raise RuntimeError(f"every candidate repetition recorded a decline: {excluded_repetitions}")
         ratio = median(candidate_totals) / median(baseline_totals)
+        text_agreement = None
+        if fixture:
+            transcript = fixture_transcript(CRATE, fixture)
+            text_agreement = [
+                {
+                    "candidate": word_agreement(transcript, candidate_sample["transcript"]),
+                    "baseline": word_agreement(transcript, baseline_sample["transcript"]),
+                }
+                for candidate_sample, baseline_sample in samples
+            ]
         result = {
-            "run_id": run_id,
-            "line": "decode",
-            "candidate": {
-                "image": IMAGE_CANDIDATE,
-                "hip": "7.13.26183",
-                "total_seconds": {"min": min(candidate_totals), "median": median(candidate_totals), "repetitions": candidate_totals},
-                "encoder_seconds": {"min": min(candidate_encoder), "median": median(candidate_encoder), "repetitions": candidate_encoder},
-                "decoder_seconds": {"min": min(candidate_decoder), "median": median(candidate_decoder), "repetitions": candidate_decoder},
-                "rtf_median": median(candidate_totals) / 30.0,
-            },
+            "run_id": run_id, "line": "decode", "fixture": fixture or "synthetic",
+            "candidate": {"image": IMAGE_CANDIDATE, "hip": "7.13.26183",
+                          "total_seconds": {"min": min(candidate_totals), "median": median(candidate_totals),
+                                            "repetitions": candidate_totals},
+                          "encoder_seconds": {"min": min(candidate_encoder), "median": median(candidate_encoder),
+                                              "repetitions": candidate_encoder},
+                          "decoder_seconds": {"min": min(candidate_decoder), "median": median(candidate_decoder),
+                                              "repetitions": candidate_decoder},
+                          "rtf_median": median(candidate_totals) / 30.0},
             "baseline": {"image": IMAGE_BASELINE, **baseline_versions,
                          "min_seconds": min(baseline_totals), "median_seconds": median(baseline_totals),
-                         "rtf_median": median(baseline_totals) / 30.0, "repetitions_seconds": baseline_totals},
+                         "rtf_median": median(baseline_totals) / 30.0,
+                         "repetitions_seconds": baseline_totals, "effective_generated_bound": bound},
+            "token_identity": identities, "first_difference_diagnostic": diagnostic,
+            "text_agreement": text_agreement,
             "ratio_candidate_over_baseline": ratio,
             "ratio_by_minima": min(candidate_totals) / min(baseline_totals),
             "decision_rule": "worth building" if ratio < 2.0 else "ASSESS",
-            "excluded_repetitions": excluded_repetitions,
-            "launch_count": launch,
+            "excluded_repetitions": excluded_repetitions, "launch_count": launch,
         }
         (RAW / "decode-timing-summary.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
         print(json.dumps(result, sort_keys=True))
@@ -640,9 +838,10 @@ def main_decode(line):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--line", choices=["encoder", "decode"], default="encoder")
+    parser.add_argument("--fixture", default=None)
     args = parser.parse_args()
     if args.line == "decode":
-        main_decode(args.line)
+        main_decode(args.line, args.fixture)
     else:
         main_encoder()
 
@@ -651,6 +850,7 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        append_jsonl({"kind": "runner_error", "error": str(error)})
+        if "RAW" in globals():
+            append_jsonl({"kind": "runner_error", "error": str(error)})
         print(f"measurement stopped: {error}", file=sys.stderr)
         raise SystemExit(2)
