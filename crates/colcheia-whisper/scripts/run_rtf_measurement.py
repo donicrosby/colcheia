@@ -177,7 +177,7 @@ def require_suppression_parity(ready, reference):
 
 def summarize_baseline_bound(generated, ready):
     """Attach the library's effective generated bound and derived stop reason."""
-    bound = int(ready.get("effective_generated_bound", DEFAULT_MAX_LENGTH))
+    bound = int(ready["effective_generated_bound"])
     return {
         "generated": generated,
         "effective_generated_bound": bound,
