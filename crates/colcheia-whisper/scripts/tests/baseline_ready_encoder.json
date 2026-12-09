@@ -1,0 +1,1 @@
+{"ctranslate2": "4.8.2", "cuda_available": false, "event": "ready", "faster_whisper": "1.2.1", "hip": "7.16.26385", "input_dtype": "float32", "input_shape": [128, 3000], "model_snapshot": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf", "torch": "2.14.0+rocm10.1.0"}
