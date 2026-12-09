@@ -1,0 +1,1 @@
+{"event":"decode_sample","encoder_seconds":0.5,"decoder_seconds":1.5,"total_seconds":2,"generated":4,"token_ids":[5,6,7,8],"per_step_seconds":0.375,"tokens_per_second":2.6666666666666665,"stop":"eos","transcript":"transcript","decline_count":2,"layernorm_decline_count":1}

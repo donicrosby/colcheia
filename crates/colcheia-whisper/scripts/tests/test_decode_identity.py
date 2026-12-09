@@ -18,6 +18,7 @@ voice_text = load_module("voice_text", SCRIPTS / "voice_text.py")
 runner = load_module("run_rtf_measurement", SCRIPTS / "run_rtf_measurement.py")
 BASELINE_PATH = SCRIPTS / "rtf_baseline.py"
 VECTORS_PATH = SCRIPTS / "tests" / "coverage_vectors.json"
+CANDIDATE_SAMPLE_PATH = SCRIPTS / "tests" / "candidate_decode_sample.json"
 
 
 class CoverageRuleTests(unittest.TestCase):
@@ -46,6 +47,46 @@ class CoverageRuleTests(unittest.TestCase):
 
     def test_decode_word_agreement_is_the_shared_function(self):
         self.assertIs(runner.word_agreement, voice_text.word_agreement)
+
+
+class DecodeSampleTests(unittest.TestCase):
+    def test_candidate_reply_file_produces_timing_sample(self):
+        reply = json.loads(CANDIDATE_SAMPLE_PATH.read_text(encoding="utf-8"))
+
+        sample = runner.candidate_decode_sample(reply, 224)
+
+        self.assertTrue(
+            {"token_ids", "generated", "last_token_id", "stop"}.issubset(sample)
+        )
+        self.assertEqual(sample["token_ids"], [5, 6, 7, 8])
+        self.assertEqual(sample["generated"], 4)
+        self.assertEqual(sample["last_token_id"], 8)
+        self.assertEqual(sample["stop"], "eos")
+        self.assertEqual(sample["baseline_effective_generated_bound"], 224)
+        self.assertEqual(sample["transcript"], "transcript")
+
+    def test_candidate_last_token_id_tracks_ids_with_eos_without_eos_and_empty(self):
+        cases = (([1, 50257], 50257), ([1, 2], 2), ([], None))
+        for token_ids, expected in cases:
+            with self.subTest(token_ids=token_ids):
+                sample = runner.candidate_decode_sample(
+                    {"token_ids": token_ids, "generated": len(token_ids), "stop": "eos"},
+                    224,
+                )
+                self.assertEqual(sample["last_token_id"], expected)
+
+    def test_baseline_last_token_id_tracks_ids_with_eos_without_eos_and_empty(self):
+        summary = {"effective_generated_bound": 224, "stop": "eos"}
+        cases = (([1, 50257], 50257), ([1, 2], 2), ([], None))
+        for token_ids, expected in cases:
+            with self.subTest(token_ids=token_ids):
+                sample = runner.baseline_decode_sample(
+                    {"token_ids": token_ids, "generated": len(token_ids)}, summary
+                )
+                self.assertTrue(
+                    {"token_ids", "generated", "last_token_id", "stop"}.issubset(sample)
+                )
+                self.assertEqual(sample["last_token_id"], expected)
 
 
 class TokenIdentityTests(unittest.TestCase):
@@ -174,6 +215,12 @@ class FixtureAndProtocolTests(unittest.TestCase):
         self.assertEqual(sample["last_token_id"], 11)
         self.assertEqual(sample["stop"], "eos")
         self.assertEqual(sample["transcript"], "test transcript")
+        summary = runner.summarize_baseline_bound(
+            sample["generated"], {"effective_generated_bound": ready["effective_generated_bound"]}
+        )
+        baseline_sample = runner.baseline_decode_sample(sample, summary)
+        self.assertEqual(baseline_sample["last_token_id"], 11)
+        self.assertEqual(baseline_sample["effective_generated_bound"], 224)
 
         diagnostic = next(event for event in emitted if event.get("event") == "diagnostic")
         self.assertEqual(diagnostic["token_ids"], [10, 11])

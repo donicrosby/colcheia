@@ -1293,6 +1293,11 @@ mod tests {
         assert_eq!(json["layernorm_decline_count"], 1);
         assert_eq!(json["generated"], 4);
         assert_eq!(json["token_ids"], serde_json::json!([5, 6, 7, 8]));
+        let serialized = format!("{}\n", sample.json());
+        assert_eq!(
+            serialized.as_bytes(),
+            include_bytes!("../../scripts/tests/candidate_decode_sample.json")
+        );
     }
 
     #[test]
