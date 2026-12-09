@@ -20,6 +20,21 @@ BASELINE_PATH = SCRIPTS / "rtf_baseline.py"
 VECTORS_PATH = SCRIPTS / "tests" / "coverage_vectors.json"
 CANDIDATE_SAMPLE_PATH = SCRIPTS / "tests" / "candidate_decode_sample.json"
 
+_PATH_ENTRIES_ADDED = (str(SCRIPTS / "tests"), str(SCRIPTS))
+_MODULE_NAMES_ADDED = ("run_rtf_measurement", "voice_text", "import_helpers")
+
+
+def tearDownModule():
+    # Remove exactly what this module added — one occurrence of each path
+    # entry and the module names it loaded. Discovery imports every test
+    # module before any test runs, so a teardown never starves a later
+    # module of an entry it is still importing.
+    for entry in _PATH_ENTRIES_ADDED:
+        if entry in sys.path:
+            sys.path.remove(entry)
+    for name in _MODULE_NAMES_ADDED:
+        sys.modules.pop(name, None)
+
 
 class CoverageRuleTests(unittest.TestCase):
     def test_currency_apostrophe_and_number_fold(self):
@@ -291,9 +306,18 @@ class FixtureAndProtocolTests(unittest.TestCase):
             "numpy": numpy,
             "torch": torch,
         }
+        scripts_dir = str(BASELINE_PATH.parent)
+        added_path = scripts_dir not in sys.path
         with patch.dict(sys.modules, modules):
             baseline = load_module("rtf_baseline_test", BASELINE_PATH)
+        if added_path:
+            self.addCleanup(self._remove_added_path_entry, scripts_dir)
         return baseline, modules
+
+    @staticmethod
+    def _remove_added_path_entry(entry):
+        if entry in sys.path:
+            sys.path.remove(entry)
 
     def test_baseline_stop_is_derived_from_library_bound(self):
         baseline, _ = self.load_baseline()
@@ -390,12 +414,48 @@ class FixtureAndProtocolTests(unittest.TestCase):
         ])
         self.assertEqual(result["first_difference"]["index"], 0)
 
-    def test_runner_import_does_not_read_measurement_environment_or_make_raw_dir(self):
-        self.assertIsNone(runner.CHECKPOINT)
-        self.assertIsNone(runner.CACHE)
-        self.assertIsNone(runner.TARGET)
-        self.assertIsNone(runner.GPU_GROUP)
-        self.assertFalse(runner.RAW.exists())
+    def test_runner_import_creates_nothing_and_reads_no_measurement_environment(self):
+        # The import must leave the raw directory exactly as it found it —
+        # absent or present with a sentinel — so the test's truth never
+        # depends on the tree's results state.
+        raw = runner.RAW
+        for present in (False, True):
+            with self.subTest(raw_directory_present=present):
+                created_dir = False
+                sentinel = None
+                if present:
+                    created_dir = not raw.exists()
+                    raw.mkdir(parents=True, exist_ok=True)
+                    sentinel = raw / "import-probe-sentinel.txt"
+                    sentinel.write_text("sentinel\n", encoding="utf-8")
+                try:
+                    before_exists = raw.exists()
+                    before_listing = sorted(p.name for p in raw.iterdir()) if before_exists else None
+                    probe = load_module(
+                        "run_rtf_measurement_import_probe", SCRIPTS / "run_rtf_measurement.py"
+                    )
+                    try:
+                        self.assertIsNone(probe.CHECKPOINT)
+                        self.assertIsNone(probe.CACHE)
+                        self.assertIsNone(probe.TARGET)
+                        self.assertIsNone(probe.GPU_GROUP)
+                    finally:
+                        sys.modules.pop("run_rtf_measurement_import_probe", None)
+                    after_exists = raw.exists()
+                    after_listing = sorted(p.name for p in raw.iterdir()) if after_exists else None
+                    self.assertEqual((after_exists, after_listing), (before_exists, before_listing))
+                    if present:
+                        self.assertEqual(sentinel.read_text(encoding="utf-8"), "sentinel\n")
+                finally:
+                    if sentinel is not None:
+                        sentinel.unlink()
+                    if created_dir:
+                        raw.rmdir()
+                        for parent in raw.parents:
+                            if parent.name and parent.is_dir() and not any(parent.iterdir()):
+                                parent.rmdir()
+                            else:
+                                break
 
 
 if __name__ == "__main__":

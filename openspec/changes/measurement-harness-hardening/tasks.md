@@ -51,7 +51,7 @@ passes, and the Rust writer tests run CPU-only in the pinned build image
   `git grep -n 'candidate_encoder_sample.json' main -- crates/colcheia-whisper/src/bin/rtf.rs`
   (exit 1 today).
 
-- [ ] 1.3 The host tests restore what they replace: each test module removes
+- [x] 1.3 The host tests restore what they replace: each test module removes
   every `sys.modules` and `sys.path` entry it added (module-level loads at
   module teardown, test-local loads through cleanup), and the import test
   proves the import creates nothing by comparing the raw directory's state
