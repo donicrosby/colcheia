@@ -5,9 +5,11 @@ that design, re-grounded on 2026-12-09 against the engine at commit
 `a7f9e5c887f5487f0316b97c766ed0c1477769e3` and against the reference library
 read at the pinned image: the facts with their sources, the decisions with
 their reasons, the alternatives discarded, the risks, and the open questions
-the reference read has now resolved. Requirements and scenarios live in the
-delta under `specs/` in this change; none are restated here. Nothing in this
-file describes landed beam code.
+the reference read has now resolved. The search algorithm is model-independent
+and lives in its own workspace crate, `colcheia-beam-search`;
+`colcheia-whisper` is its first consumer. Requirements and scenarios live in
+the delta under `specs/` in this change; none are restated here. Nothing in
+this file describes landed beam code.
 
 Pins at design time: burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
 cubecl `1f933c32852973c052e2eac3ae08eb62235aa725`, cubek
@@ -75,6 +77,15 @@ fixtures — stays as the main specs record it.
 - `Tensor::gather` reorders a tensor along a dimension from an index tensor —
   VERIFIED, `crates/burn-tensor/src/tensor/api/base.rs:1931` at `b4c723732`
   (re-read in the pinned burn clone on 2026-12-09).
+- `Tensor::topk_with_indices(k, dim)` returns the k largest values and their
+  indices along a dimension — VERIFIED,
+  `crates/burn-tensor/src/tensor/api/orderable.rs:261` at `b4c723732` (read in
+  the pinned burn clone on 2026-12-09); the CubeCL backend implements it
+  (`crates/burn-cubecl/src/ops/tensor.rs:709`, `float_topk_with_indices`, at the
+  same commit). Its launch count on the decoder's score rows is not measured.
+- The workspace holds one member, `crates/colcheia-whisper` (the root
+  `Cargo.toml` at the base commit); the beam-search crate joins it as a second
+  member.
 - The batched (multi-row) and one-position incremental F16 forwards are held to
   the standing requirement "Batched and incremental forwards agree within four
   F16 ulps at magnitude 1 at every observed layer"
@@ -89,7 +100,7 @@ fixtures — stays as the main specs record it.
   per-layer ratios to 2^-10 `[0,1,1,1,2]`, maximum layer difference 0.001953125
   and final-output difference 0.0625, with the poison and first-step controls
   bitwise; the wrong-cache mutation's signature sits at ratios
-  `[0,261,562,570,428.25]` to the 2^-8 bound (:658). A beam batch of five is a
+  `[0,261,562,570,428.25]` to the 2^-8 bound (:660). A beam batch of five is a
   multi-row forward, so its logits sit within that bound of a one-beam forward
   of the same hypothesis.
 - The landed cache oracle's assertions, counted in
@@ -106,11 +117,19 @@ fixtures — stays as the main specs record it.
   baseline's error at every percentile (`decoder-golden-incremental`,
   `conform.rs:1066`).
 - The greedy loop's standing launch accounting is 132.2 kernel launches per
-  forward — VERIFIED, `crates/colcheia-whisper/results/rtf.md`, "Decoder line
-  on the voice fixtures (2026-12-09)": 11 369 launches over 86 forwards on the
-  human clip (:1248-1252) and 10 709 over 81 on the synthesized passage
-  (:1305-1309), the engine at commit
-  `1fc0f1edaca3b2fa460982ab9642ed73ad70d15d`, release build, autotune off.
+  forward, and its decoder median 2.9333 ms a token on the human clip and
+  2.9589 ms on the synthesized passage — VERIFIED,
+  `crates/colcheia-whisper/results/rtf.md`, "Decoder line on the voice fixtures
+  (2026-12-09)": 11 369 launches over 86 forwards on the human clip
+  (:1248-1252) and 10 709 over 81 on the synthesized passage (:1305-1309), the
+  per-token medians at :1208 and :1267, the engine at commit
+  `1fc0f1edaca3b2fa460982ab9642ed73ad70d15d`, release build, autotune off. The
+  step is launch-bound, not arithmetic-bound.
+- The vocabulary is 51 866 tokens — VERIFIED, the configuration record's
+  `vocab_size` (`crates/colcheia-whisper/src/config.rs:832`) and the golden
+  generator's `DECODER_VOCAB` (`crates/colcheia-whisper/scripts/make_golden.py:88`)
+  at the base commit. One full vocabulary row read back per step is therefore
+  51 866 f32 values, 207 464 bytes; a width-5 score matrix is 1 037 320 bytes.
 - The reference's mechanics below are VERIFIED at transformers 4.57.3 in the
   pinned image, each citation naming the installed file and line under
   `/usr/local/lib/python3.10/site-packages/transformers/`.
@@ -245,8 +264,8 @@ them.
   (`generation_whisper.py:1798`); with `no_speech_threshold` unset no no-speech
   detector (:1824).
 - In the beam loop the processors run on the log-softmax scores
-  (`utils.py:3281-3282`); -inf masking there is equivalent to the engine's
-  suppression of the read-back logits before its host-side log-softmax.
+  (`utils.py:3281-3282`); -inf masking there is equivalent to masking the
+  logits before the log-softmax, which is where the engine applies it.
 
 ### Effective generate parameters
 
@@ -278,18 +297,119 @@ The setters `generate` runs before the search — `_set_return_timestamps`
 (:1943-1968) — were each read at the pin; none modifies `num_beams`,
 `length_penalty`, `early_stopping` or `do_sample`. `temperature` defaults to
 1.0 (`configuration_utils.py:356`) and `num_beam_groups` to 1 (:425); with
-`do_sample=False` neither is applied. The fixture's beam call overrides
-`num_beams=5` through the exercised kwargs merge; every other value stands as
-above. The reference default is therefore greedy, and width 5 stays the
-project's chosen width.
+`do_sample=False` neither is applied. A beam call overrides `num_beams`
+through the exercised kwargs merge; every other value stands as above. The
+reference default is therefore greedy, and the width stays the caller's
+argument.
+
+## The crate split
+
+The project's rule for code layout: an algorithm that is not specific to one
+model lives in its own crate or in a shared utility, never inside a model's
+crate, so every model can reuse it. The search algorithm is not specific to
+Whisper: candidate expansion, cumulative scoring, the length penalty,
+finished-hypothesis bookkeeping, the stop rule and the final ranking work on
+any model's per-step scores. They live in a new workspace crate,
+`crates/colcheia-beam-search`, named for what it does as `colcheia-whisper` is
+named for its model. The crate depends on no tensor library and names no model;
+it is std-only Rust, unit-tested on the host with synthetic scores.
+
+What stays in `colcheia-whisper`, the crate's first consumer:
+
+- running one decoder step for the batch of beams (the forward, the logits
+  projection, the log-softmax, the suppression, the per-beam top-k) and owning
+  the read-back;
+- reordering the incremental cache when beams are pruned (`reorder_beams` on
+  `KVCache`, a gather along dim 0);
+- which tokens are suppressed when (the greedy loop's lists and step rule);
+- the end token, the padding token and the length bound, handed to the crate
+  as configuration values.
+
+The interface, in outline: the caller constructs the search with the width,
+the length penalty, the length bound, the end and padding tokens and the
+forced prefix; each step it hands the crate one candidate list per beam —
+`(token, log-probability)` pairs, already suppressed, the beam's best
+`2 * num_beams` — and the crate returns which beams continue, each one's next
+token and the parent beam it continues (the cache-reorder mapping), plus
+whether the search has stopped; at the end it returns the top finished
+hypothesis and its normalized score. The crate tracks the beams' token
+sequences and cumulative sums host-side; the width is a caller argument at
+every layer — the crate, `beam_decode`, the conformance sub-test and the
+golden generator.
+
+The interface is shaped this way because the search's whole decision each step
+is a selection over scored continuations: it needs no tensor, only the
+candidates' scores and identities, and it produces only a continuation mapping
+and a stop flag. Keeping the vocabulary-wide reduction (the per-beam top-k) on
+the consumer side is what lets the crate stay tensor-free without reading whole
+score rows across the device boundary; the subset argument below shows the
+reduction loses nothing the global choice needs. Suppression stays with the
+model because the lists and the step rule are the greedy loop's, already in
+`generate.rs`; a per-beam filter the caller supplies is one way to hand the
+crate suppressed scores, not the only one — the consumer may instead mask the
+score rows before its top-k, which is the form chosen here.
+
+## Where the step's work runs
+
+The vocabulary-wide work runs on the device each step: the log-softmax over
+the `(num_beams, vocabulary)` logits, the suppression mask (the model's lists,
+applied before the top-k so a suppressed token can never enter a candidate
+list), and the per-beam top-`2 * num_beams` via `topk_with_indices`. The host
+receives only the compact candidate lists — `num_beams × 2 * num_beams`
+`(score, token)` pairs, 50 pairs (400 bytes at f32 score + u32 token) at width
+5 — and the crate's selection, cumulative scoring, finished-set bookkeeping,
+length normalization and stop rule run on that list, O(num_beams²) work. The
+length normalization is per finished hypothesis, not per vocabulary entry, so
+it runs in the crate on the host; the log-softmax normalization over the
+vocabulary is the device-side step above.
+
+The per-beam list carries everything the global choice needs. This is the
+design's own reasoning, resting on the reference's pool rule (one global top-k
+of `2 * num_beams` over the flattened cumulative-score matrix,
+`utils.py:3016,3189-3190`, read at the pin): a candidate outside its own beam's
+best `2 * num_beams` cannot rank among the best `2 * num_beams` over all beams,
+since its own beam alone would hold `2 * num_beams` candidates above it. Adding
+the parent's cumulative sum to every entry of a beam's row preserves the row's
+order, so the device top-k on the step's log-probabilities selects exactly the
+candidates the reference's global top-k over cumulative scores would keep. The
+crate then takes the global top-`2 * num_beams` over the per-beam lists it is
+handed — the same set the reference keeps.
+
+The reasoning is the record's: the decode step is launch-bound — 132.2 kernel
+launches per forward at a decoder median of 2.9333 ms a token (the human clip,
+`results/rtf.md:1208`, launches :1248-1252) and 2.9589 ms (the synthesized
+passage, :1267, launches :1305-1309), "Decoder line on the voice fixtures
+(2026-12-09)", engine commit `1fc0f1edaca3b2fa460982ab9642ed73ad70d15d`. The
+greedy loop reads back one full vocabulary row per step (51 866 f32 values,
+207 464 bytes) and selects on the host; at width 5 the full score matrix would
+be 1 037 320 bytes a step, five times that transfer plus O(num_beams ×
+vocabulary) host suppression and selection work on a line whose cost is already
+dispatch. The compact list bounds the read-back at 400 bytes and the host work
+at the candidate count. What the device-side top-k adds in launches, and what
+beam decoding costs per step either way, is ASSUMED until a run measures it:
+the conformance record carries the beam step's launch accounting beside the
+greedy figure and its per-step mean, and no beam timing number is quoted before
+then.
 
 ## Decisions with reasons
 
-**Beam width 5, a caller argument.** The reference default is greedy (the
-exercised merge above), so the width is a project choice, not a checkpoint
-fact. It is passed to `beam_decode` and never read from the checkpoint; the
-degenerate `num_beams=1` path must reduce to greedy, which the conformance
-requires.
+**The width is a caller argument at every layer, and conformance runs at two
+widths.** The reference default is greedy (the exercised merge above), so the
+width is a project choice, not a checkpoint fact. The crate accepts any width
+≥ 1; `beam_decode`, the conformance sub-test and the golden generator each
+take it as an argument. Conformance runs at width 5 (the project's chosen
+production width) and width 2 on each of the three inputs. Width 2 is the
+smallest non-degenerate width: it exercises cross-beam competition, pruning,
+completion, duplicate retention and the stop heuristic with the fewest beam
+rows per step (the reference generation's cost is not measured). Widths above 5
+are exercised in the crate's host tests (width 8 among them), where they are
+free; the degenerate width 1 must equal greedy, which the conformance requires.
+
+**The algorithm lives in `colcheia-beam-search`; the model owns the step.**
+The split above: the crate is reusable by any model that can hand it per-beam
+candidate scores, and its logic is testable on the host without a model or a
+device. `colcheia-whisper` keeps `beam_decode` as the consumer that runs the
+step, reorders the cache and owns the read-back.
 
 **Cumulative raw log-softmax sums during search; normalization when a beam
 finishes.** The reference tracks raw cumulative sums while alive
@@ -301,22 +421,27 @@ limit of the same scores.
 **Expansion to the top `2 * num_beams` candidates across all beams.** The
 reference takes one global top-k over the flattened
 `(num_beams, vocabulary)` cumulative-score matrix (`utils.py:3016,3189-3190`),
-not a per-beam quota. The engine matches: each beam contributes its whole
-vocabulary of scored continuations, and the best `2 * num_beams` overall
-survive the step. At the first generated step only the prefix beam competes
-(the other beams' scores start at -1e9, `utils.py:3238-3239`).
+not a per-beam quota. The crate takes the global top-k over the per-beam
+candidate lists the consumer hands it — the same set, by the subset argument
+above. At the first generated step only the prefix beam competes (the other
+beams' scores start at -1e9, `utils.py:3238-3239`); the crate initializes them
+so, and the consumer's first step reads back one beam's list.
 
 **Completed beams leave the active set; the finished set keeps duplicates.**
 A candidate that emits the end token or reaches the length cap is finished:
 it leaves the active set (the -1e9 penalty, `utils.py:3048`), the active set
 refills from the remaining candidates (:3050), and a finished candidate ranked
 in the step's top `num_beams` joins the finished set at its normalized score
-(:3081-3102). The reference does not deduplicate equal token sequences on this
-path, and the engine matches it: deduplication would change the finished set's
-worst score and therefore the stop time, for no conformance benefit.
+(:3081-3102). The crate's bookkeeping follows the reference's behaviour: the
+live path does not deduplicate equal token sequences (no sequence-equality
+check anywhere in `_update_finished_beams`, `utils.py:3081-3102`; the deprecated
+`BeamHypotheses.add` likewise keeps every entry that beats the worst,
+`beam_search.py:959-964`), so the crate keeps duplicates too. Deduplication
+would change the finished set's worst score and therefore the stop time, for no
+conformance benefit; it is discarded below.
 
 **Stop when no alive beam can beat the finished set, or every candidate hits
-the cap.** The engine implements the reference's `early_stopping=False`
+the cap.** The crate implements the reference's `early_stopping=False`
 heuristic (`utils.py:2910-2978`): continue only while the best alive beam's
 normalized bound beats the worst finished normalized score and some candidate
 avoids the length cap. At `length_penalty` 1.0 the bound is exact, so the top
@@ -330,39 +455,52 @@ keys and values are shared across beams because every beam attends over the
 same encoder output.
 
 **Re-ranking permutes the cache with `Tensor::gather` on dim 0.** After each
-pruning, a beam mapping names the parent of each surviving slot;
+pruning, the crate's returned mapping names the parent of each surviving slot;
 `gather(dim=0, indices=beam_mapping)` permutes the `(num_beams, heads, len,
 dim)` self-attention buffers to the new ordering, as the reference reorders its
 cache by the same mapping (`utils.py:3370-3377`). The committed length is the
 same for every beam at a step, so one `len` still serves the batch.
 
-**One readback per beam step.** Each step runs one batched forward over the
-beams, one cache advance, one log-softmax over the `(num_beams, vocabulary)`
-scores and one readback of that matrix; the scoring, suppression and top-k run
-on the host, as the greedy loop's do. No per-beam synchronization.
+**One compact readback per beam step.** Each step runs one batched forward over
+the beams, one cache advance, the device-side log-softmax, suppression and
+per-beam top-k, and one readback of the compact candidate lists; the crate's
+selection, scoring, bookkeeping and stop rule run on the host. No per-beam
+synchronization. The work placement and its reasoning are above.
 
-**Beam conformance runs on the golden mel and both voice fixtures.** The
-golden mel is synthetic (`crates/colcheia-whisper/scripts/make_golden.py`, its
-docstring): its greedy decode runs to the 448-position cap (444 generated
-tokens, stop `max_length`), so it exercises the cap-stop path and long-horizon
-scoring at width 5, and the `num_beams=1` degenerate case against the recorded
-444-token identity. It cannot exercise completion: no beam finishes before the
-cap on noise. The two voice fixtures
+**Beam conformance runs on the golden mel and both voice fixtures, at widths 5
+and 2.** The golden mel is synthetic
+(`crates/colcheia-whisper/scripts/make_golden.py`, its docstring): its greedy
+decode runs to the 448-position cap (444 generated tokens, stop `max_length`),
+so it exercises the cap-stop path and long-horizon scoring, and the width-1
+degenerate case against the recorded 444-token identity. It cannot exercise
+completion: no beam finishes before the cap on noise. The two voice fixtures
 (`crates/colcheia-whisper/golden/voice/librispeech-scarlet-letter/`,
 `crates/colcheia-whisper/golden/voice/kokoro-pride-and-prejudice/`) carry real
 speech whose greedy decodes end at the end token (83 and 78 ids, the
 conformance record named in Context), and their greedy token identity with
 CTranslate2 is recorded on both. They exercise the paths the golden mel
-cannot: end-token completion, the finished set, the stop heuristic and length
-normalization on speech. Beam conformance therefore runs on all three inputs;
-neither alone proves the loop.
+cannot: end-token completion, the finished set, duplicate retention, the stop
+heuristic and length normalization on speech. Beam conformance therefore runs
+on all three inputs at widths 5 and 2; neither input alone proves the loop, and
+a second width proves the width is genuinely a parameter.
 
 ## Alternatives discarded
 
-- A per-beam quota of `2 * num_beams` candidates (the design's original
-  expansion): rejected — the reference takes one global top-k over the
-  flattened score matrix (`utils.py:3016`); a per-beam quota keeps a different
-  candidate set and can change the top beam.
+- The algorithm inside `colcheia-whisper`: rejected — the code-layout rule puts
+  a model-independent algorithm in its own crate; expansion, scoring,
+  bookkeeping, the stop rule and ranking name no model and need no tensor
+  library, so a separate crate makes them reusable and host-testable.
+- A per-beam quota of `2 * num_beams` candidates kept as the step's survivors
+  (the design's original expansion): rejected — the reference keeps the best
+  `2 * num_beams` across all beams together (`utils.py:3016`); a per-beam quota
+  keeps a different candidate set and can change the top beam. The per-beam
+  top-k survives only as the read-back reduction, which loses nothing by the
+  subset argument.
+- Reading the full score matrix back and selecting on the host (the greedy
+  loop's pattern at width 5): rejected for beam — 1 037 320 bytes a step
+  against 400, and O(num_beams × vocabulary) host work on a launch-bound line;
+  the compact list carries everything the choice needs. The cost difference is
+  ASSUMED until measured.
 - Deduplicating finished sequences (the design's original rule, premised on
   `BeamHypotheses.add` ignoring duplicates): rejected — the claim is false at
   this pin (the add keeps every entry that beats the worst,
@@ -387,6 +525,9 @@ neither alone proves the loop.
   completion. The voice fixtures as the only inputs: rejected — they never
   exercise the cap-stop path at length, and the harness's default fixture and
   its provenance guard are the golden mel's.
+- Conformance at width 5 only: rejected — a second width proves the width is
+  genuinely a parameter, not a constant wired to the fixture; width 2 is the
+  cheapest such proof.
 
 ## Cache layout and memory
 
@@ -438,40 +579,45 @@ whole-run peak so the choice is measured, not assumed.
 
 ## Conformance design
 
-The reference beam-5 output is produced by the golden generator at fp32 on
-the processor in the pinned image, with `num_beams=5`, `language="en"`,
-`task="transcribe"`, `return_timestamps=False`, `output_scores=True`,
-`return_dict_in_generate=True`, and the effective parameters above
-(`length_penalty` 1.0, `early_stopping` False, `do_sample` False, `max_length`
-448). For each of the three inputs — the golden mel and both voice fixtures —
-the reference's top beam's post-prefix token ids and its normalized sequence
-score (`sequences_scores`) are committed: `golden/decoder_beam_fp32.npy` and
-`golden/decoder_beam_score_fp32.npy` for the golden mel,
-`golden/voice/<fixture>/decoder_beam_fp32.npy` and
-`decoder_beam_score_fp32.npy` for each voice fixture, every array hashed in
-`golden/PROVENANCE.json` beside the beam parameters (`num_beams`,
-`length_penalty`, `early_stopping`, `do_sample`, `max_length`), the top beam's
-generated length and its stop reason. The voice entries follow the voice
-fixture discipline the conformance-harness spec records
+The reference beam output is produced by the golden generator at fp32 on the
+processor in the pinned image, with the width as an argument,
+`language="en"`, `task="transcribe"`, `return_timestamps=False`,
+`output_scores=True`, `return_dict_in_generate=True`, and the effective
+parameters above (`length_penalty` 1.0, `early_stopping` False, `do_sample`
+False, `max_length` 448). For each of the three inputs — the golden mel and
+both voice fixtures — at each committed width (5 and 2), the reference's top
+beam's post-prefix token ids and its normalized sequence score
+(`sequences_scores`) are committed: `golden/decoder_beam_w5_fp32.npy`,
+`golden/decoder_beam_w5_score_fp32.npy`, `golden/decoder_beam_w2_fp32.npy`,
+`golden/decoder_beam_w2_score_fp32.npy`, and the same four names under each
+`golden/voice/<fixture>/` directory. Every array is hashed in
+`golden/PROVENANCE.json` beside a beam section recording, per width and input,
+`num_beams`, `length_penalty`, `early_stopping`, `do_sample`, `max_length`,
+the top beam's generated length and its stop reason. The voice entries follow
+the voice fixture discipline the conformance-harness spec records
 (`openspec/specs/conformance-harness/spec.md`, the voice-fixture requirements);
 the regeneration asserts every hash and stops on drift. The reference
 generation's cost is not measured — no generation runs in this change's
 authoring; the encoder output is computed once per fixture and handed to every
-decode, as the fixture generator's voice path does.
+decode at every width, as the fixture generator's voice path does.
 
-The conformance rule: exact token identity of the top beam on each input
-(compared position by position after the prefix, the first differing position
-reported, as the greedy identity test does), and the final normalized score
-within 1e-3 per token of the reference's. The `num_beams=1` run must equal
-`greedy_decode` on the same encoder output — on the golden mel that is the
-recorded 444-token cap run; on the voice fixtures the recorded end-token runs.
-The four cache assertions the conformance-harness spec names
+The conformance sub-test takes the width as an argument
+(`whisper-conform decoder-beam <width>`) and reads that width's committed
+reference. The conformance rule: exact token identity of the top beam on each
+input at each width (compared position by position after the prefix, the first
+differing position reported, as the greedy identity test does), and the final
+normalized score within 1e-3 per token of the reference's. The width-1 run
+must equal `greedy_decode` on the same encoder output — on the golden mel that
+is the recorded 444-token cap run; on the voice fixtures the recorded
+end-token runs. The four cache assertions the conformance-harness spec names
 (`openspec/specs/conformance-harness/spec.md:310`) must still pass in the same
 session, the batched-against-incremental bound at its restated 2^-8; the
 `decoder-cache-identity` controls extended to the beam batch stay bitwise
-where they are bitwise today. The record carries the co-tenant snapshot, the
-top beam's length and stop reason, the finished set's size and the transcript
-hash beside the reference's decode, and the whole-run memory peak.
+where they are bitwise today. The record carries, per input and width, the
+co-tenant snapshot, the top beam's length and stop reason, the finished set's
+size beside the reference's stop reason, the transcript hash beside the
+reference's decode, the whole-run memory peak, and the beam step's launch
+accounting beside the greedy figure.
 
 ## Risks
 
@@ -481,6 +627,13 @@ hash beside the reference's decode, and the whole-run memory peak.
   The exact top-beam identity test is the gate; a failure would need a
   scoring-precision decision (F32 log-softmax over the read-back scores is the
   first candidate) recorded as an amendment.
+- Tie order: the crate breaks score ties deterministically (lower token id,
+  then lower parent beam); `torch.topk`'s order among exact ties is not
+  specified at the pin. Near-tied F16 scores are the identity test's exposure;
+  a divergence localizes to the tie rule first.
+- The device-side top-k's launch count and the beam step's cost are ASSUMED
+  until the conformance run records them; the step is launch-bound (the
+  record's figures above), so added kernels are priced, not waved through.
 - The stop heuristic's bound is exact at `length_penalty` 1.0 but not at other
   penalties; the loop asserts the penalty it reads before implementing.
 - Cross-cache duplication if the encoder output is expanded rather than
@@ -506,7 +659,8 @@ hash beside the reference's decode, and the whole-run memory peak.
   `max(2, 1 + n_eos_tokens) * num_beams` over the flattened
   `(num_beams, vocabulary)` cumulative-score matrix (`utils.py:3016,3189-3190`)
   — twice the beam count globally, not per beam. The delta's expansion
-  requirement is restated to the reference's behaviour.
+  requirement is restated to the reference's behaviour, and the per-beam
+  top-k read-back reduction is proven lossless by the subset argument.
 - **First-step suppression under beams** — RESOLVED (same read).
   `SuppressTokensAtBeginLogitsProcessor` fires when the shared sequence length
   equals `begin_index` (`logits_process.py:1877-1878`), the first generated
@@ -521,5 +675,7 @@ Re-verified by grep at the base commit: no beam search code exists in the
 crate — `generate.rs` holds the greedy loop only, `cache.rs` has no beam batch
 or reorder, `make_golden.py` produces no beam reference, and `conform.rs` has
 no `decoder-beam` sub-test (zero hits for `beam_decode`, `num_beams` and
-`decoder-beam` in all four). No beam timing number exists and none is to be
-taken before the conformance passes.
+`decoder-beam` in all four). The workspace holds no `colcheia-beam-search`
+crate (the root `Cargo.toml`'s single member is `crates/colcheia-whisper`). No
+beam timing number exists and none is to be taken before the conformance
+passes.
