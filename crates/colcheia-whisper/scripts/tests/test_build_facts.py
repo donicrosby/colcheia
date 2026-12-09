@@ -26,7 +26,7 @@ BASELINE_READY_ENCODER_PATH = SCRIPTS / "tests" / "baseline_ready_encoder.json"
 _PATH_ENTRIES_ADDED = (_TESTS_ENTRY, _SCRIPTS_ENTRY)
 _MODULE_NAMES_ADDED = ("run_rtf_measurement", "voice_text", "import_helpers", "rocm_userspace")
 
-_REPORTED_LINE = "7.13.99004-3309c6114a---"
+_REPORTED_LINE = "7.13.99004-3309c6114a"
 _REPORTED_VERSION = "7.13.99004"
 
 _HOST_RAW = CRATE / "results" / "raw" / "rtf-host"
