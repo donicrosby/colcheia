@@ -23,14 +23,19 @@ the last item.
   Gate: `git grep -n '"token_ids"' main -- crates/colcheia-whisper/src/bin/rtf.rs`
   (exit 1 today).
 
-- [ ] 1.3 Pin the baseline's returned-sequence layout (print `sequences_ids[0][:8]`
-  on the synthetic fixture), then write the prompt-alignment and `token_identity`
-  pure functions with host tests covering identical, mid-difference,
-  leading-difference, unequal-length proper-prefix (common length, null difference,
-  false identity), end-token-tail (matching transcription after stripping candidate EOS),
-  and cap-cut cases.
-  Gate: `git grep -n 'def token_identity' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
-  (exit 1 today).
+- [ ] 1.3 Write the baseline returned-sequence layout assertion
+  (`assert_baseline_layout`) and the `token_identity` pure function with host tests.
+  The assertion takes the returned `sequences_ids[0]` as the post-prefix generated
+  ids (nothing stripped) and refuses a sequence that begins with the prompt or with
+  the start token alone, naming the first eight ids; its host test covers the
+  observed generated-ids-only layout (accepted verbatim), a prompt-led sequence and
+  a start-token-led sequence (both refused). `token_identity` host tests cover
+  identical, mid-difference, leading-difference, unequal-length proper-prefix
+  (common length, null difference, false identity), end-token-tail (matching
+  transcription after stripping candidate EOS), and cap-cut cases.
+  Gate: `git grep -n 'def assert_baseline_layout' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
+  and `git grep -n 'def token_identity' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
+  (both exit 1 today).
 
 - [ ] 1.4 The runner refuses the session on a suppression-parity mismatch (naming
   the differing list and both hashes) and states the baseline's effective length
@@ -55,9 +60,20 @@ the last item.
   (both exit 1 today).
 
 - [ ] 1.7 The untimed first-difference diagnostic: a distinct operation per arm
-  (the baseline through `return_logits_vocab=True`, the engine from its read-back
-  logits), never inside a timed repetition; a host test pins the separation.
+  (the baseline through `return_logits_vocab=True`, the engine through the additive
+  observer `greedy_decode_observed` in `src/decoder/generate.rs`), never inside a
+  timed repetition; a host test pins the separation. Build the observer entry point
+  (the same loop with a per-step callback receiving the step index — the number of
+  tokens generated so far — and that step's untransformed read-back logits) and the
+  suppression-aware leading-candidate helper in that file; `greedy_decode` and
+  `greedy_decode_with_length` keep their signatures and pass no observer. The loop's
+  host-only unit tests (synthetic logits through the scoring closure, as the existing
+  tests do) pin: tokens identical with and without an observer; the observer sees at
+  each step the same vector the argmax saw; the helper's leading two honour the
+  suppression and the tie rule.
   Gate: `git grep -n 'return_logits_vocab' main -- crates/colcheia-whisper/scripts/rtf_baseline.py`
+  (exit 1 today) and
+  `git grep -n 'fn greedy_decode_observed' main -- crates/colcheia-whisper/src/decoder/generate.rs`
   (exit 1 today).
 
 ## 2. The fixtures (CPU-only generation)
