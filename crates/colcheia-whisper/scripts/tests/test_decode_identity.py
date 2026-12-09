@@ -20,6 +20,10 @@ runner = load_module("run_rtf_measurement", SCRIPTS / "run_rtf_measurement.py")
 BASELINE_PATH = SCRIPTS / "rtf_baseline.py"
 VECTORS_PATH = SCRIPTS / "tests" / "coverage_vectors.json"
 CANDIDATE_SAMPLE_PATH = SCRIPTS / "tests" / "candidate_decode_sample.json"
+CANDIDATE_READY_PATH = SCRIPTS / "tests" / "candidate_ready.json"
+CANDIDATE_ENCODER_SAMPLE_PATH = SCRIPTS / "tests" / "candidate_encoder_sample.json"
+CANDIDATE_BREAKDOWN_REPLY_PATH = SCRIPTS / "tests" / "candidate_breakdown_reply.json"
+CANDIDATE_DIAGNOSTIC_PATH = SCRIPTS / "tests" / "candidate_diagnostic.json"
 
 
 class FakeWhisperModel:
@@ -173,6 +177,10 @@ class DecodeSampleTests(unittest.TestCase):
         self.assertEqual(sample["stop"], "eos")
         self.assertEqual(sample["baseline_effective_generated_bound"], 224)
         self.assertEqual(sample["transcript"], "transcript")
+        # main_decode reads the reply's own seconds beside the sample.
+        self.assertEqual(reply["encoder_seconds"], 0.5)
+        self.assertEqual(reply["decoder_seconds"], 1.5)
+        self.assertEqual(reply["total_seconds"], 2)
 
     def test_candidate_last_token_id_tracks_ids_with_eos_without_eos_and_empty(self):
         cases = (([1, 50257], 50257), ([1, 2], 2), ([], None))
@@ -196,6 +204,43 @@ class DecodeSampleTests(unittest.TestCase):
                     {"token_ids", "generated", "last_token_id", "stop"}.issubset(sample)
                 )
                 self.assertEqual(sample["last_token_id"], expected)
+
+
+class CandidateSampleReaderTests(unittest.TestCase):
+    """Each committed candidate sample — asserted byte-identical by its
+    writer's unit test in `src/bin/rtf.rs` — feeds the runner's read."""
+
+    def test_candidate_ready_feeds_the_service_ready_check(self):
+        metadata = json.loads(CANDIDATE_READY_PATH.read_text(encoding="utf-8"))
+        # runner.Service's ready check on the metadata it parsed.
+        self.assertEqual(metadata.get("event"), "ready")
+        self.assertEqual(metadata.get("device"), "hip")
+
+    def test_candidate_encoder_sample_feeds_the_encoder_line_reads(self):
+        reply = json.loads(CANDIDATE_ENCODER_SAMPLE_PATH.read_text(encoding="utf-8"))
+        # main_encoder's measure read: elapsed_seconds indexed, the decline
+        # counts optional.
+        declines = reply.get("decline_count", 0)
+        layernorm_declines = reply.get("layernorm_decline_count", 0)
+        self.assertEqual((declines, layernorm_declines), (0, 0))
+        self.assertGreater(reply["elapsed_seconds"], 0.0)
+
+    def test_candidate_breakdown_reply_feeds_the_breakdown_read(self):
+        reply = json.loads(CANDIDATE_BREAKDOWN_REPLY_PATH.read_text(encoding="utf-8"))
+        # main_encoder's breakdown read: the reply's data field.
+        data = reply["data"]
+        self.assertEqual(reply["batch"], 1)
+        self.assertEqual(set(data["stages"]), {"stem", "block_loop", "final_layer_norm"})
+
+    def test_candidate_diagnostic_feeds_the_first_difference_read(self):
+        diagnostic = json.loads(CANDIDATE_DIAGNOSTIC_PATH.read_text(encoding="utf-8"))
+        identity = {"first_difference": {"index": 0, "candidate_id": 12, "baseline_id": 1}}
+        baseline = {"leading": [
+            {"leading": [{"token_id": 1, "logit": 1.0}], "top_two_gap": 1.0},
+        ]}
+        result = runner.first_difference_diagnostic(diagnostic, baseline, identity)
+        self.assertEqual(result["neighborhood"][0]["candidate"]["leading"][0]["token_id"], 12)
+        self.assertEqual(result["neighborhood"][0]["candidate"]["top_two_gap"], 1.5)
 
 
 class TokenIdentityTests(unittest.TestCase):

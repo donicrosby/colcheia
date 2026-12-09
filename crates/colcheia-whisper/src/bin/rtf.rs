@@ -1073,6 +1073,18 @@ struct DiagnosticStep {
 
 impl DecodeDiagnostic {
     fn json(&self) -> String {
+        // serde_json serializes a non-finite float as null rather than
+        // failing, so a gap or logit the observer never produces as NaN
+        // would otherwise ride the line as a null the runner reads as a
+        // number. Refuse the line and emit the error event instead.
+        let finite = self.leading.iter().all(|step| {
+            step.candidates.iter().all(|(_, logit)| logit.is_finite())
+                && step.top_two_gap.is_none_or(|gap| gap.is_finite())
+        });
+        if !finite {
+            return "{\"event\":\"error\",\"message\":\"diagnostic serialization failed\"}"
+                .to_owned();
+        }
         let leading = self
             .leading
             .iter()
@@ -1351,5 +1363,290 @@ mod tests {
         assert_eq!(json["leading"][0]["index"], 0);
         assert_eq!(json["leading"][0]["leading"][0]["token_id"], 12);
         assert_eq!(json["leading"][0]["top_two_gap"], 1.5);
+        let serialized = format!("{}\n", diagnostic.json());
+        assert_eq!(
+            serialized.as_bytes(),
+            include_bytes!("../../scripts/tests/candidate_diagnostic.json")
+        );
+        // A step whose gap is not a finite number makes serde refuse the
+        // value; the serializer then emits the error event, never a
+        // truncated line.
+        let broken = DecodeDiagnostic {
+            token_ids: vec![10, 11],
+            leading: vec![DiagnosticStep {
+                index: 0,
+                candidates: vec![(12, 3.5), (13, 2.0)],
+                top_two_gap: Some(f32::NAN),
+            }],
+        };
+        assert_eq!(
+            broken.json(),
+            "{\"event\":\"error\",\"message\":\"diagnostic serialization failed\"}"
+        );
+    }
+
+    #[test]
+    fn ready_line_matches_the_committed_sample() {
+        let serialized = format!("{}\n", ready_line("hip"));
+        assert_eq!(
+            serialized.as_bytes(),
+            include_bytes!("../../scripts/tests/candidate_ready.json")
+        );
+    }
+
+    #[test]
+    fn encoder_sample_matches_the_committed_sample() {
+        let sample = EncoderSample {
+            batch: 1,
+            elapsed_seconds: 0.19064441,
+            decline_count: 0,
+            layernorm_decline_count: 0,
+        };
+        let serialized = format!("{}\n", sample.json());
+        assert_eq!(
+            serialized.as_bytes(),
+            include_bytes!("../../scripts/tests/candidate_encoder_sample.json")
+        );
+    }
+
+    /// The batch-1 breakdown of the encoder line's archived run: the
+    /// per-segment repetitions ride verbatim; the min and median recompute
+    /// in `Statistic::from_values`, as the writer prints them.
+    fn archived_batch1_breakdown() -> Breakdown {
+        Breakdown {
+            instrumented: true,
+            observed_block: 0,
+            instrumented_total: Statistic::from_values(vec![
+                0.199562886,
+                0.200423723,
+                0.200651023,
+                0.208761921,
+                0.212959142,
+            ]),
+            stages: vec![
+                Statistic::from_values(vec![
+                    0.010428098,
+                    0.011020146,
+                    0.011312298,
+                    0.012204925,
+                    0.013867918,
+                ]),
+                Statistic::from_values(vec![
+                    0.188210262,
+                    0.188777103,
+                    0.189896228,
+                    0.196175114,
+                    0.198730232,
+                ]),
+                Statistic::from_values(vec![
+                    0.000304856,
+                    0.000322279,
+                    0.000323672,
+                    0.000346735,
+                    0.000350833,
+                ]),
+            ],
+            blocks: vec![
+                Statistic::from_values(vec![
+                    0.005670786,
+                    0.005769884,
+                    0.005837041,
+                    0.00584204,
+                    0.005869222,
+                    0.005890141,
+                    0.005909017,
+                    0.005927612,
+                    0.005935747,
+                    0.005939725,
+                    0.005940817,
+                    0.00595295,
+                    0.00595302,
+                    0.005988968,
+                    0.005997615,
+                    0.006016169,
+                    0.006030086,
+                    0.006040275,
+                    0.00610629,
+                    0.006109696,
+                    0.006140565,
+                    0.006141196,
+                    0.006148049,
+                    0.00632346,
+                    0.006325704,
+                    0.006358146,
+                    0.006370569,
+                    0.006414461,
+                    0.006642504,
+                    0.006653154,
+                    0.006713497,
+                    0.007205026,
+                ]),
+                Statistic::from_values(vec![
+                    0.00581538,
+                    0.005819047,
+                    0.005846199,
+                    0.005865304,
+                    0.00587403,
+                    0.005913004,
+                    0.005924807,
+                    0.005935798,
+                    0.005944634,
+                    0.005946157,
+                    0.005951838,
+                    0.005952169,
+                    0.005953431,
+                    0.005977456,
+                    0.005977706,
+                    0.005981484,
+                    0.005983467,
+                    0.005994098,
+                    0.005994689,
+                    0.005999578,
+                    0.006043742,
+                    0.006048541,
+                    0.006110488,
+                    0.006114034,
+                    0.006166674,
+                    0.006182663,
+                    0.006210707,
+                    0.00675194,
+                    0.006810861,
+                    0.007411477,
+                    0.007648173,
+                    0.008563594,
+                ]),
+                Statistic::from_values(vec![
+                    0.005744245,
+                    0.005754655,
+                    0.005784091,
+                    0.005785644,
+                    0.005796014,
+                    0.005837441,
+                    0.005839275,
+                    0.005839996,
+                    0.005850716,
+                    0.005866386,
+                    0.005871917,
+                    0.005873961,
+                    0.005874402,
+                    0.00588439,
+                    0.005891243,
+                    0.005899539,
+                    0.005916591,
+                    0.005927042,
+                    0.005943112,
+                    0.005946107,
+                    0.005953701,
+                    0.005953851,
+                    0.005967698,
+                    0.005973579,
+                    0.006002293,
+                    0.006007213,
+                    0.006009927,
+                    0.006022171,
+                    0.006036618,
+                    0.006087154,
+                    0.006361462,
+                    0.006383534,
+                ]),
+                Statistic::from_values(vec![
+                    0.00575717,
+                    0.005786355,
+                    0.005795383,
+                    0.005811733,
+                    0.005820049,
+                    0.005823876,
+                    0.005826711,
+                    0.005830859,
+                    0.00583639,
+                    0.005848001,
+                    0.005848011,
+                    0.005865455,
+                    0.005866216,
+                    0.005871025,
+                    0.005871035,
+                    0.005874953,
+                    0.005875553,
+                    0.005881926,
+                    0.005893978,
+                    0.005899689,
+                    0.00589999,
+                    0.005902435,
+                    0.005905189,
+                    0.005907845,
+                    0.005913576,
+                    0.005931981,
+                    0.005935427,
+                    0.00594227,
+                    0.005962638,
+                    0.005969641,
+                    0.006009818,
+                    0.006030867,
+                ]),
+                Statistic::from_values(vec![
+                    0.005689743,
+                    0.005737854,
+                    0.005750557,
+                    0.005771356,
+                    0.00578338,
+                    0.005792436,
+                    0.005800973,
+                    0.005817123,
+                    0.005846469,
+                    0.00585233,
+                    0.00585762,
+                    0.005867138,
+                    0.005877397,
+                    0.005885212,
+                    0.005887486,
+                    0.005888418,
+                    0.005893858,
+                    0.005897946,
+                    0.005909818,
+                    0.005923394,
+                    0.005944454,
+                    0.005958621,
+                    0.005967348,
+                    0.005980282,
+                    0.005981073,
+                    0.005984199,
+                    0.00600569,
+                    0.006012111,
+                    0.00602722,
+                    0.006042429,
+                    0.006045565,
+                    0.006083807,
+                ]),
+            ],
+            one_block: vec![
+                Statistic::from_values(vec![
+                    0.003925128,
+                    0.004086373,
+                    0.004109857,
+                    0.004272273,
+                    0.004395517,
+                ]),
+                Statistic::from_values(vec![
+                    0.001843975,
+                    0.001864483,
+                    0.001875454,
+                    0.001929356,
+                    0.002130246,
+                ]),
+            ],
+        }
+    }
+
+    #[test]
+    fn breakdown_reply_matches_the_committed_sample() {
+        let reply = BreakdownReply {
+            batch: 1,
+            breakdown: archived_batch1_breakdown(),
+        };
+        let serialized = format!("{}\n", reply.json());
+        assert_eq!(
+            serialized.as_bytes(),
+            include_bytes!("../../scripts/tests/candidate_breakdown_reply.json")
+        );
     }
 }
