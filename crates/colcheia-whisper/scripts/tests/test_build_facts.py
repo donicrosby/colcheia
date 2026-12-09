@@ -20,10 +20,13 @@ import rocm_userspace
 
 runner = load_module("run_rtf_measurement", SCRIPTS / "run_rtf_measurement.py")
 
+BASELINE_READY_DECODE_PATH = SCRIPTS / "tests" / "baseline_ready_decode.json"
+BASELINE_READY_ENCODER_PATH = SCRIPTS / "tests" / "baseline_ready_encoder.json"
+
 _PATH_ENTRIES_ADDED = (_TESTS_ENTRY, _SCRIPTS_ENTRY)
 _MODULE_NAMES_ADDED = ("run_rtf_measurement", "voice_text", "import_helpers", "rocm_userspace")
 
-_REPORTED_LINE = "7.13.99004-3309c6114a---"
+_REPORTED_LINE = "7.13.99004-3309c6114a"
 _REPORTED_VERSION = "7.13.99004"
 
 _HOST_RAW = CRATE / "results" / "raw" / "rtf-host"
@@ -170,9 +173,9 @@ class ResultRecordTests(unittest.TestCase):
     """Drive each measurement main with services faked at the seam; the
     userspace read under test is the real function behind a stubbed helper."""
 
-    def drive_main(self, main, directory):
+    def drive_main(self, main, directory, baseline_metadata=None):
         reference = runner.reference_suppression()
-        baseline_metadata = {
+        baseline_metadata = baseline_metadata if baseline_metadata is not None else {
             "event": "ready",
             "input_shape": [128, 3000],
             "input_dtype": "float32",
@@ -260,6 +263,56 @@ class ResultRecordTests(unittest.TestCase):
         self.assertEqual(summary["candidate"]["hip"], _REPORTED_VERSION)
         record = next(item for item in records if item["kind"] == "candidate_userspace")
         self.assertEqual(record["reported_line"], _REPORTED_LINE)
+
+
+class BaselineReadySampleTests(unittest.TestCase):
+    """The committed baseline ready records, captured by the CPU-only ready
+    probe against the real library. They are labelled CPU-captured:
+    cuda_available reads false on the processor and true on the device, and
+    the runner reads neither it nor any device-dependent field."""
+
+    def setUp(self):
+        self.decode_ready = json.loads(BASELINE_READY_DECODE_PATH.read_text(encoding="utf-8"))
+        self.encoder_ready = json.loads(BASELINE_READY_ENCODER_PATH.read_text(encoding="utf-8"))
+
+    def test_samples_carry_every_field_the_runner_reads(self):
+        for owed, sample in (
+            (runner.OWED_BASELINE_READY_DECODE_KEYS, self.decode_ready),
+            (runner.OWED_BASELINE_READY_ENCODER_KEYS, self.encoder_ready),
+        ):
+            with self.subTest(owed=owed):
+                self.assertTrue(set(owed).issubset(sample))
+
+    def test_encoder_sample_passes_the_input_contract_and_refuses_drift(self):
+        runner.require_baseline_input_contract(self.encoder_ready)
+        broken = {**self.encoder_ready, "input_dtype": "float16"}
+        with self.assertRaisesRegex(RuntimeError, "baseline input contract mismatch"):
+            runner.require_baseline_input_contract(broken)
+
+    def test_decode_sample_passes_suppression_parity_and_derives_the_bound(self):
+        reference = runner.reference_suppression()
+        runner.require_suppression_parity(self.decode_ready, reference)
+        bound = self.decode_ready["effective_generated_bound"]
+        at_bound = runner.summarize_baseline_bound(bound, self.decode_ready)
+        self.assertEqual(at_bound, {"generated": bound, "effective_generated_bound": bound, "stop": "max_length"})
+        below = runner.summarize_baseline_bound(82, self.decode_ready)
+        self.assertEqual(below, {"generated": 82, "effective_generated_bound": bound, "stop": "eos"})
+
+    def test_encoder_main_runs_on_the_committed_encoder_sample(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary, _ = ResultRecordTests().drive_main(
+                runner.main_encoder, directory, self.encoder_ready
+            )
+        self.assertEqual(summary["baseline"]["ctranslate2"], self.encoder_ready["ctranslate2"])
+        self.assertEqual(summary["baseline"]["hip"], self.encoder_ready["hip"])
+
+    def test_decode_main_runs_on_the_committed_decode_sample(self):
+        with tempfile.TemporaryDirectory() as directory:
+            summary, _ = ResultRecordTests().drive_main(
+                runner.main_decode, directory, self.decode_ready
+            )
+        self.assertEqual(summary["baseline"]["prompt"], self.decode_ready["prompt"])
+        self.assertEqual(summary["baseline"]["effective_generated_bound"], 224)
 
 
 class LoaderConstantTests(unittest.TestCase):

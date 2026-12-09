@@ -283,14 +283,12 @@ No `--device` flag, no GPU group: nothing of the accelerator is touched. The
 image is named by digest, not the tag the runner's `IMAGE_BASELINE` default
 carries; the session's image record resolves the tag to the digest it ran
 (the 2026-12-09 record names `sha256:ed64d44ccf51…`). The memory limit is
-8 GiB with no swap: ASSUMED headroom over the converted turbo model loaded
-float32 on the CPU — the model's byte size was not read here (the volume is
-not visible from the authoring sandbox), and the preflight probe's archived
-logs carry no cgroup limit. What settles it: the probe records its own peak
-RSS (`resource.getrusage`) and wall time on every run, so its first
-implementation run measures the footprint; the limit is restated if the run
-shows it tight, and the recorded figure rides the probe's output. The cost
-is **not measured**: the archived probe logs carry no duration.
+8 GiB with no swap: the probe's first implementation run (2026-12-09, the
+invocation above, CPU only) printed `peak_rss_bytes` 4132724736 — 3.85 GiB,
+48% of the limit, so the limit stands, not tight — and `wall_seconds` 1.64
+for the probe's own work after the imports (the container's whole wall was
+11 s). The recorded figure rides the probe's output on every run, so the
+next session's record carries its own conditions beside it.
 
 What the probe does, in order, printing one JSON line per fact:
 
@@ -503,8 +501,9 @@ The pairs with no contract test today, and the pin each gets:
 
 - **The userspace version.** After the candidate service reports ready, and
   before any operation, the runner reads the version inside that container —
-  `docker exec <the candidate container> hipconfig --version`, run while the
-  container is alive, through the same `run()` helper the container-pid read
+  `docker exec <the candidate container> <the loader-path constant's
+  prefix>/bin/hipconfig --version`, run while the container is alive, through
+  the same `run()` helper the container-pid read
   uses, so a host test stubs the helper the same way. The figure recorded in
   both result records is the first dash-separated field of the line it
   prints; the whole line goes to the raw stream in a record of its own, kind
@@ -626,11 +625,13 @@ The pairs with no contract test today, and the pin each gets:
   the version file under the core prefix was read and discarded (it prints
   the package version `7.13.0`, not the userspace patch). See item 4.
   Settled by: the implementer.
-- **OQ-2 (open):** the probe's CPU cost and peak RSS — not measured (the
-  archived logs carry no duration, and the model's byte size was not read
-  here). What settles it: the probe's first implementation run, which
-  records its own wall time and peak RSS; the 8 GiB limit is restated if the
-  figure shows it tight. Settled by: the implementer.
+- **OQ-2 (settled 2026-12-09):** the probe's CPU cost and peak RSS, measured
+  by its first implementation run the same day (the invocation above, the
+  pinned baseline image by digest, models volume read-only, no network, no
+  device): `peak_rss_bytes` 4132724736 — 3.85 GiB, 48% of the 8 GiB limit,
+  so the limit is not tight and stands — and `wall_seconds` 1.64 for the
+  probe's own work after the imports; the container's whole wall was 11 s.
+  Settled by: the implementer.
 
 ## Known limitations
 

@@ -259,6 +259,21 @@ used a 3 GiB budget. The documented invocation above uses the current 10 GiB
 default. The batch-16 RSS watchdog is 34 GiB. The autotune-on pre-tune enforces
 a 10 GiB RSS watchdog and a 6 GiB GTT-delta watchdog.
 
+Before a device session whose baseline service script changed, the CPU-only
+ready probe exercises the script's ready path against the real library — no
+device flag, no GPU group, no network — and prints one JSON line per fact,
+including the script's sha256, its own peak RSS and wall time. It exits
+nonzero unless both ready records are produced and every field the runner
+reads from them is present:
+
+```sh
+docker run --rm --network none --memory 8g --memory-swap 8g \
+  -v speakeasy_speakeasy_models:/models:ro \
+  -v <the repository root>:/repo:ro \
+  ghcr.io/donicrosby/speakeasy:rocm@sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e \
+  /app/.venv/bin/python3 /repo/crates/colcheia-whisper/scripts/ready_probe.py
+```
+
 `scripts/autotune_characterization.py` runs one bounded autotune-on forward
 under the documented cgroup and watchdog with `CUBECL_DEBUG_LOG` set, and
 records where the tuner was when its wall cap fired. Both scripts are

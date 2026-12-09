@@ -3,6 +3,7 @@ import json
 import math
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -19,6 +20,103 @@ runner = load_module("run_rtf_measurement", SCRIPTS / "run_rtf_measurement.py")
 BASELINE_PATH = SCRIPTS / "rtf_baseline.py"
 VECTORS_PATH = SCRIPTS / "tests" / "coverage_vectors.json"
 CANDIDATE_SAMPLE_PATH = SCRIPTS / "tests" / "candidate_decode_sample.json"
+CANDIDATE_READY_PATH = SCRIPTS / "tests" / "candidate_ready.json"
+CANDIDATE_ENCODER_SAMPLE_PATH = SCRIPTS / "tests" / "candidate_encoder_sample.json"
+CANDIDATE_BREAKDOWN_REPLY_PATH = SCRIPTS / "tests" / "candidate_breakdown_reply.json"
+CANDIDATE_DIAGNOSTIC_PATH = SCRIPTS / "tests" / "candidate_diagnostic.json"
+
+
+class FakeWhisperModel:
+    """Stand-ins carrying only the names the installed library's source carries."""
+    def __init__(self):
+        self.hf_tokenizer = types.SimpleNamespace(decode=lambda ids: "test transcript")
+        self.calls = []
+        self.model = types.SimpleNamespace(is_multilingual=True, generate=self.generate)
+        self.encode_calls = 0
+
+    def encode(self, features):
+        self.encode_calls += 1
+
+    def generate(self, storage, **kwargs):
+        self.calls.append(kwargs)
+        result = types.SimpleNamespace(
+            sequences_ids=[[10, 11]],
+            logits=[[[0.5, 1.5, 2.0]]],
+        )
+        return [result]
+
+
+def load_baseline():
+    """Load the baseline service script against fake library modules.
+
+    Every fake name is read from the installed library's source; a name the
+    real library does not carry is the defect class this loader exists to
+    avoid certifying.
+    """
+    ctranslate2 = types.ModuleType("ctranslate2")
+    ctranslate2.__version__ = "test"
+    ctranslate2.StorageView = types.SimpleNamespace(from_array=lambda array: array)
+    faster_whisper = types.ModuleType("faster_whisper")
+    faster_whisper.__version__ = "test"
+    torch = types.ModuleType("torch")
+    torch.__version__ = "test"
+    torch.version = types.SimpleNamespace(hip="test")
+    torch.cuda = types.SimpleNamespace(is_available=lambda: True, synchronize=lambda: None)
+    numpy = types.ModuleType("numpy")
+
+    class FakeArray(list):
+        def tolist(self):
+            return list(self)
+
+    numpy.asarray = lambda value: FakeArray(value)
+    numpy.isfinite = math.isfinite
+
+    class FeatureArray:
+        def __getitem__(self, item):
+            return [0.0]
+
+    numpy.load = lambda *args, **kwargs: FeatureArray()
+    tokenizer_module = types.ModuleType("faster_whisper.tokenizer")
+
+    class FakeTokenizer:
+        sot_sequence = [4, 5, 6]
+        no_timestamps = 7
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def decode(self, token_ids):
+            self.last_tokens = token_ids
+            return "test transcript"
+
+    tokenizer_module.Tokenizer = FakeTokenizer
+    modules = {
+        "ctranslate2": ctranslate2,
+        "faster_whisper": faster_whisper,
+        "faster_whisper.tokenizer": tokenizer_module,
+        "numpy": numpy,
+        "torch": torch,
+    }
+    scripts_dir = str(BASELINE_PATH.parent)
+    added_path = scripts_dir not in sys.path
+    try:
+        with patch.dict(sys.modules, modules):
+            baseline = load_module("rtf_baseline_test", BASELINE_PATH)
+    finally:
+        if added_path and scripts_dir in sys.path:
+            sys.path.remove(scripts_dir)
+    return baseline, modules
+
+
+def assert_owed_keys(testcase, reply, owed):
+    """A reply the writer emitted must carry every field the runner reads."""
+    testcase.assertEqual([key for key in owed if key not in reply], [])
+
+
+class FakeFeatures:
+    """Accepts the numpy-style indexing ``greedy_features`` applies."""
+    def __getitem__(self, item):
+        return [[0.0]]
 
 _PATH_ENTRIES_ADDED = (str(SCRIPTS / "tests"), str(SCRIPTS))
 _MODULE_NAMES_ADDED = ("run_rtf_measurement", "voice_text", "import_helpers", "rocm_userspace")
@@ -79,6 +177,10 @@ class DecodeSampleTests(unittest.TestCase):
         self.assertEqual(sample["stop"], "eos")
         self.assertEqual(sample["baseline_effective_generated_bound"], 224)
         self.assertEqual(sample["transcript"], "transcript")
+        # main_decode reads the reply's own seconds beside the sample.
+        self.assertEqual(reply["encoder_seconds"], 0.5)
+        self.assertEqual(reply["decoder_seconds"], 1.5)
+        self.assertEqual(reply["total_seconds"], 2)
 
     def test_candidate_last_token_id_tracks_ids_with_eos_without_eos_and_empty(self):
         cases = (([1, 50257], 50257), ([1, 2], 2), ([], None))
@@ -102,6 +204,43 @@ class DecodeSampleTests(unittest.TestCase):
                     {"token_ids", "generated", "last_token_id", "stop"}.issubset(sample)
                 )
                 self.assertEqual(sample["last_token_id"], expected)
+
+
+class CandidateSampleReaderTests(unittest.TestCase):
+    """Each committed candidate sample — asserted byte-identical by its
+    writer's unit test in `src/bin/rtf.rs` — feeds the runner's read."""
+
+    def test_candidate_ready_feeds_the_service_ready_check(self):
+        metadata = json.loads(CANDIDATE_READY_PATH.read_text(encoding="utf-8"))
+        # runner.Service's ready check on the metadata it parsed.
+        self.assertEqual(metadata.get("event"), "ready")
+        self.assertEqual(metadata.get("device"), "hip")
+
+    def test_candidate_encoder_sample_feeds_the_encoder_line_reads(self):
+        reply = json.loads(CANDIDATE_ENCODER_SAMPLE_PATH.read_text(encoding="utf-8"))
+        # main_encoder's measure read: elapsed_seconds indexed, the decline
+        # counts optional.
+        declines = reply.get("decline_count", 0)
+        layernorm_declines = reply.get("layernorm_decline_count", 0)
+        self.assertEqual((declines, layernorm_declines), (0, 0))
+        self.assertGreater(reply["elapsed_seconds"], 0.0)
+
+    def test_candidate_breakdown_reply_feeds_the_breakdown_read(self):
+        reply = json.loads(CANDIDATE_BREAKDOWN_REPLY_PATH.read_text(encoding="utf-8"))
+        # main_encoder's breakdown read: the reply's data field.
+        data = reply["data"]
+        self.assertEqual(reply["batch"], 1)
+        self.assertEqual(set(data["stages"]), {"stem", "block_loop", "final_layer_norm"})
+
+    def test_candidate_diagnostic_feeds_the_first_difference_read(self):
+        diagnostic = json.loads(CANDIDATE_DIAGNOSTIC_PATH.read_text(encoding="utf-8"))
+        identity = {"first_difference": {"index": 0, "candidate_id": 12, "baseline_id": 1}}
+        baseline = {"leading": [
+            {"leading": [{"token_id": 1, "logit": 1.0}], "top_two_gap": 1.0},
+        ]}
+        result = runner.first_difference_diagnostic(diagnostic, baseline, identity)
+        self.assertEqual(result["neighborhood"][0]["candidate"]["leading"][0]["token_id"], 12)
+        self.assertEqual(result["neighborhood"][0]["candidate"]["top_two_gap"], 1.5)
 
 
 class TokenIdentityTests(unittest.TestCase):
@@ -198,14 +337,14 @@ class FixtureAndProtocolTests(unittest.TestCase):
             runner.resolve_fixture_path(CRATE, "../other")
 
     def test_timed_operation_does_not_request_logits(self):
-        baseline, modules = self.load_baseline()
+        baseline, modules = load_baseline()
         model = None
         with tempfile.TemporaryDirectory() as model_dir:
             Path(model_dir, "config.json").write_text(
                 json.dumps({"suppress_ids": [2], "suppress_ids_begin": [3]}),
                 encoding="utf-8",
             )
-            model = self.FakeWhisperModel()
+            model = FakeWhisperModel()
             class Features:
                 def __getitem__(self, item):
                     return [[0.0]]
@@ -245,83 +384,9 @@ class FixtureAndProtocolTests(unittest.TestCase):
         self.assertTrue(all(call["suppress_blank"] for call in model.calls))
         self.assertTrue(all(call["suppress_tokens"] == [2] for call in model.calls))
 
-    class FakeWhisperModel:
-        def __init__(self):
-            self.hf_tokenizer = types.SimpleNamespace(decode=lambda ids: "test transcript")
-            self.calls = []
-            self.model = types.SimpleNamespace(is_multilingual=True, generate=self.generate)
-            self.encode_calls = 0
-
-        def encode(self, features):
-            self.encode_calls += 1
-
-        def generate(self, storage, **kwargs):
-            self.calls.append(kwargs)
-            result = types.SimpleNamespace(
-                sequences_ids=[[10, 11]],
-                logits=[[[0.5, 1.5, 2.0]]],
-            )
-            return [result]
-
-    def load_baseline(self):
-        ctranslate2 = types.ModuleType("ctranslate2")
-        ctranslate2.__version__ = "test"
-        ctranslate2.StorageView = types.SimpleNamespace(from_array=lambda array: array)
-        faster_whisper = types.ModuleType("faster_whisper")
-        faster_whisper.__version__ = "test"
-        torch = types.ModuleType("torch")
-        torch.__version__ = "test"
-        torch.version = types.SimpleNamespace(hip="test")
-        torch.cuda = types.SimpleNamespace(is_available=lambda: True, synchronize=lambda: None)
-        numpy = types.ModuleType("numpy")
-
-        class FakeArray(list):
-            def tolist(self):
-                return list(self)
-
-        numpy.asarray = lambda value: FakeArray(value)
-        numpy.isfinite = math.isfinite
-        class FeatureArray:
-            def __getitem__(self, item):
-                return [0.0]
-
-        numpy.load = lambda *args, **kwargs: FeatureArray()
-        tokenizer_module = types.ModuleType("faster_whisper.tokenizer")
-        class FakeTokenizer:
-            sot_sequence = [4, 5, 6]
-            no_timestamps = 7
-
-            def __init__(self, *args, **kwargs):
-                pass
-
-            def decode(self, token_ids):
-                self.last_tokens = token_ids
-                return "test transcript"
-
-        tokenizer_module.Tokenizer = FakeTokenizer
-        modules = {
-            "ctranslate2": ctranslate2,
-            "faster_whisper": faster_whisper,
-            "faster_whisper.tokenizer": tokenizer_module,
-            "numpy": numpy,
-            "torch": torch,
-        }
-        scripts_dir = str(BASELINE_PATH.parent)
-        added_path = scripts_dir not in sys.path
-        with patch.dict(sys.modules, modules):
-            baseline = load_module("rtf_baseline_test", BASELINE_PATH)
-        if added_path:
-            self.addCleanup(self._remove_added_path_entry, scripts_dir)
-        return baseline, modules
-
-    @staticmethod
-    def _remove_added_path_entry(entry):
-        if entry in sys.path:
-            sys.path.remove(entry)
-
     def test_baseline_stop_is_derived_from_library_bound(self):
-        baseline, _ = self.load_baseline()
-        model = self.FakeWhisperModel()
+        baseline, _ = load_baseline()
+        model = FakeWhisperModel()
         sequences = [
             [types.SimpleNamespace(sequences_ids=[[i for i in range(224)]], logits=[])],
             [types.SimpleNamespace(sequences_ids=[[i for i in range(223)]], logits=[])],
@@ -345,8 +410,8 @@ class FixtureAndProtocolTests(unittest.TestCase):
         self.assertEqual([sample["stop"] for sample in samples], ["max_length", "eos"])
 
     def test_baseline_ready_reads_suppressions_from_snapshot_config(self):
-        baseline, _ = self.load_baseline()
-        model = self.FakeWhisperModel()
+        baseline, _ = load_baseline()
+        model = FakeWhisperModel()
         with tempfile.TemporaryDirectory() as snapshot_dir:
             Path(snapshot_dir, "config.json").write_text(
                 json.dumps({"suppress_ids": [4, 6], "suppress_ids_begin": [5]}),
@@ -364,8 +429,8 @@ class FixtureAndProtocolTests(unittest.TestCase):
         self.assertEqual(ready["max_length"], 448)
 
     def test_baseline_ready_refuses_converted_suppression_drift(self):
-        baseline, _ = self.load_baseline()
-        model = self.FakeWhisperModel()
+        baseline, _ = load_baseline()
+        model = FakeWhisperModel()
         with patch.object(baseline, "model_suppression_ids", return_value=([3], [2])):
             with self.assertRaisesRegex(AssertionError, "converted model suppression differs"):
                 baseline.ready_record(model, "revision", Path("/unused"), [1], [1], [2])
@@ -459,6 +524,167 @@ class FixtureAndProtocolTests(unittest.TestCase):
                                 parent.rmdir()
                             else:
                                 break
+
+
+class BaselineServeReplyTests(unittest.TestCase):
+    """Drive the real baseline serve code with the fake library objects and
+    feed the replies it emits to the runner's reads; the emitted reply's
+    runner-read key set is asserted from the owed list, so a field the
+    runner reads and the writer drops fails on the host."""
+
+    # Replays recorded wire lines through a real stub process: the ready
+    # line first, then one reply per command until a stop.
+    _REPLAY_STUB = (
+        "import sys, json\n"
+        "replies = json.loads(sys.argv[1])\n"
+        "print(replies.pop(0), flush=True)\n"
+        "for line in sys.stdin:\n"
+        "    command = json.loads(line)\n"
+        "    if command.get('operation') == 'stop':\n"
+        "        print('{\"event\": \"stopped\"}', flush=True)\n"
+        "        break\n"
+        "    print(replies.pop(0), flush=True)\n"
+    )
+
+    def setUp(self):
+        self._raw_stack = []
+        self._sysfs_stack = []
+        self.addCleanup(self._restore_runner_state)
+
+    def _restore_runner_state(self):
+        while self._raw_stack:
+            runner.RAW = self._raw_stack.pop()
+        while self._sysfs_stack:
+            runner.GPU_SYSFS = self._sysfs_stack.pop()
+        current = getattr(runner, "_current_raw_file", None)
+        if current is not None:
+            runner._current_raw_file = None
+
+    def use_raw_directory(self, directory):
+        self._raw_stack.append(runner.RAW)
+        runner.RAW = Path(directory)
+        runner.start_run(f"run-serve-reply-test-{time.time_ns()}")
+
+    def use_stub_sysfs(self, directory):
+        # call() reads the GTT counter before every operation; a stub file
+        # keeps the test independent of the host's GPU state.
+        Path(directory, "mem_info_gtt_used").write_text("0\n", encoding="utf-8")
+        self._sysfs_stack.append(runner.GPU_SYSFS)
+        runner.GPU_SYSFS = Path(directory)
+
+    def drive_serve(self, baseline, serve, model, commands, *args):
+        emitted = []
+        stdin = io.StringIO("".join(json.dumps(command) + "\n" for command in commands))
+        with patch.object(baseline, "emit", side_effect=lambda **fields: emitted.append(fields)), \
+                patch.object(baseline.sys, "stdin", stdin):
+            serve(model, *args)
+        return emitted
+
+    def feed_through_service(self, ready_record, reply_records):
+        """Replay the emitted records' wire bytes through the runner's real
+        Service read path: one command per reply, as the runner consumes."""
+        wire = [json.dumps(record, sort_keys=True) for record in (ready_record, *reply_records)]
+        service = runner.Service(
+            "stub-replay",
+            process_command=[sys.executable, "-c", self._REPLAY_STUB, json.dumps(wire)],
+            container_pid_read=lambda: 7,
+        )
+        self.addCleanup(self._close_service, service)
+        return service
+
+    @staticmethod
+    def _close_service(service):
+        if service.process.poll() is None:
+            service.close()
+        for pipe in (service.process.stdin, service.process.stdout, service.process.stderr):
+            if pipe is not None and not pipe.closed:
+                pipe.close()
+
+    def test_encoder_measure_and_not_measured_reach_the_runners_reads(self):
+        baseline, _ = load_baseline()
+        model = FakeWhisperModel()
+        features = types.SimpleNamespace(shape=(128, 3000), dtype="float32")
+        emitted = self.drive_serve(
+            baseline,
+            baseline.serve_encoder,
+            model,
+            (
+                {"operation": "measure", "batch": 1},
+                {"operation": "measure", "batch": 16},
+                {"operation": "stop"},
+            ),
+            features,
+            "revision",
+        )
+        sample = next(event for event in emitted if event.get("event") == "sample")
+        refused = next(event for event in emitted if event.get("event") == "not_measured")
+        assert_owed_keys(self, sample, runner.OWED_BASELINE_ENCODER_MEASURE_KEYS)
+        assert_owed_keys(self, refused, runner.OWED_BASELINE_NOT_MEASURED_KEYS)
+        with tempfile.TemporaryDirectory() as directory:
+            self.use_raw_directory(directory)
+            self.use_stub_sysfs(directory)
+            service = self.feed_through_service(emitted[0], [sample, refused])
+            try:
+                measured = service.call("measure", 1)
+                not_measured = service.call("measure", 16)
+            finally:
+                service.close()
+        # main_encoder's timing read: elapsed_seconds indexed, the watchdog
+        # peak optional (Service.call attaches it only under a budget).
+        timing = {"elapsed_seconds": measured["elapsed_seconds"], "watchdog_peak": measured.get("watchdog_peak")}
+        self.assertGreater(timing["elapsed_seconds"], 0.0)
+        # Service.call's event classification: an error or not_measured
+        # reply rides the raw stream as a service_event record.
+        self.assertEqual(not_measured.get("event"), "not_measured")
+        self.assertEqual(model.encode_calls, 1)
+
+    def test_decode_measure_reaches_the_runners_reads(self):
+        baseline, _ = load_baseline()
+        model = FakeWhisperModel()
+        with tempfile.TemporaryDirectory() as model_dir:
+            Path(model_dir, "config.json").write_text(
+                json.dumps({"suppress_ids": [2], "suppress_ids_begin": [3]}),
+                encoding="utf-8",
+            )
+            with patch.object(baseline, "load_reference", return_value=([2], [3], 50257)):
+                emitted = self.drive_serve(
+                    baseline,
+                    baseline.serve_decode,
+                    model,
+                    ({"operation": "measure", "batch": 1}, {"operation": "stop"}),
+                    FakeFeatures(),
+                    "revision",
+                    Path(model_dir),
+                )
+        ready = emitted[0]
+        sample = next(event for event in emitted if event.get("event") == "sample")
+        assert_owed_keys(self, sample, runner.OWED_BASELINE_DECODE_MEASURE_KEYS)
+        with tempfile.TemporaryDirectory() as directory:
+            self.use_raw_directory(directory)
+            self.use_stub_sysfs(directory)
+            service = self.feed_through_service(ready, [sample])
+            try:
+                measured = service.call("measure", 1)
+            finally:
+                service.close()
+        # main_decode's reads on the reply.
+        reference = runner.reference_suppression()
+        baseline_ids = runner.assert_baseline_layout(measured["token_ids"], reference["forced_prefix"])
+        summary = runner.summarize_baseline_bound(measured["generated"], ready)
+        record_sample = runner.baseline_decode_sample({**measured, "token_ids": baseline_ids}, summary)
+        self.assertEqual(record_sample["token_ids"], [10, 11])
+        self.assertEqual(record_sample["stop"], "eos")
+        self.assertEqual(record_sample["effective_generated_bound"], 224)
+        self.assertEqual(record_sample["transcript"], "test transcript")
+        self.assertGreater(measured["elapsed_seconds"], 0.0)
+
+    def test_owed_key_assertion_fails_on_a_dropped_field(self):
+        with self.assertRaises(AssertionError):
+            assert_owed_keys(
+                self,
+                {"event": "sample"},
+                runner.OWED_BASELINE_ENCODER_MEASURE_KEYS,
+            )
 
 
 if __name__ == "__main__":

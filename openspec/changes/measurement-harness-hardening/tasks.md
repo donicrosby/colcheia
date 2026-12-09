@@ -27,7 +27,7 @@ passes, and the Rust writer tests run CPU-only in the pinned build image
   `git cat-file -e main:crates/colcheia-whisper/scripts/tests/test_service_failure.py`
   (fails today).
 
-- [ ] 1.2 The committed CPU-only probe (`scripts/ready_probe.py`) loads the
+- [x] 1.2 The committed CPU-only probe (`scripts/ready_probe.py`) loads the
   converted model in the pinned baseline image by digest — models volume
   read-only, no device flags, an 8 GiB no-swap memory limit — reaches the
   baseline script's own ready record on both lines, checks the owed key set

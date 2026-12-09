@@ -1,0 +1,1 @@
+{"event":"diagnostic","leading":[{"index":0,"leading":[{"logit":3.5,"token_id":12},{"logit":2.0,"token_id":13}],"top_two_gap":1.5}],"token_ids":[10,11]}
