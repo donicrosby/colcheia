@@ -13,7 +13,7 @@ mod tokenizer;
 pub use attention::MultiHeadAttention;
 pub use block::WhisperDecoderBlock;
 pub use cache::{CacheError, KVCache};
-pub use generate::{greedy_decode, greedy_decode_with_length};
+pub use generate::{greedy_decode, greedy_decode_observed, greedy_decode_with_length};
 pub use tokenizer::{decode_transcript, whisper_tokenizer, WhisperTokenizer};
 
 use burn::module::{Module, Param};

@@ -19,9 +19,9 @@ use colcheia_whisper::layernorm_direct::{
     decline_count as layernorm_decline_count, LAYERNORM_PATH,
 };
 use colcheia_whisper::{
-    decode_transcript, greedy_decode, greedy_decode_with_length, load_decoder, load_encoder,
-    EncoderBlockStage, EncoderStage, EncoderTimingEvent, WhisperCheckpointConfig, WhisperDecoder,
-    WhisperEncoder, WhisperModelConfig,
+    decode_transcript, greedy_decode, greedy_decode_observed, greedy_decode_with_length,
+    load_decoder, load_encoder, EncoderBlockStage, EncoderStage, EncoderTimingEvent,
+    WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperModelConfig,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
@@ -826,6 +826,7 @@ struct DecodeSample {
     encoder_seconds: f64,
     decoder_seconds: f64,
     generated: usize,
+    token_ids: Vec<u32>,
     transcript: String,
     stop: &'static str,
     /// The process-wide decline count's difference across the repetition.
@@ -907,6 +908,7 @@ impl DecodeRunner {
             encoder_seconds,
             decoder_seconds,
             generated: generated.len(),
+            token_ids: generated.to_vec(),
             transcript,
             stop,
             decline_count: declines,
@@ -961,6 +963,39 @@ impl DecodeRunner {
             counts,
         })
     }
+
+    /// Run a distinct untimed decode and retain each step's leading candidates.
+    fn diagnostic(&self) -> Result<DecodeDiagnostic, String> {
+        let hidden = self.encoder.forward(self.mel.clone());
+        let max_length = self.record.generation.max_length as usize;
+        let mut leading = Vec::new();
+        let tokens = greedy_decode_observed(
+            &self.decoder,
+            hidden,
+            &self.record,
+            max_length,
+            |index, _logits, candidates| {
+                let top_two_gap = candidates
+                    .first()
+                    .zip(candidates.get(1))
+                    .map(|((_, top), (_, second))| top - second);
+                leading.push(DiagnosticStep {
+                    index,
+                    candidates: candidates.to_vec(),
+                    top_two_gap,
+                });
+            },
+        )?;
+        let prefix_length = self
+            .record
+            .generation
+            .forced_prefix()
+            .map_err(|error| error.to_string())?
+            .len();
+        let token_ids = tokens[prefix_length..].to_vec();
+        sync(&self.client)?;
+        Ok(DecodeDiagnostic { token_ids, leading })
+    }
 }
 
 /// Kernel dispatch counts keyed by the runtime's kernel name.
@@ -985,6 +1020,43 @@ impl ExecutionObserver for KernelCounts {
                 *counts.entry(name.to_owned()).or_default() += 1;
             }
         }
+    }
+}
+
+struct DecodeDiagnostic {
+    token_ids: Vec<u32>,
+    leading: Vec<DiagnosticStep>,
+}
+
+struct DiagnosticStep {
+    index: usize,
+    candidates: Vec<(u32, f32)>,
+    top_two_gap: Option<f32>,
+}
+
+impl DecodeDiagnostic {
+    fn json(&self) -> String {
+        let leading = self
+            .leading
+            .iter()
+            .map(|step| {
+                serde_json::json!({
+                    "index": step.index,
+                    "leading": step.candidates.iter().map(|(token_id, logit)| {
+                        serde_json::json!({"token_id": token_id, "logit": logit})
+                    }).collect::<Vec<_>>(),
+                    "top_two_gap": step.top_two_gap,
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::to_string(&serde_json::json!({
+            "event": "diagnostic",
+            "token_ids": self.token_ids,
+            "leading": leading,
+        }))
+        .unwrap_or_else(|_| {
+            "{\"event\":\"error\",\"message\":\"diagnostic serialization failed\"}".to_owned()
+        })
     }
 }
 
@@ -1019,11 +1091,12 @@ impl DecodeSample {
         let per_step = self.decoder_seconds / self.generated.max(1) as f64;
         let tokens_per_second = self.generated as f64 / self.decoder_seconds.max(f64::MIN_POSITIVE);
         format!(
-            "{{\"event\":\"decode_sample\",\"encoder_seconds\":{},\"decoder_seconds\":{},\"total_seconds\":{},\"generated\":{},\"per_step_seconds\":{},\"tokens_per_second\":{},\"stop\":{},\"transcript\":{},\"decline_count\":{},\"layernorm_decline_count\":{}}}",
+            "{{\"event\":\"decode_sample\",\"encoder_seconds\":{},\"decoder_seconds\":{},\"total_seconds\":{},\"generated\":{},\"token_ids\":[{}],\"per_step_seconds\":{},\"tokens_per_second\":{},\"stop\":{},\"transcript\":{},\"decline_count\":{},\"layernorm_decline_count\":{}}}",
             self.encoder_seconds,
             self.decoder_seconds,
             total,
             self.generated,
+            self.token_ids.iter().map(ToString::to_string).collect::<Vec<_>>().join(","),
             per_step,
             tokens_per_second,
             json_string(self.stop),
@@ -1101,6 +1174,7 @@ fn decode_serve(config: &DecodeConfig) -> Result<(), String> {
                 // kernels are already compiled here.
                 runner.launch_count(steps, false)?.json()
             }
+            "diagnostic" => runner.diagnostic()?.json(),
             other => return Err(format!("unsupported operation {other}")),
         };
         println!("{response}");
@@ -1207,6 +1281,7 @@ mod tests {
             encoder_seconds: 0.5,
             decoder_seconds: 1.5,
             generated: 4,
+            token_ids: vec![5, 6, 7, 8],
             transcript: "transcript".to_owned(),
             stop: "eos",
             decline_count: 2,
@@ -1217,5 +1292,25 @@ mod tests {
         assert_eq!(json["decline_count"], 2);
         assert_eq!(json["layernorm_decline_count"], 1);
         assert_eq!(json["generated"], 4);
+        assert_eq!(json["token_ids"], serde_json::json!([5, 6, 7, 8]));
+    }
+
+    #[test]
+    fn diagnostic_serializes_the_leading_candidates_and_gap() {
+        let diagnostic = DecodeDiagnostic {
+            token_ids: vec![10, 11],
+            leading: vec![DiagnosticStep {
+                index: 0,
+                candidates: vec![(12, 3.5), (13, 2.0)],
+                top_two_gap: Some(1.5),
+            }],
+        };
+        let json: serde_json::Value =
+            serde_json::from_str(&diagnostic.json()).expect("diagnostic serializes as JSON");
+        assert_eq!(json["event"], "diagnostic");
+        assert_eq!(json["token_ids"], serde_json::json!([10, 11]));
+        assert_eq!(json["leading"][0]["index"], 0);
+        assert_eq!(json["leading"][0]["leading"][0]["token_id"], 12);
+        assert_eq!(json["leading"][0]["top_two_gap"], 1.5);
     }
 }
