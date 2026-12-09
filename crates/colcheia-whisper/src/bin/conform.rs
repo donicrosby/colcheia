@@ -80,9 +80,31 @@ fn checkpoint_record() -> Result<WhisperCheckpointConfig, String> {
     WhisperCheckpointConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
+/// Resolve the golden root from its environment override or the default directory.
+fn golden_root() -> PathBuf {
+    env::var_os("CONFORM_GOLDEN_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("golden"))
+}
+
+/// Select fixture provenance first, then root provenance, preserving the fixture path on absence.
+fn provenance_path(golden_directory: &Path, golden_root: &Path) -> PathBuf {
+    let fixture_provenance = golden_directory.join("PROVENANCE.json");
+    if fixture_provenance.is_file() {
+        return fixture_provenance;
+    }
+
+    let root_provenance = golden_root.join("PROVENANCE.json");
+    if root_provenance.is_file() {
+        root_provenance
+    } else {
+        fixture_provenance
+    }
+}
+
 /// Refuse a run when the checkpoint's `config.json` is not the golden fixture's.
 ///
-/// The guard reads `golden/PROVENANCE.json`'s `config_sha256` (or the pinned value
+/// The guard reads the selected golden provenance's `config_sha256` (or the pinned value
 /// while the field is absent) and compares it against the checkpoint's `config.json`
 /// before any sub-test runs a forward. Without `WHISPER_CHECKPOINT` there is nothing
 /// to guard; the sub-test's own argument check reports the missing variable.
@@ -90,7 +112,7 @@ fn enforce_config_provenance() -> Result<(), String> {
     let Some(directory) = env::var_os("WHISPER_CHECKPOINT").map(PathBuf::from) else {
         return Ok(());
     };
-    let provenance = golden_dir().join("PROVENANCE.json");
+    let provenance = provenance_path(&golden_dir(), &golden_root());
     guard_config_provenance(directory.join("config.json"), &provenance)
         .map_err(|error| error.to_string())
 }
@@ -1089,8 +1111,79 @@ fn within_cache_identity_bound(left: &[f32], right: &[f32]) -> (bool, f64) {
 
 #[cfg(test)]
 mod tests {
+    use super::provenance_path;
     use super::summary_json;
     use super::within_cache_identity_bound;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("whisper-conform-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("create temporary directory");
+        path
+    }
+
+    #[test]
+    fn fixture_provenance_takes_precedence_over_root_provenance() {
+        let root = temp_dir("fixture-provenance-precedence");
+        let fixture = root.join("voice");
+        fs::create_dir_all(&fixture).expect("create voice fixture directory");
+        let fixture_path = fixture.join("PROVENANCE.json");
+        let root_path = root.join("PROVENANCE.json");
+        fs::write(&fixture_path, "{}").expect("write fixture provenance");
+        fs::write(&root_path, "{}").expect("write root provenance");
+
+        assert_eq!(provenance_path(&fixture, &root), fixture_path);
+        fs::remove_dir_all(root).expect("remove temporary directory");
+    }
+
+    #[test]
+    fn root_provenance_is_used_when_fixture_provenance_is_absent() {
+        let root = temp_dir("root-provenance-fallback");
+        let fixture = root.join("voice");
+        fs::create_dir_all(&fixture).expect("create voice fixture directory");
+        let root_path = root.join("PROVENANCE.json");
+        fs::write(&root_path, "{}").expect("write root provenance");
+
+        assert_eq!(provenance_path(&fixture, &root), root_path);
+        fs::remove_dir_all(root).expect("remove temporary directory");
+    }
+
+    #[test]
+    fn missing_provenance_keeps_the_fixture_path_for_the_error() {
+        let root = temp_dir("missing-provenance");
+        let fixture = root.join("voice");
+        fs::create_dir_all(&fixture).expect("create voice fixture directory");
+        let root_provenance = root.join("PROVENANCE.json");
+        fs::create_dir_all(&root_provenance).expect("create non-file root provenance path");
+        let expected = fixture.join("PROVENANCE.json");
+
+        assert_eq!(provenance_path(&fixture, &root), expected);
+        assert!(!Path::new(&expected).exists());
+        fs::remove_dir_all(root).expect("remove temporary directory");
+    }
+
+    #[test]
+    fn configured_golden_root_overrides_the_default_root() {
+        let configured_root = temp_dir("configured-golden-root");
+        let fixture = configured_root.join("voice");
+        fs::create_dir_all(&fixture).expect("create voice fixture directory");
+        let expected = configured_root.join("PROVENANCE.json");
+        fs::write(&expected, "{}").expect("write configured root provenance");
+        let previous = std::env::var_os("CONFORM_GOLDEN_ROOT");
+        std::env::set_var("CONFORM_GOLDEN_ROOT", &configured_root);
+
+        let actual = provenance_path(&fixture, &super::golden_root());
+
+        match previous {
+            Some(value) => std::env::set_var("CONFORM_GOLDEN_ROOT", value),
+            None => std::env::remove_var("CONFORM_GOLDEN_ROOT"),
+        }
+        assert_eq!(actual, expected);
+        fs::remove_dir_all(configured_root).expect("remove temporary directory");
+    }
 
     #[test]
     fn summary_carries_the_layernorm_path_and_both_decline_counts() {

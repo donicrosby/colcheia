@@ -126,7 +126,10 @@ attention path).
 `whisper-conform` runs the conformance sub-tests (`golden`, `frontend`,
 `property`, and the decoder set `decoder-golden`, `decoder-golden-incremental`,
 `decoder-cache-identity`, `decoder-greedy`, `decoder-batch-invariance`) on the
-same container invocation. The full-length `golden` sub-test
+same container invocation. A voice fixture set is selected through
+`CONFORM_GOLDEN_DIR=golden/voice/<name>/`, and the guard reads the golden root's
+`PROVENANCE.json` under `CONFORM_GOLDEN_ROOT` (default `golden`). The full-length
+`golden` sub-test
 peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on the
 `--no-default-features` build (1.70 GB / 1.80 GB with the stem as an F32
 unfold + GEMM), so it fits the smoke budget; the decoder sub-tests peak at
