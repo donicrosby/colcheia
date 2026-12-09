@@ -7,7 +7,8 @@
 The decoder line's raw SHALL record, per repetition and per arm, the generated
 token ids after the forced prefix, their count, the last token id and the stop
 reason (end token or length cap). The candidate's ids come from its decode
-sample; the baseline's from its returned sequence with the prompt aligned away.
+sample; the baseline's from its returned sequence, which carries the post-prefix
+generated ids only.
 
 #### Scenario: The raw carries the ids, not only the count
 - **WHEN** a decoder-line repetition completes on either arm
@@ -17,15 +18,18 @@ sample; the baseline's from its returned sequence with the prompt aligned away.
   the decode sample in `src/bin/rtf.rs`, and the timing records in
   `scripts/run_rtf_measurement.py` (`main_decode`); a host test pins the field set
 
-#### Scenario: The baseline's returned sequence is aligned to the post-prefix start
+#### Scenario: The baseline's returned sequence is the post-prefix generated ids
 - **WHEN** the baseline's `sequences_ids[0]` is recorded
-- **THEN** the raw carries it verbatim and the runner derives the post-prefix
-  generated ids by removing the leading prompt tokens the library returns, with
-  the end token already excluded by the library (`include_eos_in_hypotheses=false`,
+- **THEN** the raw carries it verbatim and the runner takes it as the post-prefix
+  generated ids — nothing is stripped — and asserts the pinned layout: a sequence
+  that begins with the prompt, or with the start token alone, is a different
+  layout, and the runner refuses the session and names the first eight ids. The
+  end token is already excluded by the library (`include_eos_in_hypotheses=false`,
   CTranslate2 v4.8.2 `src/models/whisper.cc:309`)
-- Proved by: the alignment function and its host test in
-  `scripts/run_rtf_measurement.py`; the layout confirmed against the returned
-  sequence on the synthetic fixture before the identity function is written
+- Proved by: the layout assertion (`assert_baseline_layout`) and its host test in
+  `scripts/run_rtf_measurement.py`; the layout observed on the synthetic fixture
+  (the returned sequence carried the generated ids only, neither the prompt nor
+  the start token leading it) before the identity function is written
 
 ### Requirement: The baseline's decode suppression is at parity with the reference and stated in every record
 

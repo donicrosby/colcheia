@@ -149,13 +149,28 @@ All read or re-run 2026-12-08. Repo paths are relative to the repository root.
 - **VERIFIED** — the replacement band re-derived 2026-12-08 from the corpus rows:
   83 test-clean clips at 20–30 s; the chosen clip is 11th of the 83 in
   lexicographic utterance-id order.
-- **ASSUMED** — the baseline's returned `sequences_ids[0]` begins with the start
-  token (the forced prefix's last token, 50364) followed by the generated tokens,
-  end token excluded. The end-token exclusion is VERIFIED (`whisper.cc:309`); the
-  search accumulates from `start_tokens` (`whisper.cc:344–348`, `decoding.cc`).
-  What settles it: the host-only stage prints `sequences_ids[0][:8]` on the
-  synthetic fixture and pins the alignment rule against the observed layout before
-  the identity function is written.
+- **VERIFIED** — the baseline's returned `sequences_ids[0]` carries the generated
+  ids only: neither the prompt nor the start token leads it. Observed 2026-12-08
+  (local; the probe log's UTC clock reads 2026-12-09 00:10), CPU only, on the
+  synthetic golden mel, with the call the repository's baseline script makes
+  (`generate` with `prompts=[the forced prefix]`, `beam_size=1`, `max_length=448`,
+  `return_scores=False`): the returned sequence was 224 ids, its first eight
+  `[1097, 1097, 1097, 1097, 1097, 1097, 1097, 1097]`, `starts_with_prompt=False`,
+  `starts_with_start_token_only=False`, every id 1097, last id 1097, no end token
+  present. Its length is the library's own generated bound after the four-token
+  prompt, 224, seen here and not only read. This decode never emits the end token
+  (the bound cuts it), so it observes nothing about the end token's exclusion; that
+  exclusion stays VERIFIED by the source read (`whisper.cc:309`,
+  `include_eos_in_hypotheses=false`, CTranslate2 v4.8.2). Limit of the observation:
+  the library was the upstream PyPI wheel of the same version (ctranslate2 4.8.2),
+  installed into a throwaway venv inside the baseline's speakeasy image
+  (`ghcr.io/donicrosby/speakeasy`, run at digest
+  `sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e`) and run
+  on the CPU in float32; the image's own build of the library has no CPU matrix
+  kernel (a first attempt in it failed with `No SGEMM backend on CPU`). The same
+  version and the same library code decide the layout; the image's own build is
+  observed only in the device stage, where the first baseline run prints
+  `sequences_ids[0][:8]`.
 - **ASSUMED** — the synthesized passage's exact duration and byte count: not
   measured (the audio is made once at the fixture stage). Estimate from the probe's
   rate (13 words / 2.89 s ≈ 4.5 words/s): the ~70-word passage below runs ≈ 15–16 s,
@@ -188,7 +203,11 @@ All read or re-run 2026-12-08. Repo paths are relative to the repository root.
   1776 characters" with its sha256 — name the synthetic set at the golden root,
   which this change leaves byte-identical; the voice fixtures are additional sets
   under `golden/voice/`, named distinctly in the conformance delta, and make no
-  claim on those statements. No requirement reads false after the change.
+  claim on those statements. No requirement reads false after the change. The
+  amendment's additive observer keeps this true: `greedy_decode` and
+  `greedy_decode_with_length` keep their signatures and pass no observer, and the
+  loop's numerics, kernels and read-back are unchanged (the observer boundary in the
+  diagnostic section).
 
 Every existing requirement in the two extended specs stays byte-identical; the
 fold is proven in a scratch copy before the change is handed off (see below).
@@ -246,13 +265,18 @@ Per repetition, from the two arms' post-prefix generated ids:
 
 - The candidate's decode sample gains raw `token_ids` = `tokens[prefix.len()..]`
   (including the end token when emitted, as `rtf.rs` already slices). The
-  baseline's sample gains its returned `sequences_ids[0]` verbatim; the runner
-  aligns away the leading prompt tokens and records the post-prefix ids, whose end
-  token is already excluded (`include_eos_in_hypotheses=false`). The alignment rule
-  is pinned against the observed layout (the ASSUMED fact above) and host-tested.
+  baseline's sample carries its returned `sequences_ids[0]` verbatim, and that
+  sequence **is** the post-prefix generated ids (the VERIFIED layout fact above):
+  the runner takes it as such — nothing is stripped — and asserts the layout it
+  was pinned to. A sequence that begins with the prompt, or with the start token
+  alone, is a different layout, and the runner refuses the session and names the
+  first eight ids. The end token is already excluded by the library
+  (`include_eos_in_hypotheses=false`). The layout assertion
+  (`assert_baseline_layout`) and its host test replace the prompt alignment the
+  first draft assumed.
 - Identity compares distinct `transcription_ids`: derive them from post-prefix
   `token_ids` by stripping a trailing candidate end token (its presence remains in
-  that arm's stop reason); the baseline's aligned `token_ids` already omit it. If
+  that arm's stop reason); the baseline's returned `token_ids` already omit it. If
   one transcription is a proper prefix of the other, `identical_leading` is their
   common length, `first_difference` is null, and `identical` is false.
 - A pure function `token_identity(candidate_ids, baseline_ids)` returns
@@ -277,15 +301,56 @@ Per repetition, from the two arms' post-prefix generated ids:
 
 After the timed repetitions, one untimed call per arm records the leading
 candidates and the gap between the top two around the first differing index (and
-its neighbours): the engine from its read-back logits (the loop already reads the
-full logits each step), the baseline through `return_logits_vocab=True` (per-step
-raw logits captured after suppression and before log-softmax; VERIFIED by
+its neighbours): the engine from its read-back logits through an additive observer
+in the decode loop (below), the baseline through `return_logits_vocab=True`
+(per-step raw logits captured after suppression and before log-softmax; VERIFIED by
 CTranslate2 v4.8.2 `src/decoding.cc:527–545`
 ([source](https://raw.githubusercontent.com/OpenNMT/CTranslate2/v4.8.2/src/decoding.cc)).
 Log-softmax subtracts one scalar per step from every vocabulary value, preserving
 rankings and top-two gaps. The diagnostic is a distinct operation, never inside a
 timed repetition's sync brackets, and changes none of the engine's suppression,
 length cap or numerics.
+
+**Where the engine's read-back logits come from — the observer boundary (decided
+2026-12-08).** The loop reads the full logits each step, but no caller can see them:
+`greedy_decode_with` (`crates/colcheia-whisper/src/decoder/generate.rs`) receives
+each step's logits from its scoring closure as a vector of `f32` values — the same
+vector `argmax_suppressed` scans — and drops it after the argmax; the two public
+entry points, `greedy_decode` and `greedy_decode_with_length`, return the tokens
+only (VERIFIED, read on `main` 2026-12-08). The earlier sentence "the loop already
+reads the full logits each step" was true of the loop and false of every caller.
+The diagnostic gets them through an additive observer in that file:
+
+- A new public entry point `greedy_decode_observed` runs the same loop with a
+  per-step observer: a callback receiving the step index (the number of tokens
+  generated so far) and that step's read-back logits, untransformed — exactly what
+  the argmax receives.
+- `greedy_decode` and `greedy_decode_with_length` keep their signatures and pass no
+  observer. The production path — the conformance harness's greedy check and the
+  timed decode — runs the code it ran before: no numerics, kernel or read-back
+  changes. The device stage shows the goldens unchanged and says so.
+- The diagnostic's leading-two scan uses the loop's own suppression rule through
+  one helper function in that file — the every-step list, the first-step list on
+  the first step, non-finite values skipped, the lowest id winning a tie. The rule
+  is never written a second time in a binary; the helper is where the diagnostic
+  reads it.
+- The timed decode never passes an observer; the diagnostic's call is a distinct
+  operation outside every timed repetition.
+- The loop's unit tests (host-only, synthetic logits through the scoring closure as
+  the existing tests do) pin three things: with and without an observer the tokens
+  are identical; the observer sees at each step the same vector the argmax saw; the
+  helper's leading two honour the suppression and the tie rule.
+
+Reason for the boundary: the diagnostic needs the loop's own per-step read-back
+logits, and the loop is the only place that has them. An observer added beside the
+existing entry points keeps the production path the code it ran, where widening an
+existing signature would put every caller — including the timed decode — on a new
+path. Discarded alternatives: returning the logits from `greedy_decode` /
+`greedy_decode_with_length` (changes the production signature and every caller); a
+second decode loop written in the diagnostic binary (a second copy of the
+suppression, tie and stop rules that drifts from the engine's); re-deriving the
+logits from a second forward per step (doubles the device work and observes a
+recomputation, not the read-back the argmax used).
 
 Reason: it is what turns "they differ" into "they differ here, by this much" — a
 bare identity result cannot distinguish a one-ulp rounding divergence from a
@@ -589,10 +654,10 @@ memory probe's budgets, and a co-tenant snapshot before and after.
 
 `tasks.md` carries the fewest true items, grouped so each group is one landing:
 
-- **Host-only packages** — token ids in both arms, the alignment and identity
-  functions with their host tests, the parity ready-record fields and the runner's
-  refusal, the fixture argument, the word-agreement function, the baseline
-  returned-sequence layout probe. No device.
+- **Host-only packages** — token ids in both arms, the layout assertion and
+  identity functions with their host tests, the parity ready-record fields and the
+  runner's refusal, the fixture argument, the word-agreement function, the decode
+  loop's observer entry point and its unit tests. No device.
 - **The fixtures** — `make_golden.py`'s voice path, the provenance voice section,
   the committed fixture bytes (the human clip extracted from the verified archive;
   the synthesized audio made once), the regeneration assertions, the acceptance
@@ -659,12 +724,45 @@ number is a gate; a record item's gate names the text the record must carry.
   is ever wanted as a separate diagnostic. Not proposed here; nothing depends on
   it. What would settle it: a restatement of the interleaving requirement's
   length-cap clause through a future change.
-- **(implementation, host-only)** The exact leading-token layout of the baseline's
-  `sequences_ids[0]`. What settles it: the host probe printing the returned
-  sequence on the synthetic fixture, before the identity function is written.
+- ~~**(implementation, host-only)** The exact leading-token layout of the baseline's
+  `sequences_ids[0]`.~~ RESOLVED 2026-12-08: the returned sequence carries the
+  generated ids only — neither the prompt nor the start token leads it (the VERIFIED
+  fact above, observed on the synthetic fixture with the upstream wheel of the same
+  version). The runner takes it as the post-prefix ids and asserts the layout;
+  nothing is stripped. The image's own build is confirmed in the device stage, where
+  the first baseline run prints `sequences_ids[0][:8]`.
 - **(fixture stage)** The synthesized passage's measured duration, byte count and
   sha256, and the resampled mel's sha256. What settles them: the one synthesis call
   and the CPU regeneration at the fixture stage.
+
+## Layout-and-observer amendment checks
+
+What this amendment restated, and what it read and left byte-identical:
+
+- The returned-sequence layout fact is now VERIFIED by the worker's own CPU probe
+  (the facts section): the returned `sequences_ids[0]` carries the generated ids
+  only. The token-ids requirement's last sentence and its layout scenario are
+  restated to match — the runner takes the returned sequence as the post-prefix ids,
+  strips nothing, and asserts the layout (refusing a prompt-led or start-token-led
+  sequence, naming the first eight ids). The scenario is renamed to what now holds.
+- The diagnostic requirement and its two scenarios were read against the observer:
+  "engine read-back logits" is exactly what the observer delivers, and neither
+  scenario names a caller-visible logits path the observer contradicts. Both read
+  true once the design states the observer, so they stay byte-identical; the
+  observer's construction is carried by the design's diagnostic section and task 1.7,
+  not by a new delta requirement (the diagnostic's behaviour is unchanged).
+- The token-identity requirement was read: its "aligned ids" / "aligned post-prefix
+  `token_ids`" wording names the post-prefix ids the returned sequence now directly
+  carries, so it reads true. It is outside the two requirements this amendment
+  restates and stays byte-identical; the design's operational section says "returned"
+  and "nothing is stripped".
+- `proposal.md` was read for a layout statement: it makes none (it states the length
+  bound and the per-arm ids, both true), so it stays byte-identical.
+- The conformance-harness delta and the acceptance rule are untouched.
+- The store sweep (`git grep` over `openspec/specs` and `openspec/changes` for the
+  removed prompt-removal and start-token-led layout wording and the old scenario
+  name) prints nothing, and no sibling change cites the old scenario name or the new
+  observer/assertion names.
 
 ## The fold proof
 
