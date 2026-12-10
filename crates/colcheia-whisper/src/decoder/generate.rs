@@ -232,6 +232,17 @@ fn token_tensor(token: u32, device: &Device) -> Tensor<2, Int> {
     Tensor::<2, Int>::from_data(TensorData::new(vec![i64::from(token)], [1, 1]), device)
 }
 
+/// The outcome of a [`beam_decode`] run: the selected hypothesis beside the
+/// finished set's size when the search ended.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeamDecodeOutput {
+    /// The best finished hypothesis, or the best active beam when none finished.
+    pub hypothesis: Hypothesis,
+    /// How many hypotheses the search's finished set held at the end, at most
+    /// `num_beams`.
+    pub finished_set_size: usize,
+}
+
 /// Generate tokens with beam search over an encoder output, keeping `num_beams`
 /// hypotheses alive in the decoder cache's batch dimension.
 ///
@@ -262,7 +273,7 @@ pub fn beam_decode(
     num_beams: usize,
     max_length: usize,
     length_penalty: f32,
-) -> Result<Hypothesis, String> {
+) -> Result<BeamDecodeOutput, String> {
     validate_request(forced_prefix, max_length, &config.model)?;
     let mut search = BeamSearch::new(BeamSearchConfig {
         num_beams,
@@ -348,7 +359,7 @@ fn beam_decode_with<F>(
     cache: &mut KVCache,
     initial_token: u32,
     mut score_step: F,
-) -> Result<Hypothesis, String>
+) -> Result<BeamDecodeOutput, String>
 where
     F: FnMut(&[u32], &mut KVCache) -> Result<Vec<Vec<Candidate>>, String>,
 {
@@ -365,7 +376,11 @@ where
         }
         input_tokens = outcome.mapping.into_iter().map(|m| m.token).collect();
     }
-    Ok(search.result())
+    let finished_set_size = search.finished().len();
+    Ok(BeamDecodeOutput {
+        hypothesis: search.result(),
+        finished_set_size,
+    })
 }
 
 /// Build the `[1, vocabulary]` device mask for a suppression list, or `None`
@@ -889,16 +904,18 @@ mod tests {
         .expect("beam decode");
 
         assert_eq!(step, 4);
-        assert_eq!(result.tokens, vec![20, 33, 42, 99]);
-        assert!((result.normalized_score - -0.1625).abs() < 1e-6);
+        assert_eq!(result.hypothesis.tokens, vec![20, 33, 42, 99]);
+        assert!((result.hypothesis.normalized_score - -0.1625).abs() < 1e-6);
+        // The fourth step reaches the length cap, so both top-ranked
+        // candidates join the finished set.
+        assert_eq!(result.finished_set_size, search.finished().len());
+        assert_eq!(result.finished_set_size, 2);
     }
 
-    /// The public entry point validates its configuration and runs the whole
-    /// step (priming, batched forward, shared cross cache, reduction and
-    /// reorder) on the host `flex` backend; width 1 matches greedy decoding,
-    /// and width 2 primes and decodes over the beam batch.
-    #[test]
-    fn beam_decode_runs_end_to_end_on_the_host_backend() {
+    /// The tiny one-block decoder on the host `flex` backend shared by the
+    /// end-to-end beam tests: committed configuration tables, reduced model
+    /// dimensions, an eight-token vocabulary and a six-position cap.
+    fn tiny_flex_fixture() -> (WhisperDecoder, WhisperCheckpointConfig, Tensor<3>, Vec<u32>) {
         let device = Device::flex();
         let mut model = crate::config::WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
             .expect("committed model config");
@@ -935,6 +952,16 @@ mod tests {
         };
         let encoder_hidden = Tensor::<3>::ones([1, 5, d_model], (&device, DType::F32));
         let prefix = config.generation.forced_prefix().expect("prefix");
+        (decoder, config, encoder_hidden, prefix)
+    }
+
+    /// The public entry point validates its configuration and runs the whole
+    /// step (priming, batched forward, shared cross cache, reduction and
+    /// reorder) on the host `flex` backend; width 1 matches greedy decoding,
+    /// and width 2 primes and decodes over the beam batch.
+    #[test]
+    fn beam_decode_runs_end_to_end_on_the_host_backend() {
+        let (decoder, config, encoder_hidden, prefix) = tiny_flex_fixture();
 
         assert!(beam_decode(
             &decoder,
@@ -969,11 +996,108 @@ mod tests {
             1.0,
         )
         .expect("width-1 beam on flex");
-        assert_eq!(beam.tokens, greedy[prefix.len()..]);
-        assert!(beam.normalized_score.is_finite());
+        assert_eq!(beam.hypothesis.tokens, greedy[prefix.len()..]);
+        assert!(beam.hypothesis.normalized_score.is_finite());
+        assert_eq!(beam.finished_set_size, 1);
 
         let beam = beam_decode(&decoder, encoder_hidden, &config, &prefix, 2, 6, 1.0)
             .expect("width-2 beam on flex");
-        assert!(beam.normalized_score.is_finite());
+        assert!(beam.hypothesis.normalized_score.is_finite());
+        assert!(beam.finished_set_size <= 2);
+    }
+
+    /// `beam_decode` reports the finished set's size at the end of the search:
+    /// no larger than the beam width on the host backend, and equal to what
+    /// the search itself holds in `finished()`.
+    #[test]
+    fn beam_decode_reports_the_finished_set_size() {
+        let (decoder, config, encoder_hidden, prefix) = tiny_flex_fixture();
+
+        for num_beams in [1, 2] {
+            let output = beam_decode(
+                &decoder,
+                encoder_hidden.clone(),
+                &config,
+                &prefix,
+                num_beams,
+                6,
+                1.0,
+            )
+            .expect("beam decode on flex");
+            assert!(output.finished_set_size >= 1);
+            assert!(output.finished_set_size <= num_beams);
+        }
+
+        // Drive the loop over a caller-owned search whose finished set is read
+        // directly after the loop, so the reported size is checked against the
+        // search's own state rather than the loop's bookkeeping alone.
+        let mut search = BeamSearch::new(BeamSearchConfig {
+            num_beams: 2,
+            length_penalty: 1.0,
+            max_length: 6,
+            end_token: 7,
+            pad_token: 7,
+            prefix: prefix.clone(),
+        })
+        .expect("valid search");
+        let mut cache = KVCache::allocate(2, 1, 1, 8, 1, &Device::flex(), DType::F32);
+        let crafted = [
+            vec![
+                vec![
+                    Candidate {
+                        token: 2,
+                        log_prob: -0.1,
+                    },
+                    Candidate {
+                        token: 3,
+                        log_prob: -0.2,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 2,
+                        log_prob: -0.1,
+                    },
+                    Candidate {
+                        token: 3,
+                        log_prob: -0.2,
+                    },
+                ],
+            ],
+            vec![
+                vec![
+                    Candidate {
+                        token: 7,
+                        log_prob: -0.05,
+                    },
+                    Candidate {
+                        token: 4,
+                        log_prob: -0.30,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 7,
+                        log_prob: -0.10,
+                    },
+                    Candidate {
+                        token: 5,
+                        log_prob: -0.40,
+                    },
+                ],
+            ],
+        ];
+        let mut step = 0;
+        let output = beam_decode_with(&mut search, &mut cache, 4, |_input, _cache| {
+            let lists = crafted[step].clone();
+            step += 1;
+            Ok(lists)
+        })
+        .expect("crafted beam decode");
+
+        assert_eq!(step, 2);
+        assert_eq!(search.finished().len(), 2);
+        assert_eq!(output.finished_set_size, search.finished().len());
+        assert!(output.finished_set_size <= 2);
     }
 }

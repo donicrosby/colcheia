@@ -358,10 +358,10 @@ No finding differs from the 2026-12-09 record; the delta is not amended.
 
 The committed beam reference equals the greedy reference:
 `decoder_beam_w5_fp32.npy`, `decoder_beam_w2_fp32.npy` and
-`decoder_greedy_fp32.npy` are element for element identical on all three
-inputs (the golden mel, 444 ids, one token repeated; the human voice
-fixture, 83 ids; the synthesized voice fixture, 78 ids) at both widths —
-zero differing positions on all six comparisons, by direct
+`decoder_greedy_fp32.npy` are element for element identical on the three
+inputs committed then (the golden mel, 444 ids, one token repeated; the human
+voice fixture, 83 ids; the synthesized voice fixture, 78 ids) at both widths
+— zero differing positions on all six comparisons, by direct
 element-for-element comparison of the committed arrays on 2026-12-10 in the
 pinned reference image (VERIFIED, numpy `array_equal` over the committed
 `.npy` files) and by the hash equality recorded in `golden/PROVENANCE.json`.
@@ -375,6 +375,22 @@ the consumer's plumbing — the candidate submission and the cache reorder —
 and that is what the integration stage proves on the host
 (`reorder_beams_follows_the_mapping` and
 `beam_decode_follows_a_beam_other_than_the_first`).
+
+A fourth voice fixture set, `golden/voice/librispeech-scarlet-letter-window/`
+— seconds 6 to 12 of the human clip, committed on 2026-12-10 — separates the
+reference's beam decode from its greedy decode. On this input the reference's
+beam decode gives 23 ids at width 5 and at width 2, the two byte-identical,
+at normalized score -0.090550996363163, where its greedy decode gives 20 ids
+ending at the end token; the first differing position is 6 and 17 positions
+differ (VERIFIED, direct element-for-element comparison of the committed
+`.npy` arrays on 2026-12-10). Of the five final hypotheses the best scores
+-0.090550996363163 and the second-best -0.09396365284919739, which is the
+greedy sequence finished at the end token (VERIFIED on the processor in the
+pinned reference image by the fixture's generation and its review's
+re-derivation, both of 2026-12-10; the second-best score is carried from that
+record). The consequence: on this input the identity rule does tell a search
+that only ever continues the first beam from a beam search, and the engine's
+own run against it belongs to the device record.
 
 ## The crate split
 
@@ -472,7 +488,7 @@ widths.** The reference default is greedy (the exercised merge above), so the
 width is a project choice, not a checkpoint fact. The crate accepts any width
 ≥ 1; `beam_decode`, the conformance sub-test and the golden generator each
 take it as an argument. Conformance runs at width 5 (the project's chosen
-production width) and width 2 on each of the three inputs. Width 2 is the
+production width) and width 2 on each committed input. Width 2 is the
 smallest non-degenerate width: it exercises cross-beam competition, pruning,
 completion, duplicate retention and the stop heuristic with the fewest beam
 rows per step (the reference generation's cost is not measured). Widths above 5
@@ -598,8 +614,8 @@ unchanged.
 record.** `beam_decode(decoder: &WhisperDecoder, encoder_hidden_states:
 Tensor<3>, config: &WhisperCheckpointConfig, forced_prefix: &[u32],
 num_beams: usize, max_length: usize, length_penalty: f32) ->
-Result<colcheia_beam_search::Hypothesis, String>` sits in
-`src/decoder/generate.rs` and is re-exported at the crate root.
+Result<BeamDecodeOutput, String>` sits in `src/decoder/generate.rs` and is
+re-exported at the crate root.
 `WhisperGenerationConfig` models `eos_token_id`, `suppress_tokens` and
 `begin_suppress_tokens`, but not `pad_token_id`. The checkpoint's
 `generation_config.json` and `config.json` both set `pad_token_id` to 50257,
@@ -611,9 +627,40 @@ suppression lists and the pad token (`eos_token_id`) from `config.generation`
 — dead slots sit past `StepOutcome::active` and never join a live beam —
 validates the caller's prefix with the greedy loop's `validate_request`,
 rejects `num_beams == 0`, a non-finite or negative `length_penalty`, and a
-`max_length` not beyond the prefix through `BeamSearch::new`, and returns the
-crate's `Hypothesis` (post-prefix tokens and normalized score). Width 1 runs
+`max_length` not beyond the prefix through `BeamSearch::new`. Width 1 runs
 through the same crate loop with no greedy shortcut.
+
+**`beam_decode` returns a consumer-side `BeamDecodeOutput` beside the
+hypothesis.** `BeamDecodeOutput` carries `hypothesis:
+colcheia_beam_search::Hypothesis` (the post-prefix tokens and normalized
+score) and `finished_set_size: usize`, read from `search.finished().len()`
+after the loop ends. A struct beside the hypothesis keeps the search crate's
+own `Hypothesis` unchanged: a finished-set count is a property of one search
+run, not of a token sequence, and adding it to `Hypothesis` would change
+that struct's equality and every constructor in `colcheia-beam-search`.
+Keeping the struct in `generate.rs` leaves the search crate's API untouched;
+the consumer's existing tests read `output.hypothesis` and assert the same
+behaviour as before.
+
+**The reference's length penalty lives as a named constant at each harness
+call site.** `WhisperGenerationConfig` does not carry `length_penalty` (the
+checkpoint's `generation_config.json` omits it), and `beam_decode` takes the
+penalty as its caller's argument. Both harnesses therefore pass
+`REFERENCE_LENGTH_PENALTY: f32 = 1.0`, a documented constant in `conform.rs`
+and in `rtf.rs` citing transformers 4.57.3's `GenerationConfig` class default
+(`configuration_utils.py:365`, absent from the file) and every beam entry's
+`length_penalty` in `golden/PROVENANCE.json`, rather than an unnamed `1.0`
+literal: the two harnesses are separate binary crates, and
+`WhisperGenerationConfig` models only the fields the checkpoint files carry.
+Width 1 has no committed beam score array, so `decoder-beam 1` serializes
+`reference_normalized_score` and `beam_score_difference` as `null` and gates
+on token identity with the greedy reference and on `matches_greedy` instead
+of inventing a reference score; at widths 2 and 5 the verdict requires token
+identity first, then `beam_score_difference <= 1e-3`. The one-shot
+`whisper-rtf decode --beams <width>` wraps `beam_decode` at that width in the
+same execution observation as the greedy count and adds `num_beams` to its
+launch-count and decode-sample lines only when the flag is present, so the
+greedy lines stay byte-identical; `decode-serve` refuses `--beams`.
 
 **One compact readback per beam step.** Each step runs one batched forward
 over `[num_beams, 1]`, one cache advance, an F32 cast and `log_softmax` over
@@ -643,21 +690,24 @@ tensor.rs:1556-1574`) over `float_sort_with_indices`
 is ignored. What the device-side top-k adds in launches on HIP is ASSUMED
 until the conformance run records it.
 
-**Beam conformance runs on the golden mel and both voice fixtures, at widths 5
-and 2.** The golden mel is synthetic
+**Beam conformance runs on the golden mel and each voice fixture set, at
+widths 5 and 2.** The golden mel is synthetic
 (`crates/colcheia-whisper/scripts/make_golden.py`, its docstring): its greedy
 decode runs to the 448-position cap (444 generated tokens, stop `max_length`),
 so it exercises the cap-stop path and long-horizon scoring, and the width-1
 degenerate case against the recorded 444-token identity. It cannot exercise
-completion: no beam finishes before the cap on noise. The two voice fixtures
-(`crates/colcheia-whisper/golden/voice/librispeech-scarlet-letter/`,
-`crates/colcheia-whisper/golden/voice/kokoro-pride-and-prejudice/`) carry real
-speech whose greedy decodes end at the end token (83 and 78 ids, the
-conformance record named in Context), and their greedy token identity with
-CTranslate2 is recorded on both. They exercise the paths the golden mel
+completion: no beam finishes before the cap on noise. The three voice fixture
+sets (`crates/colcheia-whisper/golden/voice/librispeech-scarlet-letter/`,
+`crates/colcheia-whisper/golden/voice/kokoro-pride-and-prejudice/` and
+`crates/colcheia-whisper/golden/voice/librispeech-scarlet-letter-window/`)
+carry real speech whose greedy decodes end at the end token (83, 78 and 20
+ids; the first two in the conformance record named in Context, the third in
+the window paragraph above), and the first two's greedy token identity with
+CTranslate2 is recorded. They exercise the paths the golden mel
 cannot: end-token completion, the finished set, duplicate retention, the stop
-heuristic and length normalization on speech. Beam conformance therefore runs
-on all three inputs at widths 5 and 2; neither input alone proves the loop, and
+heuristic and length normalization on speech — and the window cut's reference
+beam differs from its greedy decode. Beam conformance therefore runs on each
+committed input at widths 5 and 2; neither input alone proves the loop, and
 a second width proves the width is genuinely a parameter.
 
 ## Alternatives discarded
@@ -769,9 +819,9 @@ processor in the pinned image, with the width as an argument,
 `language="en"`, `task="transcribe"`, `return_timestamps=False`,
 `output_scores=True`, `return_dict_in_generate=True`, and the effective
 parameters above (`length_penalty` 1.0, `early_stopping` False, `do_sample`
-False, `max_length` 448). For each of the three inputs — the golden mel and
-both voice fixtures — at each committed width (5 and 2), the reference's top
-beam's post-prefix token ids and its normalized sequence score
+False, `max_length` 448). For each committed input — the golden mel and each
+of the three voice fixture sets — at each committed width (5 and 2), the
+reference's top beam's post-prefix token ids and its normalized sequence score
 (`sequences_scores`) are committed: `golden/decoder_beam_w5_fp32.npy`,
 `golden/decoder_beam_w5_score_fp32.npy`, `golden/decoder_beam_w2_fp32.npy`,
 `golden/decoder_beam_w2_score_fp32.npy`, and the same four names under each
@@ -832,15 +882,15 @@ accounting beside the greedy figure.
   (`beam_decode_follows_a_beam_other_than_the_first`, which fails when the
   reorder is dropped or replaced by slot index) are the gate before any
   device run.
-- The committed beam reference equals the greedy reference on all three
-  inputs at both widths (above), so exact token identity against those arrays
-  cannot catch a consumer that only ever continues the first beam. The stage
-  that wires the device run must therefore carry the host plumbing proof
-  (`beam_decode_follows_a_beam_other_than_the_first`, driven by crafted
-  candidate lists whose winner descends from beam 1) alongside the
-  conformance's token-identity and score checks and the width-1 equality
-  check; a search for an input whose reference top beam differs from its
-  greedy decode is under way and is recorded when its result is in.
+- The committed beam reference equals the greedy reference on the three
+  inputs committed before the window cut at both widths (above), so exact
+  token identity against those arrays cannot catch a consumer that only ever
+  continues the first beam; the window fixture's reference beam does differ
+  from its greedy decode. The device run must therefore carry the host
+  plumbing proof (`beam_decode_follows_a_beam_other_than_the_first`, driven by
+  crafted candidate lists whose winner descends from beam 1) alongside the
+  conformance's token-identity and score checks on each committed input,
+  including the window fixture, and the width-1 equality check.
 - The reference's first-step initialization (-1e9 for beams other than the
   prefix beam) must be matched, or the first expansion admits duplicate
   candidates the reference never considers.

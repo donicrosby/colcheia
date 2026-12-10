@@ -140,13 +140,13 @@ record item's gate names the text the record must carry.
   and `git grep -n 'decoder-beam' main -- crates/colcheia-whisper/results/conformance.md`
   (both exit 1 today; the second is the dated record section the run leaves).
 
-- [ ] Require the top beam's normalized score to agree with the reference
+- [x] Require the top beam's normalized score to agree with the reference
   within 1e-3 per token at each committed width: the sub-test prints both
   normalized scores and the per-token difference (`beam_score_difference`) and
   exits nonzero above 1e-3. Gate: `git grep -n 'beam_score_difference' main -- crates/colcheia-whisper/src/bin/conform.rs`
   (exit 1 today).
 
-- [ ] Add the degenerate case: `beam_decode` with `num_beams=1` must produce a
+- [x] Add the degenerate case: `beam_decode` with `num_beams=1` must produce a
   token sequence identical to `greedy_decode` on the same encoder output,
   prefix and `max_length`, on the golden mel and on each voice fixture. Gate: `git grep -n 'matches_greedy' main -- crates/colcheia-whisper/src/bin/conform.rs`
   (exit 1 today; the sub-test's `num_beams=1` run reports `matches_greedy:
