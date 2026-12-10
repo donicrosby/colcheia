@@ -294,6 +294,7 @@ pub fn beam_decode(
     let mut prefix_prefilled = false;
     let mut first_step = true;
     let keep = 2 * num_beams;
+    let mut prefix_batch = vec![0; num_beams];
     let initial_token = *forced_prefix
         .last()
         .ok_or("forced decoder prefix must not be empty")?;
@@ -305,9 +306,10 @@ pub fn beam_decode(
         |input_tokens, cache| {
             if !prefix_prefilled {
                 for token in forced_prefix.iter().take(forced_prefix.len() - 1) {
+                    prefix_batch.fill(*token);
                     decoder
                         .forward(
-                            token_tensor(*token, &device),
+                            token_batch_tensor(&prefix_batch, &device),
                             encoder_hidden_states.clone(),
                             Some(cache),
                         )
@@ -893,7 +895,8 @@ mod tests {
 
     /// The public entry point validates its configuration and runs the whole
     /// step (priming, batched forward, shared cross cache, reduction and
-    /// reorder) on the host `flex` backend; width 1 matches greedy decoding.
+    /// reorder) on the host `flex` backend; width 1 matches greedy decoding,
+    /// and width 2 primes and decodes over the beam batch.
     #[test]
     fn beam_decode_runs_end_to_end_on_the_host_backend() {
         let device = Device::flex();
@@ -956,9 +959,21 @@ mod tests {
 
         let greedy = greedy_decode_with_length(&decoder, encoder_hidden.clone(), &config, 6)
             .expect("greedy on flex");
-        let beam = beam_decode(&decoder, encoder_hidden, &config, &prefix, 1, 6, 1.0)
-            .expect("width-1 beam on flex");
+        let beam = beam_decode(
+            &decoder,
+            encoder_hidden.clone(),
+            &config,
+            &prefix,
+            1,
+            6,
+            1.0,
+        )
+        .expect("width-1 beam on flex");
         assert_eq!(beam.tokens, greedy[prefix.len()..]);
+        assert!(beam.normalized_score.is_finite());
+
+        let beam = beam_decode(&decoder, encoder_hidden, &config, &prefix, 2, 6, 1.0)
+            .expect("width-2 beam on flex");
         assert!(beam.normalized_score.is_finite());
     }
 }
