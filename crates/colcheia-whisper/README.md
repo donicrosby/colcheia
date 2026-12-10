@@ -125,8 +125,9 @@ attention path).
 
 `whisper-conform` runs the conformance sub-tests (`golden`, `frontend`,
 `property`, and the decoder set `decoder-golden`, `decoder-golden-incremental`,
-`decoder-cache-identity`, `decoder-greedy`, `decoder-batch-invariance`) on the
-same container invocation. A voice fixture set is selected through
+`decoder-cache-identity`, `decoder-greedy`, `decoder-beam <width>`,
+`decoder-batch-invariance`) on the same container invocation. A voice fixture
+set is selected through
 `CONFORM_GOLDEN_DIR=golden/voice/<name>/`, and the guard reads the golden root's
 `PROVENANCE.json` under `CONFORM_GOLDEN_ROOT` (default `golden`). The full-length
 `golden` sub-test
@@ -228,6 +229,15 @@ launches per step, all with zero declines — the "Direct-launch attention"
 section carries the previous build's (2.187×, 4.221 ms a step, 288 launches)
 — and the "Decoder line (greedy, autotune off)" section carries the
 fallback build's (5.276×, 380 launches).
+
+`whisper-rtf decode --beams <width>` runs the one-shot decode line with
+`beam_decode` at that width instead of greedy decoding, on the same mel and
+with the reference's length penalty 1.0. With `--launch-count` the execution
+observer wraps `beam_decode`, the launch-count report adds `num_beams`
+(`forwards` stays `generated + prefix_forwards`, so the per-forward figure is
+still `total_launches` over `forwards`), and the timed decode sample names
+`num_beams` and the top beam's generated length. Without `--beams` both JSON
+lines are unchanged; `decode-serve` does not take `--beams`.
 
 Build the candidate binary inside the pinned ROCm image as a release build with
 `--no-default-features` (the autotune-off path every conformance number uses):
