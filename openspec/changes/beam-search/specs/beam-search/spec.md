@@ -44,7 +44,7 @@ the prefix beam's candidates MAY compete.
 #### Scenario: Expansion width and cumulative scoring
 - **WHEN** a step expands five beams over synthetic per-beam candidate lists
 - **THEN** ten candidates are kept across all beams together and each candidate's score is its parent's cumulative sum plus its log-softmax
-- Proved by: the crate's host unit tests `width_2_selects_across_beams_by_cumulative_score` and `width_5_expands_and_prunes`
+- Proved by: the crate's host unit tests `width_2_selects_across_beams_by_cumulative_score`, `width_5_expands_and_prunes`, `completions_refill_from_ranks_up_to_twice_the_width` and `unfinished_rank_past_twice_the_width_is_cut`
 
 #### Scenario: First step competes only the prefix beam
 - **WHEN** the first generated step runs after the prefix
@@ -54,7 +54,7 @@ the prefix beam's candidates MAY compete.
 #### Scenario: The per-beam reduction keeps the global pool
 - **WHEN** each beam's vocabulary is reduced to its best `2 * num_beams` candidates before the global selection
 - **THEN** the kept set equals the global top `2 * num_beams` over the unreduced rows, since no candidate outside its own beam's best `2 * num_beams` can rank among the best `2 * num_beams` over all beams
-- Proved by: the crate's host unit tests `per_beam_reduction_keeps_the_global_pool`
+- Proved by: the crate's host unit tests `per_beam_reduction_keeps_the_global_pool`, `completions_refill_from_ranks_up_to_twice_the_width` and `unfinished_rank_past_twice_the_width_is_cut`
 
 ### Requirement: Beam search normalizes a finished beam's score by its generated length
 
