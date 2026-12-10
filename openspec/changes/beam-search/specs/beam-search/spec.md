@@ -223,4 +223,4 @@ MUST conform at one width besides 1 and 5 against the reference.
 #### Scenario: The generator takes the width
 - **WHEN** the golden generator runs with width 5 and width 2
 - **THEN** it produces each width's reference arrays, hashed per width in `golden/PROVENANCE.json`
-- Proved by: `make_golden.py`'s width argument and the committed per-width arrays (planned; not built)
+- Proved by: `make_golden.py`'s width argument and the committed per-width arrays, hashed in the record
