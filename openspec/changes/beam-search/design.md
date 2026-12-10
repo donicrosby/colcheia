@@ -310,9 +310,11 @@ One container run in the pinned reference image (the digest
 pass — the run read the installed package's files and printed their lines,
 executing nothing of the library. It printed python 3.10.20, transformers
 4.57.3 and torch 2.10.0+rocm7.13.0a20260513 — the same versions the
-2026-12-09 read recorded — and every cited line of the 2026-12-09 section
-printed byte-identically (the run's output differs from the archived
-2026-12-09 output only in its elapsed-seconds line). Finding by finding, at
+2026-12-09 read recorded. Its output is byte-identical to an earlier run of
+the same read script on 2026-12-10, except for the elapsed-seconds line. The
+script prints the lines the four findings below cite, from five files of
+the installed package; it prints nothing of `configuration_utils.py`,
+which the 2026-12-09 section also cites. Finding by finding, at
 transformers 4.57.3:
 
 - **The live beam path — unchanged.** `generate(num_beams=5)` still
