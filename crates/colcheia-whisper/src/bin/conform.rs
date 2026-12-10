@@ -18,9 +18,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
 use colcheia_whisper::{
-    decode_transcript, greedy_decode, guard_config_provenance, load_decoder, load_decoder_report,
-    load_encoder, load_encoder_report, KVCache, WhisperCheckpointConfig, WhisperDecoder,
-    WhisperFrontend, WhisperModelConfig, WhisperPreprocessorConfig,
+    beam_decode, decode_transcript, greedy_decode, guard_config_provenance, load_decoder,
+    load_decoder_report, load_encoder, load_encoder_report, KVCache, WhisperCheckpointConfig,
+    WhisperDecoder, WhisperFrontend, WhisperModelConfig, WhisperPreprocessorConfig,
 };
 
 /// The short (2 s) mel used by the property tests: 200 frames -> 100 positions.
@@ -29,6 +29,15 @@ const SHORT_POSITIONS: usize = 100;
 const SHORT_BATCH: usize = 16;
 /// The RFE denominator epsilon (spec §6.1).
 const RFE_EPSILON: f64 = 1e-8;
+/// The reference's effective length penalty: transformers 4.57.3's
+/// `GenerationConfig` class default (`configuration_utils.py:365`), absent from
+/// the checkpoint's `generation_config.json` and recorded as `length_penalty`
+/// in every beam entry of `golden/PROVENANCE.json`.
+const REFERENCE_LENGTH_PENALTY: f32 = 1.0;
+/// The per-token normalized-score bound of the beam conformance rule.
+const BEAM_SCORE_TOLERANCE: f64 = 1e-3;
+/// The usage line every argument error prints before exiting with code 2.
+const USAGE: &str = "usage: whisper-conform <golden|frontend|property|loader --check-all-keys|decoder-golden [--layers DIR]|decoder-golden-incremental|decoder-cache-identity|decoder-greedy|decoder-beam <width>|decoder-batch-invariance>";
 
 /// The expected encoder and frontend shapes, read from the configuration record.
 #[derive(Clone, Copy)]
@@ -126,7 +135,13 @@ enum ConformMode {
     DecoderGoldenIncremental,
     DecoderCacheIdentity,
     DecoderGreedy,
+    DecoderBeam(usize),
     DecoderBatchInvariance,
+}
+
+/// Parse a beam width argument: a decimal integer of at least 1.
+fn parse_beam_width(argument: Option<&str>) -> Option<usize> {
+    argument?.parse::<usize>().ok().filter(|&width| width >= 1)
 }
 
 fn main() -> ExitCode {
@@ -175,11 +190,16 @@ fn main() -> ExitCode {
         }
         "decoder-cache-identity" if args.next().is_none() => ConformMode::DecoderCacheIdentity,
         "decoder-greedy" if args.next().is_none() => ConformMode::DecoderGreedy,
+        "decoder-beam" => match parse_beam_width(args.next().as_deref()) {
+            Some(width) if args.next().is_none() => ConformMode::DecoderBeam(width),
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
         "decoder-batch-invariance" if args.next().is_none() => ConformMode::DecoderBatchInvariance,
         _ => {
-            eprintln!(
-                "usage: whisper-conform <golden|frontend|property|loader --check-all-keys|decoder-golden [--layers DIR]|decoder-golden-incremental|decoder-cache-identity|decoder-greedy|decoder-batch-invariance>"
-            );
+            eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     };
@@ -197,6 +217,7 @@ fn main() -> ExitCode {
         ConformMode::DecoderGoldenIncremental => decoder_golden_incremental(&run_id),
         ConformMode::DecoderCacheIdentity => decoder_cache_identity(&run_id),
         ConformMode::DecoderGreedy => decoder_greedy(&run_id),
+        ConformMode::DecoderBeam(width) => decoder_beam(&run_id, width),
         ConformMode::DecoderBatchInvariance => decoder_batch_invariance(&run_id),
     };
     match outcome {
@@ -1111,11 +1132,33 @@ fn within_cache_identity_bound(left: &[f32], right: &[f32]) -> (bool, f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::provenance_path;
-    use super::summary_json;
-    use super::within_cache_identity_bound;
+    use super::{
+        beam_verdict, first_difference, parse_beam_width, provenance_path, summary_json,
+        within_cache_identity_bound, Npy,
+    };
     use std::fs;
     use std::path::{Path, PathBuf};
+
+    fn window_fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("golden/voice/librispeech-scarlet-letter-window")
+            .join(name)
+    }
+
+    fn fixture_score(name: &str) -> f64 {
+        let values = Npy::load(&window_fixture(name))
+            .expect("load committed score")
+            .f32_values();
+        assert_eq!(values.len(), 1);
+        f64::from(values[0])
+    }
+
+    fn fixture_ids(name: &str) -> Vec<i64> {
+        Npy::load(&window_fixture(name))
+            .expect("load committed ids")
+            .i64_values()
+            .expect("committed ids are int64")
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let path =
@@ -1227,6 +1270,156 @@ mod tests {
         assert!(!within);
         assert!(ratio.is_infinite());
     }
+
+    #[test]
+    fn beam_verdict_passes_the_reference_against_itself() {
+        let reference = fixture_ids("decoder_beam_w5_fp32.npy");
+        let score = fixture_score("decoder_beam_w5_score_fp32.npy");
+        assert_eq!(reference.len(), 23);
+
+        let verdict = beam_verdict(&reference, &reference, score, Some(score), None);
+
+        assert_eq!(verdict.generated_len, 23);
+        assert_eq!(verdict.reference_len, 23);
+        assert_eq!(verdict.first_difference, 23);
+        assert_eq!(verdict.beam_score_difference, Some(0.0));
+        assert_eq!(verdict.matches_greedy, None);
+        assert!(verdict.pass);
+    }
+
+    #[test]
+    fn beam_verdict_reports_the_first_differing_position() {
+        let candidate = fixture_ids("decoder_greedy_fp32.npy");
+        let reference = fixture_ids("decoder_beam_w5_fp32.npy");
+        let score = fixture_score("decoder_beam_w5_score_fp32.npy");
+        assert_eq!(candidate.len(), 20);
+        assert_eq!(reference.len(), 23);
+
+        let verdict = beam_verdict(&candidate, &reference, score, Some(score), None);
+
+        assert!(!verdict.pass);
+        assert_eq!(verdict.first_difference, 6);
+        assert_eq!(verdict.beam_score_difference, Some(0.0));
+
+        // A prefix of the reference matches at every shared position; only the
+        // length clause refuses it.
+        let prefix = &reference[..candidate.len()];
+        assert_eq!(first_difference(prefix, &reference), prefix.len());
+        let short = beam_verdict(prefix, &reference, score, Some(score), None);
+        assert_eq!(short.first_difference, short.generated_len);
+        assert!(!short.pass);
+    }
+
+    #[test]
+    fn beam_score_rule_fails_above_one_thousandth() {
+        let ids = fixture_ids("decoder_beam_w5_fp32.npy");
+        let reference_score = fixture_score("decoder_beam_w5_score_fp32.npy");
+
+        let above = beam_verdict(
+            &ids,
+            &ids,
+            reference_score - 2e-3,
+            Some(reference_score),
+            None,
+        );
+        assert!((above.beam_score_difference.expect("score difference") - 2e-3).abs() < 1e-12);
+        assert!(!above.pass);
+
+        let within = beam_verdict(
+            &ids,
+            &ids,
+            reference_score - 5e-4,
+            Some(reference_score),
+            None,
+        );
+        assert!((within.beam_score_difference.expect("score difference") - 5e-4).abs() < 1e-12);
+        assert!(within.pass);
+    }
+
+    #[test]
+    fn one_beam_verdict_requires_the_greedy_sequence() {
+        let ids = fixture_ids("decoder_greedy_fp32.npy");
+        let score = fixture_score("decoder_beam_w5_score_fp32.npy");
+
+        // Width 1 has no committed score file; its score fields are absent and
+        // the greedy-sequence equality is what gates the verdict.
+        let equal = beam_verdict(&ids, &ids, score, None, Some(true));
+        assert_eq!(equal.beam_score_difference, None);
+        assert!(equal.pass);
+
+        let diverged = beam_verdict(&ids, &ids, score, None, Some(false));
+        assert!(!diverged.pass);
+
+        // Above width 1 the sub-test does not run the greedy loop.
+        let wider = beam_verdict(&ids, &ids, score, Some(score), None);
+        assert_eq!(wider.matches_greedy, None);
+        assert!(wider.pass);
+    }
+
+    #[test]
+    fn beam_width_argument_is_parsed_and_refused() {
+        assert_eq!(parse_beam_width(Some("5")), Some(5));
+        assert_eq!(parse_beam_width(Some("2")), Some(2));
+        assert_eq!(parse_beam_width(Some("1")), Some(1));
+        assert_eq!(parse_beam_width(Some("0")), None);
+        assert_eq!(parse_beam_width(Some("x")), None);
+        assert_eq!(parse_beam_width(None), None);
+    }
+}
+
+/// The first differing position between two token sequences, or the shorter
+/// length when one is a prefix of the other.
+fn first_difference(candidate: &[i64], expected: &[i64]) -> usize {
+    candidate
+        .iter()
+        .zip(expected.iter())
+        .position(|(candidate, reference)| candidate != reference)
+        .unwrap_or_else(|| candidate.len().min(expected.len()))
+}
+
+/// A beam decode's pure comparison against its committed reference.
+struct BeamVerdict {
+    generated_len: usize,
+    reference_len: usize,
+    first_difference: usize,
+    normalized_score: f64,
+    reference_normalized_score: Option<f64>,
+    // Both scores are already per token — each is the cumulative log-softmax
+    // sum divided by the generated length at penalty 1.0 — so their absolute
+    // difference is the per-token figure the score requirement names.
+    beam_score_difference: Option<f64>,
+    matches_greedy: Option<bool>,
+    pass: bool,
+}
+
+/// Compare a beam decode's top beam against its committed reference on plain
+/// host data: token identity first, then the per-token score bound when a
+/// reference score exists, then width 1's equality with the greedy loop.
+fn beam_verdict(
+    candidate: &[i64],
+    reference: &[i64],
+    normalized_score: f64,
+    reference_normalized_score: Option<f64>,
+    matches_greedy: Option<bool>,
+) -> BeamVerdict {
+    let first_difference = first_difference(candidate, reference);
+    let beam_score_difference = reference_normalized_score
+        .map(|reference_score| (normalized_score - reference_score).abs());
+    let identical = candidate.len() == reference.len() && first_difference == candidate.len();
+    let score_within_bound =
+        beam_score_difference.is_none_or(|difference| difference <= BEAM_SCORE_TOLERANCE);
+    let one_beam_matches = matches_greedy.is_none_or(|equal| equal);
+    let pass = identical && score_within_bound && one_beam_matches;
+    BeamVerdict {
+        generated_len: candidate.len(),
+        reference_len: reference.len(),
+        first_difference,
+        normalized_score,
+        reference_normalized_score,
+        beam_score_difference,
+        matches_greedy,
+        pass,
+    }
 }
 
 /// §6.2 — production greedy token identity against the reference's greedy output.
@@ -1248,11 +1441,7 @@ fn decoder_greedy(run_id: &str) -> Result<bool, String> {
     let decode_wall = elapsed_seconds(started);
     let generated = &tokens[prefix.len()..];
     let generated_ids: Vec<i64> = generated.iter().map(|token| i64::from(*token)).collect();
-    let first_difference = generated_ids
-        .iter()
-        .zip(expected.iter())
-        .position(|(candidate, reference)| candidate != reference)
-        .unwrap_or_else(|| generated_ids.len().min(expected.len()));
+    let first_difference = first_difference(&generated_ids, &expected);
     let pass = generated_ids.len() == expected.len() && first_difference == generated_ids.len();
     let transcript = decode_transcript(&record.model, generated)?;
     let per_step_seconds = decode_wall / generated.len().max(1) as f64;
@@ -1290,6 +1479,126 @@ fn decoder_greedy(run_id: &str) -> Result<bool, String> {
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     Ok(pass)
+}
+
+/// Beam token identity, normalized score and width-1 greedy equality against
+/// the committed reference at `num_beams`.
+fn decoder_beam(run_id: &str, num_beams: usize) -> Result<bool, String> {
+    let golden_dir = golden_dir();
+    let (reference_ids_file, reference_score_file) = match num_beams {
+        1 => (golden_dir.join("decoder_greedy_fp32.npy"), None),
+        2 | 5 => (
+            golden_dir.join(format!("decoder_beam_w{num_beams}_fp32.npy")),
+            Some(golden_dir.join(format!("decoder_beam_w{num_beams}_score_fp32.npy"))),
+        ),
+        other => {
+            return Err(format!(
+                "no committed beam reference for width {other} in {}",
+                golden_dir.display()
+            ));
+        }
+    };
+    let expected = Npy::load(&reference_ids_file)?.i64_values()?;
+    let reference_score = reference_score_file
+        .map(|path| {
+            let values = Npy::load(&path)?.f32_values();
+            let [score] = values.as_slice() else {
+                return Err(format!(
+                    "{} must hold one normalized score, found {} values",
+                    path.display(),
+                    values.len()
+                ));
+            };
+            Ok(f64::from(*score))
+        })
+        .transpose()?;
+
+    let device = Device::rocm(0);
+    let record = checkpoint_record()?;
+    let encoder_hidden = encoder_output(&device, &record.model)?;
+    let decoder = load_decoder(checkpoint_file()?, &device, &record.model)
+        .map_err(|error| error.to_string())?;
+    let prefix = record
+        .generation
+        .forced_prefix()
+        .map_err(|error| error.to_string())?;
+    let max_length = record.generation.max_length as usize;
+
+    let started = SystemTime::now();
+    let outcome = beam_decode(
+        &decoder,
+        encoder_hidden.clone(),
+        &record,
+        &prefix,
+        num_beams,
+        max_length,
+        REFERENCE_LENGTH_PENALTY,
+    )?;
+    let matches_greedy = if num_beams == 1 {
+        let greedy = greedy_decode(&decoder, encoder_hidden, &record)?;
+        Some(outcome.hypothesis.tokens == greedy[prefix.len()..])
+    } else {
+        None
+    };
+    let decode_wall = elapsed_seconds(started);
+
+    let generated = &outcome.hypothesis.tokens;
+    let generated_ids: Vec<i64> = generated.iter().map(|token| i64::from(*token)).collect();
+    let verdict = beam_verdict(
+        &generated_ids,
+        &expected,
+        f64::from(outcome.hypothesis.normalized_score),
+        reference_score,
+        matches_greedy,
+    );
+    let transcript = decode_transcript(&record.model, generated)?;
+    let per_step_seconds = decode_wall / generated_ids.len().max(1) as f64;
+    let stop = if generated.last() == Some(&record.generation.eos_token_id) {
+        "eos"
+    } else if prefix.len() + generated.len() == max_length {
+        "max_length"
+    } else {
+        "other"
+    };
+
+    let dir = results_dir("decoder-beam", run_id)?;
+    write_npy_i64(
+        &dir.join("tokens.npy"),
+        &generated_ids,
+        &[generated_ids.len()],
+    )?;
+    fs::write(dir.join("transcript.txt"), &transcript)
+        .map_err(|error| format!("write transcript: {error}"))?;
+    let mut summary = summary_json()
+        .string("subcommand", "decoder-beam")
+        .string("run_id", run_id)
+        .string("device", "rocm:0")
+        .int("num_beams", num_beams)
+        .int("generated_len", verdict.generated_len)
+        .int("reference_len", verdict.reference_len)
+        .int("first_difference", verdict.first_difference)
+        .string("stop", stop)
+        .int("finished_set_size", outcome.finished_set_size)
+        .num("normalized_score", verdict.normalized_score)
+        .opt_num(
+            "reference_normalized_score",
+            verdict.reference_normalized_score,
+        )
+        .opt_num("beam_score_difference", verdict.beam_score_difference);
+    if let Some(matches_greedy) = verdict.matches_greedy {
+        summary = summary.flag("matches_greedy", matches_greedy);
+    }
+    let summary = summary
+        .num("decode_wall_seconds", decode_wall)
+        .num("per_step_seconds", per_step_seconds)
+        .raw_value(
+            "transcript",
+            serde_json::to_string(&transcript).map_err(|error| error.to_string())?,
+        )
+        .flag("pass", verdict.pass);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    Ok(verdict.pass)
 }
 
 /// §6.5 — batch invariance: one sequence at batch 1 against the same inside batch 2.
@@ -1839,6 +2148,14 @@ impl Json {
     fn opt_int(self, key: &str, value: Option<usize>) -> Self {
         let rendered = value.map_or_else(|| "null".to_owned(), |value| value.to_string());
         self.push(key, rendered)
+    }
+
+    /// Push a finite float or JSON `null`.
+    fn opt_num(self, key: &str, value: Option<f64>) -> Self {
+        match value {
+            Some(value) => self.num(key, value),
+            None => self.push(key, "null".to_owned()),
+        }
     }
 
     fn string(self, key: &str, value: &str) -> Self {
