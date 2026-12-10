@@ -1,6 +1,8 @@
-//! Greedy token generation for Whisper decoder outputs.
+//! Greedy and beam token generation for Whisper decoder outputs.
 
-use burn::tensor::{Device, Int, Tensor, TensorData};
+use burn::tensor::activation::log_softmax;
+use burn::tensor::{Bool, DType, Device, Int, Tensor, TensorData, Transaction};
+use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate, Hypothesis};
 
 use crate::config::{WhisperCheckpointConfig, WhisperModelConfig};
 
@@ -230,6 +232,216 @@ fn token_tensor(token: u32, device: &Device) -> Tensor<2, Int> {
     Tensor::<2, Int>::from_data(TensorData::new(vec![i64::from(token)], [1, 1]), device)
 }
 
+/// Generate tokens with beam search over an encoder output, keeping `num_beams`
+/// hypotheses alive in the decoder cache's batch dimension.
+///
+/// The end-of-sequence token and the suppression lists are read from the
+/// configuration record, as in [`greedy_decode`]; the caller supplies the
+/// forced prefix, the beam width, the total length bound (prefix included)
+/// and the length penalty. The prefix forward runs once over
+/// the whole beam batch, as the reference expands the prefix before its beam
+/// loop (`generation/utils.py:2481-2487,925-957` at transformers 4.57.3).
+///
+/// Each step runs one batched forward over the beam slots, advances the cache
+/// once, computes the log-softmax, the suppression mask and each beam's best
+/// `2 * num_beams` candidates on the device, and performs one compact readback.
+/// Candidate selection, cumulative scoring, finished-set bookkeeping, the stop
+/// rule and the final ranking run in `colcheia-beam-search`; the cache is
+/// reordered by the mapping it returns before the next forward.
+///
+/// # Errors
+///
+/// Returns an error if the prefix or length is invalid, `num_beams` is zero,
+/// `length_penalty` is not finite and non-negative, or a decoder forward,
+/// cache or readback operation fails.
+pub fn beam_decode(
+    decoder: &WhisperDecoder,
+    encoder_hidden_states: Tensor<3>,
+    config: &WhisperCheckpointConfig,
+    forced_prefix: &[u32],
+    num_beams: usize,
+    max_length: usize,
+    length_penalty: f32,
+) -> Result<Hypothesis, String> {
+    validate_request(forced_prefix, max_length, &config.model)?;
+    let mut search = BeamSearch::new(BeamSearchConfig {
+        num_beams,
+        length_penalty,
+        max_length,
+        end_token: config.generation.eos_token_id,
+        // The checkpoint's `generation_config.json` sets `pad_token_id` equal to
+        // `eos_token_id` (50257), and the reference's live beam path falls back
+        // to the end token for padding (`generation/utils.py:3225` at 4.57.3).
+        // Dead slots sit past `StepOutcome::active` and never join a live beam.
+        pad_token: config.generation.eos_token_id,
+        prefix: forced_prefix.to_vec(),
+    })
+    .map_err(|error| error.to_string())?;
+
+    let device = encoder_hidden_states.device();
+    let mut cache = KVCache::new(num_beams, &device, &config.model);
+    let vocab_size = config.model.vocab_size as usize;
+    let suppress_mask = suppression_mask(&config.generation.suppress_tokens, vocab_size, &device);
+    let first_step_mask = suppression_mask(
+        config
+            .generation
+            .suppress_tokens
+            .iter()
+            .chain(&config.generation.begin_suppress_tokens),
+        vocab_size,
+        &device,
+    );
+    let mut prefix_prefilled = false;
+    let mut first_step = true;
+    let keep = 2 * num_beams;
+    let mut prefix_batch = vec![0; num_beams];
+    let initial_token = *forced_prefix
+        .last()
+        .ok_or("forced decoder prefix must not be empty")?;
+
+    beam_decode_with(
+        &mut search,
+        &mut cache,
+        initial_token,
+        |input_tokens, cache| {
+            if !prefix_prefilled {
+                for token in forced_prefix.iter().take(forced_prefix.len() - 1) {
+                    prefix_batch.fill(*token);
+                    decoder
+                        .forward(
+                            token_batch_tensor(&prefix_batch, &device),
+                            encoder_hidden_states.clone(),
+                            Some(cache),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    cache.advance().map_err(|error| error.to_string())?;
+                }
+                prefix_prefilled = true;
+            }
+            let hidden = decoder
+                .forward(
+                    token_batch_tensor(input_tokens, &device),
+                    encoder_hidden_states.clone(),
+                    Some(cache),
+                )
+                .map_err(|error| error.to_string())?;
+            cache.advance().map_err(|error| error.to_string())?;
+            let logits = decoder.logits(hidden);
+            let mask = if first_step {
+                first_step_mask.as_ref()
+            } else {
+                suppress_mask.as_ref()
+            };
+            first_step = false;
+            beam_candidates(logits, num_beams, keep, mask)
+        },
+    )
+}
+
+/// Drive the beam search loop over a step-scoring seam.
+///
+/// The loop owns the continuation mapping, the cache reorder and the next
+/// step's input tokens; `score_step` owns the forward, the cache advance, the
+/// device-side reduction and its single readback.
+fn beam_decode_with<F>(
+    search: &mut BeamSearch,
+    cache: &mut KVCache,
+    initial_token: u32,
+    mut score_step: F,
+) -> Result<Hypothesis, String>
+where
+    F: FnMut(&[u32], &mut KVCache) -> Result<Vec<Vec<Candidate>>, String>,
+{
+    let mut input_tokens = vec![initial_token; cache.batch()];
+    loop {
+        let candidates = score_step(&input_tokens, cache)?;
+        let outcome = search.step(&candidates);
+        let parents: Vec<usize> = outcome.mapping.iter().map(|m| m.parent).collect();
+        cache
+            .reorder_beams(&parents)
+            .map_err(|error| error.to_string())?;
+        if outcome.stopped || outcome.active == 0 {
+            break;
+        }
+        input_tokens = outcome.mapping.into_iter().map(|m| m.token).collect();
+    }
+    Ok(search.result())
+}
+
+/// Build the `[1, vocabulary]` device mask for a suppression list, or `None`
+/// when the list suppresses nothing in the vocabulary.
+fn suppression_mask<'a>(
+    tokens: impl IntoIterator<Item = &'a u32>,
+    vocab_size: usize,
+    device: &Device,
+) -> Option<Tensor<2, Bool>> {
+    let mut mask = vec![false; vocab_size];
+    let mut any = false;
+    for &token in tokens {
+        if let Some(slot) = mask.get_mut(token as usize) {
+            *slot = true;
+            any = true;
+        }
+    }
+    any.then(|| Tensor::<2, Bool>::from_data(TensorData::new(mask, [1, vocab_size]), device))
+}
+
+/// Reduce `(num_beams, 1, vocabulary)` logits to each beam's best `keep`
+/// already-suppressed log-softmax candidates, reading scores and indices back
+/// in one transaction.
+fn beam_candidates(
+    logits: Tensor<3>,
+    num_beams: usize,
+    keep: usize,
+    mask: Option<&Tensor<2, Bool>>,
+) -> Result<Vec<Vec<Candidate>>, String> {
+    let vocab_size = logits.dims()[2];
+    if keep > vocab_size {
+        return Err(format!(
+            "beam candidate count {keep} exceeds vocabulary size {vocab_size}"
+        ));
+    }
+    let logits: Tensor<2> = logits.reshape([num_beams, vocab_size]).cast(DType::F32);
+    let mut log_probs = log_softmax(logits, 1);
+    if let Some(mask) = mask {
+        log_probs = log_probs.mask_fill(mask.clone(), f32::NEG_INFINITY);
+    }
+    let (values, indices) = log_probs.topk_with_indices(keep, 1);
+    // This transaction is the beam step's single device synchronization boundary.
+    let mut read = Transaction::default()
+        .register(values)
+        .register(indices)
+        .try_execute()
+        .map_err(|error| format!("beam candidates readback: {error}"))?;
+    let tokens_data = read.pop().ok_or("missing beam candidate indices")?;
+    let scores_data = read.pop().ok_or("missing beam candidate scores")?;
+    let scores = scores_data
+        .try_into_vec_as::<f32>()
+        .map_err(|error| format!("beam candidate scores: {error}"))?;
+    let tokens = tokens_data
+        .try_into_vec_as::<i64>()
+        .map_err(|error| format!("beam candidate indices: {error}"))?;
+    if scores.len() != num_beams * keep || tokens.len() != num_beams * keep {
+        return Err("beam candidate readback has an unexpected shape".to_owned());
+    }
+    let mut lists = Vec::with_capacity(num_beams);
+    for (row_scores, row_tokens) in scores.chunks_exact(keep).zip(tokens.chunks_exact(keep)) {
+        let mut list = Vec::with_capacity(keep);
+        for (&token, &log_prob) in row_tokens.iter().zip(row_scores.iter()) {
+            let token = u32::try_from(token).map_err(|_| "beam candidate token is negative")?;
+            list.push(Candidate { token, log_prob });
+        }
+        lists.push(list);
+    }
+    Ok(lists)
+}
+
+fn token_batch_tensor(tokens: &[u32], device: &Device) -> Tensor<2, Int> {
+    let ids: Vec<i64> = tokens.iter().map(|&token| i64::from(token)).collect();
+    let len = ids.len();
+    Tensor::<2, Int>::from_data(TensorData::new(ids, [len, 1]), device)
+}
+
 fn greedy_decode_with<F>(
     forced_prefix: &[u32],
     max_length: usize,
@@ -302,9 +514,23 @@ fn argmax_suppressed(
 
 #[cfg(test)]
 mod tests {
-    use super::{greedy_decode_with, leading_candidates};
-    use crate::config::WhisperGenerationConfig;
+    use burn::module::Param;
+    use burn::nn::EmbeddingConfig;
+    use burn::tensor::{DType, Device, Tensor, TensorData};
 
+    use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate};
+
+    use super::{
+        beam_candidates, beam_decode, beam_decode_with, greedy_decode_with,
+        greedy_decode_with_length, leading_candidates, suppression_mask,
+    };
+    use crate::config::{WhisperCheckpointConfig, WhisperGenerationConfig};
+    use crate::decoder::{DecoderPositions, KVCache, WhisperDecoder, WhisperDecoderBlock};
+    use crate::layernorm_direct;
+
+    /// The committed checkpoint's `config.json`, verbatim.
+    const COMMITTED_CONFIG_JSON: &str =
+        include_str!("../../tests/fixtures/whisper-large-v3-turbo/config.json");
     /// The committed checkpoint's `generation_config.json`, verbatim.
     const COMMITTED_GENERATION_JSON: &str =
         include_str!("../../tests/fixtures/whisper-large-v3-turbo/generation_config.json");
@@ -407,5 +633,347 @@ mod tests {
         assert_eq!(candidates, vec![(2, 5.0)]);
         let later = leading_candidates(&logits, &[0, 4], &[1], false);
         assert_eq!(later, vec![(1, 5.0), (2, 5.0)]);
+    }
+
+    #[test]
+    fn beam_step_excludes_suppressed_tokens() {
+        let device = Device::flex();
+        // Two beam rows over an 8-token vocabulary; tokens 1 and 3 carry the
+        // highest scores in beam 0 and token 1 in beam 1.
+        let logits = Tensor::<3>::from_data(
+            TensorData::new(
+                vec![
+                    0.0_f32, 8.0, 6.0, 9.0, 7.0, 5.0, 4.0, 3.0, // beam 0
+                    0.0, 10.0, 5.5, 6.5, 4.0, 3.0, 2.0, 1.0, // beam 1
+                ],
+                [2, 1, 8],
+            ),
+            &device,
+        );
+        let mask = suppression_mask(&[1_u32, 3], 8, &device).expect("non-empty mask");
+
+        let lists = beam_candidates(logits, 2, 4, Some(&mask)).expect("beam candidates");
+
+        assert_eq!(lists.len(), 2);
+        let beam0_tokens: Vec<u32> = lists[0].iter().map(|c| c.token).collect();
+        let beam1_tokens: Vec<u32> = lists[1].iter().map(|c| c.token).collect();
+        assert_eq!(beam0_tokens, vec![4, 2, 5, 6]);
+        assert_eq!(beam1_tokens, vec![2, 4, 5, 6]);
+        for list in &lists {
+            assert!(list.iter().all(|c| c.log_prob.is_finite()));
+            assert!(list
+                .windows(2)
+                .all(|pair| pair[0].log_prob >= pair[1].log_prob));
+        }
+    }
+
+    #[test]
+    fn beam_first_step_suppression_reaches_every_beam() {
+        let device = Device::flex();
+        let suppress = [0_u32];
+        let begin_suppress = [1_u32, 2];
+        let suppress_mask = suppression_mask(&suppress, 8, &device).expect("suppress mask");
+        let first_step_mask =
+            suppression_mask(suppress.iter().chain(begin_suppress.iter()), 8, &device)
+                .expect("first-step mask");
+
+        // Token 1 is the highest logit in every beam row, token 0 in row 1 and
+        // token 2 in row 2; all three are excluded at the first generated step.
+        let first_logits = Tensor::<3>::from_data(
+            TensorData::new(
+                vec![
+                    1.0_f32, 9.0, 8.0, 5.0, 4.0, 3.0, 2.0, 0.5, // beam 0
+                    8.5, 10.0, 4.0, 6.0, 3.0, 2.0, 1.0, 0.5, // beam 1
+                    7.0, 11.0, 8.5, 5.0, 6.5, 3.0, 2.0, 0.5, // beam 2
+                ],
+                [3, 1, 8],
+            ),
+            &device,
+        );
+        let first_lists =
+            beam_candidates(first_logits, 3, 2, Some(&first_step_mask)).expect("first step");
+        let first_tokens: Vec<Vec<u32>> = first_lists
+            .iter()
+            .map(|list| list.iter().map(|c| c.token).collect())
+            .collect();
+        assert_eq!(first_tokens, vec![vec![3, 4], vec![3, 4], vec![4, 3]]);
+
+        // At a later step only `suppress_tokens` applies: tokens 1 and 2 are
+        // eligible again in every beam row while token 0 stays excluded.
+        let later_logits = Tensor::<3>::from_data(
+            TensorData::new(
+                vec![
+                    9.0_f32, 8.0, 7.0, 5.0, 4.0, 3.0, 2.0, 0.5, // beam 0
+                    9.5, 10.0, 4.0, 6.0, 3.0, 2.0, 1.0, 0.5, // beam 1
+                    8.5, 11.0, 7.5, 5.0, 4.0, 3.0, 2.0, 0.5, // beam 2
+                ],
+                [3, 1, 8],
+            ),
+            &device,
+        );
+        let later_lists =
+            beam_candidates(later_logits, 3, 2, Some(&suppress_mask)).expect("later step");
+        let later_tokens: Vec<Vec<u32>> = later_lists
+            .iter()
+            .map(|list| list.iter().map(|c| c.token).collect())
+            .collect();
+        assert_eq!(later_tokens, vec![vec![1, 2], vec![1, 3], vec![1, 2]]);
+    }
+
+    /// Drive the loop for four steps at width 2 with crafted candidate lists so
+    /// the winning hypothesis descends from beam 1 rather than beam 0, and
+    /// check every slot's committed cache rows after each step's reorder.
+    #[test]
+    fn beam_decode_follows_a_beam_other_than_the_first() {
+        let device = Device::flex();
+        let mut search = BeamSearch::new(BeamSearchConfig {
+            num_beams: 2,
+            length_penalty: 1.0,
+            max_length: 6,
+            end_token: 99,
+            pad_token: 0,
+            prefix: vec![10, 11],
+        })
+        .expect("valid search");
+        let mut cache = KVCache::allocate(2, 1, 1, 8, 1, &device, DType::F32);
+
+        // Prime the prefix's first token, as the production entry point does.
+        let prefix_key =
+            Tensor::from_data(TensorData::new(vec![10.0_f32, 10.0], [2, 1, 1, 1]), &device);
+        let prefix_value =
+            Tensor::from_data(TensorData::new(vec![10.0_f32, 10.0], [2, 1, 1, 1]), &device);
+        cache
+            .write_self(0, prefix_key, prefix_value)
+            .expect("prime prefix");
+        cache.advance().expect("advance prefix");
+
+        let expected_inputs = [[11_u32, 11], [21, 20], [32, 33], [42, 40]];
+        let expected_histories: [&[f32]; 4] = [
+            &[10.0, 11.0, 10.0, 11.0],
+            // Step 0 expanded both slots from parent 0, then fed [21, 20].
+            &[10.0, 11.0, 21.0, 10.0, 11.0, 20.0],
+            // Step 1 promoted slot 1 ([10, 11, 20]) into both slots.
+            &[10.0, 11.0, 20.0, 32.0, 10.0, 11.0, 20.0, 33.0],
+            // Step 2 rotated parent 1 into slot 0 and parent 0 into slot 1.
+            &[10.0, 11.0, 20.0, 33.0, 42.0, 10.0, 11.0, 20.0, 32.0, 40.0],
+        ];
+        let crafted: [Vec<Vec<Candidate>>; 4] = [
+            vec![
+                vec![
+                    Candidate {
+                        token: 20,
+                        log_prob: -0.5,
+                    },
+                    Candidate {
+                        token: 21,
+                        log_prob: -0.1,
+                    },
+                    Candidate {
+                        token: 22,
+                        log_prob: -0.9,
+                    },
+                    Candidate {
+                        token: 23,
+                        log_prob: -1.0,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 20,
+                        log_prob: -0.5,
+                    },
+                    Candidate {
+                        token: 21,
+                        log_prob: -0.1,
+                    },
+                    Candidate {
+                        token: 22,
+                        log_prob: -0.9,
+                    },
+                    Candidate {
+                        token: 23,
+                        log_prob: -1.0,
+                    },
+                ],
+            ],
+            vec![
+                vec![
+                    Candidate {
+                        token: 30,
+                        log_prob: -0.50,
+                    },
+                    Candidate {
+                        token: 31,
+                        log_prob: -0.60,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 32,
+                        log_prob: -0.01,
+                    },
+                    Candidate {
+                        token: 33,
+                        log_prob: -0.08,
+                    },
+                ],
+            ],
+            vec![
+                vec![
+                    Candidate {
+                        token: 40,
+                        log_prob: -0.10,
+                    },
+                    Candidate {
+                        token: 41,
+                        log_prob: -0.50,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 42,
+                        log_prob: -0.02,
+                    },
+                    Candidate {
+                        token: 43,
+                        log_prob: -0.50,
+                    },
+                ],
+            ],
+            vec![
+                vec![
+                    Candidate {
+                        token: 99,
+                        log_prob: -0.05,
+                    },
+                    Candidate {
+                        token: 44,
+                        log_prob: -0.50,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 46,
+                        log_prob: -0.20,
+                    },
+                    Candidate {
+                        token: 47,
+                        log_prob: -0.30,
+                    },
+                ],
+            ],
+        ];
+
+        let mut step = 0;
+        let result = beam_decode_with(&mut search, &mut cache, 11, |input_tokens, cache| {
+            assert_eq!(input_tokens, expected_inputs[step], "step {step} inputs");
+            assert_eq!(cache.len(), step + 1, "step {step} cache length");
+            let row: Vec<f32> = input_tokens.iter().map(|&t| t as f32).collect();
+            let key = Tensor::from_data(TensorData::new(row.clone(), [2, 1, 1, 1]), &device);
+            let value = Tensor::from_data(TensorData::new(row, [2, 1, 1, 1]), &device);
+            let (keys, _) = cache.write_self(0, key, value).expect("step cache write");
+            cache.advance().expect("step cache advance");
+            let committed = keys
+                .narrow(2, 0, cache.len())
+                .to_data()
+                .try_to_vec::<f32>()
+                .expect("committed rows");
+            assert_eq!(
+                committed, expected_histories[step],
+                "step {step} slots must hold their parent's rows after reorder"
+            );
+            let lists = crafted[step].clone();
+            step += 1;
+            Ok(lists)
+        })
+        .expect("beam decode");
+
+        assert_eq!(step, 4);
+        assert_eq!(result.tokens, vec![20, 33, 42, 99]);
+        assert!((result.normalized_score - -0.1625).abs() < 1e-6);
+    }
+
+    /// The public entry point validates its configuration and runs the whole
+    /// step (priming, batched forward, shared cross cache, reduction and
+    /// reorder) on the host `flex` backend; width 1 matches greedy decoding,
+    /// and width 2 primes and decodes over the beam batch.
+    #[test]
+    fn beam_decode_runs_end_to_end_on_the_host_backend() {
+        let device = Device::flex();
+        let mut model = crate::config::WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("committed model config");
+        model.d_model = 4;
+        model.decoder_ffn_dim = 8;
+        model.decoder_attention_heads = 2;
+        model.decoder_layers = 1;
+        model.vocab_size = 8;
+        model.max_target_positions = 16;
+        let mut generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
+            .expect("committed generation config");
+        generation.lang_to_id.insert("<|en|>".to_owned(), 2);
+        generation.task_to_id.insert("transcribe".to_owned(), 3);
+        generation.no_timestamps_token_id = Some(4);
+        generation.decoder_start_token_id = 1;
+        generation.eos_token_id = 7;
+        generation.max_length = 6;
+        generation.suppress_tokens = vec![0, 6];
+        generation.begin_suppress_tokens = vec![1];
+        let config = WhisperCheckpointConfig { model, generation };
+
+        let d_model = config.model.d_model as usize;
+        let decoder = WhisperDecoder {
+            embed_tokens: EmbeddingConfig::new(config.model.vocab_size as usize, d_model)
+                .init(&device),
+            embed_positions: DecoderPositions {
+                weight: Param::from_tensor(Tensor::zeros(
+                    [config.model.max_target_positions as usize, d_model],
+                    (&device, DType::F32),
+                )),
+            },
+            layers: vec![WhisperDecoderBlock::new(&device, &config.model)],
+            layer_norm: layernorm_direct::layer_norm(d_model, &device),
+        };
+        let encoder_hidden = Tensor::<3>::ones([1, 5, d_model], (&device, DType::F32));
+        let prefix = config.generation.forced_prefix().expect("prefix");
+
+        assert!(beam_decode(
+            &decoder,
+            encoder_hidden.clone(),
+            &config,
+            &prefix,
+            0,
+            6,
+            1.0
+        )
+        .is_err());
+        assert!(beam_decode(
+            &decoder,
+            encoder_hidden.clone(),
+            &config,
+            &prefix,
+            2,
+            6,
+            f32::NAN
+        )
+        .is_err());
+
+        let greedy = greedy_decode_with_length(&decoder, encoder_hidden.clone(), &config, 6)
+            .expect("greedy on flex");
+        let beam = beam_decode(
+            &decoder,
+            encoder_hidden.clone(),
+            &config,
+            &prefix,
+            1,
+            6,
+            1.0,
+        )
+        .expect("width-1 beam on flex");
+        assert_eq!(beam.tokens, greedy[prefix.len()..]);
+        assert!(beam.normalized_score.is_finite());
+
+        let beam = beam_decode(&decoder, encoder_hidden, &config, &prefix, 2, 6, 1.0)
+            .expect("width-2 beam on flex");
+        assert!(beam.normalized_score.is_finite());
     }
 }

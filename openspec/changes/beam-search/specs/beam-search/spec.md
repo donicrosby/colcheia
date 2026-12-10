@@ -103,7 +103,7 @@ returned, or the best active beam when none finished.
 - Proved by: the crate's host unit tests `length_cap_without_completion_stops_at_the_cap`
 
 #### Scenario: The stop heuristic fires with beams still alive
-- **WHEN** `num_beams` hypotheses have finished and the best alive beam's normalized bound is at or below the worst finished normalized score
+- **WHEN** at least one hypothesis has finished and the best alive beam's normalized bound is at or below the worst finished normalized score
 - **THEN** the loop stops although alive beams remain
 - Proved by: the crate's host unit tests `stop_heuristic_fires_with_beams_alive`
 
@@ -117,7 +117,7 @@ taken; the search crate receives only already-suppressed scores.
 #### Scenario: Suppression under beams
 - **WHEN** a suppressed token carries the highest score in a beam's step
 - **THEN** it is excluded from the candidates and the next best unsuppressed tokens fill the expansion
-- Proved by: the consumer's host-side unit test (planned; not built)
+- Proved by: the consumer's host-side unit test `beam_step_excludes_suppressed_tokens`
 
 #### Scenario: First-step suppression reaches every beam
 - **WHEN** the first generated step runs with `num_beams=5`
@@ -128,14 +128,14 @@ taken; the search crate receives only already-suppressed scores.
 
 After each pruning the cache MUST be reordered so that every surviving beam's
 self-attention keys and values follow it: the `(num_beams, heads, len, dim)`
-buffers MUST be permuted along the batch dimension with `Tensor::gather` from
+buffers MUST be permuted along the batch dimension with `Tensor::select` from
 the beam mapping the search returns, the committed length MUST be unchanged,
 and the cross-attention keys and values MUST stay shared across beams.
 
 #### Scenario: Cache follows the beams
 - **WHEN** beams are re-ranked so that beam 3 survives in slot 0 and beam 0 in slot 1
 - **THEN** slot 0's self-attention buffers hold beam 3's rows and slot 1's hold beam 0's, the committed length is unchanged, and the cross-attention tensors are untouched
-- Proved by: host-side cache test (planned; not built)
+- Proved by: host-side cache test `reorder_beams_follows_the_mapping`
 
 #### Scenario: Cache controls still hold on the beam batch
 - **WHEN** the landed cache-identity sub-tests run against a batch of five

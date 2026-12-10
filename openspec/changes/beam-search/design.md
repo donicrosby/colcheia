@@ -354,6 +354,28 @@ transformers 4.57.3:
 
 No finding differs from the 2026-12-09 record; the delta is not amended.
 
+### The committed beam reference beside the greedy reference (2026-12-10)
+
+The committed beam reference equals the greedy reference:
+`decoder_beam_w5_fp32.npy`, `decoder_beam_w2_fp32.npy` and
+`decoder_greedy_fp32.npy` are element for element identical on all three
+inputs (the golden mel, 444 ids, one token repeated; the human voice
+fixture, 83 ids; the synthesized voice fixture, 78 ids) at both widths —
+zero differing positions on all six comparisons, by direct
+element-for-element comparison of the committed arrays on 2026-12-10 in the
+pinned reference image (VERIFIED, numpy `array_equal` over the committed
+`.npy` files) and by the hash equality recorded in `golden/PROVENANCE.json`.
+
+The consequence: the conformance's exact token-identity rule passes for a
+search that only ever continues the first beam, so on these inputs it is not
+the gate for beam bookkeeping; the score rule discriminates scoring errors
+along the path, not a collapse to the first beam. The search crate's logic is
+proven by its mutation-tested host tests; what is not yet proven anywhere is
+the consumer's plumbing — the candidate submission and the cache reorder —
+and that is what the integration stage proves on the host
+(`reorder_beams_follows_the_mapping` and
+`beam_decode_follows_a_beam_other_than_the_first`).
+
 ## The crate split
 
 The project's rule for code layout: an algorithm that is not specific to one
@@ -372,7 +394,7 @@ What stays in `colcheia-whisper`, the crate's first consumer:
   projection, the log-softmax, the suppression, the per-beam top-k) and owning
   the read-back;
 - reordering the incremental cache when beams are pruned (`reorder_beams` on
-  `KVCache`, a gather along dim 0);
+  `KVCache`, an index select along dim 0);
 - which tokens are suppressed when (the greedy loop's lists and step rule);
 - the end token, the padding token and the length bound, handed to the crate
   as configuration values.
@@ -500,24 +522,126 @@ avoids the length cap. At `length_penalty` 1.0 the bound is exact, so the top
 beam is settled when the loop stops. The length cap is the greedy loop's: the
 total sequence, prefix included, reaches 448.
 
-**The batch dimension carries the beams.** Each beam owns its own
-self-attention cache rows; a forward with `num_beams=5` passes
-`(5, heads, seq, head_dim)` tensors whose rows are independent. Cross-attention
-keys and values are shared across beams because every beam attends over the
-same encoder output.
+**The batch dimension carries the beams, and the prefix forward runs once
+over the whole beam batch.** Each beam owns its own self-attention cache
+rows; a forward with `num_beams=5` passes `(5, heads, seq, head_dim)`
+tensors whose rows are independent. Priming runs the prefix's `len - 1`
+positions once over `[num_beams, 1]` inputs (each slot holding the same
+prefix token) and the first generated step feeds the last prefix token to
+every slot. The reference expands the decoder input ids and the encoder
+outputs to the beam count with `repeat_interleave(expand_size, dim=0)`
+before any decoding strategy runs (`generation/utils.py:2481-2487` and
+`:925-957` at transformers 4.57.3, VERIFIED in the pinned image on
+2026-12-10; the expansion is skipped only when `expand_size == 1`), so its
+prefix forward runs for the expanded beam batch. Matching that keeps the
+forward batch shape uniform from the first prefix token to the last
+generated step and lets the first pruning replicate slot 0's prefix rows
+through the same `reorder_beams` call as every later step. Priming once at
+batch 1 and copying the rows out was discarded: it adds a second prefix-copy
+path and changes the prefill batch shape relative to the decode steps.
 
-**Re-ranking permutes the cache with `Tensor::gather` on dim 0.** After each
+**The cross-attention keys and values are stored once and broadcast with
+`Tensor::expand`.** Every beam attends over the same encoder output, so
+`KVCache::store_cross` keeps one batch-1 pair per layer (30 720 000 bytes
+across four layers, against 153 600 000 bytes at width 5) and `KVCache::cross`
+returns a stride-0 view of shape `(num_beams, heads, seq_k, head_dim)`.
+`Tensor::expand` (`crates/burn-tensor/src/tensor/api/base.rs:3180` at burn
+`b4c72373`) rewrites dim 0's stride to 0 in the metadata
+(`crates/burn-cubecl/src/ops/base.rs:279-308`;
+`crates/burn-flex/src/ops/expand.rs:77-110`), costing zero launches and zero
+copied bytes at the broadcast (VERIFIED). Neither cubek's attention
+(`KvSource::admit_sequences`,
+`crates/cubek-attention/src/kernels/kv_source/base.rs:335-340` at cubek
+`736edc96`, returning `CACHE_SEQUENCES_DISAGREE` when the key batch differs
+from the query batch) nor burn's attention fallback (`AttentionShapes::new`,
+`crates/burn-backend/src/backend/ops/modules/attention.rs:66-70` at burn
+`b4c72373`, asserting `k_batch == batch`) accepts a batch-1 cross pair
+against a batch-`num_beams` query directly, so the broadcast must precede the
+attention call. Downstream, cubek-matmul's dense matmul path copies an
+overlapping (stride-0) operand into contiguous rows
+(`PlainTensor::addressable`,
+`crates/cubek-matmul/src/kernels/tensor/plain.rs:418-434` at cubek
+`736edc96`); whether the direct attention launch reads the stride-0 batch in
+place or materializes it, and the whole-run peak, are ASSUMED until the
+device stage's launch and memory record measures them.
+
+**Re-ranking permutes the cache with `Tensor::select` on dim 0.** After each
 pruning, the crate's returned mapping names the parent of each surviving slot;
-`gather(dim=0, indices=beam_mapping)` permutes the `(num_beams, heads, len,
-dim)` self-attention buffers to the new ordering, as the reference reorders its
+`select(0, indices)` permutes the `(num_beams, heads, capacity, head_dim)`
+self-attention buffers to the new ordering, as the reference reorders its
 cache by the same mapping (`utils.py:3370-3377`). The committed length is the
-same for every beam at a step, so one `len` still serves the batch.
+same for every beam at a step, so one `len` still serves the batch. Read at
+burn `b4c72373` (VERIFIED): `Tensor::gather`
+(`crates/burn-tensor/src/tensor/api/base.rs:1931`, checked by
+`TensorCheck::gather` at `crates/burn-tensor/src/tensor/api/check.rs:973-975`
+and `check_gather_scatter_indices` at `:1179-1209`) takes a same-rank index
+tensor, bounds its non-indexed extents by the input's, and returns the index
+tensor's shape (`crates/burn-cubecl/src/kernel/index/gather.rs:42-45`),
+reading one index per output element (`gather.rs:34`). Producing
+`(num_beams, heads, capacity, head_dim)` from `gather` therefore requires a
+`(num_beams, heads, capacity, head_dim)` index tensor: at width 5, 20 heads,
+448 positions and head dim 64 that is 2 867 200 i64 indices — 22 937 600
+bytes per buffer and 183 500 800 bytes across eight buffers uploaded and read
+per step (or a narrowed window plus a write back into the capacity buffer).
+`Tensor::select` (`crates/burn-tensor/src/tensor/api/base.rs:1715`,
+`crates/burn-cubecl/src/kernel/index/select.rs:45-53`;
+`crates/burn-flex/src/ops/gather_scatter.rs:655,1383`) takes a one-dimensional
+`Tensor<1, Int>` of `num_beams` indices (40 bytes at width 5), replaces dim 0
+with the indices' length and keeps every other extent, at the same single
+elemwise launch per buffer — eight launches per non-identity reorder at four
+layers, and zero for an identity mapping, which is returned unchanged. The
+delta's mechanism wording is amended to `Tensor::select` in the same commit;
+the behaviour (rows follow the mapping, length unchanged, cross shared) is
+unchanged.
 
-**One compact readback per beam step.** Each step runs one batched forward over
-the beams, one cache advance, the device-side log-softmax, suppression and
-per-beam top-k, and one readback of the compact candidate lists; the crate's
-selection, scoring, bookkeeping and stop rule run on the host. No per-beam
-synchronization. The work placement and its reasoning are above.
+**The consumer's signature reads the token lists from the configuration
+record.** `beam_decode(decoder: &WhisperDecoder, encoder_hidden_states:
+Tensor<3>, config: &WhisperCheckpointConfig, forced_prefix: &[u32],
+num_beams: usize, max_length: usize, length_penalty: f32) ->
+Result<colcheia_beam_search::Hypothesis, String>` sits in
+`src/decoder/generate.rs` and is re-exported at the crate root.
+`WhisperGenerationConfig` models `eos_token_id`, `suppress_tokens` and
+`begin_suppress_tokens`, but not `pad_token_id`. The checkpoint's
+`generation_config.json` and `config.json` both set `pad_token_id` to 50257,
+equal to `eos_token_id`, and the reference's live beam path falls back to the
+end token for padding (`generation/utils.py:3225` at 4.57.3, VERIFIED:
+`output_fill_value = pad_token_id or eos_token_id[0] if eos_token_id is not
+None else -1`). `beam_decode` therefore reads the end token, the two
+suppression lists and the pad token (`eos_token_id`) from `config.generation`
+— dead slots sit past `StepOutcome::active` and never join a live beam —
+validates the caller's prefix with the greedy loop's `validate_request`,
+rejects `num_beams == 0`, a non-finite or negative `length_penalty`, and a
+`max_length` not beyond the prefix through `BeamSearch::new`, and returns the
+crate's `Hypothesis` (post-prefix tokens and normalized score). Width 1 runs
+through the same crate loop with no greedy shortcut.
+
+**One compact readback per beam step.** Each step runs one batched forward
+over `[num_beams, 1]`, one cache advance, an F32 cast and `log_softmax` over
+`(num_beams, vocabulary)`, one broadcast `[1, vocabulary]` `mask_fill` of
+`-inf` before the top-k (`suppress_tokens` at every step; `suppress_tokens`
+union `begin_suppress_tokens` at the first generated step, matching the
+greedy loop's rule), `topk_with_indices(2 * num_beams, 1)` on the device,
+and one `Transaction::default().register(values).register(indices)
+.try_execute()` readback (`crates/burn-tensor/src/tensor/api/transaction.rs:
+62-95` at burn `b4c72373`; `CubeBackend::tr_execute` issues one
+`client.read_tensor_async(bindings)` for all registered tensors,
+`crates/burn-cubecl/src/ops/transaction.rs:11-113`, single read at `:93-99`,
+VERIFIED). The crate's selection, scoring, bookkeeping and stop rule run on
+the host, followed by `cache.reorder_beams` before the next forward; no
+device operation runs per beam. Every device-side operation is implemented by
+the host `flex` backend under `--no-default-features` at burn `b4c72373`
+(VERIFIED): `float_cast` (`crates/burn-flex/src/ops/float.rs:935`), the
+composed `log_softmax` (`crates/burn-backend/src/backend/ops/activation.rs:
+256-262`), broadcasting `mask_fill` (`crates/burn-flex/src/ops/float.rs:569`,
+`crates/burn-flex/src/ops/mask.rs:31`), `topk_with_indices` through the
+default `float_topk_with_indices` (`crates/burn-backend/src/backend/ops/
+tensor.rs:1556-1574`) over `float_sort_with_indices`
+(`crates/burn-flex/src/ops/float.rs:1241`), `select`
+(`crates/burn-flex/src/ops/gather_scatter.rs:655,1383`), `expand`
+(`crates/burn-flex/src/ops/expand.rs:77`) and `Transaction`
+(`crates/burn-flex/src/ops/transaction.rs:8`), so none of the beam host tests
+is ignored. What the device-side top-k adds in launches on HIP is ASSUMED
+until the conformance run records it.
 
 **Beam conformance runs on the golden mel and both voice fixtures, at widths 5
 and 2.** The golden mel is synthetic
@@ -591,7 +715,15 @@ cross-attention keys and values (`Vec<Option<Tensor<4>>>`), one committed
 allocates through `allocate` (:41-64): per layer, zero-filled
 `[batch, heads, capacity, head_dim]` F16 buffers for keys and values (:50-55),
 cross slots `None` (:59-60), `len` 0 (:61); the capacity is the record's
-`max_target_positions` (448) and the batch is the caller's. `write_self`
+`max_target_positions` (448) and the batch is the caller's. `KVCache::new`
+takes the buffer dtype from the device's configured float dtype
+(`device.settings().float_dtype`, `DType::from` at
+`crates/burn-std/src/tensor/dtype.rs:229-239` at burn `b4c72373`), which is
+F16 on every production path because `WhisperDecoder::new`
+(`crates/colcheia-whisper/src/decoder.rs:55-57`) and `load_decoder`
+(`crates/colcheia-whisper/src/loader/decoder.rs:40-42`) configure F16 before
+any cache is allocated, and lets the host `flex` decoder and its cache share
+F32 in the host tests. `write_self`
 (:113-154) accepts exactly one position (:126), requires the input's batch,
 heads and head dim to match the buffers (:127-129), writes at `[len, len + 1)`
 (:143-149) and returns the filled window `narrow(2, 0, len + 1)` (:150-153);
@@ -623,11 +755,12 @@ The archived decoder design's memory table
 counts one tensor per layer (~4.6 MB self, ~15.4 MB cross at batch 1); keys
 and values together are twice those rows, as derived above. With a beam batch
 of five, handing the expanded encoder output to `store_cross` would store five
-copies (≈ 153.6 MB against ≈ 30.7 MB shared). The design intent is a shared
-cross cache: the implementation either broadcasts the
-`(1, heads, 1500, head_dim)` tensors across the beam batch at the attention
-call or stores them once and indexes them, and the conformance run records the
-whole-run peak so the choice is measured, not assumed.
+copies (≈ 153.6 MB against ≈ 30.7 MB shared). The cache stores one batch-1
+cross pair per layer and broadcasts it across the beam batch at the attention
+call with a stride-0 `Tensor::expand` (zero launches and zero copied bytes at
+the broadcast, `crates/burn-cubecl/src/ops/base.rs:279-308` at burn
+`b4c72373`); whether a downstream consumer materializes the broadcast and
+what the whole-run peak is are recorded by the conformance run, not assumed.
 
 ## Conformance design
 
@@ -679,20 +812,35 @@ accounting beside the greedy figure.
   The exact top-beam identity test is the gate; a failure would need a
   scoring-precision decision (F32 log-softmax over the read-back scores is the
   first candidate) recorded as an amendment.
-- Tie order: the crate breaks score ties deterministically (lower token id,
-  then lower parent beam); `torch.topk`'s order among exact ties is not
-  specified at the pin. Near-tied F16 scores are the identity test's exposure;
-  a divergence localizes to the tie rule first.
+- Tie order: the crate breaks score ties by the lower token id; candidates
+  with equal scores and equal token ids keep their pool fill order (slot
+  order, then list position) under Rust's stable sort
+  (`tie_breaks_by_token_then_pool_fill_order`), and `torch.topk`'s order among
+  exact ties is not specified at the pin. Near-tied F16 scores are the
+  identity test's exposure; a divergence localizes to the tie rule first.
 - The device-side top-k's launch count and the beam step's cost are ASSUMED
   until the conformance run records them; the step is launch-bound (the
   record's figures above), so added kernels are priced, not waved through.
 - The stop heuristic's bound is exact at `length_penalty` 1.0 but not at other
   penalties; the loop asserts the penalty it reads before implementing.
-- Cross-cache duplication if the encoder output is expanded rather than
-  broadcast; the peak record exposes it.
+- Cross-cache materialization: the cross keys and values are stored once at
+  batch 1 and broadcast by stride-0 `expand`; if a consumer copies the
+  broadcast into contiguous rows, the whole-run peak record exposes it.
 - Cache reorder correctness: a wrong mapping silently mixes beams' histories.
   The host-side cache test (identity, rotation, length unchanged, cross
-  untouched) is the gate before any device run.
+  untouched) and the four-step loop test
+  (`beam_decode_follows_a_beam_other_than_the_first`, which fails when the
+  reorder is dropped or replaced by slot index) are the gate before any
+  device run.
+- The committed beam reference equals the greedy reference on all three
+  inputs at both widths (above), so exact token identity against those arrays
+  cannot catch a consumer that only ever continues the first beam. The stage
+  that wires the device run must therefore carry the host plumbing proof
+  (`beam_decode_follows_a_beam_other_than_the_first`, driven by crafted
+  candidate lists whose winner descends from beam 1) alongside the
+  conformance's token-identity and score checks and the width-1 equality
+  check; a search for an input whose reference top beam differs from its
+  greedy decode is under way and is recorded when its result is in.
 - The reference's first-step initialization (-1e9 for beams other than the
   prefix beam) must be matched, or the first expansion admits duplicate
   candidates the reference never considers.

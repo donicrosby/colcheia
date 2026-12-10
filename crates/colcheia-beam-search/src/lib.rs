@@ -19,7 +19,9 @@
 //! token sequences included. With nothing finished the search continues; it
 //! stops when no alive beam's normalized bound can beat the worst finished
 //! score or when every candidate has reached the length bound. Score ties are
-//! broken by the lower token id, then the lower parent beam.
+//! broken by the lower token id; candidates with equal scores and equal token
+//! ids keep their pool fill order (slot order, then list position) under the
+//! stable sort.
 //!
 //! # Example
 //!
@@ -293,12 +295,13 @@ impl BeamSearch {
                 pool.push((parent_sum + candidate.log_prob, candidate.token, slot));
             }
         }
-        // Score descending; ties by lower token id, then lower parent beam.
+        // Score descending; ties by lower token id. The pool is filled in slot
+        // order, so equal-score, equal-token candidates already stand in pool
+        // fill order and the stable sort preserves it.
         pool.sort_by(|a, b| {
             b.0.partial_cmp(&a.0)
                 .expect("candidate scores are NaN-checked at entry")
                 .then_with(|| a.1.cmp(&b.1))
-                .then_with(|| a.2.cmp(&b.2))
         });
         pool.truncate(2 * self.num_beams);
 
@@ -495,8 +498,9 @@ mod tests {
         search.step(&[vec![candidate(10, -0.1), candidate(11, -0.2)]]);
 
         let outcome = search.step(&[vec![candidate(12, -0.05)], vec![candidate(13, -0.01)]]);
-        // Cumulative: 12 at -0.15, 13 at -0.21 — beam 0 wins both slots even
-        // though 13's step-local score (-0.01) beats 12's (-0.05).
+        // Cumulative: 12 at -0.15, 13 at -0.21 — beam 0 takes the top slot even
+        // though 13's step-local score (-0.01) beats 12's (-0.05), and beam 1's
+        // 13 fills the second slot.
         assert_eq!(outcome.active, 2);
         assert_eq!(
             outcome.mapping[0],
@@ -851,18 +855,19 @@ mod tests {
         assert_eq!(search.result().tokens.len(), 6);
     }
 
-    /// Score ties are broken by the lower token id, then by the lower parent
-    /// beam.
+    /// Score ties are broken by the lower token id; candidates with equal
+    /// scores and equal token ids keep their pool fill order (slot order, then
+    /// list position) under the stable sort.
     #[test]
-    fn tie_breaks_by_token_then_parent() {
+    fn tie_breaks_by_token_then_pool_fill_order() {
         let mut search = BeamSearch::new(config(2)).unwrap();
         // Equal scores: the lower token id wins the better slot.
         let first = search.step(&[vec![candidate(9, -0.1), candidate(3, -0.1)]]);
         assert_eq!(first.mapping[0].token, 3);
         assert_eq!(first.mapping[1].token, 9);
 
-        // Equal scores and equal tokens from both parents: the lower parent
-        // beam wins the better slot.
+        // Equal scores and equal tokens from both parents: both enter the pool
+        // in slot order (slot 0 first) and the stable sort keeps that order.
         let second = search.step(&[vec![candidate(20, -0.4)], vec![candidate(20, -0.4)]]);
         assert_eq!(
             second.mapping[0],

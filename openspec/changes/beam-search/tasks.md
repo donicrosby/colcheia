@@ -88,7 +88,7 @@ record item's gate names the text the record must carry.
 
 ## Integration — beam_decode and the cache, built in the pinned build image, no device
 
-- [ ] Implement `beam_decode(decoder, encoder_hidden_states, forced_prefix,
+- [x] Implement `beam_decode(decoder, encoder_hidden_states, forced_prefix,
   num_beams, max_length, length_penalty)` in
   `crates/colcheia-whisper/src/decoder/generate.rs` as the crate's first
   consumer: prime the cache with the prefix; each step run one batched forward,
@@ -100,11 +100,11 @@ record item's gate names the text the record must carry.
   and `git grep -n 'colcheia-beam-search' main -- crates/colcheia-whisper/Cargo.toml`
   (both exit 1 today).
 
-- [ ] Give the cache a beam batch in
+- [x] Give the cache a beam batch in
   `crates/colcheia-whisper/src/decoder/cache.rs`: allocate the self-attention
   buffers at batch `num_beams`, share or broadcast the cross-attention tensors
   across beams, and add `reorder_beams`, which permutes the self-attention
-  buffers along dim 0 with `Tensor::gather` from the beam mapping the crate
+  buffers along dim 0 with `Tensor::select` from the beam mapping the crate
   returns after each pruning. A host-side cache test shows the identity mapping
   is a no-op, a rotation moves the rows, the committed length is unchanged and
   the cross tensors are untouched; `cargo check --package colcheia-whisper`
