@@ -111,7 +111,7 @@ record item's gate names the text the record must carry.
   passes on the HIP backend in the pinned build image. Gate: `git grep -n 'fn reorder_beams' main -- crates/colcheia-whisper/src/decoder/cache.rs`
   (exit 1 today).
 
-- [ ] Run one batched forward over the beams, one cache advance, the
+- [x] Run one batched forward over the beams, one cache advance, the
   device-side log-softmax, suppression and per-beam top-k, and one readback of
   the compact candidate lists per beam step, with the crate's selection,
   scoring, bookkeeping and stop rule on the host and no per-beam
@@ -126,7 +126,7 @@ record item's gate names the text the record must carry.
 
 ## Conformance — the device stage, a witnessed window, alone on the GPU, autotune off, the documented invocation
 
-- [ ] Add the `decoder-beam` sub-test to
+- [x] Add the `decoder-beam` sub-test to
   `crates/colcheia-whisper/src/bin/conform.rs`, taking the width as an argument
   (`whisper-conform decoder-beam <width>`): run `beam_decode` at that width on
   the golden mel and, through `CONFORM_GOLDEN_DIR`, on each voice fixture,
@@ -161,7 +161,7 @@ record item's gate names the text the record must carry.
   below. Gate: `git grep -n -e '--beams' main -- crates/colcheia-whisper/src/bin/conform.rs`
   (exit 1 today).
 
-- [ ] Record the beam conformance runs in
+- [x] Record the beam conformance runs in
   `crates/colcheia-whisper/results/conformance.md` under a dated "Beam
   conformance" section: per input and width, the co-tenant snapshot, the top
   beam's length and stop reason, the finished set's size, the transcript hash

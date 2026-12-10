@@ -830,3 +830,131 @@ length, the reference length, the `first_difference` and the stop unchanged;
 it replaces no figure above.
 
 
+## Beam conformance (2026-12-10)
+
+The `beam_decode` loop over `colcheia-beam-search`, the cache's beam batch and `reorder_beams`, and the guard over every decoder oracle on the same build. Every run executed alone on the candidate device `rocm:0` in the README's documented invocation: release binaries built with `--no-default-features` (autotune off), 6 GiB cgroup with no swap, the crate's process-tree probe at 3 GiB RSS and 6 GiB GTT delta, the 40 GiB host `MemAvailable` floor, and the persistent CubeCL cache. Every run carried a 150-second no-progress leash (no new container output line, zero compiler processes in the probe record, and unchanged `rss_bytes` and `gtt_delta_bytes` for 150 consecutive seconds). Wall times below record how long the evidence took; they are not benchmarks.
+
+Build: engine commit `9a96dac2a645828e501afbc6285c30ce7a459c64`; release `whisper-conform` SHA-256 `b8b5cad8e315e7da54bdf62def4026f5f1955bfcc0c5ac2e2d05d35aceba9087`; release `whisper-rtf` SHA-256 `4f1ac4d85f4c45584e226a1b4ad3535d4bbc54a310e79d6f2d7ed085dfccb679`; checkpoint `config.json` SHA-256 `c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a`; image `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697`. HIP reported by the toolkit runtime the candidate loads (`libamdhip64.so.7.13.99004-3309c6114a` through `hipRuntimeGetVersion`): `71399004` (`7.13.99004-3309c6114a`); the image's PATH `hipconfig --version` reports `7.13.26183-83e9908b71` (VERIFIED 2026-12-10, read in a device-less container of the pinned image with `LD_LIBRARY_PATH` pointing at the ROCm 7.13 toolkit). Feature readback: `burn-cubecl [fft,hip,persistence,std]`, no fusion crate and no `autotune`. Every conform summary reports `Burn autotune-off`, attention path `direct-launch`, LayerNorm path `fused-layernorm`, and zero attention and LayerNorm declines.
+
+### Beam token identity and normalized score
+
+Each `decoder-beam <width>` run's `tokens.npy` was compared element by element against the committed reference on `main` (`decoder_beam_w5_fp32.npy`, `decoder_beam_w2_fp32.npy`, and `decoder_greedy_fp32.npy` at width 1). At widths 5 and 2 every id equals the reference's top beam on all four inputs (`first_difference` equals the sequence length); at width 1 every id equals the committed greedy array and `matches_greedy` is true. The largest `beam_score_difference` is 4.491e-4 on the golden mel and 3.638e-4 on the synthesized voice set, both inside the 1e-3 bound.
+
+| input | width | pass | generated / reference len | `first_difference` | stop | `finished_set_size` | normalized score | reference score | `beam_score_difference` | `matches_greedy` | transcript SHA-256 | greedy transcript SHA-256 | wall (s) |
+|---|---:|---|---|---|---|---:|---:|---:|---:|---|---|---|---:|
+| golden mel | 5 | PASS | 444 / 444 | 444 | `max_length` | 5 | -0.152961329 | -0.153410390 | 4.491e-04 | — | `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` | `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` | 20.003 |
+| golden mel | 2 | PASS | 444 / 444 | 444 | `max_length` | 2 | -0.152961329 | -0.153410390 | 4.491e-04 | — | `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` | `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` | 10.002 |
+| golden mel | 1 | PASS | 444 / 444 | 444 | `max_length` | 1 | -0.152961284 | — | — | true | `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` | `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377` | 15.002 |
+| librispeech-scarlet-letter | 5 | PASS | 83 / 83 | 83 | `eos` | 5 | -0.023124058 | -0.023156481 | 3.242e-05 | — | `fa7d8c784d17bdd9967de4d1b9269a5379b09d3af87e60c20493a2ed3ca08b57` | `fa7d8c784d17bdd9967de4d1b9269a5379b09d3af87e60c20493a2ed3ca08b57` | 10.002 |
+| librispeech-scarlet-letter | 2 | PASS | 83 / 83 | 83 | `eos` | 2 | -0.023124058 | -0.023156481 | 3.242e-05 | — | `fa7d8c784d17bdd9967de4d1b9269a5379b09d3af87e60c20493a2ed3ca08b57` | `fa7d8c784d17bdd9967de4d1b9269a5379b09d3af87e60c20493a2ed3ca08b57` | 10.001 |
+| librispeech-scarlet-letter | 1 | PASS | 83 / 83 | 83 | `eos` | 1 | -0.023124063 | — | — | true | `fa7d8c784d17bdd9967de4d1b9269a5379b09d3af87e60c20493a2ed3ca08b57` | `fa7d8c784d17bdd9967de4d1b9269a5379b09d3af87e60c20493a2ed3ca08b57` | 10.001 |
+| kokoro-pride-and-prejudice | 5 | PASS | 78 / 78 | 78 | `eos` | 5 | -0.028079048 | -0.028442897 | 3.638e-04 | — | `c67bc3e9f8dda5e2c06d6a831f9742520ed23cacaaddc88ef613828002d6b6e5` | `c67bc3e9f8dda5e2c06d6a831f9742520ed23cacaaddc88ef613828002d6b6e5` | 10.002 |
+| kokoro-pride-and-prejudice | 2 | PASS | 78 / 78 | 78 | `eos` | 2 | -0.028079048 | -0.028442897 | 3.638e-04 | — | `c67bc3e9f8dda5e2c06d6a831f9742520ed23cacaaddc88ef613828002d6b6e5` | `c67bc3e9f8dda5e2c06d6a831f9742520ed23cacaaddc88ef613828002d6b6e5` | 10.002 |
+| kokoro-pride-and-prejudice | 1 | PASS | 78 / 78 | 78 | `eos` | 1 | -0.028079158 | — | — | true | `c67bc3e9f8dda5e2c06d6a831f9742520ed23cacaaddc88ef613828002d6b6e5` | `c67bc3e9f8dda5e2c06d6a831f9742520ed23cacaaddc88ef613828002d6b6e5` | 10.002 |
+| librispeech-scarlet-letter-window | 5 | PASS | 23 / 23 | 23 | `eos` | 5 | -0.090650745 | -0.090550996 | 9.975e-05 | — | `4195703107a10d410f9ebeaffed446a93dcab5a405c584e0b60f5dbfb085863d` | `e6bdf0e4968a898873d61767633107cb4b21bf267dad62648f773117ced58c72` | 10.001 |
+| librispeech-scarlet-letter-window | 2 | PASS | 23 / 23 | 23 | `eos` | 2 | -0.090650745 | -0.090550996 | 9.975e-05 | — | `4195703107a10d410f9ebeaffed446a93dcab5a405c584e0b60f5dbfb085863d` | `e6bdf0e4968a898873d61767633107cb4b21bf267dad62648f773117ced58c72` | 10.001 |
+| librispeech-scarlet-letter-window | 1 | PASS | 20 / 20 | 20 | `eos` | 1 | -0.093884364 | — | — | true | `e6bdf0e4968a898873d61767633107cb4b21bf267dad62648f773117ced58c72` | `e6bdf0e4968a898873d61767633107cb4b21bf267dad62648f773117ced58c72` | 10.001 |
+
+On the golden mel, the human clip and the synthesized clip the beam transcripts' SHA-256 equals the greedy transcript's SHA-256 on that input, because the top beam's ids equal the greedy ids there. On `librispeech-scarlet-letter-window` the beam and greedy transcripts differ: width 5 and width 2 produce 23 ids (stop `eos`, SHA-256 `4195703107a10d410f9ebeaffed446a93dcab5a405c584e0b60f5dbfb085863d`), while greedy and width 1 produce 20 ids (stop `eos`, SHA-256 `e6bdf0e4968a898873d61767633107cb4b21bf267dad62648f773117ced58c72`).
+
+### Cache controls at a beam batch
+
+`decoder-cache-identity --beams <width>` runs every arm — teacher-forced, clean incremental, poisoned incremental and the one-position query — at `width` rows over a cache allocated at `width`. Both widths pass every landed control: poison invariance (`cache_length_invariant_bitwise`) and the one-position first step (`one_position_query_bitwise_equal`, difference 0) are bitwise true, and every layer stays within the 2^-8 bound.
+
+| sub-test | `num_beams` | pass | poison invariance bitwise | one-position bitwise | per-layer ratios to 2^-10 | `max_ulp_ratio` | wall (s) |
+|---|---:|---|---|---|---|---:|---:|
+| `decoder-cache-identity --beams 5` | 5 | PASS | true | true | `[0,1,1,1,2]` | 2 | 10.001 |
+| `decoder-cache-identity --beams 2` | 2 | PASS | true | true | `[0,1,1,1,2]` | 2 | 10.002 |
+
+### Greedy guard
+
+Every decoder oracle ran before the first beam run, each alone, in the order below, under the landed bounds with none widened.
+
+| order | sub-test | input | pass | bound fields | wall (s) |
+|---:|---|---|---|---|---:|
+| 1 | `decoder-golden` | golden mel | PASS | ratio 1.1105 (<=2x), candidate P50/P95/P99/P100 `0.0005234/0.0010329/0.0010777/0.0010889`, NaN/Inf 0/0 | 55.009 |
+| 2 | `decoder-golden-incremental` | golden mel | PASS | ratios P50/P95/P99/P100 `1.2974/1.0490/0.9373/0.9200` (<=2x each), NaN/Inf 0/0 | 10.001 |
+| 3 | `decoder-cache-identity` | golden mel | PASS | poison and one-position bitwise true, ratios `[0,1,1,1,2]`, `max_ulp_ratio` 2 (<=4) | 10.001 |
+| 4 | `decoder-greedy` | golden mel | PASS | 444 ids, `first_difference` 444, stop `max_length` | 10.002 |
+| 5 | `decoder-batch-invariance` | golden mel | PASS | max per-row RFE 0 (bitwise), NaN/Inf 0/0 | 15.306 |
+| 6 | `decoder-greedy` | librispeech-scarlet-letter | PASS | 83 ids, `first_difference` 83, stop `eos` | 10.001 |
+| 7 | `decoder-greedy` | kokoro-pride-and-prejudice | PASS | 78 ids, `first_difference` 78, stop `eos` | 10.002 |
+| 8 | `decoder-greedy` | librispeech-scarlet-letter-window | PASS | 20 ids, `first_difference` 20, stop `eos` | 10.001 |
+
+### Memory and co-tenant record
+
+Probe budgets were 3 GiB process-tree RSS and 6 GiB GTT delta under a 6 GiB cgroup with no swap on every run; no run stepped its budget. GTT and VRAM are box-wide readings taken immediately before and after each run; peaks are the probe's own summary.
+
+| run | GTT used start → end (GiB) | VRAM start → end (GiB) | `MemAvailable` start → end (GiB) | peak RSS (GiB) | peak GTT delta (GiB) |
+|---|---|---|---|---:|---:|
+| `guard-1-golden` | 13.19 → 13.19 | 0.34 → 0.34 | 88.32 → 88.00 | 1.50 | 1.88 |
+| `guard-2-incremental` | 13.19 → 13.19 | 0.34 → 0.34 | 88.22 → 88.04 | 1.48 | 1.88 |
+| `guard-3-cache-identity` | 13.19 → 13.19 | 0.34 → 0.34 | 88.03 → 88.15 | 1.48 | 1.88 |
+| `guard-4-greedy` | 13.19 → 13.19 | 0.34 → 0.34 | 87.99 → 87.99 | 1.49 | 1.88 |
+| `guard-5-batch-invariance` | 13.19 → 13.19 | 0.34 → 0.34 | 88.08 → 88.36 | 1.47 | 1.88 |
+| `guard-6-greedy-librispeech-scarlet-letter` | 13.19 → 13.19 | 0.34 → 0.34 | 88.35 → 88.32 | 1.50 | 1.88 |
+| `guard-7-greedy-kokoro-pride-and-prejudice` | 13.19 → 13.19 | 0.34 → 0.34 | 87.99 → 88.04 | 1.61 | 1.88 |
+| `guard-8-greedy-librispeech-scarlet-letter-window` | 13.19 → 13.19 | 0.34 → 0.34 | 87.83 → 88.01 | 1.54 | 1.74 |
+| `beam-w5-golden` | 13.19 → 13.19 | 0.34 → 0.34 | 88.05 → 88.03 | 1.44 | 2.01 |
+| `beam-w5-librispeech-scarlet-letter` | 13.19 → 13.19 | 0.34 → 0.34 | 87.92 → 88.04 | 1.49 | 2.01 |
+| `beam-w5-kokoro-pride-and-prejudice` | 13.19 → 13.19 | 0.34 → 0.34 | 88.21 → 88.26 | 1.50 | 2.01 |
+| `beam-w5-librispeech-scarlet-letter-window` | 13.19 → 13.19 | 0.34 → 0.34 | 88.29 → 88.41 | 1.52 | 2.01 |
+| `beam-w2-golden` | 13.19 → 13.19 | 0.34 → 0.34 | 88.05 → 88.47 | 1.48 | 1.88 |
+| `beam-w2-librispeech-scarlet-letter` | 13.19 → 13.19 | 0.34 → 0.34 | 88.38 → 88.34 | 1.50 | 1.88 |
+| `beam-w2-kokoro-pride-and-prejudice` | 13.19 → 13.19 | 0.34 → 0.34 | 88.17 → 88.35 | 1.48 | 1.88 |
+| `beam-w2-librispeech-scarlet-letter-window` | 13.19 → 13.19 | 0.34 → 0.34 | 88.30 → 87.98 | 1.45 | 1.88 |
+| `beam-w1-golden` | 13.19 → 13.19 | 0.34 → 0.34 | 87.88 → 88.07 | 1.46 | 1.88 |
+| `beam-w1-librispeech-scarlet-letter` | 13.19 → 13.19 | 0.34 → 0.34 | 88.08 → 87.68 | 1.48 | 1.88 |
+| `beam-w1-kokoro-pride-and-prejudice` | 13.19 → 13.19 | 0.34 → 0.34 | 87.87 → 87.96 | 1.52 | 1.88 |
+| `beam-w1-librispeech-scarlet-letter-window` | 13.19 → 13.19 | 0.34 → 0.34 | 87.98 → 88.03 | 1.42 | 1.88 |
+| `cache-beams-5` | 13.19 → 13.19 | 0.34 → 0.34 | 87.83 → 88.08 | 1.43 | 2.13 |
+| `cache-beams-2` | 13.19 → 13.19 | 0.34 → 0.34 | 88.24 → 88.03 | 1.51 | 2.00 |
+| `launch-greedy` | 13.19 → 13.19 | 0.34 → 0.34 | 88.17 → 88.03 | 1.58 | 1.93 |
+| `launch-beams-5` | 13.19 → 13.19 | 0.34 → 0.34 | 88.00 → 88.04 | 1.56 | 1.94 |
+| `launch-beams-2` | 13.19 → 13.19 | 0.34 → 0.34 | 88.07 → 88.12 | 1.50 | 1.93 |
+| `control-1-beam-w5-id` | 13.19 → 13.19 | 0.34 → 0.34 | 88.20 → 88.25 | 1.52 | 2.01 |
+| `control-2-beam-w5-score` | 13.19 → 13.19 | 0.34 → 0.34 | 88.18 → 88.12 | 1.53 | 2.01 |
+| `control-3-cache-beams-5` | 13.19 → 13.19 | 0.34 → 0.34 | 88.06 → 88.02 | 1.43 | 2.13 |
+| `control-3-cache-one-row` | 13.19 → 13.19 | 0.34 → 0.34 | 88.00 → 87.99 | 1.50 | 1.88 |
+
+Across the session's 58 before/after snapshots, box-wide GTT used held constant at 14,162,694,144 B (13.19 GiB) and VRAM used at 364,879,872 B (0.34 GiB); `gpu_busy_percent` ranged 0–6 (recorded, never gated); active `pp_dpm_sclk` at the snapshots was 602–746 MHz; host `MemAvailable` ranged 87.68–88.47 GiB. Sampled CPU of GPU-using co-tenants by role across those snapshots: local model server 0.13–2.22%, image-generation server 0.43–0.55%, model-server host 0.03–5.54%, transcription server 0.05–0.14%, batch whisper server 0.08–0.17%. No live container was stopped, restarted or reconfigured.
+
+### Launch accounting
+
+Measured on `librispeech-scarlet-letter` through the runtime's execution observer (`whisper-rtf decode --launch-count`, outside the timed sample):
+
+| width | prefix forwards | generated forwards | total forwards | total kernel launches | launches per forward |
+|---:|---:|---:|---:|---:|---:|
+| greedy (1) | 3 | 83 | 86 | 11369 | 132.1977 (132.2) |
+| beam 5 | 3 | 83 | 86 | 12279 | 142.7791 (142.8) |
+| beam 2 | 3 | 83 | 86 | 12239 | 142.3140 (142.3) |
+
+At width 5 the loop issues **142.8 launches per beam forward** (12279 over 86), and at width 2 **142.3 launches per beam forward** (12239 over 86), beside this session's greedy count of 132.2 (11369 over 86) and the landed 132.2 kernel launches per forward (`crates/colcheia-whisper/results/rtf.md`, "Decoder line on the voice fixtures (2026-12-09)", engine commit `1493af744776e4e5a9128d3e5d83a889dac82dcf`). The beam step adds 10.6 launches per forward at width 5 and 10.1 at width 2: per generated step (83 steps in each arm) the observer records one `TopKReduceCarrierFamily` reduction, two `ValuesReduceCarrierFamily` reductions, two binary subtractions, one float cast, one `MaskFillKernel`, one contiguous `CopyKernel` and two `UnaryFloat` kernels for the log-softmax, suppression and per-beam top-k, plus the reorder `SelectKernel` calls (80 more than greedy at width 5, 40 more at width 2).
+
+The timed `decode_sample` line of each one-shot invocation is one wall time under the co-tenants above — recorded as a single sample, never as a benchmark: greedy total 0.387377 s (decoder 0.227580 s, 83 tokens), beam 5 total 0.705512 s (decoder 0.543962 s, 83 tokens), beam 2 total 0.389638 s (decoder 0.227657 s, 83 tokens).
+
+### Negative controls
+
+Each control ran alone on a scratch copy; nothing of the mutation entered the repository.
+
+| control | mutation | command | exit | outcome |
+|---|---|---|---:|---|
+| 1 | one id of `decoder_beam_w5_fp32.npy` changed at index 10 (1097 → 1098), mounted over `golden/` | `whisper-conform decoder-beam 5` | 1 | `pass=false`, `first_difference=10`, `generated_len=reference_len=444`, `beam_score_difference=4.491e-04` (within 1e-3) |
+| 2 | `decoder_beam_w5_score_fp32.npy` moved by +2e-3 (from -0.153410390 to -0.151410386), ids restored | `whisper-conform decoder-beam 5` | 1 | `pass=false`, `first_difference=444` (ids identical), candidate score -0.152961329, `beam_score_difference=1.551e-03 > 1e-3` (fails on the score rule alone) |
+| 3a | `write_self` window `narrow(2, 0, end)` → `narrow(2, 0, end + 1)` for keys and values (mutant release build) | `whisper-conform decoder-cache-identity --beams 5` | 1 | `pass=false`, `cache_length_invariant_bitwise=false` (poison control fails), `one_position_query_bitwise_equal=false`, `max_ulp_ratio=1184`, first divergence layer 1 position 0 |
+| 3b | same mutant build | `whisper-conform decoder-cache-identity` | 1 | `pass=false`, `cache_length_invariant_bitwise=false` (poison control fails), `one_position_query_bitwise_equal=false`, `max_ulp_ratio=1184`, first divergence layer 1 position 0 |
+
+### Not measured
+
+- The beam step's cost in time: no warm-up-plus-repetition timing series, no min/median step or token figure, and no interleaved CTranslate2 baseline arm were taken. The one-shot `decode_sample` wall times above are single samples under co-tenants, not a benchmark, and the conformance wall times are release-profile evidence-collection times.
+- A same-session CTranslate2 baseline of any kind.
+- Whether the direct attention launch reads the stride-0 broadcast cross-attention batch in place or materializes it: the whole-run memory peak is measured above, but no per-op trace isolated that read.
+- Autotune-on beam numerics or completion, widths above 5 on the device, and any host other than this Strix Halo (`gfx1151`).
+
+### Deviations
+
+- Two earlier attempts on this same engine commit (`9a96dac2a645828e501afbc6285c30ce7a459c64`) and image, on the same day (2026-12-10), each stopped in the cache-identity sub-test: the first at its third guard run (`decoder-cache-identity` on the golden mel) after 512 of 519 seconds without output, memory movement or compiler activity; the second at `decoder-cache-identity --beams 5` after 180 seconds without output or memory movement after its seventh second. Each container was killed and each kill was followed by the kernel driver's reset of the GPU. The cause is not determined.
+- A diagnostic session between those attempts and this run executed that sub-test thirty times in fresh processes — ten with `HSA_ENABLE_INTERRUPT=0`, ten with `HSA_ENABLE_SDMA=0`, and ten from a build that printed every kernel before submission — without a hang; neither runtime setting is credited with anything.
+- In this run the 150-second hang leash never fired: all 25 stage runs and all four negative-control device runs returned on their first attempt, so no run was killed under the leash and no canary or retry was needed.
+- Before two runs (`decoder-cache-identity --beams 2` and negative control 2) the transcription server sampled at 13.02% and 13.20% CPU, above the 10% co-tenant line; the run waited 60 seconds and re-checked before launching.
+- Two host-side scripting faults interrupted the driver between runs without touching the device: a log-heading mismatch after the first beam run had already passed, and a missing working-directory flag on the first mutant build command (which exited before compiling). Each completed run's result was kept and the sequence resumed in the written order; no device run was skipped, repeated or reordered.
