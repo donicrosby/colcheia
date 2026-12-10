@@ -951,4 +951,109 @@ mod tests {
             Err(ConfigError::InvalidLengthPenalty)
         ));
     }
+
+    /// The pool keeps the top `2 * num_beams` candidates across all beams:
+    /// when the five best candidates of a step all complete, the active set
+    /// refills from the unfinished candidates ranked sixth to tenth, so a
+    /// pool cut at or below the width would leave the refill short.
+    #[test]
+    fn completions_refill_from_ranks_up_to_twice_the_width() {
+        let mut search = BeamSearch::new(config(5)).unwrap();
+        let first = search.step(&[vec![
+            candidate(5, -0.1),
+            candidate(6, -0.2),
+            candidate(7, -0.3),
+            candidate(8, -0.4),
+            candidate(9, -0.5),
+        ]]);
+        assert_eq!(first.active, 5);
+
+        // Every beam offers its end token ahead of one unfinished candidate.
+        // Cumulatively the five end tokens fill ranks one to five and join
+        // the finished set; the unfinished candidates sit at ranks six to
+        // ten, inside the pool the search keeps, and refill it to the width.
+        let outcome = search.step(&[
+            vec![candidate(END, -0.05), candidate(20, -0.46)],
+            vec![candidate(END, -0.05), candidate(21, -0.37)],
+            vec![candidate(END, -0.05), candidate(22, -0.28)],
+            vec![candidate(END, -0.05), candidate(23, -0.19)],
+            vec![candidate(END, -0.05), candidate(24, -0.10)],
+        ]);
+        assert_eq!(
+            outcome.active, 5,
+            "the unfinished candidates at ranks six to ten refill the active set"
+        );
+        assert_eq!(
+            outcome.mapping,
+            (0..5)
+                .map(|parent| BeamMapping {
+                    parent,
+                    token: 20 + parent as u32,
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// The pool cut sits exactly at `2 * num_beams`: an unfinished candidate
+    /// at rank eleven falls outside the kept pool while the refill stays
+    /// short of the width, so a wider or absent cut would raise `active` and
+    /// a narrower one would drop the candidates ranked sixth to ten.
+    #[test]
+    fn unfinished_rank_past_twice_the_width_is_cut() {
+        let mut search = BeamSearch::new(config(5)).unwrap();
+        let first = search.step(&[vec![
+            candidate(5, -0.1),
+            candidate(6, -0.2),
+            candidate(7, -0.3),
+            candidate(8, -0.4),
+            candidate(9, -0.5),
+        ]]);
+        assert_eq!(first.active, 5);
+
+        // Ranks one to two complete (both join the finished set), ranks
+        // three to six stay unfinished and refill four slots, ranks seven to
+        // ten complete too late to join the finished set, and the
+        // unfinished candidates at ranks eleven and twelve sit past the cut.
+        let outcome = search.step(&[
+            vec![
+                candidate(END, -0.05),
+                candidate(20, -0.20),
+                candidate(END, -0.46),
+                candidate(25, -0.65),
+            ],
+            vec![candidate(END, -0.05), candidate(END, -0.37)],
+            vec![candidate(21, -0.05), candidate(END, -0.28)],
+            vec![candidate(22, -0.05), candidate(END, -0.19)],
+            vec![candidate(23, -0.05), candidate(24, -0.15)],
+        ]);
+        assert_eq!(
+            outcome.active, 4,
+            "the kept pool ends at rank ten: the candidates past it never refill"
+        );
+        assert_eq!(
+            outcome.mapping,
+            vec![
+                BeamMapping {
+                    parent: 0,
+                    token: 20
+                },
+                BeamMapping {
+                    parent: 2,
+                    token: 21
+                },
+                BeamMapping {
+                    parent: 3,
+                    token: 22
+                },
+                BeamMapping {
+                    parent: 4,
+                    token: 23
+                },
+                BeamMapping {
+                    parent: 4,
+                    token: PAD
+                },
+            ]
+        );
+    }
 }
