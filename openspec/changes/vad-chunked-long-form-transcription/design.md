@@ -1,0 +1,664 @@
+# Design: long-form transcription chunked by voice activity detection
+
+Every external-behaviour claim below is marked VERIFIED (the file, line and
+pin it was read at) or ASSUMED (the read or run that would settle it). A
+number that was not measured is written "not measured". Figures from the
+reference reads of 2026-12-10 are stated with their conditions and their
+date; the committed generator scripts this change's tasks create are a
+reader's path to reproducing them.
+
+Pins named below: the detector release at tag `v6.3` (commit
+`63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01`); the speed baseline's library at
+tag `v1.2.1` (commit `65882eee9f5cdbeeb2d877f1131d48cf241b327d`); the numeric
+reference transformers 4.57.3 as installed in the pinned reference image
+(`sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697`,
+the digest `golden/PROVENANCE.json` records); the speed baseline's image
+(`sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e`);
+the speed baseline's decoder CTranslate2 at tag `v4.8.2` (commit
+`d44d2d069eb88c7b7804da864c10c201501cb4a9`); the model framework Burn at
+commit `b4c723732f2819c5952df1a54b9f587b6a3e477a` (0.23.0-pre.3, the commit
+the engine's `Cargo.lock` resolves); the engine at commit
+`fe82361f58b89dfcb03855aa2b2003b0c6a9d417`.
+
+## 1. What the engine does today
+
+VERIFIED — engine at `fe82361f58b8`:
+
+- The production forced prefix is `[decoder_start_token_id, lang_to_id["<|en|>"],
+  task_to_id["transcribe"], no_timestamps_token_id]`
+  (`crates/colcheia-whisper/src/config.rs:284-296`); the store pins it
+  (`openspec/specs/greedy-decoding/spec.md`, "The production prefix is the
+  English transcription prefix without timestamps").
+- The tokenizer recognizes timestamp tokens only to strip them from text:
+  `decode` (`crates/colcheia-whisper/src/decoder/tokenizer.rs:131-147`) calls
+  `remove_timestamps` (`:196-217`), which strips every `<|D.D|>` marker
+  recognized by `is_timestamp_token` (`:180-194`). Nothing pairs timestamps
+  or places text on a timeline.
+- The decode entry points `greedy_decode`
+  (`crates/colcheia-whisper/src/decoder/generate.rs:26`),
+  `greedy_decode_with_length` (`:45`), `greedy_decode_observed` (`:112`) and
+  `beam_decode` (`:268`) take rank-3 encoder hidden states; greedy builds a
+  batch-1 cache (`:61`, `:132`). Suppression is applied in
+  `argmax_suppressed` (`:507-528`): `suppress_tokens` every step,
+  `begin_suppress_tokens` only when `tokens.len() == forced_prefix.len()`
+  (`:488-497`). The loop stops on the end token or the total length cap
+  (`:477-502`).
+- The frontend `log_mel_f32` (`crates/colcheia-whisper/src/frontend.rs:136-187`)
+  runs the STFT on the samples it is given, drops the last frame (`:165-169`)
+  and applies the log floor, the max−8 clip and the `(x+4)/4` normalization
+  (`:178-186`). It does NOT pad short audio: the output frame count follows
+  the input length. A 96 000-sample input yields 600 frames (arithmetic from
+  hop 160, center padding 200 both sides and the dropped last frame), not
+  3000. `forward` (`:127-129`) is this pipeline plus the F16 boundary cast.
+- The conformance binary's `frontend` sub-test
+  (`crates/colcheia-whisper/src/bin/conform.rs:424-485`) reads
+  `waveform_f32.npy`, `frontend_logmel_fp64.npy` and `frontend_logmel_fp32.npy`
+  from `golden_dir()` (`:430-432`) and asserts the waveform shape
+  `[1, 480000]` (`:433`). `golden_dir()` (`:2150-2154`) is
+  `CONFORM_GOLDEN_DIR` or `golden`; `golden_root()` (`:93-97`) is
+  `CONFORM_GOLDEN_ROOT` or `golden`; `provenance_path` (`:100-112`) prefers
+  the fixture's `PROVENANCE.json` and falls back to the root's; the
+  config-provenance guard (`:120-127`) reads it before any forward.
+- The voice fixture sets commit no `waveform_f32.npy` and no frontend log-mel
+  arrays: the store's voice-fixture requirement says the derived arrays are
+  asserted at regeneration and not committed because no voice sub-test reads
+  them (`openspec/specs/conformance-harness/spec.md`, scenario "The derived
+  arrays are asserted, not committed"). The `decoder-greedy` sub-test
+  (`conform.rs:1828-1884`) reads `mel_input_f16.npy` (via `encoder_output`,
+  `:571-586`) and `decoder_greedy_fp32.npy` (`:1834`) from `golden_dir()`.
+- The preprocessor record parse carries only `n_fft`
+  (`crates/colcheia-whisper/src/config.rs:319-322`); the generation record
+  carries `no_timestamps_token_id` (`:226`) but no
+  `max_initial_timestamp_index` field (a grep of the file finds none).
+
+## 2. The detector network and its two weights files
+
+### 2.1 The operation list
+
+VERIFIED — `src/silero_vad/tinygrad_model.py` at tag v6.3 (sha256
+`79afb8aae28bb9d20735df4053bef1191a85b74a0db335a5fc16c302ddda7e86`):
+the caller feeds 576 samples (64 context + 512 new, `:29-53`); `__call__`
+(`:27-71`) reflect-pads 64 samples on the RIGHT (`:58`), runs the spectral
+convolution `Conv1d(1, 258, kernel 256, stride 128, padding 0, bias=False)`
+(`:18`, `:59`) giving 4 frames for a 640-sample input (arithmetic), takes the
+MAGNITUDE `sqrt(re² + im²)` over the 129 one-sided bins (`:60` — a magnitude,
+not a power), then `conv1` 129→128 kernel 3 stride 1 pad 1 + ReLU (`:19`,
+`:61`), `conv2` 128→64 stride 2 + ReLU (`:20`, `:62`), `conv3` 64→64 stride 2
++ ReLU (`:21`, `:63`), `conv4` 64→128 stride 1 + ReLU and the singleton time
+squeeze (`:22`, `:64`), one `LSTMCell(128, 128)` step with the stacked `(h, c)`
+state (`:24`, `:65-67`), then `h` → ReLU → `Conv1d(128, 1, 1)` + sigmoid
+(`:25`, `:66-69`) and the mean over the singleton dimension (`:70`): one
+probability per 512-sample frame.
+
+VERIFIED — the release weights file `src/silero_vad/data/silero_vad_16k.safetensors`
+at the tag (sha256 `64cf7fecff23d5f1c4053940a94290b21959efae78b32b6e535f69758591797d`,
+1 239 740 bytes): 15 tensors, 309 633 parameters, all F32, shapes matching the
+module list one for one (read from the file's safetensors header). The cell rows are in the
+order input, forget, candidate, output: VERIFIED — the tag's ONNX 16 kHz
+branch wires its `Split` outputs 0=input, 1=forget, 2=candidate, 3=output,
+and all fifteen of its initializers are byte-equal to the safetensors file's
+tensors with gate blocks aligned one to one (a tensor-by-tensor comparison
+of the two files' stored weights, 2026-12-10).
+
+VERIFIED — the tag's TorchScript and ONNX exports compute the same function
+to float32 rounding: on the human voice fixture (397 600 samples, 24.85 s,
+777 frames), frame by frame, the maximum absolute probability difference is
+9.54e-07 (mean 5.31e-08), measured 2026-12-10 in bounded processor-only
+containers. The tinygrad form's numeric agreement with those exports is
+ASSUMED: its operation list is read from the committed source and its weight
+shapes match, but the tinygrad package is in neither image and the form was
+not run; the port's first numeric golden against a reference probability
+dump settles it.
+
+### 2.2 The speed baseline's bundled file
+
+VERIFIED — the baseline's bundled asset `faster_whisper/assets/silero_vad_v6.onnx`
+in the baseline image (sha256
+`4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2`,
+1 245 151 bytes): the same fifteen layer shapes, a spectral filter bank
+byte-equal to the release's (66 048 values), and ten non-recurrent plus four
+recurrent tensors that all differ from the release's — the largest absolute
+difference among the non-recurrent ones 31.6129 (`conv1.weight`), measured by
+the graph comparison of 2026-12-10. Its cell weights stand in the ONNX LSTM
+operator's row order input, output, forget, candidate with one fused bias of
+1024 (the comparison's role map); the release's stand input, forget,
+candidate, output with two biases of 512. No tag of the detector release
+ships an ONNX file of the baseline asset's size (the tag survey of
+2026-12-10): the asset is not a tagged release's own export, and which
+training run produced its weights is not established.
+
+The two files are DIFFERENT models: on the same 777 frames the maximum
+absolute probability difference between either tag route and the baseline
+asset is 0.581 (mean 0.0427), measured 2026-12-10. Under parameters matched
+to the library's defaults the speech start still differs by one frame
+(0.176 s tag versus 0.208 s baseline), ends equal.
+
+VERIFIED — the baseline graph's declared shape (the graph description of
+2026-12-10): inputs `input [seq_len, 576]`, `h [1, 1, 128]`, `c [1, 1, 128]`;
+a reflect `Pad` whose constant reads `[0, 128, 0, 128]`, the spectral conv
+and the four convolutions with the same kernels, strides and pads as the
+release, an ONNX `LSTM` over the transposed conv output, and a final
+`Conv` kernel 1 + sigmoid + reshape to one value per row. A 576-wide row
+runs; a 512-wide row is refused (`Expected: 576`), observed on
+onnxruntime 1.31.0. The LSTM's initial `h`/`c` batch of 1 and the observed
+one-value-per-row output constrain the conv stack to ONE time position per
+row (a reading of the graph's shapes); the recurrent state is carried across
+rows within a session call, as the library's wrapper carries it across
+batches of up to 10 000 frames.
+
+ASSUMED — the baseline file's effective sample-axis padding. The pad
+constant `[0, 128, 0, 128]` was not settled by a controlled run: the
+effective padding is not determined, and arithmetic on the constant does not
+settle it. What settles it: the port's numeric golden against the installed
+detector's per-frame probabilities (section 2.4). The candidate framings are
+the release's right-64 reflect pad and a one-sided 128-sample reflect pad
+(either side); the golden records which framing reproduces the oracle and
+pins it as the file's declared framing. If no candidate reproduces the
+oracle within the numeric rule, that is a finding returned to this design
+before any device stage — never a widened tolerance.
+
+### 2.3 The port's shape
+
+Decision: one network, parameterized by the weights file's declared framing.
+The port implements the release operation list (2.1) with the framing (the
+context samples, the new samples, the reflect pad's amount and side) and the
+cell-row order as declared per-file configuration. The recurrent stage runs
+the cell over the time positions the conv stack leaves — one under the
+release framing — carrying `(h, c)` across frames; this generalizes the
+release's single gathered step and matches the baseline graph's carried-state
+LSTM when its conv stack leaves one position. The final mean over the
+singleton dimension is the identity at one position.
+
+VERIFIED — Burn at `b4c723732f2819c5952df1a54b9f587b6a3e477a` holds every
+operation the port needs: `PaddingConfig1d::Explicit(left, right)` and
+`Valid` (`crates/burn-nn/src/padding.rs:23-32`), `Tensor::pad` with
+`PadMode::Reflect` (`crates/burn-tensor/src/tensor/api/pad.rs:129-132`,
+`crates/burn-std/src/ops.rs:589-612`, padding must be less than the dimension
+size), and the LSTM module with explicit carried state
+(`crates/burn-nn/src/modules/rnn/lstm/lstm_module.rs`, `LstmConfig` `:17`,
+`forward` `:171`, the per-timestep `forward_iter` `:225`), whose default
+activations match PyTorch's cell (sigmoid gates, tanh cell). The
+`GateController` holds two `Linear` transforms per gate, each with its bias
+(`crates/burn-nn/src/modules/rnn/gate_controller.rs:18-23`, `gate_product`
+`:57-66`): the loader splits the fused `[512, 128]` matrices into the four
+gates in the file's declared row order and maps each gate's input/recurrent
+slices onto the two transforms, keeping both biases (the baseline's fused
+1024 bias splits into its input and recurrent halves). Nothing structural is
+missing at the pin; the port's numerics are not measured (nothing is built
+by this change).
+
+Decision — crate layout (the repository's code-layout rule): the detector
+lives in its own workspace crate, `colcheia-voice-activity`, which names no
+transcription model and depends on no model's crate; the boundary machine,
+chunk collector and silence map live in a second crate,
+`colcheia-speech-windowing`, std-only, taking probabilities and sample
+indices, depending on no tensor library and no model's crate (the pattern the
+beam-search crate already follows). The transcription crate consumes both.
+The portable CPU path is the default; the accelerator backend sits behind a
+feature (the configuration's runtime-agnostic invariant). The crate's host
+tests run on the CPU backend, as the transcription crate's host tests do
+(its dev-dependency burn carries `flex`, `crates/colcheia-whisper/Cargo.toml`).
+
+Decision — weights loading: the release file is read as safetensors; the
+baseline file's tensors are read from its ONNX graph's stored initializers
+at load by a standard-library parser — the graph's stored tensors were
+parsed without an ONNX runtime (2026-12-10), so the port's loader needs no
+ONNX runtime — with the declared row order and fused-bias split applied by
+the loader. A one-time conversion step was the alternative; reading at load
+keeps the operator's file the single source and avoids a converted artifact
+whose provenance would need its own proof. The loader proves BIDIRECTIONAL
+key equality between the file's tensors and the module's parameters (every
+source key lands on a parameter, every parameter is the image of exactly one
+source key), header-only, before any tensor loads — the discipline the
+checkpoint loader's key proof already follows.
+
+### 2.4 The detector's numeric goldens
+
+Decision: each file has its own oracle and its own golden, on the processor
+path, before any device run.
+
+- The release file's oracle: the release's own TorchScript export at tag
+  v6.3, run on CPU in the pinned reference image (the default load path,
+  `src/silero_vad/model.py:6-43`, `utils_vad.py:263-267`, VERIFIED at the
+  tag). The golden generator regenerates the per-frame probability dump from
+  the committed input audio.
+- The baseline file's oracle: the installed detector in the baseline image
+  (`faster_whisper/vad.py:288-351` at tag v1.2.1 — the bundled asset through
+  onnxruntime on CPU, threads 1/1, VERIFIED at the tag and re-verified from
+  the image). The golden generator regenerates its per-frame dump in that
+  image.
+
+Inputs: the human voice fixture's audio (a copy committed under the detector
+crate's golden directory, its sha256 asserted equal to the transcription
+crate's committed fixture) and a constructed silence-and-tone waveform
+(regenerable, seeded). The constructed input covers the low-probability
+region the speech clip barely visits. Every new fixture's bytes are measured
+when generated, never named before.
+
+The numeric rule: the port's per-frame probabilities on the processor path
+differ from the oracle's by at most 1e-5 in absolute value, with no NaN or
+Inf. The observed cross-export rounding of the tag's own two routes,
+9.54e-07 (2026-12-10), is context for the line's headroom, not the line
+itself; the port's actual difference is recorded at the first golden run,
+never backfilled. A failure returns to this design with its numbers; the
+tolerance is never widened in code to make a test pass. The baseline file's
+framing is settled by this golden (2.2) and recorded in the golden's
+provenance with the candidate it matched.
+
+The streaming discipline the port must reproduce (VERIFIED —
+`utils_vad.py:103-162` at the tag for the wrapper discipline;
+`tinygrad_model.py:29-53` for the caller-built context): the context is the
+trailing 64 samples of the previous frame's NEW samples (zeros for the
+first); the state resets on a new recording, a sample-rate change or a
+batch-size change; a partial last frame is zero-padded to a whole frame. The
+library's input padding differs in one respect the windowing crate owns, not
+the detector: it pads a FULL extra 512-sample frame when the length is
+already a multiple (section 3).
+
+### 2.5 The device stage
+
+Decision: the detector runs on the device through the pinned model framework
+after its processor-path proof. Its first device run waits for a witnessed
+window, runs alone on the GPU under the memory probe with autotune off, and
+follows the crate README's documented invocation. The device cost per frame
+is not measured; this change takes no timing figure.
+
+## 3. Speech boundaries, windows and the silence map
+
+Decision: the boundary machine is the speed baseline library's, not the
+detector release's. VERIFIED — the service calls the library's standard
+transcription entry point with the voice-activity filter on and default
+options (the service source read of 2026-12-10: `WhisperModel.transcribe`
+with `vad_filter=True`, every other option the library's default), so the
+machine the engine reproduces is the library's.
+
+VERIFIED — `faster_whisper/vad.py` at tag v1.2.1, the machine as ordered
+rules (implementable from this list):
+
+- Options and defaults (`VadOptions`, `:14-42`): threshold 0.5,
+  `neg_threshold` None, `min_speech_duration_ms` 0, `max_speech_duration_s`
+  infinity, `min_silence_duration_ms` 2000, `speech_pad_ms` 400. Every option
+  is an explicit input of the engine's, with these defaults.
+- Derived quantities (`:74-80`): `neg_threshold = max(threshold − 0.15, 0.01)`
+  when unset (`:94-95`); `max_speech_samples = sr × max_speech_duration_s −
+  512 − 2 × speech_pad_samples`; `min_silence_samples_at_max_speech = sr ×
+  98/1000`, hardcoded at 98 ms.
+- Input padding (`:86-88`): `512 − len(audio) % 512` zeros — a FULL extra
+  512-sample frame when the length is already a multiple of 512 (the
+  detector release pads only a partial last frame; the engine's machine
+  follows the library).
+- The frame loop (`:96-159`): speech start at `prob >= threshold`; the
+  maximum-speech cut has ONLY the legacy branch (`:113-133`) — if `prev_end`
+  is set, cut there and continue from `next_start` (or stop when
+  `next_start < prev_end`), else cut at the current frame and set
+  `triggered = False`; `prev_end` is tracked during silence once it exceeds
+  98 ms (`:139-140`); speech returning after a tentative end clears
+  `temp_end` and advances `next_start` (`:103-106`); silence below
+  `neg_threshold` ends a chunk after `min_silence_samples` with no minimum
+  speech length; the tail rule keeps any trailing speech (`:154-159`).
+- The pad pass (`:161-181`): the first start and last end are padded by
+  `speech_pad_samples` clamped to the audio; adjacent segments split a gap
+  shorter than two pads in half, else each takes a full pad.
+- Output: sample boundaries only (`:45-50`).
+
+The detector release's own machine — its longest-recorded-silence cut
+(`use_max_poss_sil_at_max_speech=True`) and its 250 ms / 100 ms / 30 ms
+defaults — is a named non-goal; the two machines produce different chunks on
+the same audio (measured 2026-12-10: the human clip yields one chunk under
+the library's defaults and two under the release's).
+
+Decision: windows are whole speech chunks joined up to a maximum. VERIFIED —
+`collect_chunks` (`vad.py:186-243` at the tag): chunks are concatenated in
+order into a window until adding the next would exceed `max_duration × sr`;
+the window is flushed with metadata (offset = cumulative speech seconds
+before it, duration = its speech seconds, segments = the chunk boundaries
+concatenated into it) and the next window starts with the flushing chunk
+alone; a single chunk longer than the maximum is NEVER split — it occupies a
+window of its own that exceeds the maximum; no speech yields one empty
+window with zero metadata. The maximum is an explicit input whose default is
+the thirty-second window. Silence between chunks inside a window is dropped
+from the audio.
+
+Decision — the stated non-parity: the service concatenates ALL speech
+(`collect_chunks` with `max_duration` left at infinity,
+`faster_whisper/transcribe.py:891-892` at the tag, VERIFIED) and lets its
+decoder slide thirty-second windows regardless of chunk boundaries
+(`generate_segments`, `transcribe.py:1103-1389`). This engine's windows are
+bounded joins of whole chunks, so a window of this engine need not equal a
+window of that service on the same recording, and the change claims no
+end-to-end equality with the service — not windows, not segments, not
+transcript. What it claims is each piece against its own oracle (2.4, 3.1,
+4, 5).
+
+Decision: segment times map from the window back to the recording through
+the library's silence map. VERIFIED — `SpeechTimestampsMap`
+(`vad.py:246-285` at the tag): `silent_samples` accumulates the gap before
+each chunk; `chunk_end_sample[i] = chunk.end − silent_samples` (the
+concatenated-speech timeline); `total_silence_before[i] = silent_samples / sr`;
+`get_original_time` adds the silence back and rounds to two decimals;
+`get_chunk_index` resolves by bisecting the concatenated ends, an end time
+landing exactly on a boundary belonging to the chunk that ends there,
+clamped to the last. VERIFIED — `restore_speech_timestamps`
+(`transcribe.py:1844-1870`): a segment without words maps its start with
+`get_original_time(start)` and its end with `get_original_time(end,
+is_end=True)`. The word-midpoint path is not built (word-level timestamps
+are a non-goal).
+
+### 3.1 The windowing goldens
+
+The oracle is the installed library in the baseline image. The golden
+generator runs, on named inputs, the installed `get_speech_timestamps`,
+`collect_chunks` and `restore_speech_timestamps` and commits their outputs
+(the chunk lists, the window metadata and audio lengths, the restored times)
+with provenance (image digest, library versions, input sha256s). Inputs: the
+three committed voice fixture audios and constructed inputs that exercise
+the rules the fixtures do not reach — a multi-window recording (the
+committed clip concatenated with silence gaps, regenerable from committed
+bytes), a maximum-speech cut, a pad merge across a short gap, and the
+no-speech case. Rule-level host tests with hand-computed probability
+sequences cover each ordered rule above, including the full-extra-frame
+padding and the legacy cut's two branches. Every new fixture's bytes are
+measured when generated.
+
+## 4. The timestamped greedy decode
+
+Decision: a segment takes its time from the model's own timestamp tokens;
+only the greedy path is in this change.
+
+VERIFIED — the forced prompt for `return_timestamps=True` is
+`[50258, 50259, 50360]`, the no-timestamps token absent: exercised 2026-12-10
+on a model constructed from the checkpoint's configuration without weights
+(808 878 080 parameters), the reference's own `_retrieve_init_tokens` path
+(`generation_whisper.py:1467-1620` at 4.57.3 in the pinned image); the
+contrast arm with timestamps off prints `[50258, 50259, 50360, 50364]`, the
+engine's production prefix. `timestamp_begin = no_timestamps_token_id + 1 =
+50365`.
+
+VERIFIED — the six rules of `WhisperTimeStampLogitsProcessor`
+(`generation/logits_process.py:2013-2060` at 4.57.3 in the pinned image),
+applied to the logits before argmax, after the token suppression lists:
+
+1. `<|notimestamps|>` (50364) is suppressed at every step (`:2015-2016`).
+2. Pairing (`:2023-2030`): with the last generated token a timestamp — if
+   the penultimate was also a timestamp (fewer than two generated tokens
+   counts the penultimate AS a timestamp), all timestamps are suppressed;
+   else all ids below the end token (50257) are suppressed.
+3. Non-decreasing timestamps (`:2032-2042`): after a pair's closing
+   timestamp the next may equal it; in every other position it must be
+   strictly greater.
+4. First generated position (`:2044-2050`): all non-timestamps are
+   suppressed, and with `max_initial_timestamp_index` 50 (the checkpoint's
+   generation config) the first timestamp is at most 50415, i.e. at most
+   1.00 s into the window.
+5. The timestamp-mass rule (`:2052-2058`): when the log-sum-exp of the
+   timestamp log-probabilities exceeds every individual non-timestamp
+   token's, all non-timestamps are suppressed.
+6. There is NO rule keyed on the last position, `max_length` or eos
+   proximity in this processor at this version — a full read of `__call__`
+   shows none (checked and absent, 2026-12-10).
+
+VERIFIED — the pairing of generated ids into segments
+(`_retrieve_segment`, `generation_whisper.py:1999-2096`): consecutive
+timestamp pairs mark boundaries; a single trailing timestamp (the last two
+tokens non-timestamp, timestamp) closes the last slice at the decode's end;
+each slice's start/end are `time_offset + (token − timestamp_begin) × 0.02`
+in float64 with no rounding at this stage (the last slice of a non-single
+ending uses the second-to-last token); with no consecutive pair the whole
+decode is one segment whose end defaults to the window's length in timestamp
+units or the last timestamp's position when one exists and is not
+`timestamp_begin`. Rounding to two decimals happens at the tokenizer's
+timestamp format (`tokenization_whisper.py:566`), not in the segment builder.
+The segment's tokens include its timestamp tokens; its text excludes them
+(they are special tokens, dropped by the committed tokenizer's decode).
+
+VERIFIED — the effective generation parameters of the reference call
+(`generation_whisper.py:1943-1968` and the probe of 2026-12-10): greedy
+(`num_beams=1`, `do_sample=False`), `max_length` 448 TOTAL positions
+including the three-token prompt → at most 445 generated tokens; the same
+checkpoint suppression lists the engine applies (`suppress_tokens` every
+step, `begin_suppress_tokens` at the first generated position); no
+no-speech detection, no temperature fallback, no cross-window conditioning
+for this call. The engine's timestamped loop keeps the production loop's
+shape: one incremental forward and one device readback per step, the
+suppression lists and the six rules applied on the host to the read-back
+logits, the lowest-id tie-break, the end-token-or-cap stop. The generation
+record parse gains `max_initial_timestamp_index` (the checkpoint sets 50).
+
+The timestamped reference decode of the window fixture (2026-12-10, fp32,
+CPU, the pinned image): 24 generated ids opening at `<|0.00|>` (50365) and
+closing at `<|6.00|>` (50665), the raw sequence 28 tokens (3 prompt + 24 +
+end token), one segment 0.00–6.00 s; the decode's wall time was a functional
+probe's, not a benchmark figure. The timestamped decodes of the other two
+voice sets are not measured; the generator records each one's ids, stop
+reason and paired segments when it runs. The golden mel's timestamped decode
+is not built by this change — its no-timestamps decode is the landed
+cap-reached case, and whether a timestamped decode of it also reaches the cap
+is not measured. A timestamped decode that reaches the cap without the end
+token is recorded as such — the golden is the reference's own output, token
+for token, not re-accepted under the no-timestamps coverage rule (the
+fixture's acceptance stays where the store puts it: on its no-timestamps
+fp32 decode).
+
+### 4.1 What parity with the speed baseline's decoder is and is not
+
+The speed baseline's decoder is CTranslate2 at tag v4.8.2. Its
+`ApplyTimestampRules` (`src/models/whisper.cc:742-862`, read for this change
+at the tag) was set beside the reference's six rules. The installation
+(`:332-342`) fires when the prompt's last token is not the no-timestamps
+token; the step passed to the processor is loop-local (the greedy loop,
+`src/decoding.cc:844-864`, starts at 0 and the prompt is primed separately),
+and `get_sample_begin` returns 0 when no hard prefix is passed
+(`include/ctranslate2/decoding_utils.h:97-102`, fetched at the tag; the
+whisper generate passes none — `split_start_tokens`, `src/decoding.cc:1000-1020`,
+clears the prefix for single-token start rows). Rule by rule:
+
+| Reference rule (4.57.3) | CTranslate2 (v4.8.2) | Reading |
+|---|---|---|
+| no-timestamps suppressed every step (`:2016`) | `:777` | same |
+| first generated position: timestamp-first + initial bound (`:2045-2050`) | `:779-786`, fires at loop-local step 0 with no prefix | same for the standard prompt; the bound's index is 50 on both sides (the checkpoint's config; the library computes round(1.0/0.02), `transcribe.py:1413-1415`) |
+| pairing, penultimate treated as timestamp under two generated tokens (`:2023-2030`) | `:790-806`, penultimate := last token when `step − 1 == sample_begin` | same |
+| non-decreasing, equal allowed after a closing timestamp (`:2032-2042`) | `:803-804` (`i < last_token`) and `:811-819` (backward scan, `i <= token`) | same suppressed sets |
+| timestamp-mass rule (`:2052-2058`) | `:805`, `:808`, `:824-843`, `should_sample_timestamp` `:846-860` | same comparison; CTranslate2 skips rows the reference checks, but the skipped cases are vacuous (after an opening timestamp all timestamps are suppressed, so their mass is −inf; at the first position all non-timestamps are already suppressed) |
+| no last-position rule | none in `:764-844` | same absence |
+
+The suppression lists reach both decoders from the same checkpoint record
+(the converted model's `suppress_ids` / `suppress_ids_begin` already equal
+the checkpoint's lists — asserted by the baseline arm's own cross-check,
+`crates/colcheia-whisper/scripts/rtf_baseline.py:97-100`, recorded in
+`crates/colcheia-whisper/results/rtf.md`). The disable
+value differs (CTranslate2 writes the lowest finite float,
+`decoding_utils.h:39`; the reference writes −inf) and the timestamp-mass
+comparison runs in the logits' dtype in CTranslate2 against the reference's
+float cast — rounding differences that can flip a near-tie, not rule
+differences.
+
+Answer: a greedy decode with timestamps on CAN come out differently from the
+two libraries on some input, because the length bounds differ. CTranslate2
+caps generation at `min(max_length/2, max_length − start_step)` = 224
+positions (`src/models/whisper.cc:303`, `get_max_step`
+`src/decoding.cc:359-374`), where the reference allows 445 generated tokens
+(448 total less the three-token prompt). Any input whose timestamped greedy
+decode runs past 224 generated tokens before the end token therefore differs:
+CTranslate2 truncates, the reference continues. The committed golden mel's
+no-timestamps decode is a landed example of a decode that runs past 224
+(444 generated tokens, no end token — `results/conformance.md`); whether its
+timestamped decode also runs past 224 is not measured. No rule-level
+divergent input was found: for a single-window greedy decode with the
+standard three-token prompt the six rules suppress the same sets at every
+position (the table above).
+
+The parity claim, exactly: the engine's timestamped decode conforms to the
+NUMERIC REFERENCE token for token on the committed goldens (the reference's
+448-position bound, its prompt, its rules, its pairing). It claims rule-level
+agreement with the speed baseline's decoder as read above, and NO output
+equality with it — the length bound alone breaks that on long decodes, and
+the service's windowing already differs (section 3).
+
+## 5. Short windows are fed what their oracle feeds
+
+Finding (the read this change was asked to settle): the engine's frontend
+comparison does NOT cover a short fixture's padding region, and the engine's
+frontend does not pad at all.
+
+- VERIFIED — `conform.rs:433` asserts the waveform shape `[1, 480000]`: the
+  `frontend` sub-test runs only on a full thirty-second waveform, whose
+  log-mel has no padding region. The voice fixture sets commit no waveform
+  and no frontend log-mel arrays (the store's "derived arrays are asserted,
+  not committed" scenario), so no existing sub-test compares the engine's
+  frontend on a short fixture.
+- VERIFIED — `frontend.rs:136-187` pads nothing: the STFT runs on the given
+  samples and the frame count follows the input (section 1).
+- VERIFIED — the numeric reference pads the WAVEFORM to `n_samples` 480 000
+  with zeros before the STFT (`feature_extraction_whisper.py:192-347` at
+  4.57.3 in the pinned image; the checkpoint's `preprocessor_config.json`
+  states `n_samples: 480000`, `padding_side: right`), and the padding
+  region's log-mel is a CONSTANT set by the higher of the 1e-10 clamp floor
+  and the global-max−8 floor. Measured 2026-12-10 on the window fixture: the
+  last 100 frames are all exactly −0.8310517072677612 (mean = min = max);
+  the content max ≈ 0.676 is arithmetic from that constant
+  (4 × (−0.8310517072677612) + 4). The padding value tracks the content
+  maximum; it is not a universal constant. The speed baseline instead pads
+  the MEL with exactly 0.0 (`feature_extractor.py:198-230`, `audio.py:111-123`
+  in its image) — the two oracles feed different tensors in the padding
+  region, and the engine feeds what its golden's oracle feeds: the numeric
+  reference's waveform padding.
+
+Decision: the frontend zero-pads audio shorter than the preprocessor record's
+`n_samples` on the right before the STFT, producing the whole log-mel
+including the padding region, and rejects audio longer than `n_samples`
+(the long-form path's windows are bounded by the window maximum, and the
+encoder consumes the fixed frame count the configuration record names —
+the conformance binary's mel shape assertion, `conform.rs:576`; a fail-closed
+refusal names the bound).
+The preprocessor record parse gains `n_samples`. The thirty-second path is
+unchanged (padding to 480 000 is a no-op there).
+
+Decision: the change adds a comparison that covers the padding region — a
+`frontend-short` sub-test on the window fixture: the engine's whole log-mel
+on the 96 000-sample waveform, all 3000 frames including the padding region,
+against the fp64 reference with the fp32 extractor as baseline under the
+existing frontend rule (the candidate's P50 at most twice the baseline's, no
+NaN or Inf), reporting the padding region's maximum absolute difference
+beside the whole-mel percentiles. The window set therefore commits its
+waveform and its frontend log-mel fp32/fp64 arrays (bytes measured when
+generated); the other sets' derived arrays stay derived-not-committed, and
+the store's voice-fixture requirement is restated accordingly.
+
+## 6. The composing entry point
+
+Decision: the long-form entry point lives in the transcription crate (the
+orchestration is model-specific; the pieces it composes are not). It takes
+16 kHz mono samples of any length and the explicit options (the boundary
+machine's, the window maximum, the decode length), runs the detector over
+the recording, cuts windows, decodes each window alone at batch one with the
+timestamped greedy loop from its own three-token prefix, maps each segment's
+window-relative times back to recording time through the silence map built
+from the chunks the window was built from, and returns the segments in
+recording order with start, end and text. No text carries across windows; no
+temperature fallback; no segment filters; no seek loop. A window shorter
+than thirty seconds is fed the waveform-padded frontend (section 5).
+
+The composition is proven on the host with stubbed detector and decoder
+(fixed probabilities and ids, asserting the windows fed and the restored
+times) and on the device against the committed voice fixtures, where each
+piece already has its own golden: the detector's probabilities, the
+machine's chunks, the collector's windows, the decode's tokens and segments,
+the map's restored times. The end-to-end disagreement between VAD-boundary
+times and timestamp-token times (the two granularities, 32 ms frames versus
+20 ms tokens) is not measured; this change keeps the timestamp tokens as the
+segment times and the VAD boundaries only as the window cuts, so the
+disagreement does not enter the output.
+
+## 7. Weights are an operator-supplied input
+
+Decision: the repository bundles no detector weights and states no licence
+for them. The port accepts the two files named in section 2 (by sha256 and
+declared framing); where they come from is the operator's, as the
+transcription checkpoint already is. The default file is the baseline's
+bundled asset — the detector the service the engine is measured against
+runs — and the choice is one line of configuration.
+
+The licence fork is carried unresolved: at tag v6.3 the LICENSE file, the
+README's prose (`:137`) and the pyproject classifier (`:15`) say MIT, the
+README badge's alt text (`:1`) says CC BY-NC 4.0 while its image says MIT,
+and the wiki page the v4.0 README linked states a non-commercial licence for
+"Community Edition" models (VERIFIED as statements read 2026-12-10; none
+resolved). What would settle it is the rights holder's own statement for the
+v6.3 weights artifact specifically. This change makes no commercial-use
+assumption; a later work that would assume one must carry the fork to a
+decision first. The baseline asset's own licence is likewise not stated by
+anything read; the operator supplies the file under whatever terms they hold.
+
+## 8. Discarded alternatives
+
+- The detector release's own boundary machine (longest-recorded-silence cut,
+  250/100/30 ms defaults): the service the engine is measured against runs
+  the library's machine; building the release's would conform to an oracle
+  the measurement does not use. Non-goal.
+- The release's sequence ONNX form (one call per block of frames): its
+  export is not in the tag's package, onnxruntime cannot import in the
+  reference image, and its docstring's "bit-exact" claim was never run — it
+  stands as a claim. The port is the per-frame network; batching frames is
+  a later measurement, not this change.
+- A processor-only detector through onnxruntime, exactly as the baseline
+  runs it: the port is built on the pinned model framework so every model
+  can use it on the device; the CPU path remains the numeric proof path and
+  the portable default.
+- Mel-level zero padding (the baseline's): the engine's goldens name the
+  numeric reference as the decode oracle, and its padding region is the
+  content-tracking silence floor, not 0.0. Padding the mel would feed the
+  encoder a different tensor than the oracle feeds.
+- Reading the baseline file's framing from its pad constant by arithmetic:
+  the effective padding was not determined by a controlled run; the numeric
+  golden settles it (2.2).
+- A one-time conversion of the baseline file to safetensors: a converted
+  artifact needs its own provenance proof; reading the graph's initializers
+  at load keeps the operator's file the single source (2.3).
+- Beam search with timestamps, batching windows, conditioning on previous
+  text, the temperature fallback and the segment filters: non-goals, each
+  with what it would cost to claim (the proposal lists them).
+
+## 9. Risks and what settles them
+
+- The baseline file's framing may not be reproducible by the release
+  operation list under any candidate framing (the graph's pad constant was
+  not settled by a controlled run). The numeric golden settles it; a
+  failure returns to this design before any device stage, with the measured
+  differences.
+- The tinygrad form's numeric agreement with the tag's exports is ASSUMED
+  (2.1); the port's first golden settles it.
+- The baseline file's cell-row order (input, output, forget, candidate) is
+  the layout the graph comparison read; the loader's numeric golden proves
+  the mapping — a wrong order fails the golden, not a shape test.
+- The golden mel's timestamped decode is not built by this change; its
+  no-timestamps decode runs to the cap without the end token, and whether a
+  timestamped decode of it also reaches the cap is not measured. A later
+  extension that adds it records the stop reason, and the engine must
+  reproduce the tokens regardless.
+- The detector's device cost and the long-form path's speed are not
+  measured; no timing figure is taken by this change.
+- The licence contradiction (section 7) is unresolved; no commercial-use
+  assumption is made.
+
+## 10. Verification marking summary
+
+VERIFIED in this design: the engine's lines (section 1, at `fe82361f58b8`);
+the detector operation list, weights shapes and row order, and the tag
+exports' agreement (2.1–2.2, at tag v6.3 and the 2026-12-10 probes); the
+baseline graph's declared shapes and the weight differences (2.2, the
+2026-12-10 comparison); Burn's operation coverage (2.3, at
+`b4c723732f2819c5952df1a54b9f587b6a3e477a`); the library's boundary machine,
+collector and silence map (section 3, at tag v1.2.1); the service's call
+(section 3, the 2026-12-10 service read); the reference's prompt, rules,
+pairing and parameters (section 4, at 4.57.3 in the pinned image and the
+2026-12-10 probes); CTranslate2's rules and length bound (4.1, at tag
+v4.8.2); the reference's waveform padding and the measured padding constant
+(section 5); the licence statements as statements (section 7).
+
+ASSUMED, with what settles them: the tinygrad form's numeric agreement (the
+port's first golden); the baseline file's effective framing (its numeric
+golden against the installed detector); the port's own numerics (the same
+goldens — nothing is built by this change). Not measured: the detector's
+device cost, the long-form path's speed, the new fixtures' bytes, the
+timestamped decodes of the golden mel and the two other voice sets, and the
+end-to-end VAD-versus-timestamp timing disagreement.
