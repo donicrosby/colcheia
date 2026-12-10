@@ -18,6 +18,15 @@ import voice_text
 
 EOT_ID = 50257
 
+# The beam reference widths whose arrays are committed; the generator takes
+# the width as a caller argument and these are its default.
+BEAM_COMMITTED_WIDTHS = (5, 2)
+
+
+def beam_file_names(width):
+    """One width's committed beam reference files, ids then score."""
+    return (f"decoder_beam_w{width}_fp32.npy", f"decoder_beam_w{width}_score_fp32.npy")
+
 # 128 mel bins x 3000 frames x 2 bytes (F16) + the 128-byte .npy header.
 MEL_NPY_SIZE = 768128
 
@@ -126,13 +135,17 @@ def inventory(name):
     size is recorded, not fixed).
     """
     spec = FIXTURES[name]
-    return {
+    files = {
         spec["audio_file"]: spec.get("audio_size"),
         MEL_FILE: MEL_NPY_SIZE,
         GREEDY_FP32_FILE: None,
         GREEDY_F16_FILE: None,
         TRANSCRIPT_FILE: None,
     }
+    for width in BEAM_COMMITTED_WIDTHS:
+        for filename in beam_file_names(width):
+            files[filename] = None
+    return files
 
 
 def check_inventory(fixture_dir, name):

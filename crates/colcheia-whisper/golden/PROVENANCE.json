@@ -1,4 +1,66 @@
 {
+  "beam": {
+    "golden-mel": {
+      "2": {
+        "do_sample": false,
+        "early_stopping": false,
+        "generated_length": 444,
+        "length_penalty": 1.0,
+        "max_length": 448,
+        "num_beams": 2,
+        "stop_reason": "max_length"
+      },
+      "5": {
+        "do_sample": false,
+        "early_stopping": false,
+        "generated_length": 444,
+        "length_penalty": 1.0,
+        "max_length": 448,
+        "num_beams": 5,
+        "stop_reason": "max_length"
+      }
+    },
+    "librispeech-scarlet-letter": {
+      "5": {
+        "num_beams": 5,
+        "length_penalty": 1.0,
+        "early_stopping": false,
+        "do_sample": false,
+        "max_length": 448,
+        "generated_length": 83,
+        "stop_reason": "eos"
+      },
+      "2": {
+        "num_beams": 2,
+        "length_penalty": 1.0,
+        "early_stopping": false,
+        "do_sample": false,
+        "max_length": 448,
+        "generated_length": 83,
+        "stop_reason": "eos"
+      }
+    },
+    "kokoro-pride-and-prejudice": {
+      "5": {
+        "num_beams": 5,
+        "length_penalty": 1.0,
+        "early_stopping": false,
+        "do_sample": false,
+        "max_length": 448,
+        "generated_length": 78,
+        "stop_reason": "eos"
+      },
+      "2": {
+        "num_beams": 2,
+        "length_penalty": 1.0,
+        "early_stopping": false,
+        "do_sample": false,
+        "max_length": 448,
+        "generated_length": 78,
+        "stop_reason": "eos"
+      }
+    }
+  },
   "config_sha256": "c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a",
   "decoder": {
     "begin_suppress_tokens": [
@@ -108,6 +170,10 @@
     "target_tokens": 10
   },
   "devices": {
+    "decoder_beam_w2_fp32.npy": "cpu",
+    "decoder_beam_w2_score_fp32.npy": "cpu",
+    "decoder_beam_w5_fp32.npy": "cpu",
+    "decoder_beam_w5_score_fp32.npy": "cpu",
     "decoder_greedy_f16.npy": "cpu",
     "decoder_greedy_fp32.npy": "cpu",
     "decoder_input_ids.npy": "cpu",
@@ -128,6 +194,10 @@
     "waveform": 20261202
   },
   "sha256": {
+    "decoder_beam_w2_fp32.npy": "9b80360cc2dc6cdc00fcb95173381e4178e5584b19c375beb98f6b5fd7194471",
+    "decoder_beam_w2_score_fp32.npy": "43f6f532c27b46e99019e478778acb14d34bf96776acba5850571ca11634fe6f",
+    "decoder_beam_w5_fp32.npy": "9b80360cc2dc6cdc00fcb95173381e4178e5584b19c375beb98f6b5fd7194471",
+    "decoder_beam_w5_score_fp32.npy": "43f6f532c27b46e99019e478778acb14d34bf96776acba5850571ca11634fe6f",
     "decoder_greedy_f16.npy": "9b80360cc2dc6cdc00fcb95173381e4178e5584b19c375beb98f6b5fd7194471",
     "decoder_greedy_fp32.npy": "9b80360cc2dc6cdc00fcb95173381e4178e5584b19c375beb98f6b5fd7194471",
     "decoder_input_ids.npy": "c546e13168800b818730cd4ebd2e8a37d8070bfb409909e15ce244878ff4de2f",
@@ -141,103 +211,119 @@
     "waveform_f32.npy": "81f72d03ed280f4b0d04b0ce0ec2cf434847a7f61bfcf2d3e97fdc6cbd4bc61f"
   },
   "torch": "2.10.0+rocm7.13.0a20260513",
+  "transformers": "4.57.3",
   "voice": {
-    "librispeech-scarlet-letter": {
-      "kind": "human",
-      "audio_file": "1221-135767-0000.flac",
-      "audio_sha256": "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079",
-      "source_url": "https://openslr.org/12",
-      "license_url": "https://creativecommons.org/licenses/by/4.0/",
-      "license_sentence": "License: CC BY 4.0",
-      "license_read": "2026-12-09",
-      "attribution": "You must give appropriate credit, provide a link to the license, and indicate if changes were made",
-      "sample_rate_hz": 16000,
-      "sha256": {
-        "1221-135767-0000.flac": "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079",
-        "mel_input_f16.npy": "488cd452713d4fb8cd6b2ae1e70bc13fa5c5bb59ae5b47883afb81e371ba134c",
-        "decoder_greedy_fp32.npy": "0dfa6fb08debd08888e43634bacdc8c264b12b75131e4e7dc76d2380e4ba853a",
-        "decoder_greedy_f16.npy": "0dfa6fb08debd08888e43634bacdc8c264b12b75131e4e7dc76d2380e4ba853a",
-        "transcript.txt": "06fd7c89178bd7d06c0935527657747868156d79883b38769f492518c4ebfb86"
-      },
-      "devices": {
-        "1221-135767-0000.flac": "cpu",
-        "mel_input_f16.npy": "cpu",
-        "decoder_greedy_fp32.npy": "cpu",
-        "decoder_greedy_f16.npy": "cpu",
-        "transcript.txt": "cpu"
-      },
-      "greedy_fp32_len": 83,
-      "greedy_f16_len": 83,
-      "fp32_ends_with_eos": true,
-      "f16_matches_fp32": true,
-      "acceptance": {
-        "transcript_words": 72,
-        "decode_words": 72,
-        "covered_words": 72,
-        "uncovered_words": 0,
-        "substitutions": 1,
-        "exact_matches": 71,
-        "insertions": 0,
-        "closing_matches": true,
-        "accepted": true
-      },
-      "librivox_public_domain_sentence": "All texts in the LibriVox project are in the Public Domain. All LibriVox recordings will also be in the Public Domain.",
-      "librivox_us_limit_sentence": "our files are free and public domain in the USA, but not necessarily everywhere in the world",
-      "archive_md5": "32fa31d27d2e1cad72775fee3f4849a9",
-      "clip_id": "1221-135767-0000",
-      "duration_seconds": 24.85
-    },
     "kokoro-pride-and-prejudice": {
-      "kind": "synthesized",
-      "audio_file": "speech.wav",
-      "audio_sha256": "c487919cc88cfa5973a8c9e55d7c813b5c0ab21aa34ec833844ed35ce2e68478",
-      "source_url": "https://huggingface.co/hexgrad/Kokoro-82M",
-      "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
-      "license_sentence": "license: apache-2.0",
-      "license_read": "2026-12-09",
-      "attribution": "You must give any other recipients of the Work or Derivative Works a copy of this License; You must retain, in the Source form of any Derivative Works that You distribute, all copyright, patent, trademark, and attribution notices from the Source form of the Work",
-      "sample_rate_hz": 24000,
-      "sha256": {
-        "speech.wav": "c487919cc88cfa5973a8c9e55d7c813b5c0ab21aa34ec833844ed35ce2e68478",
-        "mel_input_f16.npy": "bd2f5a9ab6f551dade952b418d6148e3f50861762d97a258948ba80c15b91cf5",
-        "decoder_greedy_fp32.npy": "d91c6e684112f4893a0f6a89727b45b2fff2e8614d340ac1f7b11ce424cb740e",
-        "decoder_greedy_f16.npy": "d91c6e684112f4893a0f6a89727b45b2fff2e8614d340ac1f7b11ce424cb740e",
-        "transcript.txt": "3af4739ab8302570828c1cd72ab357c074c4cede9aaefedae58b3459ef23cc61"
-      },
-      "devices": {
-        "speech.wav": "cpu",
-        "mel_input_f16.npy": "cpu",
-        "decoder_greedy_fp32.npy": "cpu",
-        "decoder_greedy_f16.npy": "cpu",
-        "transcript.txt": "cpu"
-      },
-      "greedy_fp32_len": 78,
-      "greedy_f16_len": 78,
-      "fp32_ends_with_eos": true,
-      "f16_matches_fp32": true,
       "acceptance": {
-        "transcript_words": 71,
-        "decode_words": 71,
+        "accepted": true,
+        "closing_matches": true,
         "covered_words": 71,
-        "uncovered_words": 0,
-        "substitutions": 1,
+        "decode_words": 71,
         "exact_matches": 70,
         "insertions": 0,
-        "closing_matches": true,
-        "accepted": true
+        "substitutions": 1,
+        "transcript_words": 71,
+        "uncovered_words": 0
       },
+      "attribution": "You must give any other recipients of the Work or Derivative Works a copy of this License; You must retain, in the Source form of any Derivative Works that You distribute, all copyright, patent, trademark, and attribution notices from the Source form of the Work",
+      "audio_bytes": 1034108,
+      "audio_file": "speech.wav",
+      "audio_read": "the payload after the 44-byte header read by hand as int16 mono: the streamed WAV carries a placeholder data size, so soundfile reported 517015 frames against 517032 payload samples",
+      "audio_sha256": "c487919cc88cfa5973a8c9e55d7c813b5c0ab21aa34ec833844ed35ce2e68478",
+      "devices": {
+        "decoder_greedy_f16.npy": "cpu",
+        "decoder_greedy_fp32.npy": "cpu",
+        "mel_input_f16.npy": "cpu",
+        "speech.wav": "cpu",
+        "transcript.txt": "cpu",
+        "decoder_beam_w5_fp32.npy": "cpu",
+        "decoder_beam_w5_score_fp32.npy": "cpu",
+        "decoder_beam_w2_fp32.npy": "cpu",
+        "decoder_beam_w2_score_fp32.npy": "cpu"
+      },
+      "f16_matches_fp32": true,
+      "fp32_ends_with_eos": true,
+      "greedy_f16_len": 78,
+      "greedy_fp32_len": 78,
+      "kind": "synthesized",
+      "license_read": "2026-12-09",
+      "license_sentence": "license: apache-2.0",
+      "license_url": "https://www.apache.org/licenses/LICENSE-2.0",
       "model": "kokoro-fastapi/kokoro",
       "model_card_url": "https://huggingface.co/hexgrad/Kokoro-82M",
       "model_license": "Apache-2.0",
-      "service_image_digest": "ghcr.io/remsky/kokoro-fastapi-cpu@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44",
-      "voice": "af_heart",
-      "speed": 1.0,
       "request_json_sha256": "bcf07b3c351bb9e2d4988f36a06f5e69420c0970a4431b25c01e6c5003440e90",
       "resample_method": "torchaudio.transforms.Resample",
       "resample_version": "2.10.0+rocm7.13.0a20260513",
-      "audio_read": "the payload after the 44-byte header read by hand as int16 mono: the streamed WAV carries a placeholder data size, so soundfile reported 517015 frames against 517032 payload samples",
-      "audio_bytes": 1034108
+      "sample_rate_hz": 24000,
+      "service_image_digest": "ghcr.io/remsky/kokoro-fastapi-cpu@sha256:f54c5960c2b9387f6349080a9944f8bc7e8cdb98a4ef9238cb0b0f9ff9795f44",
+      "sha256": {
+        "decoder_greedy_f16.npy": "d91c6e684112f4893a0f6a89727b45b2fff2e8614d340ac1f7b11ce424cb740e",
+        "decoder_greedy_fp32.npy": "d91c6e684112f4893a0f6a89727b45b2fff2e8614d340ac1f7b11ce424cb740e",
+        "mel_input_f16.npy": "bd2f5a9ab6f551dade952b418d6148e3f50861762d97a258948ba80c15b91cf5",
+        "speech.wav": "c487919cc88cfa5973a8c9e55d7c813b5c0ab21aa34ec833844ed35ce2e68478",
+        "transcript.txt": "3af4739ab8302570828c1cd72ab357c074c4cede9aaefedae58b3459ef23cc61",
+        "decoder_beam_w5_fp32.npy": "d91c6e684112f4893a0f6a89727b45b2fff2e8614d340ac1f7b11ce424cb740e",
+        "decoder_beam_w5_score_fp32.npy": "508bfb6471de71786fe53f3d605aeb9199166aa4a80de64f233fde69b598d2db",
+        "decoder_beam_w2_fp32.npy": "d91c6e684112f4893a0f6a89727b45b2fff2e8614d340ac1f7b11ce424cb740e",
+        "decoder_beam_w2_score_fp32.npy": "508bfb6471de71786fe53f3d605aeb9199166aa4a80de64f233fde69b598d2db"
+      },
+      "source_url": "https://huggingface.co/hexgrad/Kokoro-82M",
+      "speed": 1.0,
+      "voice": "af_heart"
+    },
+    "librispeech-scarlet-letter": {
+      "acceptance": {
+        "accepted": true,
+        "closing_matches": true,
+        "covered_words": 72,
+        "decode_words": 72,
+        "exact_matches": 71,
+        "insertions": 0,
+        "substitutions": 1,
+        "transcript_words": 72,
+        "uncovered_words": 0
+      },
+      "archive_md5": "32fa31d27d2e1cad72775fee3f4849a9",
+      "attribution": "You must give appropriate credit, provide a link to the license, and indicate if changes were made",
+      "audio_file": "1221-135767-0000.flac",
+      "audio_sha256": "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079",
+      "clip_id": "1221-135767-0000",
+      "devices": {
+        "1221-135767-0000.flac": "cpu",
+        "decoder_greedy_f16.npy": "cpu",
+        "decoder_greedy_fp32.npy": "cpu",
+        "mel_input_f16.npy": "cpu",
+        "transcript.txt": "cpu",
+        "decoder_beam_w5_fp32.npy": "cpu",
+        "decoder_beam_w5_score_fp32.npy": "cpu",
+        "decoder_beam_w2_fp32.npy": "cpu",
+        "decoder_beam_w2_score_fp32.npy": "cpu"
+      },
+      "duration_seconds": 24.85,
+      "f16_matches_fp32": true,
+      "fp32_ends_with_eos": true,
+      "greedy_f16_len": 83,
+      "greedy_fp32_len": 83,
+      "kind": "human",
+      "librivox_public_domain_sentence": "All texts in the LibriVox project are in the Public Domain. All LibriVox recordings will also be in the Public Domain.",
+      "librivox_us_limit_sentence": "our files are free and public domain in the USA, but not necessarily everywhere in the world",
+      "license_read": "2026-12-09",
+      "license_sentence": "License: CC BY 4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "sample_rate_hz": 16000,
+      "sha256": {
+        "1221-135767-0000.flac": "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079",
+        "decoder_greedy_f16.npy": "0dfa6fb08debd08888e43634bacdc8c264b12b75131e4e7dc76d2380e4ba853a",
+        "decoder_greedy_fp32.npy": "0dfa6fb08debd08888e43634bacdc8c264b12b75131e4e7dc76d2380e4ba853a",
+        "mel_input_f16.npy": "488cd452713d4fb8cd6b2ae1e70bc13fa5c5bb59ae5b47883afb81e371ba134c",
+        "transcript.txt": "06fd7c89178bd7d06c0935527657747868156d79883b38769f492518c4ebfb86",
+        "decoder_beam_w5_fp32.npy": "0dfa6fb08debd08888e43634bacdc8c264b12b75131e4e7dc76d2380e4ba853a",
+        "decoder_beam_w5_score_fp32.npy": "6886b3faca7284983bf64fafbe62cadecc45fc312469ca0272f4f3fa8f55191a",
+        "decoder_beam_w2_fp32.npy": "0dfa6fb08debd08888e43634bacdc8c264b12b75131e4e7dc76d2380e4ba853a",
+        "decoder_beam_w2_score_fp32.npy": "6886b3faca7284983bf64fafbe62cadecc45fc312469ca0272f4f3fa8f55191a"
+      },
+      "source_url": "https://openslr.org/12"
     }
-  },
-  "transformers": "4.57.3"
+  }
 }
