@@ -531,7 +531,7 @@ fn argmax_suppressed(
 mod tests {
     use burn::module::Param;
     use burn::nn::EmbeddingConfig;
-    use burn::tensor::{DType, Device, Tensor, TensorData};
+    use burn::tensor::{DType, Device, Int, Tensor, TensorData};
 
     use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate};
 
@@ -1099,5 +1099,107 @@ mod tests {
         assert_eq!(search.finished().len(), 2);
         assert_eq!(output.finished_set_size, search.finished().len());
         assert!(output.finished_set_size <= 2);
+    }
+
+    /// The cache controls at a two-row beam batch on the host `flex` backend:
+    /// poisoned and clean incremental steps are bitwise equal at every step's
+    /// final hidden state, the first step is bitwise equal to a `[2, 1]`
+    /// teacher-forced forward, and the `[2, positions]` teacher-forced pass
+    /// agrees with the incremental decode within 2^-8.
+    #[test]
+    fn cache_controls_hold_at_a_beam_batch_on_the_host_backend() {
+        let (decoder, config, encoder_hidden, _) = tiny_flex_fixture();
+        let device = Device::flex();
+        let batch = 2;
+        let rows: [[i64; 4]; 2] = [[1, 2, 3, 4], [1, 5, 4, 2]];
+        let positions = rows[0].len();
+        let d_model = config.model.d_model as usize;
+        let input_ids = Tensor::<2, Int>::from_data(
+            TensorData::new(rows.concat(), [batch, positions]),
+            &device,
+        );
+        let encoder_batch = Tensor::cat(
+            vec![encoder_hidden.clone(), encoder_hidden.mul_scalar(2.0)],
+            0,
+        );
+
+        let run_incremental = |poison: bool| {
+            let mut cache = KVCache::new(batch, &device, &config.model);
+            let mut steps = Vec::with_capacity(positions);
+            for position in 0..positions {
+                if poison {
+                    cache
+                        .fill_unfilled_self_slots(1.0)
+                        .expect("poison unfilled self-attention slots");
+                }
+                let token_ids: Vec<i64> = rows.iter().map(|row| row[position]).collect();
+                let step_ids =
+                    Tensor::<2, Int>::from_data(TensorData::new(token_ids, [batch, 1]), &device);
+                let hidden = decoder
+                    .forward(step_ids, encoder_batch.clone(), Some(&mut cache))
+                    .expect("incremental forward");
+                cache.advance().expect("advance cache");
+                steps.push(
+                    hidden
+                        .to_data()
+                        .try_to_vec_as::<f32>()
+                        .expect("read incremental hidden state"),
+                );
+            }
+            steps
+        };
+
+        let clean_steps = run_incremental(false);
+        let poisoned_steps = run_incremental(true);
+        assert_eq!(clean_steps.len(), positions);
+        for (position, (clean, poisoned)) in clean_steps.iter().zip(&poisoned_steps).enumerate() {
+            assert_eq!(
+                clean, poisoned,
+                "step {position} poisoned vs clean final hidden state"
+            );
+        }
+
+        let first_ids = Tensor::<2, Int>::from_data(
+            TensorData::new(
+                rows.iter().map(|row| row[0]).collect::<Vec<_>>(),
+                [batch, 1],
+            ),
+            &device,
+        );
+        let first_control = decoder
+            .forward(first_ids, encoder_batch.clone(), None)
+            .expect("one-position teacher-forced forward")
+            .to_data()
+            .try_to_vec_as::<f32>()
+            .expect("read one-position hidden state");
+        assert_eq!(
+            first_control, clean_steps[0],
+            "first incremental step must match the [2, 1] forward bitwise"
+        );
+
+        let teacher_final = decoder
+            .forward(input_ids, encoder_batch, None)
+            .expect("teacher-forced forward")
+            .to_data()
+            .try_to_vec_as::<f32>()
+            .expect("read teacher-forced hidden state");
+        let mut max_difference = 0.0_f64;
+        for row in 0..batch {
+            for (position, step) in clean_steps.iter().enumerate() {
+                let base = (row * positions + position) * d_model;
+                for column in 0..d_model {
+                    let teacher = teacher_final[base + column];
+                    let incremental = step[row * d_model + column];
+                    let difference = (f64::from(teacher) - f64::from(incremental)).abs();
+                    assert!(
+                        difference <= 1.0 / 256.0,
+                        "row {row} position {position} column {column}: \
+                         |{teacher} - {incremental}| = {difference} exceeds 2^-8"
+                    );
+                    max_difference = max_difference.max(difference);
+                }
+            }
+        }
+        eprintln!("host beam-batch teacher-vs-incremental max_abs_difference={max_difference:e}");
     }
 }

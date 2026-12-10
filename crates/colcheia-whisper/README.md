@@ -125,7 +125,7 @@ attention path).
 
 `whisper-conform` runs the conformance sub-tests (`golden`, `frontend`,
 `property`, and the decoder set `decoder-golden`, `decoder-golden-incremental`,
-`decoder-cache-identity`, `decoder-greedy`, `decoder-beam <width>`,
+`decoder-cache-identity [--beams <width>]`, `decoder-greedy`, `decoder-beam <width>`,
 `decoder-batch-invariance`) on the same container invocation. A voice fixture
 set is selected through
 `CONFORM_GOLDEN_DIR=golden/voice/<name>/`, and the guard reads the golden root's
