@@ -1133,6 +1133,17 @@ name = "colcheia-beam-search"
 version = "0.1.0"
 
 [[package]]
+name = "colcheia-voice-activity"
+version = "0.1.0"
+dependencies = [
+ "burn",
+ "burn-cubecl",
+ "burn-store",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "colcheia-whisper"
 version = "0.1.0"
 dependencies = [
