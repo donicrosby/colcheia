@@ -30,6 +30,11 @@ Tensors written (all little-endian, C order, `.npy`):
   fp32 on the golden mel; the token-identity reference.
 * ``decoder_greedy_f16.npy``  — the same at F16, reported beside the fp32 run
   and never gated.
+* ``decoder_beam_w<W>_fp32.npy`` — the reference beam search's top's-beam
+  post-prefix token ids at width ``W`` (int64); the beam token-identity
+  reference. Committed at widths 5 and 2.
+* ``decoder_beam_w<W>_score_fp32.npy`` — the top beam's normalized sequence
+  score at width ``W`` (one-element float32).
 
 ``PROVENANCE.json`` records the versions, the image digest, the model revision,
 ``config_sha256`` (the checkpoint's ``config.json``, which the harness's drift
@@ -38,15 +43,19 @@ array, and the decoder's forced prefix, suppression lists and greedy lengths.
 
 Usage::
 
-    WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py [--out DIR] [--layers DIR]
+    WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py [--out DIR] [--layers DIR] [--width N ...]
 
 ``--out`` defaults to ``crates/colcheia-whisper/golden/``.
 ``--layers`` defaults to ``$CONFORM_LAYERS_DIR`` and must be outside the crate;
 it stores per-layer arrays that are intentionally not committed.
+``--width`` names the beam reference widths (default: the committed widths
+5 and 2). The beam decode runs the reference's ``generate`` at fp32 with the
+encoder output computed once per input and handed to every decode; a plain
+run regenerates and asserts the committed widths.
 
 Voice fixtures::
 
-    WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py --voice <fixture> [--out DIR]
+    WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py --voice <fixture> [--out DIR] [--width N ...]
 
 ``--voice`` regenerates one fixture under ``golden/voice/<fixture>/`` from its
 committed audio and transcript (the inputs): it derives the frontend mel and
@@ -54,6 +63,15 @@ the two greedy-id arrays, runs the acceptance rule on the fp32 decode's text,
 and populates the provenance ``voice`` entry on the first run or asserts every
 recorded hash and figure on later runs, stopping on drift. The root set's
 command and behaviour are unchanged.
+
+Hand-off check::
+
+    WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py --beam-handoff-check [--width N] [--out DIR]
+
+Runs the beam reference one input (the golden mel) at one width both ways —
+mel features in, and the encoder output handed to the call — and requires the
+top beam's ids and its score to be byte-identical. Exits nonzero on a
+difference.
 """
 
 from __future__ import annotations
@@ -280,6 +298,219 @@ def greedy_decode(model, encoder_hidden_states: torch.Tensor) -> list[int]:
     return generated
 
 
+# The golden mel's name in the provenance's beam section; the voice fixtures
+# are named by their fixture name.
+BEAM_ROOT_INPUT = "golden-mel"
+
+
+def run_beam_generate(model, features, encoder_hidden_states, width: int):
+    """Run the reference's beam search at ``width`` on the model's own rules.
+
+    ``encoder_hidden_states`` None means the encoder runs on ``features``
+    inside ``generate``; otherwise the encoder output is handed to the call
+    (``encoder_outputs=``) and the encoder does not run again. The call is
+    ``generate(num_beams=<width>, language="en", task="transcribe",
+    return_timestamps=False, output_scores=True, return_dict_in_generate=True)``
+    at the model's fp32; every other effective parameter stands at the
+    reference's own merge of the call's kwargs over the checkpoint's
+    generation config. Returns the top beam's post-prefix ids (a terminating
+    end token included), its normalized ``sequences_scores`` entry and the
+    five effective parameters read back from the generation the run used.
+    """
+    from transformers.modeling_outputs import BaseModelOutput
+
+    kwargs = dict(
+        num_beams=width,
+        language="en",
+        task="transcribe",
+        return_timestamps=False,
+        output_scores=True,
+        return_dict_in_generate=True,
+    )
+    if encoder_hidden_states is not None:
+        kwargs["encoder_outputs"] = BaseModelOutput(last_hidden_state=encoder_hidden_states)
+
+    captured: dict = {}
+    original = model._set_max_new_tokens_and_length
+
+    def record_generation_config(**setter_kwargs):
+        result = original(**setter_kwargs)
+        captured["generation_config"] = setter_kwargs["generation_config"]
+        return result
+
+    model._set_max_new_tokens_and_length = record_generation_config
+    try:
+        output = model.generate(features, **kwargs)
+    finally:
+        model._set_max_new_tokens_and_length = original
+    if "generation_config" not in captured:
+        raise SystemExit(
+            "the reference generate did not run its length setter; "
+            "the effective parameters cannot be read back"
+        )
+    config = captured["generation_config"]
+    parameters = {
+        "num_beams": int(config.num_beams),
+        "length_penalty": float(config.length_penalty),
+        "early_stopping": bool(config.early_stopping),
+        "do_sample": bool(config.do_sample),
+        "max_length": int(config.max_length),
+    }
+    if parameters["num_beams"] != width:
+        raise SystemExit(
+            f"the generation used num_beams={parameters['num_beams']}, expected {width}"
+        )
+
+    sequences = output.sequences[0].tolist()
+    if sequences[: len(DECODER_PREFIX)] != DECODER_PREFIX:
+        raise SystemExit(
+            f"beam reference prefix differ: {sequences[: len(DECODER_PREFIX)]} != {DECODER_PREFIX}"
+        )
+    ids = sequences[len(DECODER_PREFIX):]
+    score = float(output.sequences_scores[0])
+    return ids, score, parameters
+
+
+def beam_stop_reason(ids: list[int], parameters: dict) -> str:
+    """The top beam's stop reason: its last id is the end token, or the
+    generated length plus the prefix reached ``max_length``; anything else
+    is a finding."""
+    if ids and ids[-1] == DECODER_EOS:
+        return "eos"
+    if len(ids) + len(DECODER_PREFIX) == parameters["max_length"]:
+        return "max_length"
+    raise SystemExit(
+        f"beam reference stopped for an unknown reason: {len(ids)} generated ids, "
+        f"last id {ids[-1] if ids else None}, max_length {parameters['max_length']}"
+    )
+
+
+def beam_references(model, features, encoder_hidden_states, out_dir: str, widths) -> tuple[dict[str, str], dict[str, dict]]:
+    """The per-width beam reference arrays and the beam section's entries.
+
+    The encoder output is computed once per input by the caller and handed to
+    every decode at every width. ``entries`` maps the width as a string to
+    the recorded parameters, the top beam's generated length and stop reason.
+    """
+    hashes: dict[str, str] = {}
+    entries: dict[str, dict] = {}
+    for width in widths:
+        ids, score, parameters = run_beam_generate(model, features, encoder_hidden_states, width)
+        stop_reason = beam_stop_reason(ids, parameters)
+        ids_name, score_name = golden_voice.beam_file_names(width)
+        hashes[ids_name] = save(out_dir, ids_name, np.asarray(ids, dtype=np.int64))
+        hashes[score_name] = save(
+            out_dir, score_name, np.asarray([score], dtype=np.float32)
+        )
+        entries[str(width)] = {
+            **parameters,
+            "generated_length": len(ids),
+            "stop_reason": stop_reason,
+        }
+        print(
+            f"beam width {width}: {len(ids)} generated ids, stop {stop_reason}, "
+            f"normalized score {score:.6f}"
+        )
+    return hashes, entries
+
+
+def insert_top_level(provenance: dict, key: str, value) -> dict:
+    """Return ``provenance`` with ``key`` inserted at its sorted position."""
+    if key in provenance:
+        return provenance
+    items = list(provenance.items())
+    index = 0
+    while index < len(items) and items[index][0] < key:
+        index += 1
+    items.insert(index, (key, value))
+    return dict(items)
+
+
+def merge_width_entries(recorded_entries: dict, fresh_entries: dict) -> bool:
+    """Populate or assert one input's per-width beam entries. Returns True
+    when a width's entry was newly recorded; drift stops the run."""
+    changed = False
+    for width, entry in fresh_entries.items():
+        if width in recorded_entries:
+            if recorded_entries[width] != entry:
+                raise SystemExit(
+                    f"regeneration changed the beam reference at width {width}: "
+                    f"{entry!r} != {recorded_entries[width]!r}"
+                )
+        else:
+            recorded_entries[width] = entry
+            changed = True
+    return changed
+
+
+def merge_file_hashes(recorded_hashes: dict, fresh_hashes: dict, names) -> bool:
+    """Populate or assert one hash table's entries for ``names``. Returns
+    True when a name was newly recorded; a hash mismatch stops the run."""
+    changed = False
+    for name in names:
+        if name in recorded_hashes:
+            if recorded_hashes[name] != fresh_hashes[name]:
+                raise SystemExit(
+                    f"regeneration changed {name}: "
+                    f"{fresh_hashes[name]} != {recorded_hashes[name]}"
+                )
+        else:
+            recorded_hashes[name] = fresh_hashes[name]
+            changed = True
+    return changed
+
+
+def merge_beam_section(provenance: dict, input_name: str, entries: dict) -> tuple[dict, bool]:
+    """Populate or assert the provenance's beam section for one input.
+    Returns the (possibly re-keyed) provenance and whether it changed."""
+    changed = False
+    if "beam" not in provenance:
+        provenance = insert_top_level(provenance, "beam", {})
+        changed = True
+    if input_name not in provenance["beam"]:
+        provenance["beam"][input_name] = {}
+        changed = True
+    if merge_width_entries(provenance["beam"][input_name], entries):
+        changed = True
+    return provenance, changed
+
+
+def beam_handoff_check(checkpoint: str, out_dir: str, width: int) -> None:
+    """Run one input at one width both ways and require byte-identical results.
+
+    The mel-in arm lets ``generate`` run the encoder on the committed golden
+    mel; the hand-in arm computes the encoder output once and passes it as
+    ``encoder_outputs=``. A difference in the top beam's ids or its score is
+    a finding: the run stops and never settles it by picking a side.
+    """
+    model = load_model(checkpoint, torch.float32)
+    features = torch.from_numpy(
+        np.load(os.path.join(out_dir, "mel_input_f16.npy"))
+    ).to(torch.float32)
+    with torch.no_grad():
+        encoder_hidden_states = model.get_encoder()(features).last_hidden_state
+    ids_in, score_in, parameters_in = run_beam_generate(model, features, None, width)
+    ids_out, score_out, parameters_out = run_beam_generate(
+        model, features, encoder_hidden_states, width
+    )
+    del model
+    gc.collect()
+
+    ids_identical = ids_in == ids_out
+    score_identical = np.float32(score_in).tobytes() == np.float32(score_out).tobytes()
+    parameters_identical = parameters_in == parameters_out
+    print(f"hand-off check: golden mel at width {width}")
+    print(f"  mel features in : {len(ids_in)} ids, score {score_in!r}")
+    print(f"  encoder handed in: {len(ids_out)} ids, score {score_out!r}")
+    print(f"  effective parameters: {parameters_out}")
+    if not (ids_identical and score_identical and parameters_identical):
+        raise SystemExit(
+            "beam hand-off check failed: the mel-in and encoder-handed-in "
+            "calls disagree; the difference is a finding, not settled here"
+        )
+    print("hand-off check passed: ids, score and parameters byte-identical")
+
+
 def capture_decoder_layers(model, input_ids: torch.Tensor, encoder_hidden_states, output_dir: str, dtype_name: str) -> dict[str, str]:
     """Save the decoder embedding output and each decoder block's output."""
     dtype_dir = Path(output_dir) / dtype_name
@@ -315,7 +546,7 @@ def capture_decoder_layers(model, input_ids: torch.Tensor, encoder_hidden_states
     return hashes
 
 
-def decoder_golden(checkpoint: str, out_dir: str, layers_dir: str | None) -> tuple[dict[str, str], dict, dict[str, dict[str, str]]]:
+def decoder_golden(checkpoint: str, out_dir: str, layers_dir: str | None, widths) -> tuple[dict[str, str], dict, dict[str, dict[str, str]], dict[str, str], dict[str, dict]]:
     """Produce the decoder golden tensors and the recorded decoder facts."""
     encoder_fp32 = np.load(os.path.join(out_dir, "encoder_out_fp32.npy"))
     encoder_f16 = np.load(os.path.join(out_dir, "encoder_out_f16.npy"))
@@ -345,6 +576,10 @@ def decoder_golden(checkpoint: str, out_dir: str, layers_dir: str | None) -> tup
         )
     generated_check = checked[len(DECODER_PREFIX):]
     matches = generated_check == generated_fp32[: len(generated_check)]
+
+    # The beam reference at each width: the committed encoder output (computed
+    # once, above the decoder stage) handed to every decode.
+    beam_hashes, beam_entries = beam_references(model_fp32, features, enc_fp32, out_dir, widths)
 
     input_ids = DECODER_PREFIX + generated_fp32[:DECODER_TARGET_TOKENS]
     input_ids_tensor = torch.tensor([input_ids], dtype=torch.long)
@@ -403,10 +638,10 @@ def decoder_golden(checkpoint: str, out_dir: str, layers_dir: str | None) -> tup
         "generate_matches_manual_prefix": bool(matches),
         "f16_matches_fp32": bool(generated_f16 == generated_fp32),
     }
-    return hashes, meta, layer_hashes
+    return hashes, meta, layer_hashes, beam_hashes, beam_entries
 
 
-def voice_golden(checkpoint: str, out_dir: str, name: str) -> None:
+def voice_golden(checkpoint: str, out_dir: str, name: str, widths) -> None:
     """Regenerate one voice fixture under ``golden/voice/<name>/``.
 
     The committed audio and transcript are the inputs; every array is derived
@@ -497,14 +732,24 @@ def voice_golden(checkpoint: str, out_dir: str, name: str) -> None:
 
     # 3. The fp32 and f16 encoder runs on the committed mel cast up, as the
     #    root set does, and the two greedy decodes through the same
-    #    greedy_decode the root set uses, the encoder states in memory.
+    #    greedy_decode the root set uses, the encoder states in memory. The
+    #    fp32 pass also runs the beam reference at each width: the encoder
+    #    output is computed once per fixture (this pass) and handed to every
+    #    decode at every width.
     generated = {}
+    beam_entries: dict[str, dict] = {}
     for dtype_name, dtype in (("fp32", torch.float32), ("f16", torch.float16)):
         model = load_model(checkpoint, dtype)
         with torch.no_grad():
             cast = mel_loaded.float() if dtype == torch.float32 else mel_loaded.half()
             encoder_states = model.get_encoder()(cast).last_hidden_state
         generated[dtype_name] = greedy_decode(model, encoder_states)
+        if dtype_name == "fp32":
+            # The entry's hash table below covers the saved arrays; only the
+            # beam section's per-width entries are needed here.
+            _, beam_entries = beam_references(
+                model, cast, encoder_states, fixture_dir, widths
+            )
         del model, encoder_states
         gc.collect()
 
@@ -571,11 +816,29 @@ def voice_golden(checkpoint: str, out_dir: str, name: str) -> None:
         provenance["voice"] = {}
         provenance[last_key] = last_value
     voice = provenance["voice"]
+    beam_names = [fname for width in widths for fname in golden_voice.beam_file_names(width)]
     if name in voice:
-        golden_voice.assert_no_drift(voice[name], entry)
+        recorded_entry = voice[name]
+        # The beam reference's arrays and figures: asserted once recorded,
+        # populated on the first run that produces them — the entry's hash
+        # table and the top-level beam section alike.
+        changed = merge_file_hashes(recorded_entry["sha256"], entry["sha256"], beam_names)
+        for filename in beam_names:
+            if filename not in recorded_entry["devices"]:
+                recorded_entry["devices"][filename] = "cpu"
+                changed = True
+        provenance, section_changed = merge_beam_section(provenance, name, beam_entries)
+        changed = changed or section_changed
+        if changed:
+            with open(provenance_path, "w", encoding="utf-8") as handle:
+                json.dump(provenance, handle, indent=2)
+                handle.write("\n")
+            print(f"recorded the beam reference hashes and figures for {name}")
+        golden_voice.assert_no_drift(recorded_entry, entry)
         print(f"regeneration reproduced every recorded hash and figure for {name}")
     else:
         voice[name] = entry
+        provenance, _ = merge_beam_section(provenance, name, beam_entries)
         with open(provenance_path, "w", encoding="utf-8") as handle:
             json.dump(provenance, handle, indent=2)
             handle.write("\n")
@@ -603,15 +866,40 @@ def main() -> None:
         help="regenerate one voice fixture under golden/voice/FIXTURE "
         "(the committed audio and transcript are the inputs)",
     )
+    parser.add_argument(
+        "--width",
+        type=int,
+        nargs="+",
+        metavar="N",
+        default=None,
+        help="beam reference widths (default: the committed widths 5 and 2)",
+    )
+    parser.add_argument(
+        "--beam-handoff-check",
+        action="store_true",
+        help="run the beam hand-off check on the golden mel and exit",
+    )
     args = parser.parse_args()
     if not args.checkpoint:
         raise SystemExit("set WHISPER_CHECKPOINT to the checkpoint directory")
+    if args.width:
+        widths = tuple(dict.fromkeys(args.width))
+    else:
+        widths = golden_voice.BEAM_COMMITTED_WIDTHS
+    for width in widths:
+        if width < 1:
+            raise SystemExit(f"the beam width must be a positive integer, got {width}")
+    if args.beam_handoff_check:
+        if args.voice or args.layers:
+            raise SystemExit("--beam-handoff-check runs the golden mel only; no --voice or --layers")
+        beam_handoff_check(args.checkpoint, args.out, widths[0])
+        return
     if args.voice:
         if args.layers:
             raise SystemExit(
                 "--layers is the root set's; the voice path writes no per-layer arrays"
             )
-        voice_golden(args.checkpoint, args.out, args.voice)
+        voice_golden(args.checkpoint, args.out, args.voice, widths)
         return
     if args.layers:
         layer_path = Path(args.layers).resolve()
@@ -677,14 +965,16 @@ def main() -> None:
     )
 
     # 7. The decoder goldens: the forced token sequence, the teacher-forced logits and
-    # the reference greedy output.
-    decoder_hashes, decoder_meta, decoder_layer_hashes = decoder_golden(
-        args.checkpoint, args.out, args.layers
+    # the reference greedy output, and the beam reference at each width.
+    decoder_hashes, decoder_meta, decoder_layer_hashes, beam_hashes, beam_entries = decoder_golden(
+        args.checkpoint, args.out, args.layers, widths
     )
     hashes.update(decoder_hashes)
+    hashes.update(beam_hashes)
     for kind, tensors in decoder_layer_hashes.items():
         layer_hashes.setdefault(kind, {}).update(tensors)
 
+    beam_names = [fname for width in widths for fname in golden_voice.beam_file_names(width)]
     provenance = {
         "torch": torch.__version__,
         "transformers": transformers.__version__,
@@ -693,9 +983,10 @@ def main() -> None:
         "model_revision": MODEL_REVISION,
         "config_sha256": sha256_file(os.path.join(args.checkpoint, "config.json")),
         "seeds": {"mel": MEL_SEED, "waveform": WAVEFORM_SEED},
-        "devices": {name: "cpu" for name in TENSORS},
+        "devices": {name: "cpu" for name in (*TENSORS, *beam_names)},
         "decoder": decoder_meta,
         "sha256": hashes,
+        "beam": {BEAM_ROOT_INPUT: beam_entries},
     }
 
     if args.layers:
@@ -761,21 +1052,35 @@ def main() -> None:
                 raise SystemExit(
                     f"regeneration changed {name}: {hashes[name]} != {recorded['sha256'].get(name)}"
                 )
+        # The beam reference: asserted once recorded, populated on the first
+        # run that produces it — the hash table, the devices and the beam
+        # section alike. Only this input's own entries are touched, so the
+        # voice entries the voice commands recorded stand as they are.
+        changed = merge_file_hashes(recorded["sha256"], hashes, beam_names)
+        for name in beam_names:
+            if name not in recorded["devices"]:
+                recorded["devices"][name] = "cpu"
+                changed = True
+        recorded, section_changed = merge_beam_section(recorded, BEAM_ROOT_INPUT, beam_entries)
+        changed = changed or section_changed
         if "config_sha256" in recorded:
             if recorded["config_sha256"] != provenance["config_sha256"]:
                 raise SystemExit(
                     "regeneration changed config_sha256: "
                     f"{provenance['config_sha256']} != {recorded['config_sha256']}"
                 )
-            print("regeneration reproduced every recorded sha256")
         else:
             # The field was added after the fixture was first committed; the
             # regeneration populates it here and asserts it on every later run.
             recorded["config_sha256"] = provenance["config_sha256"]
+            changed = True
+        if changed:
             with open(provenance_path, "w", encoding="utf-8") as handle:
                 json.dump(recorded, handle, indent=2, sort_keys=True)
                 handle.write("\n")
-            print(f"regeneration populated config_sha256 {provenance['config_sha256']}")
+            print("regeneration recorded the beam reference and any new fields")
+        else:
+            print("regeneration reproduced every recorded sha256")
     else:
         with open(provenance_path, "w", encoding="utf-8") as handle:
             json.dump(provenance, handle, indent=2, sort_keys=True)
