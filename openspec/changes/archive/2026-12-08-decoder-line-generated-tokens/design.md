@@ -7,7 +7,7 @@ the open questions. Requirements and scenarios live in the delta under
 delta is the whole of it, and the first record to satisfy the delta is already on
 `main`.
 
-Engine facts are read at `main` `6d53bcfdc26a` (the change's base). The baseline
+Engine facts are read at `main` `bc1d63b6d820` (the change's base). The baseline
 library facts are read at CTranslate2 4.8.2 in the baseline image the runner
 uses. Stack paths below are cited by their crate-relative path, never by a local
 clone. Raw captures are not published; every figure re-derived from them stands
@@ -51,7 +51,7 @@ the worst case for a 30-second window.
   baseline repetition times match the record's direct-launch decoder-line table
   byte for byte.
 - **Session of 2026-12-08** (the fused-LayerNorm record, engine commit
-  `1e995d5bf52381b2e629ec3342267d90db03a465`): candidate generated **444 in every
+  `bddb4950425d25cb5037053a65232bfad8acd233`): candidate generated **444 in every
   repetition**; baseline generated **221, 224, 224, 224, 224**. — VERIFIED,
   re-derived from the session's raw JSONL `timing` records' `generated` field
   (the raw is not published); the repetition times match the record's

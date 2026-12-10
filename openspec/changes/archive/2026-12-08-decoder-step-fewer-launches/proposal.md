@@ -3,7 +3,7 @@
 ## Why
 
 The decoder's generated-token step is bound by host work, not by its kernels.
-A dispatch-cost profile measured on 2026-12-06 (engine `main` at `d76acb398581`,
+A dispatch-cost profile measured on 2026-12-06 (engine `main` at `39181f58fb0e`,
 the release `whisper-rtf` binary built by the crate's documented command with
 autotune off, the candidate arm alone — no baseline was started, so no ratio was
 measured in that session — inside a 12 GiB cgroup under the crate's process-tree

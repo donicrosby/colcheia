@@ -19,7 +19,7 @@ or ASSUMED with the action that would settle it.
 Fourteen compile-time constants name this checkpoint's dimensions across four
 source files, the harnesses and the crate's public surface; they are listed in
 the proposal's inventory and re-derived against `main` at
-`4b39d3d96e02c5c88e324583faf5150c1b9e7bbc` (this change's base). The change
+`23978d61639b27482d43887b94fe904c0af20a51` (this change's base). The change
 replaces each with a field of a configuration record, adds a validation step
 that cross-checks the record against the safetensors header, and refuses
 fields the engine does not build.

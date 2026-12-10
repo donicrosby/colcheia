@@ -8,7 +8,7 @@ this file describes landed code.
 Pins at design time: burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`, cubecl
 `1f933c32852973c052e2eac3ae08eb62235aa725`, cubek
 `736edc96064e5a5e8ac3cd19d47dd41dfef842dd`, as recorded in `AGENTS.md`. Engine
-facts are read at `main` `441a0b8`. The two runs compared are the numerics guard's
+facts are read at `main` `3241afa`. The two runs compared are the numerics guard's
 fused-LayerNorm run (2026-12-07) and the previous build's composed-LayerNorm run
 (2026-12-05), same fixture, same device, autotune off, the release `whisper-conform`
 binary. Neither run's raw arrays are published; the figures stand here with their
@@ -112,7 +112,7 @@ cites the record); this re-derivation is the restatement's own confirmation.
   run compared above. — VERIFIED, the record's "Decoder cache-oracle restatement
   (2026-12-04)".
 
-### The oracle as code (VERIFIED, read at main 441a0b8)
+### The oracle as code (VERIFIED, read at main 3241afa)
 
 - `decoder_cache_identity` (`crates/colcheia-whisper/src/bin/conform.rs:811`) runs the
   two bitwise controls and the regression bound. Its doc comment (lines 802–810) states

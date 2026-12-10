@@ -108,7 +108,7 @@ record item's gate names the text the record must carry.
   launch accounting of a beam step is recorded beside the greedy step's 132.2
   kernel launches per forward (`crates/colcheia-whisper/results/rtf.md`,
   "Decoder line on the voice fixtures (2026-12-09)", :1248-1252 and
-  :1305-1309, the engine at commit `1fc0f1edaca3b2fa460982ab9642ed73ad70d15d`)
+  :1305-1309, the engine at commit `1493af744776e4e5a9128d3e5d83a889dac82dcf`)
   once the loop runs on the device. Gate: `git grep -n 'launches per beam forward' main -- crates/colcheia-whisper/results/conformance.md`
   (exit 1 today; the beam record's launch accounting, written by the device
   stage).

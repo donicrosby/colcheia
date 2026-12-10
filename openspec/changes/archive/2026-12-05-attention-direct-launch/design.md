@@ -9,7 +9,7 @@ Pins at design time: burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`, cubecl
 `1f933c32852973c052e2eac3ae08eb62235aa725`, cubek
 `736edc96064e5a5e8ac3cd19d47dd41dfef842dd`, as recorded in `AGENTS.md`.
 Every external fact below was read at the named pin in the upstream repository
-it names; the engine facts were read at `main` (`658f725`). The measured basis
+it names; the engine facts were read at `main` (`a1be997`). The measured basis
 is a measurement, not a source read: its conditions and date stand beside its
 figures, and no second party has re-measured it on the device.
 
@@ -184,7 +184,7 @@ decline path and its observation, which the patches do not have.
   every setting with its default first and launches at one — VERIFIED,
   `crates/cubek-attention/src/kernels/candidate.rs:29-40, 59-68`.
 
-### The engine at `main` (`658f725`)
+### The engine at `main` (`a1be997`)
 
 - The encoder call site passes `is_causal: false` and no scale (the standard
   `1 / sqrt(head_dim)` applies); the decoder pre-scales the query by

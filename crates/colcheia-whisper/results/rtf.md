@@ -917,7 +917,7 @@ This section is the change's record: the decoder line and the encoder line
 re-measured under the protocol the rest of this document uses — the
 release-built `whisper-rtf` (`--no-default-features`, the autotune-off build
 every figure here is taken on) at engine commit
-`1e995d5bf52381b2e629ec3342267d90db03a465` (release `whisper-rtf` SHA-256
+`bddb4950425d25cb5037053a65232bfad8acd233` (release `whisper-rtf` SHA-256
 `77a33b069c5c4c542119d9dd304a59ab07d002bbc4a1fa48788836b49e93c0ad`), ten
 warm-ups and five timed repetitions per arm interleaved with the
 same-session CTranslate2 baseline, the quiet window awaited behind the
@@ -1154,7 +1154,7 @@ voice fixtures under the measurement spec: ten warm-up decodes per arm, five
 interleaved timed repetitions, the quiet window, the co-tenant snapshots, the
 per-repetition watchdogs, the decline counts and the launch accounting. One
 run per fixture, batch 1, autotune off, the engine at commit
-`1fc0f1edaca3b2fa460982ab9642ed73ad70d15d` (the fused LayerNorm, the
+`1493af744776e4e5a9128d3e5d83a889dac82dcf` (the fused LayerNorm, the
 direct-launch attention), the release `whisper-rtf` binary
 (sha256 `4452918cf77173281dd6eabf05a84f657f8e0ed90374957907132e5e140a830a`)
 in the candidate image (HIP 7.13.99004 on the engine's loader path; the

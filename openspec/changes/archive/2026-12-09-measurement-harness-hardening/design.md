@@ -1,6 +1,6 @@
 # Design: `measurement-harness-hardening`
 
-All line numbers are `main` at this change's base, `2c704bb` (2026-12-09).
+All line numbers are `main` at this change's base, `8ebef03` (2026-12-09).
 Every external-behaviour claim is marked VERIFIED (source named, read at a
 tag, commit or dated record) or ASSUMED (with what would settle it).
 
@@ -92,7 +92,7 @@ engine, or to a committed record (`results/rtf.md`, `results/conformance.md`);
 a device run; a new dependency; timing the baseline's decoder on its own, or
 its batch 16 — both stay named as not measured.
 
-## Facts re-run (2026-12-09, base `2c704bb`)
+## Facts re-run (2026-12-09, base `8ebef03`)
 
 Every command below was re-run on the day this change was authored; each
 printed what the establishing record said. Nothing was not reproduced.
@@ -345,7 +345,7 @@ session's edge.
 ### The field inventory
 
 Every field the runner reads from each reply, the line that emits it, and
-whether a contract test pins the pair today (lines at base `2c704bb`;
+whether a contract test pins the pair today (lines at base `8ebef03`;
 "runner" = `scripts/run_rtf_measurement.py`, "baseline" =
 `scripts/rtf_baseline.py`, "rtf.rs" = `src/bin/rtf.rs`). "Reader-only" means
 a host test feeds a hand-written dict, not the writer's output;

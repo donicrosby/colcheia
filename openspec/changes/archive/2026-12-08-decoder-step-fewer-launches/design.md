@@ -10,7 +10,7 @@ landed code.
 Pins at design time: burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`, cubecl
 `1f933c32852973c052e2eac3ae08eb62235aa725`, cubek
 `736edc96064e5a5e8ac3cd19d47dd41dfef842dd`, as recorded in `AGENTS.md`. Engine
-facts are read at `main` `d76acb398581d890329a55bcd36478606c398dbf`. Stack paths
+facts are read at `main` `39181f58fb0ee1b70b7f79cbf7bcb9614b8f45d1`. Stack paths
 below are cited by their crate-relative path at the pin, never by a local clone.
 
 ## Context
@@ -30,7 +30,7 @@ is untouched.
 
 ### Measured (the dispatch-cost profile and step map, 2026-12-06)
 
-Conditions, one line: engine `main` at `d76acb398581`, the release `whisper-rtf`
+Conditions, one line: engine `main` at `39181f58fb0e`, the release `whisper-rtf`
 binary built by the crate's documented command in the pinned ROCm image with
 autotune off, the candidate arm alone (no CTranslate2 baseline started, so no ratio
 measured that session), the 12 GiB cgroup and the crate's process-tree probe as the
@@ -151,7 +151,7 @@ here with their conditions and date.
   instead of uploading — VERIFIED,
   `crates/burn-cubecl/src/kernel/attention/tile.rs:161-168` at burn `b4c723732`.
 
-### Engine facts (VERIFIED at main d76acb398581)
+### Engine facts (VERIFIED at main 39181f58fb0e)
 
 - The thirteen call sites and their parameter modules: `decoder/block.rs:56,63,73`
   (three a block) and `decoder.rs:143` (the final norm); the modules are initialized

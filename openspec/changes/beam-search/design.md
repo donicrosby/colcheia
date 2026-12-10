@@ -2,7 +2,7 @@
 
 Beam search was designed with the decoder and never built. This file carries
 that design, re-grounded on 2026-12-09 against the engine at commit
-`a7f9e5c887f5487f0316b97c766ed0c1477769e3` and against the reference library
+`d61128bc4d69a7b62eeb0f4ede638bdaf6a75feb` and against the reference library
 read at the pinned image: the facts with their sources, the decisions with
 their reasons, the alternatives discarded, the risks, and the open questions
 the reference read has now resolved. The search algorithm is model-independent
@@ -123,7 +123,7 @@ fixtures — stays as the main specs record it.
   (2026-12-09)": 11 369 launches over 86 forwards on the human clip
   (:1248-1252) and 10 709 over 81 on the synthesized passage (:1305-1309), the
   per-token medians at :1208 and :1267, the engine at commit
-  `1fc0f1edaca3b2fa460982ab9642ed73ad70d15d`, release build, autotune off. The
+  `1493af744776e4e5a9128d3e5d83a889dac82dcf`, release build, autotune off. The
   step is launch-bound, not arithmetic-bound.
 - The vocabulary is 51 866 tokens — VERIFIED, the configuration record's
   `vocab_size` (`crates/colcheia-whisper/src/config.rs:832`) and the golden
@@ -379,7 +379,7 @@ The reasoning is the record's: the decode step is launch-bound — 132.2 kernel
 launches per forward at a decoder median of 2.9333 ms a token (the human clip,
 `results/rtf.md:1208`, launches :1248-1252) and 2.9589 ms (the synthesized
 passage, :1267, launches :1305-1309), "Decoder line on the voice fixtures
-(2026-12-09)", engine commit `1fc0f1edaca3b2fa460982ab9642ed73ad70d15d`. The
+(2026-12-09)", engine commit `1493af744776e4e5a9128d3e5d83a889dac82dcf`. The
 greedy loop reads back one full vocabulary row per step (51 866 f32 values,
 207 464 bytes) and selects on the host; at width 5 the full score matrix would
 be 1 037 320 bytes a step, five times that transfer plus O(num_beams ×
