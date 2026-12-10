@@ -44,17 +44,17 @@ the prefix beam's candidates MAY compete.
 #### Scenario: Expansion width and cumulative scoring
 - **WHEN** a step expands five beams over synthetic per-beam candidate lists
 - **THEN** ten candidates are kept across all beams together and each candidate's score is its parent's cumulative sum plus its log-softmax
-- Proved by: the crate's host-side unit test (planned; not built)
+- Proved by: the crate's host unit tests `width_2_selects_across_beams_by_cumulative_score` and `width_5_expands_and_prunes`
 
 #### Scenario: First step competes only the prefix beam
 - **WHEN** the first generated step runs after the prefix
 - **THEN** only the prefix beam's candidates are eligible, the other beams' scores initialized so they cannot win
-- Proved by: the crate's host-side unit test (planned; not built)
+- Proved by: the crate's host unit tests `first_step_only_prefix_beam_competes`
 
 #### Scenario: The per-beam reduction keeps the global pool
 - **WHEN** each beam's vocabulary is reduced to its best `2 * num_beams` candidates before the global selection
 - **THEN** the kept set equals the global top `2 * num_beams` over the unreduced rows, since no candidate outside its own beam's best `2 * num_beams` can rank among the best `2 * num_beams` over all beams
-- Proved by: the crate's host-side unit test (planned; not built)
+- Proved by: the crate's host unit tests `per_beam_reduction_keeps_the_global_pool`
 
 ### Requirement: Beam search normalizes a finished beam's score by its generated length
 
@@ -67,7 +67,7 @@ and the top beam MUST be chosen by the normalized score.
 #### Scenario: Length normalization
 - **WHEN** two finished beams have raw sums −10 over 4 generated tokens and −9 over 6 generated tokens with `length_penalty` 1.0
 - **THEN** their normalized scores are −2.5 and −1.5 and the second is the top beam
-- Proved by: the crate's host-side unit test (planned; not built)
+- Proved by: the crate's host unit tests `length_normalization_divides_by_generated_length`
 
 ### Requirement: Beam search prunes to num_beams and moves completed beams to the finished set
 
@@ -81,12 +81,12 @@ token sequences included.
 #### Scenario: Completion and refill
 - **WHEN** two candidates emit the end token at one step
 - **THEN** both leave the active set, the active set is refilled to `num_beams` from the remaining candidates, and each candidate ranked in the step's top `num_beams` joins the finished set
-- Proved by: the crate's host-side unit test (planned; not built)
+- Proved by: the crate's host unit tests `candidate_ending_early_leaves_the_active_set` and `refill_short_of_width_pads_dead_slots`
 
 #### Scenario: Duplicate sequences are kept
 - **WHEN** two beams converge to the same token sequence and both finish
 - **THEN** the finished set holds both entries, as the reference's live beam path keeps them
-- Proved by: the crate's host-side unit test (planned; not built)
+- Proved by: the crate's host unit tests `finished_set_keeps_duplicates`
 
 ### Requirement: Beam search stops when no alive beam can improve the finished set or every candidate hits the cap
 
@@ -100,12 +100,12 @@ returned, or the best active beam when none finished.
 #### Scenario: Length cap without a completion
 - **WHEN** no beam emits the end token before the 448-position cap
 - **THEN** decoding stops at the cap and the top beam is chosen among the capped hypotheses
-- Proved by: the crate's host-side unit test (planned; not built)
+- Proved by: the crate's host unit tests `length_cap_without_completion_stops_at_the_cap`
 
 #### Scenario: The stop heuristic fires with beams still alive
 - **WHEN** `num_beams` hypotheses have finished and the best alive beam's normalized bound is at or below the worst finished normalized score
 - **THEN** the loop stops although alive beams remain
-- Proved by: the crate's host-side unit test (planned; not built)
+- Proved by: the crate's host unit tests `stop_heuristic_fires_with_beams_alive`
 
 ### Requirement: Beam search applies the greedy loop's per-token suppressions
 
@@ -207,7 +207,7 @@ and tests MUST NOT name a model.
 #### Scenario: Host tests with synthetic scores
 - **WHEN** the crate's host tests run at widths 1, 2, 5 and 8 with synthetic scores, no model and no device
 - **THEN** they pass, `cargo tree -p colcheia-beam-search` lists no tensor library, and a source scan of the crate names no model
-- Proved by: `cargo test -p colcheia-beam-search`, `cargo tree -p colcheia-beam-search` and the source scan in the pinned build image (planned; not built)
+- Proved by: `cargo test -p colcheia-beam-search`, `cargo tree -p colcheia-beam-search` and the source scan in the pinned build image
 
 ### Requirement: The beam width is a caller argument at every layer
 
