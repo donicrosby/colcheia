@@ -27,8 +27,8 @@ with start, end and text.
 
 #### Scenario: The device run on the committed voice fixtures
 - **WHEN** the entry point runs on each committed voice fixture's audio in the documented device invocation after every piece's golden passes
-- **THEN** its segments' texts equal the fixture's timestamped reference texts and its restored times equal the reference segments' times mapped through the library's silence map on the library's chunks, recorded in the conformance record
-- Proved by: the device conformance record's long-form section (planned; not built)
+- **THEN** for each window the windowing goldens commit for that fixture, the window's decode post-prefix tokens equal that window's timestamped reference ids token for token and its segments' texts equal that window reference's paired segment texts, and its restored start and end times equal that window reference's window-relative segment times carried through the silence map of the window's chunks — both sides applying the one map to equal window-relative times; a fixture yielding more than one window is compared window by window and its returned segments equal the per-window restored references concatenated in recording order; recorded in the conformance record
+- Proved by: the device conformance record's long-form section against the set's `decoder_timestamped_windows.json` and `decoder_timestamped_windows_restored.json` (planned; not built)
 
 ### Requirement: The long-form path takes its options as explicit inputs
 

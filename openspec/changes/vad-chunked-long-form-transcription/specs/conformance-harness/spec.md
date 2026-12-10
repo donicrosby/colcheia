@@ -5,12 +5,12 @@
 ### Requirement: Voice fixtures carry a human recording and a synthesized passage in the golden discipline
 
 The golden directory SHALL carry three voice fixture sets: a public-domain
-human recording with its transcript, a passage synthesized by Kokoro whose
-input text is its transcript, and a window cut from that recording where
-the reference's beam decode differs from its greedy decode. Each SHALL carry
-the audio, frontend mel, the fp32 greedy reference ending at the end token,
-the fp32/f16 agreement, the fp32 timestamped greedy reference with its
-paired segments, and the transcript with its sha256.
+human recording, a Kokoro-synthesized passage whose input text is its
+transcript, and a window cut from that recording whose beam and greedy
+references differ. Each SHALL carry its audio, frontend mel, its fp32 greedy
+reference, its f16 agreement and beam references, its fp32 timestamped greedy
+reference with paired segments, its per-window timestamped references with
+restored times, and its transcript with sha256.
 
 #### Scenario: The two sets and their committed files
 - **WHEN** the voice fixtures are inspected
@@ -25,8 +25,15 @@ paired segments, and the transcript with its sha256.
   `decoder_timestamped_fp32.npy` (the reference's post-prefix timestamped
   greedy ids at fp32, including the end token when emitted),
   `decoder_timestamped_segments.json` (the reference's paired segments:
-  start, end, text and tokens) and `transcript.txt`; the window set holds
-  besides `waveform_f32.npy`, `frontend_logmel_fp32.npy` and
+  start, end, text and tokens), `decoder_timestamped_windows.json` (per
+  window, in order: the cut's chunk sample bounds in the fixture audio, the
+  reference's post-prefix timestamped greedy ids including the end token when
+  emitted, the stop reason, and the paired segments with window-relative
+  start, end, text and tokens) and `decoder_timestamped_windows_restored.json`
+  (per window, the reference's paired segments with start and end carried
+  through the installed library's silence map over the window's chunks — the
+  expected recording-time segments), and `transcript.txt`; the window set
+  holds besides `waveform_f32.npy`, `frontend_logmel_fp32.npy` and
   `frontend_logmel_fp64.npy` for the short-frontend comparison
 - Proved by: `golden/voice/` and `golden/PROVENANCE.json`; the extended
   inventory check in `test_golden_voice.py` (planned; not built)

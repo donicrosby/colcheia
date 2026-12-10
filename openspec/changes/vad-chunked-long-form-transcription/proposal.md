@@ -45,8 +45,12 @@ builds one at a time.
 - A long-form entry point composing the pieces: recording in, ordered
   segments out, each with its start, end and text in recording time.
 - Conformance fixtures and sub-tests: each voice fixture set gains the
-  reference's timestamped greedy decode at fp32 with its paired segments; a
-  timestamped-decode sub-test runs against each set; a short-frontend
+  reference's timestamped greedy decode at fp32 with its paired segments, and
+  per-window timestamped references — the reference's decode of each speech
+  window the windowing goldens cut for that fixture, with its segments'
+  recording times restored by the library's silence map; a timestamped-decode
+  sub-test runs against each set's whole-fixture reference; the long-form
+  device comparison runs against the per-window references; a short-frontend
   sub-test compares the whole log-mel including the padding region.
 
 ## Capabilities touched
@@ -104,10 +108,11 @@ Each names what is therefore not claimed:
   initial-timestamp bound, the preprocessor record's sample window), frontend
   (waveform padding), conformance binary (two new sub-tests) and golden
   generator (timestamped references, the window set's frontend arrays).
-- Fixtures: each voice fixture set gains timestamped reference arrays; the
-  detector and windowing crates carry their own golden inputs and oracle
-  dumps. Every new fixture's bytes are measured when it is generated, never
-  named before.
+- Fixtures: each voice fixture set gains timestamped reference arrays and
+  per-window timestamped references with their restored recording-time
+  segments; the detector and windowing crates carry their own golden inputs
+  and oracle dumps. Every new fixture's bytes are measured when it is
+  generated, never named before.
 - This change is documents only: no Rust is written, nothing under `crates/`
   changes, nothing is built and no container runs until its tasks are cut
   into later work.

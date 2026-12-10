@@ -107,7 +107,10 @@ fixture's bytes are measured when generated, never named before.
   probability dumps, chunk lists, window metadata and restored times with
   provenance (image digest, library versions, input sha256s). Host golden
   tests compare the crate's three stages against the committed outputs,
-  including a boundary-exact end time. Measure every committed byte at
+  including a boundary-exact end time. The chunk lists committed for the
+  three voice fixture audios are the cut the voice-fixture timestamped
+  goldens consume to build their per-window references; that task runs after
+  this one. Measure every committed byte at
   generation. Clears the windowing golden proof markers. Gate:
   `git cat-file -e main:crates/colcheia-speech-windowing/scripts/generate_golden.py`
   (exit 128 today) and `git grep -n 'chunks_match_installed_library' main -- crates/colcheia-speech-windowing`
@@ -158,28 +161,50 @@ fixture's bytes are measured when generated, never named before.
   `git grep -n 'transcribe_long_form' main -- crates/colcheia-whisper/src`
   (exit 1 today); `cargo test -p colcheia-whisper --lib` passes at the tip.
 
-## Voice-fixture timestamped goldens — processor-only container in the reference image
+## Voice-fixture timestamped goldens — processor-only containers in the reference and baseline images
 
 - [ ] Extend the voice path of `crates/colcheia-whisper/scripts/make_golden.py`
   and `scripts/golden_voice.py`: for each of the three voice fixture sets run
   the reference's timestamped greedy decode at fp32 (`return_timestamps=True`,
   `language="en"`, `task="transcribe"`, `do_sample=False`, `num_beams=1`,
-  `return_dict_in_generate=True`) and commit `decoder_timestamped_fp32.npy`
-  (the post-prefix generated ids including the end token when emitted) and
-  `decoder_timestamped_segments.json` (the reference's paired segments:
-  start, end, text, tokens); for the window set also commit
-  `waveform_f32.npy`, `frontend_logmel_fp32.npy` and `frontend_logmel_fp64.npy`
-  derived from its committed audio. Extend the provenance (per-array sha256s,
-  the timestamped prompt, each set's stop reason) and the inventory and hash
-  tables in `scripts/tests/test_golden_voice.py`. The timestamped reference
-  is recorded as the reference's own output, not re-accepted under the
-  no-timestamps coverage rule. Measure every committed byte at generation.
-  The scripts suite is this task's gate twice:
+  `return_dict_in_generate=True`) on the set's whole committed audio and
+  commit `decoder_timestamped_fp32.npy` (the post-prefix generated ids
+  including the end token when emitted) and `decoder_timestamped_segments.json`
+  (the reference's paired segments: start, end, text, tokens) — the oracle of
+  the decoder-timestamped sub-test alone. Then build the per-window references
+  the long-form comparison reads: read the chunk lists and window metadata the
+  windowing goldens committed for that fixture audio (that task runs before
+  this one), cut each window's samples from the committed fixture audio by its
+  chunk boundaries (the concatenation of `audio[start:end]` over the window's
+  chunks, the collector's own cut), and run the same timestamped greedy decode
+  on each window's samples — the reference's waveform padding to `n_samples`
+  applies as it does to the whole fixture. Commit
+  `decoder_timestamped_windows.json` (per window, in order: the cut's chunk
+  sample bounds, the post-prefix ids including the end token when emitted, the
+  stop reason, and the paired segments with window-relative start, end, text
+  and tokens). In the baseline image, apply the installed library's
+  `restore_speech_timestamps` to those window-level segments over the window's
+  chunks and commit `decoder_timestamped_windows_restored.json` (per window,
+  the expected recording-time segments). A fixture whose windows are not the
+  whole fixture is the normal case, not an exception; the human clip's single
+  window is a proper cut of its audio (the design carries the measured cut).
+  For the window set also commit `waveform_f32.npy`, `frontend_logmel_fp32.npy`
+  and `frontend_logmel_fp64.npy` derived from its committed audio. Extend the
+  provenance (per-file sha256s, the timestamped prompt, each set's and each
+  window's stop reason, both image digests and library versions, the sha256 of
+  the chunk list each window was cut by) and the inventory and hash tables in
+  `scripts/tests/test_golden_voice.py`. The timestamped references are recorded
+  as the reference's own output, not re-accepted under the no-timestamps
+  coverage rule. The number of windows each of the other two fixtures yields,
+  and whether a window equals its whole fixture, is ASSUMED until the windowing
+  goldens commit their chunk lists; that task settles it. Measure every
+  committed byte at generation. The scripts suite is this task's gate twice:
   `python3 -B -m unittest discover -s crates/colcheia-whisper/scripts/tests`
   on `main` before the build (if it does not pass there, report that first)
   and at the tip, run in the sandbox where `docker` is on the PATH. Clears
   the conformance-harness delta's fixture proof markers. Gate:
   `git grep -n 'decoder_timestamped_fp32' main -- crates/colcheia-whisper/scripts`
+  (exit 1 today), `git grep -n 'decoder_timestamped_windows' main -- crates/colcheia-whisper/scripts`
   (exit 1 today) and the suite reads OK at the tip.
 
 ## Conformance sub-tests — host wiring, no device
@@ -216,7 +241,10 @@ fixture's bytes are measured when generated, never named before.
   `crates/colcheia-whisper/results/conformance.md` (appended, never written
   over an earlier section) carrying each sub-test's summary, the detector's
   measured differences, the padding-region difference, the long-form
-  segments against the restored reference times, and the deviations. No
+  per-window token identity against `decoder_timestamped_windows.json` and
+  its restored recording-time segments against
+  `decoder_timestamped_windows_restored.json` (window by window, concatenated
+  in recording order for a multi-window fixture), and the deviations. No
   timing figure is taken. Clears the device proof markers of every delta.
   Gate (the record's text, not a run):
   `git grep -n 'Timestamped decode conformance' main -- crates/colcheia-whisper/results/conformance.md`

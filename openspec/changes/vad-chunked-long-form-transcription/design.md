@@ -476,7 +476,7 @@ Answer: a greedy decode with timestamps on CAN come out differently from the
 two libraries on some input, because the length bounds differ. CTranslate2
 caps generation at `min(max_length/2, max_length − start_step)` = 224
 positions (`src/models/whisper.cc:303`, `get_max_step`
-`src/decoding.cc:359-374`), where the reference allows 445 generated tokens
+`src/decoding.cc:359-375`), where the reference allows 445 generated tokens
 (448 total less the three-token prompt). Any input whose timestamped greedy
 decode runs past 224 generated tokens before the end token therefore differs:
 CTranslate2 truncates, the reference continues. The committed golden mel's
@@ -567,7 +567,101 @@ the map's restored times. The end-to-end disagreement between VAD-boundary
 times and timestamp-token times (the two granularities, 32 ms frames versus
 20 ms tokens) is not measured; this change keeps the timestamp tokens as the
 segment times and the VAD boundaries only as the window cuts, so the
-disagreement does not enter the output.
+disagreement does not enter the output segments themselves. It does enter the
+conformance comparison: the comparison is where the two timelines meet,
+because a restored recording time is a window-relative timestamp time plus
+the silence the VAD boundaries dropped. The oracle is therefore the
+reference's decode of the same windows with its times carried through the
+same silence map, never the whole-fixture decode (6.1).
+
+### 6.1 The long-form oracle decodes the windows the engine decodes
+
+The whole-fixture timestamped reference cannot be the long-form oracle.
+The engine decodes the speech windows, not the whole recording, and on the
+human clip the window is a proper cut of the clip. Both consequences below
+are confirmed at the pins.
+
+VERIFIED — the installed library's own output on the human voice fixture
+(397600 samples, 24.85 s), default `VadOptions`, measured 2026-12-10 in the
+baseline image: one speech chunk start 3328 end 397600, and
+`collect_chunks(max_duration=30)` yields one window of 394272 samples at
+offset 0. The window is `audio[3328:397600]` — VERIFIED `collect_chunks`
+concatenates `audio[chunk.start:chunk.end]` (`faster_whisper/vad.py:225-231`
+at tag v1.2.1). So the engine decodes 394272 samples beginning at 0.208 s
+where the whole-fixture reference decodes 397600 samples from zero: two
+different inputs, whose texts need not be equal and whose equality no
+implementation can cause.
+
+VERIFIED — a restored recording time can never equal a whole-fixture
+reference time. A window-relative segment time is `(token − timestamp_begin)
+× 0.02` (section 4), a multiple of 0.02. The silence before the one chunk is
+3328 / 16000 = 0.208 s. The library's restore is
+`round(total_silence_before + time, 2)` (`SpeechTimestampsMap.get_original_time`,
+`faster_whisper/vad.py:265-275`, the accumulated silence `:258-263`;
+`restore_speech_timestamps`, `faster_whisper/transcribe.py:1844-1870`, all at
+tag v1.2.1). A restored time is therefore `round(k × 0.02 + 0.208, 2)` — an
+odd multiple of 0.01 (arithmetic: 20k + 208 ms rounds to 20k + 210 ms =
+10 × (2k + 21) ms) — while a whole-fixture reference time is an even multiple
+of 0.01. Over k = 0..1500 none collide (arithmetic on the archived chunk).
+Example: window-relative 1.20 restores to 1.41; the whole-fixture grid offers
+1.40 or 1.42. The phrase "the reference segments' times mapped through the
+library's silence map" named a map that does not apply: the whole-fixture
+times are already on the fixture timeline, and the map takes window-relative
+(concatenated-speech) times.
+
+Decision: the long-form oracle is built the way the engine works. Per voice
+fixture and per window, the numeric reference's timestamped greedy decode of
+that window's audio — the same samples the engine feeds, cut by the chunk
+list the windowing goldens commit for that fixture — compared token for
+token; and the expected recording-time segments are that window-level
+reference's segments carried through the silence map of the window's chunks.
+Both sides apply one map to equal window-relative times, so exact equality
+is the right demand and a wrong cut, a wrong chunk or a wrong map fails it.
+The whole-fixture reference (`decoder_timestamped_fp32.npy`,
+`decoder_timestamped_segments.json`) stays the oracle of the
+decoder-timestamped sub-test alone.
+
+The committed files (named in the conformance-harness delta):
+`decoder_timestamped_windows.json` carries, per window in order, the cut's
+chunk sample bounds in the fixture audio, the reference's post-prefix ids
+(including the end token when emitted), the stop reason, and the paired
+segments with window-relative start, end, text and tokens.
+`decoder_timestamped_windows_restored.json` carries, per window, those
+segments' start and end carried through the installed library's
+`restore_speech_timestamps` over the window's chunks — the expected
+recording-time segments. The restore runs in the baseline image on the
+committed window-level segments, so the oracle's map is the library's own
+function, not a reimplementation; the reference decode runs in the reference
+image. The generator reads the chunk lists the windowing goldens committed
+(that task runs first), cuts each window from the committed fixture audio,
+and records both images' digests and versions and the chunk list's sha256 in
+the provenance. A fixture yielding more than one window is compared window by
+window, and its returned segments equal the per-window restored references
+concatenated in recording order.
+
+ASSUMED — the chunk lists of the other two voice fixtures (the synthesized
+passage and the window cut) are not committed at this writing; the windowing
+goldens task commits them, and the number of windows each yields and whether
+a window equals its whole fixture is settled by that task. The human clip's
+single window is the measured case above. The window-level decodes of all
+three fixtures are not measured; the generator records each window's ids,
+stop reason and paired segments when it runs.
+
+Discarded alternatives:
+- The whole-fixture reference as the long-form oracle: the input and
+  time-grid mismatch above — a different input and a grid that can never
+  coincide.
+- Computing the expected restored times with a generator-side
+  reimplementation of the map, or applying the windowing crate's own map to
+  the reference times at comparison time: both would let a map defect cancel
+  out of the long-form comparison (the crate under test supplying the
+  oracle's map). Running the installed library's own restore keeps the oracle
+  independent of the implementation; the windowing crate's map is proven
+  against that same library separately (3.1).
+- Per-window `.npy`/`.json` pairs instead of one JSON per set: the window
+  count depends on a chunk list not yet committed, and the ids are small; one
+  JSON per set keeps a single inventory line, and the segments already carry
+  their tokens.
 
 ## 7. Weights are an operator-supplied input
 
@@ -653,12 +747,16 @@ collector and silence map (section 3, at tag v1.2.1); the service's call
 pairing and parameters (section 4, at 4.57.3 in the pinned image and the
 2026-12-10 probes); CTranslate2's rules and length bound (4.1, at tag
 v4.8.2); the reference's waveform padding and the measured padding constant
-(section 5); the licence statements as statements (section 7).
+(section 5); the long-form window-versus-whole input difference and the
+restored-time grid (6.1, at tag v1.2.1 and the 2026-12-10 probe); the licence
+statements as statements (section 7).
 
 ASSUMED, with what settles them: the tinygrad form's numeric agreement (the
 port's first golden); the baseline file's effective framing (its numeric
 golden against the installed detector); the port's own numerics (the same
-goldens — nothing is built by this change). Not measured: the detector's
-device cost, the long-form path's speed, the new fixtures' bytes, the
-timestamped decodes of the golden mel and the two other voice sets, and the
-end-to-end VAD-versus-timestamp timing disagreement.
+goldens — nothing is built by this change); the other two voice fixtures'
+chunk lists and window counts (the windowing goldens task commits them). Not
+measured: the detector's device cost, the long-form path's speed, the new
+fixtures' bytes, the timestamped decodes of the golden mel and the two other
+voice sets, the window-level timestamped decodes of the three voice fixtures,
+and the end-to-end VAD-versus-timestamp timing disagreement.
