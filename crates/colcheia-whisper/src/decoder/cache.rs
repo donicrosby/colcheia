@@ -8,24 +8,31 @@
 //! ownership, so in-place aliasing remains ASSUMED; the decoder cache identity
 //! conformance test compares cached and uncached logits.
 
-use burn::tensor::{DType, Device, Tensor};
+use burn::tensor::{DType, Device, Int, Tensor, TensorData};
 
 use crate::config::WhisperModelConfig;
 
 /// Pre-allocated self- and cross-attention state for incremental decoding.
+///
+/// The self-attention buffers are allocated at `batch` rows (one per beam
+/// during beam decoding). Each layer's cross-attention keys and values are
+/// stored once, at batch 1 when the encoder output is shared by every beam,
+/// and broadcast across the batch on read.
 #[derive(Debug)]
 pub struct KVCache {
     self_keys: Vec<Tensor<4>>,
     self_values: Vec<Tensor<4>>,
     cross_keys: Vec<Option<Tensor<4>>>,
     cross_values: Vec<Option<Tensor<4>>>,
+    batch: usize,
     len: usize,
     capacity: usize,
 }
 
 impl KVCache {
     /// Allocate zero-filled self-attention buffers for `config.max_target_positions`
-    /// decoder positions.
+    /// decoder positions, in the device's configured float dtype (F16 once the
+    /// decoder is built or loaded).
     pub fn new(batch: usize, device: &Device, config: &WhisperModelConfig) -> Self {
         Self::allocate(
             batch,
@@ -34,11 +41,11 @@ impl KVCache {
             config.max_target_positions as usize,
             config.decoder_head_dim(),
             device,
-            DType::F16,
+            device.settings().float_dtype.into(),
         )
     }
 
-    fn allocate(
+    pub(super) fn allocate(
         batch: usize,
         layers: usize,
         heads: usize,
@@ -58,9 +65,15 @@ impl KVCache {
             self_values,
             cross_keys: (0..layers).map(|_| None).collect(),
             cross_values: (0..layers).map(|_| None).collect(),
+            batch,
             len: 0,
             capacity,
         }
+    }
+
+    /// Number of self-attention rows carried per step (one per beam).
+    pub fn batch(&self) -> usize {
+        self.batch
     }
 
     /// Number of self-attention positions committed before the next decoder forward.
@@ -153,6 +166,10 @@ impl KVCache {
         ))
     }
 
+    /// Return the layer's cross-attention keys and values, broadcast to the
+    /// cache's batch when they were stored from a single shared encoder output.
+    ///
+    /// The broadcast is a stride-0 metadata view (`Tensor::expand`), not a copy.
     pub(super) fn cross(&self, layer: usize) -> Result<Option<(Tensor<4>, Tensor<4>)>, CacheError> {
         let Some(key) = self.cross_keys.get(layer) else {
             return Err(CacheError::InvalidLayer { layer });
@@ -160,7 +177,17 @@ impl KVCache {
         let Some(value) = self.cross_values.get(layer) else {
             return Err(CacheError::InvalidLayer { layer });
         };
-        Ok(key.clone().zip(value.clone()))
+        Ok(key.clone().zip(value.clone()).map(|(key, value)| {
+            if self.batch > 1 && key.dims()[0] == 1 {
+                let [_, heads, seq, head_dim] = key.dims();
+                (
+                    key.expand([self.batch, heads, seq, head_dim]),
+                    value.expand([self.batch, heads, seq, head_dim]),
+                )
+            } else {
+                (key, value)
+            }
+        }))
     }
 
     pub(super) fn store_cross(
@@ -175,11 +202,51 @@ impl KVCache {
         let Some(cross_value) = self.cross_values.get_mut(layer) else {
             return Err(CacheError::InvalidLayer { layer });
         };
-        if key.dims() != value.dims() {
+        if key.dims() != value.dims() || (key.dims()[0] != 1 && key.dims()[0] != self.batch) {
             return Err(CacheError::InvalidCrossInput);
         }
         *cross_key = Some(key);
         *cross_value = Some(value);
+        Ok(())
+    }
+
+    /// Permute every layer's self-attention keys and values so slot `s` takes
+    /// parent `parents[s]`'s rows along dim 0.
+    ///
+    /// Several slots may name the same parent (the first beam expansion does).
+    /// The committed length and the shared cross-attention tensors are
+    /// unchanged. An identity mapping leaves the buffers untouched.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError::InvalidBeamMapping`] when `parents` does not hold
+    /// exactly `batch` entries or names a row outside `[0, batch)`.
+    pub fn reorder_beams(&mut self, parents: &[usize]) -> Result<(), CacheError> {
+        if parents.len() != self.batch || parents.iter().any(|&parent| parent >= self.batch) {
+            return Err(CacheError::InvalidBeamMapping);
+        }
+        if parents
+            .iter()
+            .enumerate()
+            .all(|(slot, &parent)| slot == parent)
+        {
+            return Ok(());
+        }
+        let Some(first) = self.self_keys.first() else {
+            return Ok(());
+        };
+        let device = first.device();
+        let raw_indices = parents
+            .iter()
+            .map(|&parent| i64::try_from(parent))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| CacheError::InvalidBeamMapping)?;
+        let indices =
+            Tensor::<1, Int>::from_data(TensorData::new(raw_indices, [parents.len()]), &device);
+        for (keys, values) in self.self_keys.iter_mut().zip(self.self_values.iter_mut()) {
+            *keys = keys.clone().select(0, indices.clone());
+            *values = values.clone().select(0, indices.clone());
+        }
         Ok(())
     }
 }
@@ -209,6 +276,8 @@ pub enum CacheError {
     InvalidSelfInput,
     /// Cross-attention key/value tensors have different shapes.
     InvalidCrossInput,
+    /// A beam mapping does not match the cache's batch or names an invalid row.
+    InvalidBeamMapping,
 }
 
 impl std::fmt::Display for CacheError {
@@ -224,6 +293,9 @@ impl std::fmt::Display for CacheError {
                 f.write_str("self-attention cache input has an invalid shape")
             }
             Self::InvalidCrossInput => f.write_str("cross-attention cache key/value shapes differ"),
+            Self::InvalidBeamMapping => {
+                f.write_str("beam mapping does not match the cache's beam batch")
+            }
         }
     }
 }
@@ -312,5 +384,180 @@ mod tests {
             "advance beyond capacity must fail"
         );
         assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn reorder_beams_follows_the_mapping() {
+        let device = Device::flex();
+        let mut cache = KVCache::allocate(4, 2, 1, 3, 1, &device, DType::F32);
+
+        // Commit two positions whose rows name their layer, beam and position.
+        for pos in 0..2 {
+            for layer in 0..2 {
+                let keys: Vec<f32> = (0..4)
+                    .map(|beam| (100 * (layer + 1) + 10 * (beam + 1) + pos) as f32)
+                    .collect();
+                let values: Vec<f32> = keys.iter().map(|key| key + 0.5).collect();
+                let key = Tensor::from_data(TensorData::new(keys.clone(), [4, 1, 1, 1]), &device);
+                let value = Tensor::from_data(TensorData::new(values, [4, 1, 1, 1]), &device);
+                cache
+                    .write_self(layer, key, value)
+                    .expect("beam batch self write");
+            }
+            cache.advance().expect("advance beam batch");
+        }
+        for layer in 0..2 {
+            let cross_key = Tensor::from_data(
+                TensorData::new(
+                    vec![1000.0 + layer as f32, 2000.0 + layer as f32],
+                    [1, 1, 2, 1],
+                ),
+                &device,
+            );
+            let cross_value = Tensor::from_data(
+                TensorData::new(
+                    vec![3000.0 + layer as f32, 4000.0 + layer as f32],
+                    [1, 1, 2, 1],
+                ),
+                &device,
+            );
+            cache
+                .store_cross(layer, cross_key, cross_value)
+                .expect("shared cross store");
+        }
+
+        let snapshot = |cache: &KVCache| {
+            let keys: Vec<Vec<u32>> = (0..2)
+                .map(|layer| {
+                    cache.self_keys[layer]
+                        .clone()
+                        .narrow(2, 0, cache.len())
+                        .to_data()
+                        .try_to_vec::<f32>()
+                        .expect("keys")
+                        .into_iter()
+                        .map(f32::to_bits)
+                        .collect()
+                })
+                .collect();
+            let values: Vec<Vec<u32>> = (0..2)
+                .map(|layer| {
+                    cache.self_values[layer]
+                        .clone()
+                        .narrow(2, 0, cache.len())
+                        .to_data()
+                        .try_to_vec::<f32>()
+                        .expect("values")
+                        .into_iter()
+                        .map(f32::to_bits)
+                        .collect()
+                })
+                .collect();
+            let cross: Vec<(Vec<u32>, Vec<u32>)> = (0..2)
+                .map(|layer| {
+                    let stored_key = cache.cross_keys[layer].as_ref().expect("stored cross key");
+                    let stored_value = cache.cross_values[layer]
+                        .as_ref()
+                        .expect("stored cross value");
+                    assert_eq!(stored_key.dims(), [1, 1, 2, 1]);
+                    assert_eq!(stored_value.dims(), [1, 1, 2, 1]);
+                    // The attention read broadcasts the one stored copy to the batch.
+                    let (read_key, _) = cache.cross(layer).expect("cross").expect("stored");
+                    assert_eq!(read_key.dims(), [4, 1, 2, 1]);
+                    (
+                        stored_key
+                            .to_data()
+                            .try_to_vec::<f32>()
+                            .expect("cross key")
+                            .into_iter()
+                            .map(f32::to_bits)
+                            .collect(),
+                        stored_value
+                            .to_data()
+                            .try_to_vec::<f32>()
+                            .expect("cross value")
+                            .into_iter()
+                            .map(f32::to_bits)
+                            .collect(),
+                    )
+                })
+                .collect();
+            (keys, values, cross)
+        };
+
+        let initial = snapshot(&cache);
+
+        // The identity mapping is a bitwise no-op.
+        cache
+            .reorder_beams(&[0, 1, 2, 3])
+            .expect("identity reorder");
+        assert_eq!(cache.len(), 2);
+        assert_eq!(snapshot(&cache), initial);
+
+        // Beam 3 survives in slot 0 and beam 0 in slot 1.
+        cache
+            .reorder_beams(&[3, 0, 1, 2])
+            .expect("rotation reorder");
+        assert_eq!(
+            cache.len(),
+            2,
+            "reorder leaves the committed length unchanged"
+        );
+        let rotated = snapshot(&cache);
+        for layer in 0..2 {
+            let base = (100 * (layer + 1)) as f32;
+            let expected_keys: Vec<u32> = [3_usize, 0, 1, 2]
+                .into_iter()
+                .flat_map(|beam| {
+                    [
+                        base + 10.0 * (beam + 1) as f32,
+                        base + 10.0 * (beam + 1) as f32 + 1.0,
+                    ]
+                })
+                .map(f32::to_bits)
+                .collect();
+            let expected_values: Vec<u32> = expected_keys
+                .iter()
+                .map(|&bits| (f32::from_bits(bits) + 0.5).to_bits())
+                .collect();
+            assert_eq!(
+                rotated.0[layer], expected_keys,
+                "layer {layer} keys follow parents"
+            );
+            assert_eq!(
+                rotated.1[layer], expected_values,
+                "layer {layer} values follow parents"
+            );
+        }
+        assert_eq!(rotated.2, initial.2, "cross tensors are untouched");
+
+        // Rotating back restores the original beam order.
+        cache
+            .reorder_beams(&[1, 2, 3, 0])
+            .expect("inverse rotation reorder");
+        assert_eq!(snapshot(&cache), initial);
+
+        // Two slots continuing the same parent both receive its rows.
+        cache
+            .reorder_beams(&[3, 3, 0, 1])
+            .expect("duplicate-parent reorder");
+        assert_eq!(cache.len(), 2);
+        let duplicated = snapshot(&cache);
+        assert_eq!(duplicated.0[0][0..2], initial.0[0][6..8]);
+        assert_eq!(duplicated.0[0][2..4], initial.0[0][6..8]);
+        assert_eq!(duplicated.0[0][4..6], initial.0[0][0..2]);
+        assert_eq!(duplicated.0[0][6..8], initial.0[0][2..4]);
+        assert_eq!(duplicated.2, initial.2, "cross tensors stay shared");
+
+        // Out-of-range parents and wrong-width mappings are rejected.
+        assert!(matches!(
+            cache.reorder_beams(&[0, 1, 2, 4]),
+            Err(super::CacheError::InvalidBeamMapping)
+        ));
+        assert!(matches!(
+            cache.reorder_beams(&[0, 1]),
+            Err(super::CacheError::InvalidBeamMapping)
+        ));
+        assert_eq!(snapshot(&cache), duplicated);
     }
 }

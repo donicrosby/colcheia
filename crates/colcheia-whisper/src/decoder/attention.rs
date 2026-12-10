@@ -71,14 +71,15 @@ impl MultiHeadAttention {
 
         let (key, value) = match context {
             Some(context) => match cache.as_deref_mut() {
-                Some(cache) => match cache.cross(layer)? {
-                    Some(cached) => cached,
-                    None => {
+                Some(cache) => {
+                    if cache.cross(layer)?.is_none() {
                         let (key, value) = project_key_value(self, context);
-                        cache.store_cross(layer, key.clone(), value.clone())?;
-                        (key, value)
+                        cache.store_cross(layer, key, value)?;
                     }
-                },
+                    cache
+                        .cross(layer)?
+                        .expect("cross pair stored for a valid layer is present")
+                }
                 None => project_key_value(self, context),
             },
             None => {

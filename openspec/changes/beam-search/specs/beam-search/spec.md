@@ -128,7 +128,7 @@ taken; the search crate receives only already-suppressed scores.
 
 After each pruning the cache MUST be reordered so that every surviving beam's
 self-attention keys and values follow it: the `(num_beams, heads, len, dim)`
-buffers MUST be permuted along the batch dimension with `Tensor::gather` from
+buffers MUST be permuted along the batch dimension with `Tensor::select` from
 the beam mapping the search returns, the committed length MUST be unchanged,
 and the cross-attention keys and values MUST stay shared across beams.
 
