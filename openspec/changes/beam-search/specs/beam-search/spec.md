@@ -25,12 +25,12 @@ return the finished hypothesis with the best normalized score.
 #### Scenario: Five beams on the golden mel
 - **WHEN** `beam_decode` runs with `num_beams=5`, the forced prefix and `max_length` 448 on the golden mel's encoder output
 - **THEN** a transcription is produced from the top finished beam, with at most 5 active beams at every step
-- Proved by: `whisper-conform decoder-beam 5` (planned; not built)
+- Proved by: `whisper-conform decoder-beam 5` (record: crates/colcheia-whisper/results/conformance.md, "Beam conformance (2026-12-10)")
 
 #### Scenario: Five beams on a voice fixture
 - **WHEN** `beam_decode` runs with `num_beams=5` on either committed voice fixture's encoder output
 - **THEN** a transcription is produced from the top finished beam and the stop reason is recorded
-- Proved by: `whisper-conform decoder-beam 5` against the voice set (planned; not built)
+- Proved by: `whisper-conform decoder-beam 5` against the voice set (record: crates/colcheia-whisper/results/conformance.md, "Beam conformance (2026-12-10)")
 
 ### Requirement: Beam search expands each step over the vocabulary and keeps the best candidates across all beams
 
@@ -122,7 +122,7 @@ taken; the search crate receives only already-suppressed scores.
 #### Scenario: First-step suppression reaches every beam
 - **WHEN** the first generated step runs with `num_beams=5`
 - **THEN** `begin_suppress_tokens` is excluded in every beam row, and at later steps only `suppress_tokens` applies
-- Proved by: the consumer's host-side unit test and the beam-5 identity run (planned; not built)
+- Proved by: the consumer's host-side unit test and the beam-5 identity run (record: crates/colcheia-whisper/results/conformance.md, "Beam conformance (2026-12-10)")
 
 ### Requirement: Beam re-ranking permutes the self-attention cache to the new beam order
 
@@ -140,7 +140,7 @@ and the cross-attention keys and values MUST stay shared across beams.
 #### Scenario: Cache controls still hold on the beam batch
 - **WHEN** the landed cache-identity sub-tests run against a batch of five
 - **THEN** poison invariance and the one-position first-step control stay bitwise, and the batched-versus-incremental differences stay within the restated bound of 2^-8 (four F16 ulps at magnitude 1) at every observed layer, `max_ulp_ratio` at most 4
-- Proved by: `whisper-conform decoder-cache-identity` extended to the beam batch (planned; not built)
+- Proved by: `whisper-conform decoder-cache-identity` extended to the beam batch (record: crates/colcheia-whisper/results/conformance.md, "Beam conformance (2026-12-10)")
 
 ### Requirement: Each beam step synchronizes with the device exactly once
 
@@ -153,7 +153,7 @@ rule MUST run on the host, and the loop MUST NOT synchronize per beam.
 #### Scenario: One readback per beam step
 - **WHEN** a beam step runs
 - **THEN** exactly one readback of the compact candidate lists follows the forward and the cache advance, the vocabulary-wide log-softmax, suppression and per-beam top-k having run on the device
-- Proved by: code reading of `crates/colcheia-whisper/src/decoder/generate.rs` and the beam step's launch accounting in the conformance record (planned; not built)
+- Proved by: code reading of `crates/colcheia-whisper/src/decoder/generate.rs` and the beam step's launch accounting in the conformance record (record: crates/colcheia-whisper/results/conformance.md, "Beam conformance (2026-12-10)")
 
 ### Requirement: The top beam's token sequence matches the torch reference's beam search
 
@@ -166,12 +166,12 @@ reported.
 #### Scenario: Beam-5 token identity
 - **WHEN** `whisper-conform decoder-beam 5` runs against each committed beam-5 reference
 - **THEN** every generated token of the top beam equals the reference's top beam on that input
-- Proved by: `whisper-conform decoder-beam 5` and the golden generator's beam-5 references (planned; not built)
+- Proved by: `whisper-conform decoder-beam 5` and the golden generator's beam-5 references (record: crates/colcheia-whisper/results/conformance.md, "Beam conformance (2026-12-10)")
 
 #### Scenario: Beam-2 token identity
 - **WHEN** `whisper-conform decoder-beam 2` runs against each committed beam-2 reference
 - **THEN** every generated token of the top beam equals the reference's top beam on that input at width 2
-- Proved by: `whisper-conform decoder-beam 2` and the golden generator's beam-2 references (planned; not built)
+- Proved by: `whisper-conform decoder-beam 2` and the golden generator's beam-2 references (record: crates/colcheia-whisper/results/conformance.md, "Beam conformance (2026-12-10)")
 
 ### Requirement: The top beam's normalized score agrees with the reference within 1e-3 per token
 
@@ -181,7 +181,7 @@ score within 1e-3 per token, at each committed width.
 #### Scenario: Score agreement
 - **WHEN** the candidate's top beam is the reference's top beam
 - **THEN** the normalized scores differ by at most 1e-3 per token
-- Proved by: `whisper-conform decoder-beam` (planned; not built)
+- Proved by: `whisper-conform decoder-beam` (record: crates/colcheia-whisper/results/conformance.md, "Beam conformance (2026-12-10)")
 
 ### Requirement: Beam search with one beam is greedy decoding
 
@@ -191,12 +191,12 @@ With `num_beams=1`, `beam_decode` MUST produce a token sequence identical to
 #### Scenario: Degenerate case on the golden mel
 - **WHEN** both loops run with `num_beams=1` on the golden mel
 - **THEN** the sequences are identical (444 generated tokens, stop at the cap — the landed greedy record)
-- Proved by: `whisper-conform decoder-beam 1` reporting `matches_greedy: true` (planned; not built)
+- Proved by: `whisper-conform decoder-beam 1` reporting `matches_greedy: true` (record: crates/colcheia-whisper/results/conformance.md, "Beam conformance (2026-12-10)")
 
 #### Scenario: Degenerate case on a voice fixture
 - **WHEN** both loops run with `num_beams=1` on each voice fixture set
 - **THEN** the sequences are identical and end at the end token (the landed greedy record: 83, 78 and 20 ids)
-- Proved by: the same sub-test against the voice set (planned; not built)
+- Proved by: the same sub-test against the voice set (record: crates/colcheia-whisper/results/conformance.md, "Beam conformance (2026-12-10)")
 
 ### Requirement: The search crate works on any caller's scores without a model or a tensor library
 
@@ -219,7 +219,7 @@ MUST conform at one width besides 1 and 5 against the reference.
 #### Scenario: A second width conforms
 - **WHEN** `whisper-conform decoder-beam 2` runs against the committed width-2 reference on each input
 - **THEN** the top beam's tokens equal the reference's at width 2, proving the width is not a constant wired to the fixture
-- Proved by: the width-2 conformance run (planned; not built)
+- Proved by: the width-2 conformance run (record: crates/colcheia-whisper/results/conformance.md, "Beam conformance (2026-12-10)")
 
 #### Scenario: The generator takes the width
 - **WHEN** the golden generator runs with width 5 and width 2
