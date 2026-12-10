@@ -82,7 +82,11 @@ fixtures — stays as the main specs record it.
   `crates/burn-tensor/src/tensor/api/orderable.rs:261` at `b4c723732` (read in
   the pinned burn clone on 2026-12-09); the CubeCL backend implements it
   (`crates/burn-cubecl/src/ops/tensor.rs:709`, `float_topk_with_indices`, at the
-  same commit). Its launch count on the decoder's score rows is not measured.
+  same commit). On HIP (`gfx1151`, autotune off, measured 2026-12-10 in
+  `crates/colcheia-whisper/results/conformance.md`, "Beam conformance
+  (2026-12-10)"), `topk_with_indices(2 * num_beams, 1)` on the decoder's score
+  rows issues one `TopKReduceCarrierFamily` reduction and two
+  `ValuesReduceCarrierFamily` reductions per generated step.
 - The workspace holds one member, `crates/colcheia-whisper` (the root
   `Cargo.toml` at the base commit); the beam-search crate joins it as a second
   member.
@@ -475,11 +479,14 @@ greedy loop reads back one full vocabulary row per step (51 866 f32 values,
 be 1 037 320 bytes a step, five times that transfer plus O(num_beams ×
 vocabulary) host suppression and selection work on a line whose cost is already
 dispatch. The compact list bounds the read-back at 400 bytes and the host work
-at the candidate count. What the device-side top-k adds in launches, and what
-beam decoding costs per step either way, is ASSUMED until a run measures it:
-the conformance record carries the beam step's launch accounting beside the
-greedy figure and its per-step mean, and no beam timing number is quoted before
-then.
+at the candidate count. Measured on HIP (`gfx1151`, autotune off, 2026-12-10,
+`crates/colcheia-whisper/results/conformance.md`, "Beam conformance
+(2026-12-10)"): the device-side log-softmax, suppression, cast, contiguous copy
+and top-k add ten kernels per generated step, and with the cache reorder the
+step totals 142.8 launches per beam forward at width 5 and 142.3 at width 2
+against 132.2 for greedy on `librispeech-scarlet-letter` (86 forwards each).
+What beam decoding costs per step in time is not measured (no timing series
+was taken).
 
 ## Decisions with reasons
 
@@ -577,9 +584,12 @@ attention call. Downstream, cubek-matmul's dense matmul path copies an
 overlapping (stride-0) operand into contiguous rows
 (`PlainTensor::addressable`,
 `crates/cubek-matmul/src/kernels/tensor/plain.rs:418-434` at cubek
-`736edc96`); whether the direct attention launch reads the stride-0 batch in
-place or materializes it, and the whole-run peak, are ASSUMED until the
-device stage's launch and memory record measures them.
+`736edc96`); the whole-run peak at width 5 is measured (2026-12-10,
+`crates/colcheia-whisper/results/conformance.md`, "Beam conformance
+(2026-12-10)"): 1 635 430 400 bytes process-tree RSS and 2 161 856 512 bytes
+GTT delta under a 6 GiB cgroup, inside the 3 GiB RSS and 6 GiB GTT-delta
+budgets. Whether the direct attention launch reads the stride-0 batch in place
+or materializes it is not measured (not isolated by that run).
 
 **Re-ranking permutes the cache with `Tensor::select` on dim 0.** After each
 pruning, the crate's returned mapping names the parent of each surviving slot;
@@ -687,8 +697,13 @@ tensor.rs:1556-1574`) over `float_sort_with_indices`
 (`crates/burn-flex/src/ops/gather_scatter.rs:655,1383`), `expand`
 (`crates/burn-flex/src/ops/expand.rs:77`) and `Transaction`
 (`crates/burn-flex/src/ops/transaction.rs:8`), so none of the beam host tests
-is ignored. What the device-side top-k adds in launches on HIP is ASSUMED
-until the conformance run records it.
+is ignored. What the device-side top-k adds in launches on HIP is measured
+(2026-12-10, `gfx1151`, autotune off; `crates/colcheia-whisper/results/conformance.md`,
+"Beam conformance (2026-12-10)"): ten kernels per generated step for the
+log-softmax, suppression, cast, contiguous copy and top-k, plus the reorder's
+`SelectKernel` launches (80 at width 5, 40 at width 2 over 83 generated steps),
+bringing the per-forward count from 132.2 (greedy) to 142.8 at width 5 and
+142.3 at width 2.
 
 **Beam conformance runs on the golden mel and each voice fixture set, at
 widths 5 and 2.** The golden mel is synthetic
@@ -738,8 +753,9 @@ decode's own identity run (`decoder-beam`) measures that read.
 - Reading the full score matrix back and selecting on the host (the greedy
   loop's pattern at width 5): rejected for beam — 1 037 320 bytes a step
   against 400, and O(num_beams × vocabulary) host work on a launch-bound line;
-  the compact list carries everything the choice needs. The cost difference is
-  ASSUMED until measured.
+  the compact list carries everything the choice needs. The transfer sizes are
+  arithmetic from the shapes; the host-work time difference is not measured
+  (no beam timing series was taken).
 - Deduplicating finished sequences (the design's original rule, premised on
   `BeamHypotheses.add` ignoring duplicates): rejected — the claim is false at
   this pin (the add keeps every entry that beats the worst,
@@ -881,8 +897,11 @@ accounting beside the greedy figure.
   (`tie_breaks_by_token_then_pool_fill_order`), and `torch.topk`'s order among
   exact ties is not specified at the pin. Near-tied F16 scores are the
   identity test's exposure; a divergence localizes to the tie rule first.
-- The device-side top-k's launch count and the beam step's cost are ASSUMED
-  until the conformance run records them; the step is launch-bound (the
+- The device-side top-k's launch count is measured (2026-12-10, `gfx1151`,
+  autotune off; `crates/colcheia-whisper/results/conformance.md`, "Beam
+  conformance (2026-12-10)"): 142.8 launches per beam forward at width 5 and
+  142.3 at width 2 against 132.2 greedy (+10.6 and +10.1 per forward). The
+  beam step's cost in time is not measured; the step is launch-bound (the
   record's figures above), so added kernels are priced, not waved through.
 - The stop heuristic's bound is exact at `length_penalty` 1.0 but not at other
   penalties; the loop asserts the penalty it reads before implementing.
