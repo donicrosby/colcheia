@@ -103,7 +103,7 @@ returned, or the best active beam when none finished.
 - Proved by: the crate's host unit tests `length_cap_without_completion_stops_at_the_cap`
 
 #### Scenario: The stop heuristic fires with beams still alive
-- **WHEN** `num_beams` hypotheses have finished and the best alive beam's normalized bound is at or below the worst finished normalized score
+- **WHEN** at least one hypothesis has finished and the best alive beam's normalized bound is at or below the worst finished normalized score
 - **THEN** the loop stops although alive beams remain
 - Proved by: the crate's host unit tests `stop_heuristic_fires_with_beams_alive`
 
