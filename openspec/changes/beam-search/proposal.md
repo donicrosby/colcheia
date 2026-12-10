@@ -44,7 +44,7 @@ name when the loop is implemented.
   root `Cargo.toml`); `colcheia-whisper` depends on it.
 - Adds `beam_decode` beside `greedy_decode` in
   `crates/colcheia-whisper/src/decoder/generate.rs` as the crate's consumer; the
-  KV cache gains a beam batch and a gather-based reorder in
+  KV cache gains a beam batch and a reorder with `Tensor::select` in
   `src/decoder/cache.rs`.
 - Extends `crates/colcheia-whisper/scripts/make_golden.py` (a width argument),
   `src/bin/conform.rs` (the `decoder-beam <width>` sub-test) and
