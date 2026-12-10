@@ -113,10 +113,54 @@ KOKORO = {
     "audio_sha256": "c487919cc88cfa5973a8c9e55d7c813b5c0ab21aa34ec833844ed35ce2e68478",
 }
 
+# Seconds 6 to 12 of the human clip above: a window on which the reference's
+# beam decode differs from its greedy decode. The corpus and licence facts are
+# the parent clip's; the audio is an input cut once from the parent's committed
+# FLAC, with the change indicated as the licence asks.
+LIBRISPEECH_WINDOW = {
+    "kind": LIBRISPEECH["kind"],
+    "audio_file": "1221-135767-0000-6s-12s.flac",
+    "audio_size": 116163,
+    "audio_sha256": "1bc8816f9b4f73c3c915193280f3905590cc01a20393924a37553d4057e17bbe",
+    "source_url": LIBRISPEECH["source_url"],
+    "license_url": LIBRISPEECH["license_url"],
+    "license_sentence": LIBRISPEECH["license_sentence"],
+    "license_read": LIBRISPEECH["license_read"],
+    "attribution": LIBRISPEECH["attribution"],
+    "librivox_public_domain_sentence": LIBRISPEECH["librivox_public_domain_sentence"],
+    "librivox_us_limit_sentence": LIBRISPEECH["librivox_us_limit_sentence"],
+    "archive_md5": LIBRISPEECH["archive_md5"],
+    "clip_id": LIBRISPEECH["clip_id"],
+    "duration_seconds": 6,
+    "sample_rate_hz": 16000,
+    "window": {
+        "parent": "librispeech-scarlet-letter",
+        "start_seconds": 6,
+        "end_seconds": 12,
+        "change": (
+            "Audio cut from seconds 6 to 12 of the parent fixture "
+            "librispeech-scarlet-letter (1221-135767-0000.flac); nothing else "
+            "was changed."
+        ),
+    },
+}
+
 FIXTURES = {
     "librispeech-scarlet-letter": LIBRISPEECH,
     "kokoro-pride-and-prejudice": KOKORO,
+    "librispeech-scarlet-letter-window": LIBRISPEECH_WINDOW,
 }
+
+
+def write_provenance(path, provenance):
+    """The one writer of ``golden/PROVENANCE.json``: keys sorted, final newline.
+
+    Every command of ``make_golden.py`` writes the golden record through here,
+    so its key order never depends on which command wrote it last.
+    """
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(provenance, handle, indent=2, sort_keys=True)
+        handle.write("\n")
 
 
 def sha256_file(path):
@@ -301,4 +345,6 @@ def fixture_entry(name, *, sha256, devices, greedy_fp32_len, greedy_f16_len,
                 "audio_bytes": audio_bytes,
             }
         )
+    if "window" in spec:
+        entry["window"] = dict(spec["window"])
     return entry

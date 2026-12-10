@@ -805,17 +805,7 @@ def voice_golden(checkpoint: str, out_dir: str, name: str, widths) -> None:
     provenance_path = os.path.join(out_dir, "PROVENANCE.json")
     with open(provenance_path, encoding="utf-8") as handle:
         provenance = json.load(handle)
-    if "voice" not in provenance:
-        # The voice section is inserted before the last top-level key and the
-        # file is written without sort_keys: the committed file's last line
-        # carries no comma, so the diff that adds the section is pure
-        # addition and the root set's recorded lines are never touched.
-        items = list(provenance.items())
-        last_key, last_value = items.pop()
-        provenance = dict(items)
-        provenance["voice"] = {}
-        provenance[last_key] = last_value
-    voice = provenance["voice"]
+    voice = provenance.setdefault("voice", {})
     beam_names = [fname for width in widths for fname in golden_voice.beam_file_names(width)]
     if name in voice:
         recorded_entry = voice[name]
@@ -830,18 +820,14 @@ def voice_golden(checkpoint: str, out_dir: str, name: str, widths) -> None:
         provenance, section_changed = merge_beam_section(provenance, name, beam_entries)
         changed = changed or section_changed
         if changed:
-            with open(provenance_path, "w", encoding="utf-8") as handle:
-                json.dump(provenance, handle, indent=2)
-                handle.write("\n")
+            golden_voice.write_provenance(provenance_path, provenance)
             print(f"recorded the beam reference hashes and figures for {name}")
         golden_voice.assert_no_drift(recorded_entry, entry)
         print(f"regeneration reproduced every recorded hash and figure for {name}")
     else:
         voice[name] = entry
         provenance, _ = merge_beam_section(provenance, name, beam_entries)
-        with open(provenance_path, "w", encoding="utf-8") as handle:
-            json.dump(provenance, handle, indent=2)
-            handle.write("\n")
+        golden_voice.write_provenance(provenance_path, provenance)
         print(f"populated the voice entry for {name}")
     print(json.dumps(entry["acceptance"], indent=2, sort_keys=True))
 
@@ -1075,16 +1061,12 @@ def main() -> None:
             recorded["config_sha256"] = provenance["config_sha256"]
             changed = True
         if changed:
-            with open(provenance_path, "w", encoding="utf-8") as handle:
-                json.dump(recorded, handle, indent=2, sort_keys=True)
-                handle.write("\n")
+            golden_voice.write_provenance(provenance_path, recorded)
             print("regeneration recorded the beam reference and any new fields")
         else:
             print("regeneration reproduced every recorded sha256")
     else:
-        with open(provenance_path, "w", encoding="utf-8") as handle:
-            json.dump(provenance, handle, indent=2, sort_keys=True)
-            handle.write("\n")
+        golden_voice.write_provenance(provenance_path, provenance)
 
     for name in TENSORS:
         print(f"{name} {hashes[name]}")
