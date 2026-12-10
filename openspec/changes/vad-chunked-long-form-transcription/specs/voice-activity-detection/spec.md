@@ -1,0 +1,104 @@
+# voice-activity-detection Delta
+
+## Purpose
+
+A model-independent voice-activity detector: the ported detector network
+scores each 512-sample frame of 16 kHz audio with one speech probability,
+carrying streaming context and recurrent state across frames. The port lives
+in its own workspace crate on the pinned model framework, takes its weights
+as an operator-supplied file with a declared framing, and proves its numerics
+on the processor path against each file's own oracle before any device run.
+
+## ADDED Requirements
+
+### Requirement: The detector scores each audio frame with the ported network
+
+The detector SHALL compute one speech probability per 512-sample frame of
+16 kHz audio by the ported network: a spectral convolution over 64 samples
+of context and 512 new samples, a magnitude step, four convolutions with
+their activations, a recurrent cell carrying its state across frames, and a
+projection.
+
+#### Scenario: Per-frame probabilities match the oracle on the committed input
+- **WHEN** the port runs on the processor path over the committed human-clip input with the release weights file
+- **THEN** it produces one probability per 512-sample frame (777 frames for the 397 600-sample clip), each within the numeric rule of the release export's recorded dump, with no NaN or Inf
+- Proved by: the detector crate's host golden test against the committed probability dump (planned; not built)
+
+#### Scenario: The operation order is the release form's
+- **WHEN** the port's forward is read against the detector release's committed tinygrad form at tag v6.3 (commit 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01, `src/silero_vad/tinygrad_model.py:27-71`)
+- **THEN** the spectral convolution, the magnitude (square root of the sum of squares, not a power), the four convolutions with their strides, pads and ReLUs, the recurrent step and the projection appear in that order, with the reflect pad on the right of the 576-sample input for the release framing
+- Proved by: the design's operation-by-operation citation and the numeric golden (planned; not built)
+
+### Requirement: The detector crate is model-independent
+
+The detector MUST live in its own workspace crate that names no
+transcription model and depends on no model's crate, so every model can use
+it; its weights are an operator-supplied input and the repository bundles
+none.
+
+#### Scenario: The crate's dependency tree and sources name no model
+- **WHEN** the detector crate's manifest, sources and tests are scanned and its dependency tree listed
+- **THEN** no transcription model is named, no model's crate is depended on, and no weights file is committed under the crate
+- Proved by: `cargo tree -p colcheia-voice-activity` and a source scan in the pinned build image (planned; not built)
+
+### Requirement: The port loads a weights file with its declared framing
+
+The port SHALL accept two weights files, each with its declared input
+framing and recurrent cell-row order; the default SHALL be the file the
+speed baseline's service runs, and the choice SHALL be one line of
+configuration.
+
+#### Scenario: Both files load with bidirectional key equality
+- **WHEN** the loader reads the detector release's safetensors file at tag v6.3 (commit 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01; sha256 64cf7fecff23d5f1c4053940a94290b21959efae78b32b6e535f69758591797d, cell rows input/forget/candidate/output) and the speed baseline's bundled ONNX file (sha256 4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2, from the baseline image sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e, cell rows input/output/forget/candidate, fused bias of 1024)
+- **THEN** every source tensor lands on exactly one module parameter and every parameter is the image of exactly one source tensor, proven header-only before any tensor loads; a partial or renamed key set is refused
+- Proved by: the loader's bidirectional key-equality host tests for both files (planned; not built)
+
+#### Scenario: The default is the baseline's file and the choice is one line
+- **WHEN** the detector is constructed with no file choice, and then with the release file named in configuration
+- **THEN** the first loads the baseline's bundled file and the second the release's, with no other change
+- Proved by: a host test constructing both ways (planned; not built)
+
+### Requirement: The detector carries streaming state and resets it on a new recording
+
+The detector SHALL prefix each frame with the trailing 64 samples of the
+previous frame's new samples (zeros for the first), carry the recurrent
+state across frames, pad a partial last frame with zeros to a whole frame,
+and reset context and state on a new recording.
+
+#### Scenario: Context and state carry across frames
+- **WHEN** a recording is scored frame by frame and then scored again in one call over the whole recording
+- **THEN** the per-frame probabilities are identical, the context after each frame is the trailing 64 samples of that frame's new samples, and the first frame's context is zeros
+- Proved by: a host test on a constructed waveform (planned; not built)
+
+#### Scenario: A new recording starts from zero state
+- **WHEN** a second recording is scored after a first without an explicit reset
+- **THEN** the second recording's probabilities equal its probabilities scored from a fresh detector
+- Proved by: a host test scoring two recordings in sequence (planned; not built)
+
+### Requirement: The detector's numerics are proven on the processor path before any device run
+
+Each supported weights file SHALL have its own numeric golden on the
+processor path against that file's own oracle; the baseline file's framing
+SHALL be settled by that golden, and no device run SHALL precede the
+processor-path proof.
+
+#### Scenario: Each file conforms to its own oracle
+- **WHEN** the port's per-frame probabilities on the committed inputs are compared with the release's own TorchScript export at tag v6.3 (commit 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01) run on CPU in the pinned reference image (sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697) for the release file, and with the installed detector in the speed baseline's image (sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e) for the baseline file
+- **THEN** the maximum absolute difference is at most 1e-5 with no NaN or Inf for each file, and the actual differences are recorded in the golden's provenance
+- Proved by: the detector crate's host golden tests against the committed dumps, regenerated by the committed generator in the two oracle images (planned; not built)
+
+#### Scenario: The baseline file's framing is settled by the golden
+- **WHEN** the baseline file's candidate framings are run against the installed detector's per-frame probabilities
+- **THEN** exactly the framing that reproduces the oracle within the numeric rule is recorded as the file's declared framing; if none does, the finding returns to the design with its measured differences before any device stage
+- Proved by: the framing-settling run recorded in the golden's provenance (planned; not built)
+
+### Requirement: The detector runs on the device through the model framework
+
+After its processor-path proof, the detector SHALL run on the device
+through the pinned model framework; its first device run waits for a
+witnessed window and runs alone on the GPU under the memory probe.
+
+#### Scenario: The device run reproduces the processor-path probabilities
+- **WHEN** the detector's device forward runs on the committed input after the processor-path goldens pass, in the documented container invocation with autotune off
+- **THEN** its per-frame probabilities stay within the numeric rule of the same oracle dumps, and the run's summary and memory-probe record are written
+- Proved by: the device conformance record's detector section (planned; not built)
