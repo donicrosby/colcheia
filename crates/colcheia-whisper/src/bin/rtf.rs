@@ -19,7 +19,7 @@ use colcheia_whisper::layernorm_direct::{
     decline_count as layernorm_decline_count, LAYERNORM_PATH,
 };
 use colcheia_whisper::{
-    decode_transcript, greedy_decode, greedy_decode_observed, greedy_decode_with_length,
+    beam_decode, decode_transcript, greedy_decode_observed, greedy_decode_with_length,
     load_decoder, load_encoder, EncoderBlockStage, EncoderStage, EncoderTimingEvent,
     WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperModelConfig,
 };
@@ -32,6 +32,12 @@ const OBSERVED_BLOCK: usize = 0;
 const DEFAULT_CHECKPOINT: &str = "model.safetensors";
 const DEFAULT_GOLDEN: &str = "golden/mel_input_f16.npy";
 const DEFAULT_OUTPUT: &str = "results/raw/rtf";
+/// The reference's effective length penalty, shared with the `decoder-beam`
+/// conformance sub-test: transformers 4.57.3's `GenerationConfig` class default
+/// (`configuration_utils.py:365`), absent from the checkpoint's
+/// `generation_config.json` and recorded as `length_penalty` in every beam
+/// entry of `golden/PROVENANCE.json`.
+const REFERENCE_LENGTH_PENALTY: f32 = 1.0;
 
 fn main() -> ExitCode {
     match run() {
@@ -58,6 +64,9 @@ fn run() -> Result<(), String> {
         "decode" | "decode-serve" => {
             let config = DecodeConfig::parse(&rest)?;
             if mode == "decode-serve" {
+                if config.beams.is_some() {
+                    return Err("--beams is supported only on the one-shot decode line".to_owned());
+                }
                 decode_serve(&config)
             } else {
                 decode_once_shot(&config)
@@ -792,15 +801,17 @@ struct DecodeConfig {
     mel: PathBuf,
     steps: Option<usize>,
     launch_count: bool,
+    beams: Option<usize>,
 }
 
 impl DecodeConfig {
-    /// Parse `[--checkpoint <dir>] [--clips <dir>] [--steps <n>] [--launch-count]`.
+    /// Parse `[--checkpoint <dir>] [--clips <dir>] [--steps <n>] [--launch-count] [--beams <width>]`.
     fn parse(args: &[String]) -> Result<Self, String> {
         let mut checkpoint = None;
         let mut clips = None;
         let mut steps = None;
         let mut launch_count = false;
+        let mut beams = None;
         let mut index = 0;
         while index < args.len() {
             match args[index].as_str() {
@@ -826,6 +837,18 @@ impl DecodeConfig {
                     );
                 }
                 "--launch-count" => launch_count = true,
+                "--beams" => {
+                    index += 1;
+                    let width = args
+                        .get(index)
+                        .ok_or("--beams needs a width")?
+                        .parse::<usize>()
+                        .map_err(|error| format!("invalid --beams: {error}"))?;
+                    if width == 0 {
+                        return Err("invalid --beams: width must be at least 1".to_owned());
+                    }
+                    beams = Some(width);
+                }
                 other => return Err(format!("unknown decode argument {other}")),
             }
             index += 1;
@@ -843,6 +866,7 @@ impl DecodeConfig {
             mel,
             steps,
             launch_count,
+            beams,
         })
     }
 }
@@ -854,11 +878,12 @@ struct DecodeRunner {
     mel: Tensor<3>,
     client: cubecl::client::Client,
     record: WhisperCheckpointConfig,
+    beams: Option<usize>,
     #[allow(dead_code)]
     device: Device,
 }
 
-/// One end-to-end greedy decode: the encoder forward and the decode loop, timed apart.
+/// One end-to-end decode: the encoder forward and the decode loop, timed apart.
 struct DecodeSample {
     encoder_seconds: f64,
     decoder_seconds: f64,
@@ -870,6 +895,8 @@ struct DecodeSample {
     decline_count: u64,
     /// The process-wide LayerNorm decline count's difference across the repetition.
     layernorm_decline_count: u64,
+    /// The beam width when the sample decoded with `--beams`; absent for greedy.
+    num_beams: Option<usize>,
 }
 
 impl DecodeRunner {
@@ -904,17 +931,13 @@ impl DecodeRunner {
             mel,
             client,
             record,
+            beams: config.beams,
             device,
         })
     }
 
-    /// Run one encoder forward and one greedy decode, timing each between sync brackets.
+    /// Run one encoder forward and one decode, timing each between sync brackets.
     fn decode_once(&self) -> Result<DecodeSample, String> {
-        let prefix = self
-            .record
-            .generation
-            .forced_prefix()
-            .map_err(|error| error.to_string())?;
         let max_length = self.record.generation.max_length as usize;
         let declines_before = decline_count();
         let layernorm_declines_before = layernorm_decline_count();
@@ -926,17 +949,16 @@ impl DecodeRunner {
 
         sync(&self.client)?;
         let started = Instant::now();
-        let tokens = greedy_decode(&self.decoder, hidden, &self.record)?;
+        let (token_ids, total_len) = self.run_decode(hidden, max_length)?;
         sync(&self.client)?;
         let decoder_seconds = started.elapsed().as_secs_f64();
         let declines = decline_count() - declines_before;
         let layernorm_declines = layernorm_decline_count() - layernorm_declines_before;
 
-        let generated = &tokens[prefix.len()..];
-        let transcript = decode_transcript(&self.record.model, generated)?;
-        let stop = if generated.last() == Some(&self.record.generation.eos_token_id) {
+        let transcript = decode_transcript(&self.record.model, &token_ids)?;
+        let stop = if token_ids.last() == Some(&self.record.generation.eos_token_id) {
             "eos"
-        } else if tokens.len() == max_length {
+        } else if total_len == max_length {
             "max_length"
         } else {
             "other"
@@ -944,13 +966,49 @@ impl DecodeRunner {
         Ok(DecodeSample {
             encoder_seconds,
             decoder_seconds,
-            generated: generated.len(),
-            token_ids: generated.to_vec(),
+            generated: token_ids.len(),
+            token_ids,
             transcript,
             stop,
             decline_count: declines,
             layernorm_decline_count: layernorm_declines,
+            num_beams: self.beams,
         })
+    }
+
+    /// Run the beam loop when `--beams` is set and the greedy loop otherwise,
+    /// returning the post-prefix token ids and the total sequence length.
+    fn run_decode(
+        &self,
+        hidden: Tensor<3>,
+        max_length: usize,
+    ) -> Result<(Vec<u32>, usize), String> {
+        let prefix = self
+            .record
+            .generation
+            .forced_prefix()
+            .map_err(|error| error.to_string())?;
+        match self.beams {
+            Some(num_beams) => {
+                let outcome = beam_decode(
+                    &self.decoder,
+                    hidden,
+                    &self.record,
+                    &prefix,
+                    num_beams,
+                    max_length,
+                    REFERENCE_LENGTH_PENALTY,
+                )?;
+                let total_len = prefix.len() + outcome.hypothesis.tokens.len();
+                Ok((outcome.hypothesis.tokens, total_len))
+            }
+            None => {
+                let tokens =
+                    greedy_decode_with_length(&self.decoder, hidden, &self.record, max_length)?;
+                let total_len = tokens.len();
+                Ok((tokens[prefix.len()..].to_vec(), total_len))
+            }
+        }
     }
 
     /// Encode once and run the greedy loop to `max_length` without timing.
@@ -983,21 +1041,21 @@ impl DecodeRunner {
             None => self.record.generation.max_length as usize,
         };
         let counts = Arc::new(KernelCounts::default());
-        let tokens = {
+        let generated = {
             let hidden = self.encoder.forward(self.mel.clone());
             sync(&self.client)?;
             let _observation = ExecutionObservation::new(counts.clone());
-            let tokens =
-                greedy_decode_with_length(&self.decoder, hidden, &self.record, max_length)?;
+            let (token_ids, _) = self.run_decode(hidden, max_length)?;
             sync(&self.client)?;
-            tokens
+            token_ids.len()
         };
         let counts = counts.snapshot();
         Ok(LaunchReport {
-            generated: tokens.len() - prefix_len,
+            generated,
             prefix_forwards: prefix_len - 1,
             total: counts.values().sum(),
             counts,
+            num_beams: self.beams,
         })
     }
 
@@ -1114,6 +1172,7 @@ struct LaunchReport {
     prefix_forwards: usize,
     total: u64,
     counts: BTreeMap<String, u64>,
+    num_beams: Option<usize>,
 }
 
 impl LaunchReport {
@@ -1124,8 +1183,12 @@ impl LaunchReport {
             .map(|(name, count)| format!("{}:{}", json_string(name), count))
             .collect::<Vec<_>>()
             .join(",");
+        let num_beams = self
+            .num_beams
+            .map(|width| format!(",\"num_beams\":{width}"))
+            .unwrap_or_default();
         format!(
-            "{{\"event\":\"launch_count\",\"generated\":{},\"prefix_forwards\":{},\"forwards\":{},\"total_launches\":{},\"counts\":{{{counts}}}}}",
+            "{{\"event\":\"launch_count\",\"generated\":{},\"prefix_forwards\":{},\"forwards\":{},\"total_launches\":{},\"counts\":{{{counts}}}{num_beams}}}",
             self.generated,
             self.prefix_forwards,
             self.generated + self.prefix_forwards,
@@ -1139,8 +1202,12 @@ impl DecodeSample {
         let total = self.encoder_seconds + self.decoder_seconds;
         let per_step = self.decoder_seconds / self.generated.max(1) as f64;
         let tokens_per_second = self.generated as f64 / self.decoder_seconds.max(f64::MIN_POSITIVE);
+        let num_beams = self
+            .num_beams
+            .map(|width| format!(",\"num_beams\":{width}"))
+            .unwrap_or_default();
         format!(
-            "{{\"event\":\"decode_sample\",\"encoder_seconds\":{},\"decoder_seconds\":{},\"total_seconds\":{},\"generated\":{},\"token_ids\":[{}],\"per_step_seconds\":{},\"tokens_per_second\":{},\"stop\":{},\"transcript\":{},\"decline_count\":{},\"layernorm_decline_count\":{}}}",
+            "{{\"event\":\"decode_sample\",\"encoder_seconds\":{},\"decoder_seconds\":{},\"total_seconds\":{},\"generated\":{},\"token_ids\":[{}],\"per_step_seconds\":{},\"tokens_per_second\":{},\"stop\":{},\"transcript\":{},\"decline_count\":{},\"layernorm_decline_count\":{}{num_beams}}}",
             self.encoder_seconds,
             self.decoder_seconds,
             total,
@@ -1332,6 +1399,7 @@ mod tests {
             stop: "eos",
             decline_count: 2,
             layernorm_decline_count: 1,
+            num_beams: None,
         };
         let json: serde_json::Value =
             serde_json::from_str(&sample.json()).expect("decode sample serializes as JSON");
@@ -1339,11 +1407,36 @@ mod tests {
         assert_eq!(json["layernorm_decline_count"], 1);
         assert_eq!(json["generated"], 4);
         assert_eq!(json["token_ids"], serde_json::json!([5, 6, 7, 8]));
+        assert!(json.get("num_beams").is_none());
         let serialized = format!("{}\n", sample.json());
         assert_eq!(
             serialized.as_bytes(),
             include_bytes!("../../scripts/tests/candidate_decode_sample.json")
         );
+    }
+
+    #[test]
+    fn decode_config_parses_the_beam_width_and_refuses_zero() {
+        let args = |extra: &[&str]| {
+            ["--checkpoint", "checkpoint", "--clips", "clips"]
+                .into_iter()
+                .chain(extra.iter().copied())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+
+        let greedy = DecodeConfig::parse(&args(&[])).expect("greedy decode config");
+        assert_eq!(greedy.beams, None);
+
+        for width in [1, 2, 5] {
+            let config = DecodeConfig::parse(&args(&["--beams", &width.to_string()]))
+                .expect("beam decode config");
+            assert_eq!(config.beams, Some(width));
+        }
+
+        assert!(DecodeConfig::parse(&args(&["--beams"])).is_err());
+        assert!(DecodeConfig::parse(&args(&["--beams", "0"])).is_err());
+        assert!(DecodeConfig::parse(&args(&["--beams", "x"])).is_err());
     }
 
     #[test]
