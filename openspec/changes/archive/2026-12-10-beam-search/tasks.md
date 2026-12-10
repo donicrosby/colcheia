@@ -171,7 +171,7 @@ record item's gate names the text the record must carry.
 
 ## Close-out — the record and the archive on the host
 
-- [ ] Run `scripts/openspec-validate.sh` and the commit-time checks
+- [x] Run `scripts/openspec-validate.sh` and the commit-time checks
   (`uvx --from pre-commit pre-commit run --all-files`), then
   the publication scan over the range, and archive the change
   through the CLI (`npx -y @fission-ai/openspec@2.2.0 archive beam-search
