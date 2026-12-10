@@ -39,7 +39,7 @@ none.
 #### Scenario: The crate's dependency tree and sources name no model
 - **WHEN** the detector crate's manifest, sources and tests are scanned and its dependency tree listed
 - **THEN** no transcription model is named, no model's crate is depended on, and no weights file is committed under the crate
-- Proved by: `cargo tree -p colcheia-voice-activity` and a source scan in the pinned build image (planned; not built)
+- Proved by: the host test `sources_and_manifest_name_no_model` (a workspace crate named in the manifest fails it), `cargo tree --locked -p colcheia-voice-activity` listing no model's crate, and `git grep -n -i -F 'whisper' -- crates/colcheia-voice-activity` printing nothing in the pinned build image
 
 ### Requirement: The port loads a weights file with its declared framing
 
@@ -68,12 +68,12 @@ and reset context and state on a new recording.
 #### Scenario: Context and state carry across frames
 - **WHEN** a recording is scored frame by frame and then scored again in one call over the whole recording
 - **THEN** the per-frame probabilities are identical, the context after each frame is the trailing 64 samples of that frame's new samples, and the first frame's context is zeros
-- Proved by: a host test on a constructed waveform (planned; not built)
+- Proved by: the host test `context_and_state_carry_across_frames` on a constructed waveform
 
 #### Scenario: A new recording starts from zero state
 - **WHEN** a second recording is scored after a first without an explicit reset
 - **THEN** the second recording's probabilities equal its probabilities scored from a fresh detector
-- Proved by: a host test scoring two recordings in sequence (planned; not built)
+- Proved by: the host test `a_new_recording_starts_from_zero_state`, scoring two recordings in sequence
 
 ### Requirement: The detector's numerics are proven on the processor path before any device run
 

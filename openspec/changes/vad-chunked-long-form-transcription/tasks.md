@@ -24,7 +24,7 @@ fixture's bytes are measured when generated, never named before.
 
 ## The detector crate — host, no device
 
-- [ ] Create `crates/colcheia-voice-activity` as a workspace member in the
+- [x] Create `crates/colcheia-voice-activity` as a workspace member in the
   root `Cargo.toml`: the ported network (the release operation list — the
   spectral convolution, the magnitude step, the four convolutions with their
   activations, the recurrent cell with carried state, the projection), the
