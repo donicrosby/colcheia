@@ -710,6 +710,19 @@ beam differs from its greedy decode. Beam conformance therefore runs on each
 committed input at widths 5 and 2; neither input alone proves the loop, and
 a second width proves the width is genuinely a parameter.
 
+**The batched cache-identity run puts every arm at the width and leaves the
+shared cross pair to the beam decode's identity run.** With `--beams <width>`,
+`whisper-conform decoder-cache-identity` runs the teacher-forced pass, the
+clean and poisoned incremental decodes and the one-position control at
+`width` rows — each row carrying the committed input sequence and its own
+rows' encoder output — over a cache allocated at `width`. Every comparison is
+between arms at that same width, because no array at the width is compared
+with an array at one row: the conformance-harness spec requires no bitwise
+identity across batch shapes. Handing every arm its own rows' cross-attention
+pair means the beam decode's shared pair, stored at one row and read back
+expanded (`KVCache::cross`), is not what this sub-test measures; the beam
+decode's own identity run (`decoder-beam`) measures that read.
+
 ## Alternatives discarded
 
 - The algorithm inside `colcheia-whisper`: rejected — the code-layout rule puts

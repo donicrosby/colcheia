@@ -152,6 +152,15 @@ record item's gate names the text the record must carry.
   (exit 1 today; the sub-test's `num_beams=1` run reports `matches_greedy:
   true`).
 
+- [x] Extend the `decoder-cache-identity` sub-test to a beam batch:
+  `whisper-conform decoder-cache-identity --beams <width>` runs the landed
+  cache controls — poison invariance, the bitwise one-position first step and
+  the batched-against-incremental bound — with every arm at the width, over a
+  cache allocated at `num_beams`, each row carrying the committed input
+  sequence; its run on the device is recorded with the beam conformance runs
+  below. Gate: `git grep -n -e '--beams' main -- crates/colcheia-whisper/src/bin/conform.rs`
+  (exit 1 today).
+
 - [ ] Record the beam conformance runs in
   `crates/colcheia-whisper/results/conformance.md` under a dated "Beam
   conformance" section: per input and width, the co-tenant snapshot, the top

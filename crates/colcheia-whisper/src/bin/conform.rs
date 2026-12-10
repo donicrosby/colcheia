@@ -37,7 +37,7 @@ const REFERENCE_LENGTH_PENALTY: f32 = 1.0;
 /// The per-token normalized-score bound of the beam conformance rule.
 const BEAM_SCORE_TOLERANCE: f64 = 1e-3;
 /// The usage line every argument error prints before exiting with code 2.
-const USAGE: &str = "usage: whisper-conform <golden|frontend|property|loader --check-all-keys|decoder-golden [--layers DIR]|decoder-golden-incremental|decoder-cache-identity|decoder-greedy|decoder-beam <width>|decoder-batch-invariance>";
+const USAGE: &str = "usage: whisper-conform <golden|frontend|property|loader --check-all-keys|decoder-golden [--layers DIR]|decoder-golden-incremental|decoder-cache-identity [--beams <width>]|decoder-greedy|decoder-beam <width>|decoder-batch-invariance>";
 
 /// The expected encoder and frontend shapes, read from the configuration record.
 #[derive(Clone, Copy)]
@@ -133,7 +133,7 @@ enum ConformMode {
     Loader,
     DecoderGolden(Option<PathBuf>),
     DecoderGoldenIncremental,
-    DecoderCacheIdentity,
+    DecoderCacheIdentity(Option<usize>),
     DecoderGreedy,
     DecoderBeam(usize),
     DecoderBatchInvariance,
@@ -142,6 +142,16 @@ enum ConformMode {
 /// Parse a beam width argument: a decimal integer of at least 1.
 fn parse_beam_width(argument: Option<&str>) -> Option<usize> {
     argument?.parse::<usize>().ok().filter(|&width| width >= 1)
+}
+
+/// Parse `decoder-cache-identity`'s arguments after the sub-test's word: no
+/// argument is the one-row form, and `--beams <width>` runs at `width` rows.
+fn parse_cache_identity_args(arguments: &[String]) -> Option<Option<usize>> {
+    match arguments {
+        [] => Some(None),
+        [flag, width] if flag == "--beams" => parse_beam_width(Some(width)).map(Some),
+        _ => None,
+    }
 }
 
 fn main() -> ExitCode {
@@ -188,7 +198,16 @@ fn main() -> ExitCode {
         "decoder-golden-incremental" if args.next().is_none() => {
             ConformMode::DecoderGoldenIncremental
         }
-        "decoder-cache-identity" if args.next().is_none() => ConformMode::DecoderCacheIdentity,
+        "decoder-cache-identity" => {
+            let remaining: Vec<String> = args.collect();
+            match parse_cache_identity_args(&remaining) {
+                Some(num_beams) => ConformMode::DecoderCacheIdentity(num_beams),
+                None => {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                }
+            }
+        }
         "decoder-greedy" if args.next().is_none() => ConformMode::DecoderGreedy,
         "decoder-beam" => match parse_beam_width(args.next().as_deref()) {
             Some(width) if args.next().is_none() => ConformMode::DecoderBeam(width),
@@ -215,7 +234,7 @@ fn main() -> ExitCode {
         ConformMode::Loader => loader_check(),
         ConformMode::DecoderGolden(layers_dir) => decoder_golden(&run_id, layers_dir.as_deref()),
         ConformMode::DecoderGoldenIncremental => decoder_golden_incremental(&run_id),
-        ConformMode::DecoderCacheIdentity => decoder_cache_identity(&run_id),
+        ConformMode::DecoderCacheIdentity(num_beams) => decoder_cache_identity(&run_id, num_beams),
         ConformMode::DecoderGreedy => decoder_greedy(&run_id),
         ConformMode::DecoderBeam(width) => decoder_beam(&run_id, width),
         ConformMode::DecoderBatchInvariance => decoder_batch_invariance(&run_id),
@@ -587,6 +606,30 @@ fn token_tensor(token: i64, device: &Device) -> Tensor<2, Int> {
     Tensor::<2, Int>::from_data(TensorData::new(vec![token], [1, 1]), device)
 }
 
+/// Carry a `[1, n]` token tensor to `width` identical rows (`[width, n]`).
+fn repeat_token_rows(ids: &Tensor<2, Int>, width: usize) -> Tensor<2, Int> {
+    if width == 1 {
+        return ids.clone();
+    }
+    Tensor::cat(vec![ids.clone(); width], 0)
+}
+
+/// Carry a `[1, s, d]` encoder output to `width` identical rows (`[width, s, d]`).
+fn repeat_encoder_rows(encoder_hidden: &Tensor<3>, width: usize) -> Tensor<3> {
+    if width == 1 {
+        return encoder_hidden.clone();
+    }
+    Tensor::cat(vec![encoder_hidden.clone(); width], 0)
+}
+
+/// Read a float tensor back as plain `f32` values in row-major order.
+fn read_f32(tensor: Tensor<3>) -> Result<Vec<f32>, String> {
+    tensor
+        .cast(FloatDType::F32)
+        .try_to_vec_as::<f32>()
+        .map_err(readback_error)
+}
+
 /// The teacher-forced pass collecting the embedding output, each block's output and the
 /// post-LayerNorm hidden state.
 fn teacher_forced_layers(
@@ -611,6 +654,14 @@ fn teacher_forced_layers(
     Ok((layers, final_hidden))
 }
 
+/// How an incremental decode allocates its cache and records its outputs.
+#[derive(Clone, Copy)]
+struct IncrementalOptions {
+    batch: usize,
+    poison: bool,
+    collect_logits: bool,
+}
+
 /// The incremental decode collecting each step's embedding and block outputs per layer and
 /// the post-LayerNorm hidden state; optionally poison every unfilled self-attention slot
 /// before each step.
@@ -620,32 +671,32 @@ fn incremental_layers(
     encoder_hidden_states: Tensor<3>,
     device: &Device,
     config: &WhisperModelConfig,
-    poison: bool,
-    collect_logits: bool,
+    options: IncrementalOptions,
 ) -> Result<(Vec<Tensor<3>>, Tensor<3>, Option<Tensor<3>>), String> {
-    let mut cache = KVCache::new(1, device, config);
+    let mut cache = KVCache::new(options.batch, device, config);
     let mut layers: Vec<Vec<Tensor<3>>> = (0..=config.decoder_layers as usize)
         .map(|_| Vec::new())
         .collect();
     let mut final_steps = Vec::with_capacity(tokens.len());
     let mut logit_steps = Vec::with_capacity(tokens.len());
     for token in tokens {
-        if poison {
+        if options.poison {
             cache
                 .fill_unfilled_self_slots(1.0)
                 .map_err(|error| error.to_string())?;
         }
+        let input_ids = repeat_token_rows(&token_tensor(*token, device), options.batch);
         let mut step = Vec::with_capacity(config.decoder_layers as usize + 1);
         let final_hidden = decoder
             .forward_with_layer_observer(
-                token_tensor(*token, device),
+                input_ids,
                 encoder_hidden_states.clone(),
                 Some(&mut cache),
                 |index, hidden| step.push((index, hidden.clone())),
             )
             .map_err(|error| error.to_string())?;
         cache.advance().map_err(|error| error.to_string())?;
-        if collect_logits {
+        if options.collect_logits {
             logit_steps.push(decoder.logits(final_hidden.clone()));
         }
         for (index, hidden) in step {
@@ -657,7 +708,7 @@ fn incremental_layers(
         .into_iter()
         .map(|layer| Tensor::cat(layer, 1))
         .collect();
-    let logits = collect_logits.then(|| Tensor::cat(logit_steps, 1));
+    let logits = options.collect_logits.then(|| Tensor::cat(logit_steps, 1));
     Ok((layers, Tensor::cat(final_steps, 1), logits))
 }
 
@@ -844,15 +895,22 @@ fn print_decoder_layer_table(directory: &Path, config: &WhisperModelConfig) -> R
 
 /// §6.3 — the bitwise cache controls and the batched-versus-incremental regression bound.
 ///
-/// Assertion 1: poisoning every unfilled self-attention slot leaves every observed layer bitwise
-/// identical to the clean incremental decode (cache-length invariance). Assertion 4: the cache's
-/// first incremental step is bitwise identical to a one-position teacher-forced query. Assertion 3:
-/// the batched and incremental F16 forwards differ by at most four F16 ulps at magnitude 1 (2^-8)
-/// per observed element — the measured regression bound for the query-row-count hypothesis, never
-/// a bitwise-equality requirement. Assertion 2 (the incremental logits against the reference) is the
-/// separate `decoder-golden-incremental` sub-test.
-fn decoder_cache_identity(run_id: &str) -> Result<bool, String> {
+/// Assertion 1: poisoning every unfilled self-attention slot leaves every observed layer and the
+/// final hidden state bitwise identical to the clean incremental decode (cache-length invariance).
+/// Assertion 4: the cache's first incremental step is bitwise identical to a one-position
+/// teacher-forced query. Assertion 3: the batched and incremental F16 forwards differ by at most
+/// four F16 ulps at magnitude 1 (2^-8) per observed element — the measured regression bound for
+/// the query-row-count hypothesis, never a bitwise-equality requirement. Assertion 2 (the
+/// incremental logits against the reference) is the separate `decoder-golden-incremental`
+/// sub-test.
+///
+/// With `--beams <width>` every arm runs at `width` rows, over a cache allocated at `width`,
+/// each row carrying the committed input sequence. Beam decode's shared single-row cross pair,
+/// broadcast on read, is not what this sub-test measures: every arm here carries its own rows'
+/// pair, and `decoder-beam`'s identity run measures the shared read.
+fn decoder_cache_identity(run_id: &str, num_beams: Option<usize>) -> Result<bool, String> {
     let started = SystemTime::now();
+    let batch = num_beams.unwrap_or(1);
     let device = Device::rocm(0);
     let config = checkpoint_config()?;
     let d_model = config.d_model as usize;
@@ -861,173 +919,312 @@ fn decoder_cache_identity(run_id: &str) -> Result<bool, String> {
         load_decoder(checkpoint_file()?, &device, &config).map_err(|error| error.to_string())?;
     let (ids, tokens) = decoder_input_ids(&device)?;
     let positions = tokens.len();
-    let first_position_ids = ids.clone().narrow(1, 0, 1);
 
     let (teacher_layers, teacher_final) = teacher_forced_layers(
         &decoder,
-        ids,
-        encoder_hidden.clone(),
+        repeat_token_rows(&ids, batch),
+        repeat_encoder_rows(&encoder_hidden, batch),
         config.decoder_layers as usize,
     )?;
     let (incremental_per_layer, incremental_final, _) = incremental_layers(
         &decoder,
         &tokens,
-        encoder_hidden.clone(),
+        repeat_encoder_rows(&encoder_hidden, batch),
         &device,
         &config,
-        false,
-        false,
+        IncrementalOptions {
+            batch,
+            poison: false,
+            collect_logits: false,
+        },
     )?;
     let (poisoned_layers, poisoned_final, _) = incremental_layers(
         &decoder,
         &tokens,
-        encoder_hidden.clone(),
+        repeat_encoder_rows(&encoder_hidden, batch),
         &device,
         &config,
-        true,
-        false,
+        IncrementalOptions {
+            batch,
+            poison: true,
+            collect_logits: false,
+        },
     )?;
 
+    let first_position_ids = repeat_token_rows(&ids.narrow(1, 0, 1), batch);
     let first_position_hidden = decoder
-        .forward(first_position_ids, encoder_hidden, None)
+        .forward(
+            first_position_ids,
+            repeat_encoder_rows(&encoder_hidden, batch),
+            None,
+        )
         .map_err(|error| error.to_string())?;
-    let incremental_first_step = incremental_final.clone().narrow(1, 0, 1);
-    let one_position_query_bitwise_equal = first_position_hidden.clone().into_data().into_bytes()
-        == incremental_first_step.clone().into_data().into_bytes();
-    let one_position_query_max_difference = max_abs_diff(
-        &first_position_hidden
-            .cast(FloatDType::F32)
-            .try_to_vec_as::<f32>()
-            .map_err(readback_error)?,
-        &incremental_first_step
-            .cast(FloatDType::F32)
-            .try_to_vec_as::<f32>()
-            .map_err(readback_error)?,
-    );
 
-    let mut first_diverging_layer = None;
-    let mut first_diverging_position = None;
-    let mut layer_bitwise = Vec::with_capacity(teacher_layers.len());
-    let mut max_layer_difference = 0.0_f64;
-    let mut layer_within_bound = Vec::with_capacity(teacher_layers.len());
-    let mut layer_max_ulp_ratio = Vec::with_capacity(teacher_layers.len());
-    let mut maximum_ulp_ratio = 0.0_f64;
     let dir = results_dir("decoder-cache-identity", run_id)?;
-    for (index, (teacher, incremental)) in teacher_layers
-        .iter()
-        .zip(&incremental_per_layer)
+    let mut teacher_arm = CacheIdentityArm {
+        layers: Vec::with_capacity(teacher_layers.len()),
+        final_hidden: Vec::new(),
+    };
+    let mut incremental_arm = CacheIdentityArm {
+        layers: Vec::with_capacity(incremental_per_layer.len()),
+        final_hidden: Vec::new(),
+    };
+    let mut poisoned_arm = CacheIdentityArm {
+        layers: Vec::with_capacity(poisoned_layers.len()),
+        final_hidden: Vec::new(),
+    };
+    for (index, ((teacher, incremental), poisoned)) in teacher_layers
+        .into_iter()
+        .zip(incremental_per_layer)
+        .zip(poisoned_layers)
         .enumerate()
     {
-        let equal = teacher.clone().into_data().into_bytes()
-            == incremental.clone().into_data().into_bytes();
-        layer_bitwise.push(equal);
-        if !equal && first_diverging_layer.is_none() {
-            let teacher_values = teacher
-                .clone()
-                .cast(FloatDType::F32)
-                .try_to_vec_as::<f32>()
-                .map_err(readback_error)?;
-            let incremental_values = incremental
-                .clone()
-                .cast(FloatDType::F32)
-                .try_to_vec_as::<f32>()
-                .map_err(readback_error)?;
-            first_diverging_layer = Some(index);
-            first_diverging_position =
-                first_diverging_row(&teacher_values, &incremental_values, d_model);
-        }
-        let teacher_values = teacher
-            .clone()
-            .cast(FloatDType::F32)
-            .try_to_vec_as::<f32>()
-            .map_err(readback_error)?;
-        let incremental_values = incremental
-            .clone()
-            .cast(FloatDType::F32)
-            .try_to_vec_as::<f32>()
-            .map_err(readback_error)?;
-        max_layer_difference =
-            max_layer_difference.max(max_abs_diff(&teacher_values, &incremental_values));
-        let (within, ulp_ratio) = within_cache_identity_bound(&teacher_values, &incremental_values);
-        layer_within_bound.push(within);
-        layer_max_ulp_ratio.push(ulp_ratio);
-        maximum_ulp_ratio = maximum_ulp_ratio.max(ulp_ratio);
+        let teacher_values = read_f32(teacher)?;
+        let incremental_values = read_f32(incremental)?;
+        let poisoned_values = read_f32(poisoned)?;
         write_npy_f32(
             &dir.join(format!("teacher_layer_{index:02}.npy")),
             &teacher_values,
-            &[1, positions, d_model],
+            &[batch, positions, d_model],
         )?;
         write_npy_f32(
             &dir.join(format!("incremental_layer_{index:02}.npy")),
             &incremental_values,
-            &[1, positions, d_model],
+            &[batch, positions, d_model],
         )?;
+        teacher_arm.layers.push(teacher_values);
+        incremental_arm.layers.push(incremental_values);
+        poisoned_arm.layers.push(poisoned_values);
+    }
+    teacher_arm.final_hidden = read_f32(teacher_final)?;
+    incremental_arm.final_hidden = read_f32(incremental_final)?;
+    poisoned_arm.final_hidden = read_f32(poisoned_final)?;
+    let one_position_values = read_f32(first_position_hidden)?;
+
+    let verdict = cache_identity_verdict(
+        &teacher_arm,
+        &incremental_arm,
+        &poisoned_arm,
+        &one_position_values,
+        [batch, positions, d_model],
+    );
+
+    let mut summary = summary_json()
+        .string("subcommand", "decoder-cache-identity")
+        .string("run_id", run_id)
+        .string("device", "rocm:0");
+    if let Some(num_beams) = num_beams {
+        summary = summary.int("num_beams", num_beams);
+    }
+    let summary = summary
+        .flag(
+            "batched_incremental_bitwise_equal",
+            verdict.batched_incremental_bitwise_equal,
+        )
+        .flag(
+            "poisoned_vs_batched_bitwise_equal",
+            verdict.poisoned_vs_batched_bitwise_equal,
+        )
+        .flag(
+            "cache_length_invariant_bitwise",
+            verdict.cache_length_invariant_bitwise,
+        )
+        .flag(
+            "one_position_query_bitwise_equal",
+            verdict.one_position_query_bitwise_equal,
+        )
+        .num(
+            "one_position_query_max_difference",
+            verdict.one_position_query_max_difference,
+        )
+        .raw_value(
+            "layer_bitwise_equal",
+            bool_array(&verdict.layer_bitwise_equal),
+        )
+        .raw_value(
+            "layer_within_bound",
+            bool_array(&verdict.layer_within_bound),
+        )
+        .nested(
+            "layer_max_ulp_ratio",
+            &number_array(&verdict.layer_max_ulp_ratio),
+        )
+        .num("max_ulp_ratio", verdict.max_ulp_ratio)
+        .opt_int("first_diverging_layer", verdict.first_diverging_layer)
+        .opt_int("first_diverging_position", verdict.first_diverging_position)
+        .num("max_layer_abs_difference", verdict.max_layer_abs_difference)
+        .num("max_abs_difference", verdict.max_abs_difference)
+        .num(
+            "max_abs_difference_poisoned",
+            verdict.max_abs_difference_poisoned,
+        )
+        .int("nan", verdict.nan)
+        .int("inf", verdict.inf)
+        .int("positions", positions)
+        .num("wall_seconds", elapsed_seconds(started))
+        .flag("pass", verdict.pass);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    Ok(verdict.pass)
+}
+
+/// One arm's observed values on the host: the embedding output and each block's
+/// output per layer, and the post-LayerNorm hidden state, in row-major
+/// `(batch, positions, d_model)` order.
+#[derive(Clone, Debug)]
+struct CacheIdentityArm {
+    layers: Vec<Vec<f32>>,
+    final_hidden: Vec<f32>,
+}
+
+/// The cache controls' comparisons over the teacher-forced pass, the clean and
+/// poisoned incremental decodes, and the one-position control at one width.
+struct CacheIdentityVerdict {
+    batched_incremental_bitwise_equal: bool,
+    poisoned_vs_batched_bitwise_equal: bool,
+    cache_length_invariant_bitwise: bool,
+    one_position_query_bitwise_equal: bool,
+    one_position_query_max_difference: f64,
+    layer_bitwise_equal: Vec<bool>,
+    layer_within_bound: Vec<bool>,
+    layer_max_ulp_ratio: Vec<f64>,
+    max_ulp_ratio: f64,
+    first_diverging_layer: Option<usize>,
+    first_diverging_position: Option<usize>,
+    max_layer_abs_difference: f64,
+    max_abs_difference: f64,
+    max_abs_difference_poisoned: f64,
+    nan: usize,
+    inf: usize,
+    pass: bool,
+}
+
+/// Bitwise equality of two equal-length `f32` slices, preserving NaN payloads
+/// and the sign of zero as the tensor byte comparison does.
+fn bitwise_equal(left: &[f32], right: &[f32]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(&left, &right)| left.to_bits() == right.to_bits())
+}
+
+/// Compare the four arms of `decoder-cache-identity` on plain `f32` arrays at
+/// one batch shape `[batch, positions, d_model]` and decide the conjunction of
+/// the three cache controls and the non-finite check.
+fn cache_identity_verdict(
+    teacher: &CacheIdentityArm,
+    incremental: &CacheIdentityArm,
+    poisoned: &CacheIdentityArm,
+    one_position: &[f32],
+    [batch, positions, d_model]: [usize; 3],
+) -> CacheIdentityVerdict {
+    let layer_len = batch * positions * d_model;
+    let first_step_len = batch * d_model;
+    let same_layer_count = teacher.layers.len() == incremental.layers.len()
+        && poisoned.layers.len() == incremental.layers.len();
+
+    let mut first_diverging_layer = None;
+    let mut first_diverging_position = None;
+    let mut layer_bitwise_equal = Vec::with_capacity(teacher.layers.len());
+    let mut max_layer_abs_difference = 0.0_f64;
+    let mut layer_within_bound = Vec::with_capacity(teacher.layers.len());
+    let mut layer_max_ulp_ratio = Vec::with_capacity(teacher.layers.len());
+    let mut max_ulp_ratio = 0.0_f64;
+    for (index, (teacher_layer, incremental_layer)) in
+        teacher.layers.iter().zip(&incremental.layers).enumerate()
+    {
+        let shape_matches =
+            teacher_layer.len() == layer_len && incremental_layer.len() == layer_len;
+        let equal = shape_matches && bitwise_equal(teacher_layer, incremental_layer);
+        layer_bitwise_equal.push(equal);
+        if !equal && first_diverging_layer.is_none() {
+            first_diverging_layer = Some(index);
+            first_diverging_position =
+                first_diverging_row(teacher_layer, incremental_layer, d_model);
+        }
+        max_layer_abs_difference =
+            max_layer_abs_difference.max(max_abs_diff(teacher_layer, incremental_layer));
+        let (within, ulp_ratio) = within_cache_identity_bound(teacher_layer, incremental_layer);
+        layer_within_bound.push(shape_matches && within);
+        layer_max_ulp_ratio.push(ulp_ratio);
+        max_ulp_ratio = max_ulp_ratio.max(ulp_ratio);
     }
 
-    let teacher_final_bytes = teacher_final.clone().into_data().into_bytes();
-    let cached_bitwise = teacher_final_bytes == incremental_final.clone().into_data().into_bytes();
-    let poisoned_bitwise = teacher_final_bytes == poisoned_final.clone().into_data().into_bytes();
-    let poisoning_is_invariant =
-        poisoned_layers
+    let batched_incremental_bitwise_equal = teacher.final_hidden.len() == layer_len
+        && bitwise_equal(&teacher.final_hidden, &incremental.final_hidden);
+    let poisoned_vs_batched_bitwise_equal = teacher.final_hidden.len() == layer_len
+        && bitwise_equal(&teacher.final_hidden, &poisoned.final_hidden);
+    let layers_invariant = poisoned.layers.len() == incremental.layers.len()
+        && poisoned.layers.iter().zip(&incremental.layers).all(
+            |(poisoned_layer, incremental_layer)| {
+                poisoned_layer.len() == layer_len
+                    && bitwise_equal(poisoned_layer, incremental_layer)
+            },
+        );
+    let final_invariant = poisoned.final_hidden.len() == layer_len
+        && bitwise_equal(&poisoned.final_hidden, &incremental.final_hidden);
+    let cache_length_invariant_bitwise = same_layer_count && layers_invariant && final_invariant;
+
+    let mut first_step = Vec::with_capacity(first_step_len);
+    if positions > 0 && incremental.final_hidden.len() == layer_len {
+        for row in incremental.final_hidden.chunks_exact(positions * d_model) {
+            first_step.extend_from_slice(&row[..d_model]);
+        }
+    }
+    let one_position_query_bitwise_equal =
+        one_position.len() == first_step_len && bitwise_equal(one_position, &first_step);
+    let one_position_query_max_difference = max_abs_diff(one_position, &first_step);
+
+    let max_abs_difference = max_abs_diff(&teacher.final_hidden, &incremental.final_hidden);
+    let max_abs_difference_poisoned = max_abs_diff(&teacher.final_hidden, &poisoned.final_hidden);
+    let mut nan = 0;
+    let mut inf = 0;
+    for arm in [teacher, incremental, poisoned] {
+        for values in arm
+            .layers
             .iter()
-            .zip(&incremental_per_layer)
-            .all(|(poisoned, incremental)| {
-                poisoned.clone().into_data().into_bytes()
-                    == incremental.clone().into_data().into_bytes()
-            });
-    let teacher_final_values = teacher_final
-        .cast(FloatDType::F32)
-        .try_to_vec_as::<f32>()
-        .map_err(readback_error)?;
-    let incremental_final_values = incremental_final
-        .cast(FloatDType::F32)
-        .try_to_vec_as::<f32>()
-        .map_err(readback_error)?;
-    let poisoned_final_values = poisoned_final
-        .cast(FloatDType::F32)
-        .try_to_vec_as::<f32>()
-        .map_err(readback_error)?;
-    let max_difference = max_abs_diff(&teacher_final_values, &incremental_final_values);
-    let max_difference_poisoned = max_abs_diff(&teacher_final_values, &poisoned_final_values);
-    let (nan, inf) = nonfinite(&incremental_final_values);
-    let pass = poisoning_is_invariant
+            .map(Vec::as_slice)
+            .chain(std::iter::once(arm.final_hidden.as_slice()))
+        {
+            let (arm_nan, arm_inf) = nonfinite(values);
+            nan += arm_nan;
+            inf += arm_inf;
+        }
+    }
+    let (one_position_nan, one_position_inf) = nonfinite(one_position);
+    nan += one_position_nan;
+    inf += one_position_inf;
+
+    let pass = same_layer_count
+        && teacher.final_hidden.len() == layer_len
+        && incremental.final_hidden.len() == layer_len
+        && poisoned.final_hidden.len() == layer_len
+        && cache_length_invariant_bitwise
         && one_position_query_bitwise_equal
         && layer_within_bound.iter().all(|value| *value)
         && nan == 0
         && inf == 0;
 
-    let summary = summary_json()
-        .string("subcommand", "decoder-cache-identity")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .flag("batched_incremental_bitwise_equal", cached_bitwise)
-        .flag("poisoned_vs_batched_bitwise_equal", poisoned_bitwise)
-        .flag("cache_length_invariant_bitwise", poisoning_is_invariant)
-        .flag(
-            "one_position_query_bitwise_equal",
-            one_position_query_bitwise_equal,
-        )
-        .num(
-            "one_position_query_max_difference",
-            one_position_query_max_difference,
-        )
-        .raw_value("layer_bitwise_equal", bool_array(&layer_bitwise))
-        .raw_value("layer_within_bound", bool_array(&layer_within_bound))
-        .nested("layer_max_ulp_ratio", &number_array(&layer_max_ulp_ratio))
-        .num("max_ulp_ratio", maximum_ulp_ratio)
-        .opt_int("first_diverging_layer", first_diverging_layer)
-        .opt_int("first_diverging_position", first_diverging_position)
-        .num("max_layer_abs_difference", max_layer_difference)
-        .num("max_abs_difference", max_difference)
-        .num("max_abs_difference_poisoned", max_difference_poisoned)
-        .int("nan", nan)
-        .int("inf", inf)
-        .int("positions", positions)
-        .num("wall_seconds", elapsed_seconds(started))
-        .flag("pass", pass);
-    write_summary(&dir, &summary)?;
-    println!("{}", summary.render());
-    Ok(pass)
+    CacheIdentityVerdict {
+        batched_incremental_bitwise_equal,
+        poisoned_vs_batched_bitwise_equal,
+        cache_length_invariant_bitwise,
+        one_position_query_bitwise_equal,
+        one_position_query_max_difference,
+        layer_bitwise_equal,
+        layer_within_bound,
+        layer_max_ulp_ratio,
+        max_ulp_ratio,
+        first_diverging_layer,
+        first_diverging_position,
+        max_layer_abs_difference,
+        max_abs_difference,
+        max_abs_difference_poisoned,
+        nan,
+        inf,
+        pass,
+    }
 }
 
 /// §6.3 assertion 2 — the incremental path against the reference.
@@ -1053,8 +1250,11 @@ fn decoder_golden_incremental(run_id: &str) -> Result<bool, String> {
         encoder_hidden,
         &device,
         &config,
-        false,
-        true,
+        IncrementalOptions {
+            batch: 1,
+            poison: false,
+            collect_logits: true,
+        },
     )?;
     let incremental = logits.ok_or("incremental logits were not collected")?;
     let incremental_values = incremental
@@ -1133,9 +1333,11 @@ fn within_cache_identity_bound(left: &[f32], right: &[f32]) -> (bool, f64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        beam_verdict, first_difference, parse_beam_width, provenance_path, summary_json,
-        within_cache_identity_bound, Npy,
+        beam_verdict, cache_identity_verdict, first_difference, parse_beam_width,
+        parse_cache_identity_args, provenance_path, repeat_encoder_rows, repeat_token_rows,
+        summary_json, within_cache_identity_bound, CacheIdentityArm, Npy, USAGE,
     };
+    use burn::tensor::{Device, Int, Tensor, TensorData};
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -1364,6 +1566,206 @@ mod tests {
         assert_eq!(parse_beam_width(Some("0")), None);
         assert_eq!(parse_beam_width(Some("x")), None);
         assert_eq!(parse_beam_width(None), None);
+    }
+
+    #[test]
+    fn cache_identity_width_argument_is_parsed_and_refused() {
+        let parse = |arguments: &[&str]| {
+            let owned: Vec<String> = arguments
+                .iter()
+                .map(|argument| (*argument).to_owned())
+                .collect();
+            parse_cache_identity_args(&owned)
+        };
+
+        assert_eq!(parse(&[]), Some(None));
+        assert_eq!(parse(&["--beams", "5"]), Some(Some(5)));
+        assert_eq!(parse(&["--beams", "2"]), Some(Some(2)));
+        assert_eq!(parse(&["--beams", "1"]), Some(Some(1)));
+        assert_eq!(parse(&["--beams", "0"]), None);
+        assert_eq!(parse(&["--beams", "x"]), None);
+        assert_eq!(parse(&["--beams"]), None);
+        assert_eq!(parse(&["5"]), None);
+        assert_eq!(parse(&["--unknown", "5"]), None);
+        assert_eq!(parse(&["--beams", "5", "2"]), None);
+        assert!(USAGE.contains("decoder-cache-identity [--beams <width>]"));
+    }
+
+    #[test]
+    fn cache_identity_verdict_separates_the_three_controls() {
+        const SHAPE: [usize; 3] = [2, 3, 2];
+        const ROW_LEN: usize = SHAPE[1] * SHAPE[2];
+        let layer_len = SHAPE.iter().product::<usize>();
+        let teacher = CacheIdentityArm {
+            layers: vec![
+                (0..layer_len)
+                    .map(|index| index as f32 * 0.25 - 1.0)
+                    .collect(),
+                (0..layer_len)
+                    .map(|index| index as f32 * 0.5 + 0.5)
+                    .collect(),
+            ],
+            final_hidden: (0..layer_len)
+                .map(|index| index as f32 * 0.125 - 0.5)
+                .collect(),
+        };
+        let incremental = teacher.clone();
+        let poisoned = teacher.clone();
+        let one_position: Vec<f32> = incremental
+            .final_hidden
+            .as_chunks::<ROW_LEN>()
+            .0
+            .iter()
+            .flat_map(|row| row[..SHAPE[2]].iter().copied())
+            .collect();
+
+        let equal = cache_identity_verdict(&teacher, &incremental, &poisoned, &one_position, SHAPE);
+        assert!(equal.pass);
+        assert!(equal.cache_length_invariant_bitwise);
+        assert!(equal.one_position_query_bitwise_equal);
+        assert!(equal.batched_incremental_bitwise_equal);
+        assert!(equal.poisoned_vs_batched_bitwise_equal);
+        assert_eq!(equal.layer_within_bound, vec![true, true]);
+        assert_eq!(equal.max_ulp_ratio, 0.0);
+        assert_eq!((equal.nan, equal.inf), (0, 0));
+
+        let mut poisoned_layer = poisoned.clone();
+        poisoned_layer.layers[1][5] += 0.25;
+        let verdict = cache_identity_verdict(
+            &teacher,
+            &incremental,
+            &poisoned_layer,
+            &one_position,
+            SHAPE,
+        );
+        assert!(!verdict.pass);
+        assert!(!verdict.cache_length_invariant_bitwise);
+        assert!(verdict.one_position_query_bitwise_equal);
+        assert_eq!(verdict.layer_within_bound, vec![true, true]);
+
+        let mut poisoned_final = poisoned.clone();
+        poisoned_final.final_hidden[0] += 0.25;
+        let verdict = cache_identity_verdict(
+            &teacher,
+            &incremental,
+            &poisoned_final,
+            &one_position,
+            SHAPE,
+        );
+        assert!(!verdict.pass);
+        assert!(!verdict.cache_length_invariant_bitwise);
+        assert!(verdict.one_position_query_bitwise_equal);
+        assert_eq!(verdict.layer_within_bound, vec![true, true]);
+
+        let mut moved_control = one_position.clone();
+        moved_control[1] += 0.25;
+        let verdict =
+            cache_identity_verdict(&teacher, &incremental, &poisoned, &moved_control, SHAPE);
+        assert!(!verdict.pass);
+        assert!(verdict.cache_length_invariant_bitwise);
+        assert!(!verdict.one_position_query_bitwise_equal);
+        assert_eq!(verdict.one_position_query_max_difference, 0.25);
+        assert_eq!(verdict.layer_within_bound, vec![true, true]);
+
+        let mut teacher_above = teacher.clone();
+        teacher_above.layers[0][0] += 1.0 / 128.0; // 2^-7 = eight 2^-10 ulps
+        let verdict = cache_identity_verdict(
+            &teacher_above,
+            &incremental,
+            &poisoned,
+            &one_position,
+            SHAPE,
+        );
+        assert!(!verdict.pass);
+        assert!(verdict.cache_length_invariant_bitwise);
+        assert!(verdict.one_position_query_bitwise_equal);
+        assert_eq!(verdict.layer_within_bound, vec![false, true]);
+        assert_eq!(verdict.max_ulp_ratio, 8.0);
+
+        let mut teacher_within = teacher.clone();
+        teacher_within.layers[0][0] += 1.0 / 512.0; // 2^-9 = two 2^-10 ulps
+        let verdict = cache_identity_verdict(
+            &teacher_within,
+            &incremental,
+            &poisoned,
+            &one_position,
+            SHAPE,
+        );
+        assert!(verdict.pass);
+        assert_eq!(verdict.layer_within_bound, vec![true, true]);
+        assert_eq!(verdict.max_ulp_ratio, 2.0);
+        assert_eq!(verdict.layer_bitwise_equal, vec![false, true]);
+
+        let mut nan_incremental = incremental.clone();
+        nan_incremental.final_hidden[0] = f32::NAN;
+        let verdict =
+            cache_identity_verdict(&teacher, &nan_incremental, &poisoned, &one_position, SHAPE);
+        assert!(!verdict.pass);
+        assert_eq!((verdict.nan, verdict.inf), (1, 0));
+
+        let mut nan_teacher = teacher.clone();
+        nan_teacher.final_hidden[3] = f32::NAN;
+        let verdict =
+            cache_identity_verdict(&nan_teacher, &incremental, &poisoned, &one_position, SHAPE);
+        assert!(!verdict.pass);
+        assert_eq!((verdict.nan, verdict.inf), (1, 0));
+
+        let mut inf_poisoned = poisoned.clone();
+        inf_poisoned.final_hidden[2] = f32::INFINITY;
+        let verdict =
+            cache_identity_verdict(&teacher, &incremental, &inf_poisoned, &one_position, SHAPE);
+        assert!(!verdict.pass);
+        assert_eq!((verdict.nan, verdict.inf), (0, 1));
+
+        // Swapping two batch rows of the clean decode is caught row-wise.
+        let mut swapped = incremental.clone();
+        for row in &mut swapped.layers {
+            for column in 0..SHAPE[2] {
+                row.swap(column, SHAPE[1] * SHAPE[2] + column);
+            }
+        }
+        for column in 0..SHAPE[2] {
+            swapped
+                .final_hidden
+                .swap(column, SHAPE[1] * SHAPE[2] + column);
+        }
+        let verdict = cache_identity_verdict(&teacher, &swapped, &poisoned, &one_position, SHAPE);
+        assert!(!verdict.pass);
+        assert!(!verdict.cache_length_invariant_bitwise);
+        assert!(!verdict.one_position_query_bitwise_equal);
+        assert_eq!(verdict.layer_within_bound, vec![false, false]);
+    }
+
+    #[test]
+    fn beam_batch_inputs_repeat_every_row() {
+        let device = Device::flex();
+        let ids =
+            Tensor::<2, Int>::from_data(TensorData::new(vec![11_i64, 12, 13, 14], [1, 4]), &device);
+        let encoder_values: Vec<f32> = (0..12).map(|index| index as f32 * 0.5).collect();
+        let encoder =
+            Tensor::<3>::from_data(TensorData::new(encoder_values.clone(), [1, 4, 3]), &device);
+
+        for width in [1, 2, 5] {
+            let repeated_ids = repeat_token_rows(&ids, width);
+            assert_eq!(repeated_ids.dims(), [width, 4]);
+            assert_eq!(
+                repeated_ids
+                    .to_data()
+                    .try_to_vec_as::<i64>()
+                    .expect("read repeated ids"),
+                [11, 12, 13, 14].repeat(width)
+            );
+
+            let repeated_encoder = repeat_encoder_rows(&encoder, width);
+            assert_eq!(repeated_encoder.dims(), [width, 4, 3]);
+            assert_eq!(
+                repeated_encoder
+                    .to_data()
+                    .try_to_vec_as::<f32>()
+                    .expect("read repeated encoder output"),
+                encoder_values.repeat(width)
+            );
+        }
     }
 }
 

@@ -258,7 +258,7 @@ fn fill_tail(tensor: &Tensor<4>, start: usize, capacity: usize, value: f32) -> T
     let fill: Tensor<4> = Tensor::full(
         [batch, heads, capacity - start, head_dim],
         value,
-        (&device, DType::F16),
+        (&device, tensor.dtype()),
     );
     tensor
         .clone()
