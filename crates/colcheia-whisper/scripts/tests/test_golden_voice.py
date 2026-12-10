@@ -1,3 +1,4 @@
+import ast
 import copy
 import hashlib
 import json
@@ -110,6 +111,10 @@ def make_fixture_dir(root, name):
     write_f16_npy(fixture_dir / "mel_input_f16.npy", (1, 128, 3000))
     (fixture_dir / "decoder_greedy_fp32.npy").write_bytes(b"fp32-ids")
     (fixture_dir / "decoder_greedy_f16.npy").write_bytes(b"f16-ids")
+    for width in golden_voice.BEAM_COMMITTED_WIDTHS:
+        ids_name, score_name = golden_voice.beam_file_names(width)
+        (fixture_dir / ids_name).write_bytes(b"beam-ids")
+        (fixture_dir / score_name).write_bytes(b"beam-score")
     (fixture_dir / "transcript.txt").write_text("a transcript\n", encoding="utf-8")
     return fixture_dir
 
@@ -154,16 +159,17 @@ class InventoryTests(unittest.TestCase):
         for name in golden_voice.FIXTURES:
             with self.subTest(fixture=name):
                 files = golden_voice.inventory(name)
-                self.assertEqual(
-                    set(files),
-                    {
-                        golden_voice.FIXTURES[name]["audio_file"],
-                        "mel_input_f16.npy",
-                        "decoder_greedy_fp32.npy",
-                        "decoder_greedy_f16.npy",
-                        "transcript.txt",
-                    },
-                )
+                expected = {
+                    golden_voice.FIXTURES[name]["audio_file"],
+                    "mel_input_f16.npy",
+                    "decoder_greedy_fp32.npy",
+                    "decoder_greedy_f16.npy",
+                    "transcript.txt",
+                }
+                for width in golden_voice.BEAM_COMMITTED_WIDTHS:
+                    expected.update(golden_voice.beam_file_names(width))
+                self.assertEqual(set(files), expected)
+                self.assertEqual(len(files), 9)
                 self.assertEqual(files["mel_input_f16.npy"], 768128)
         self.assertEqual(
             golden_voice.inventory("librispeech-scarlet-letter")["1221-135767-0000.flac"],
@@ -351,6 +357,8 @@ class ProvenanceTests(unittest.TestCase):
                 spec = golden_voice.FIXTURES[name]
                 expected = set(COMMON_FIELDS)
                 expected |= HUMAN_FIELDS if spec["kind"] == "human" else SYNTHESIZED_FIELDS
+                if "window" in spec:
+                    expected.add("window")
                 self.assertEqual(set(entry), expected)
                 self.assertEqual(set(entry["acceptance"]), ACCEPTANCE_FIGURES)
                 self.assertEqual(set(entry["sha256"]), set(golden_voice.inventory(name)))
@@ -370,33 +378,143 @@ class ProvenanceTests(unittest.TestCase):
                     entry["sha256"],
                     golden_voice.sha256_table(str(fixture_dir), name),
                 )
+                self.assertEqual(entry["audio_sha256"], spec["audio_sha256"])
+                self.assertEqual(entry["sample_rate_hz"], spec["sample_rate_hz"])
+                self.assertEqual(entry["source_url"], spec["source_url"])
+                self.assertEqual(entry["license_url"], spec["license_url"])
+                self.assertEqual(entry["license_sentence"], spec["license_sentence"])
+                self.assertEqual(entry["license_read"], spec["license_read"])
+                if "window" in spec:
+                    self.assertEqual(set(entry["window"]), set(spec["window"]))
+                    for field, value in spec["window"].items():
+                        self.assertEqual(entry["window"][field], value)
+                else:
+                    self.assertNotIn("window", entry)
                 if spec["kind"] == "human":
-                    self.assertEqual(
-                        entry["audio_sha256"],
-                        "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079",
-                    )
-                    self.assertEqual(
-                        entry["archive_md5"], "32fa31d27d2e1cad72775fee3f4849a9"
-                    )
-                    self.assertEqual(entry["clip_id"], "1221-135767-0000")
-                    self.assertEqual(entry["duration_seconds"], 24.85)
-                    self.assertEqual(entry["sample_rate_hz"], 16000)
+                    self.assertEqual(entry["archive_md5"], spec["archive_md5"])
+                    self.assertEqual(entry["clip_id"], spec["clip_id"])
+                    self.assertEqual(entry["duration_seconds"], spec["duration_seconds"])
                 else:
                     self.assertEqual(
                         entry["request_json_sha256"],
                         hashlib.sha256(
-                            golden_voice.KOKORO_REQUEST_JSON.encode("utf-8")
+                            spec["request_json"].encode("utf-8")
                         ).hexdigest(),
                     )
-                    self.assertEqual(entry["voice"], "af_heart")
-                    self.assertEqual(entry["speed"], 1.0)
-                    self.assertEqual(entry["model"], "kokoro-fastapi/kokoro")
-                    self.assertEqual(entry["model_license"], "Apache-2.0")
-                    self.assertEqual(entry["sample_rate_hz"], 24000)
+                    self.assertEqual(entry["voice"], spec["voice"])
+                    self.assertEqual(entry["speed"], spec["speed"])
+                    self.assertEqual(entry["model"], spec["model"])
+                    self.assertEqual(entry["model_card_url"], spec["model_card_url"])
+                    self.assertEqual(entry["model_license"], spec["model_license"])
                     self.assertEqual(
                         (fixture_dir / "transcript.txt").read_text(encoding="utf-8"),
                         golden_voice.KOKORO_PASSAGE + "\n",
                     )
+
+
+class WindowTests(unittest.TestCase):
+    def test_table_window_is_a_real_cut(self):
+        windows = 0
+        for name, spec in golden_voice.FIXTURES.items():
+            if "window" not in spec:
+                continue
+            windows += 1
+            with self.subTest(fixture=name):
+                window = spec["window"]
+                self.assertEqual(
+                    set(window), {"parent", "start_seconds", "end_seconds", "change"}
+                )
+                parent_name = window["parent"]
+                self.assertIn(parent_name, golden_voice.FIXTURES)
+                parent = golden_voice.FIXTURES[parent_name]
+                self.assertNotIn("window", parent)
+                self.assertGreaterEqual(window["start_seconds"], 0)
+                self.assertGreater(window["end_seconds"], window["start_seconds"])
+                self.assertLessEqual(window["end_seconds"], parent["duration_seconds"])
+                self.assertEqual(
+                    spec["duration_seconds"],
+                    window["end_seconds"] - window["start_seconds"],
+                )
+                self.assertEqual(spec["sample_rate_hz"], parent["sample_rate_hz"])
+                self.assertEqual(spec["clip_id"], parent["clip_id"])
+                self.assertEqual(spec["archive_md5"], parent["archive_md5"])
+                self.assertTrue(window["change"].strip())
+        self.assertGreaterEqual(windows, 1)
+
+    def test_committed_window_transcript_is_a_contiguous_parent_span(self):
+        voice_dir = CRATE / "golden" / "voice"
+        for name, spec in golden_voice.FIXTURES.items():
+            if "window" not in spec:
+                continue
+            with self.subTest(fixture=name):
+                parent_text = (
+                    voice_dir / spec["window"]["parent"] / "transcript.txt"
+                ).read_text(encoding="utf-8")
+                raw = (voice_dir / name / "transcript.txt").read_text(encoding="utf-8")
+                self.assertTrue(raw.endswith("\n"))
+                self.assertEqual(len(raw.splitlines()), 1)
+                line = raw[:-1]
+                self.assertEqual(line, line.upper())
+                self.assertIn(f" {line} ", f" {parent_text.strip()} ")
+
+    def test_an_altered_window_block_stops(self):
+        recorded = sample_entry("librispeech-scarlet-letter-window")
+        regenerated = copy.deepcopy(recorded)
+        regenerated["window"]["end_seconds"] = 13
+        with self.assertRaises(SystemExit) as caught:
+            golden_voice.assert_no_drift(recorded, regenerated)
+        self.assertIn("window", str(caught.exception))
+
+    def test_an_unexpected_window_block_stops(self):
+        recorded = sample_entry()
+        regenerated = copy.deepcopy(recorded)
+        regenerated["window"] = {
+            "parent": "librispeech-scarlet-letter",
+            "start_seconds": 0,
+            "end_seconds": 6,
+            "change": "cut",
+        }
+        with self.assertRaises(SystemExit) as caught:
+            golden_voice.assert_no_drift(recorded, regenerated)
+        self.assertIn("window", str(caught.exception))
+
+
+class ProvenanceWriterTests(unittest.TestCase):
+    def test_write_provenance_writes_the_sorted_form(self):
+        payload = {
+            "voice": {"second": {"5": 1, "2": 2}, "first": 3},
+            "beam": {"input": {"5": 1, "2": 2}},
+            "config_sha256": "abc",
+        }
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "PROVENANCE.json"
+            golden_voice.write_provenance(str(path), payload)
+            raw = path.read_text(encoding="utf-8")
+            self.assertEqual(raw, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+            self.assertEqual(json.loads(raw), payload)
+
+    def test_committed_record_reads_as_its_own_sorted_form(self):
+        raw = (CRATE / "golden" / "PROVENANCE.json").read_text(encoding="utf-8")
+        self.assertEqual(raw, json.dumps(json.loads(raw), indent=2, sort_keys=True) + "\n")
+
+    def test_make_golden_routes_every_golden_record_write_through_one_writer(self):
+        source = (SCRIPTS / "make_golden.py").read_text(encoding="utf-8")
+        self.assertEqual(source.count("golden_voice.write_provenance(provenance_path,"), 4)
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                if node.func.id == "open" and len(node.args) >= 2:
+                    mode = node.args[1]
+                    is_write = (
+                        isinstance(mode, ast.Constant)
+                        and isinstance(mode.value, str)
+                        and any(flag in mode.value for flag in ("w", "a", "x", "+"))
+                    )
+                    if is_write:
+                        self.assertNotEqual(
+                            ast.dump(node.args[0]),
+                            ast.dump(ast.Name(id="provenance_path", ctx=ast.Load())),
+                        )
 
 
 if __name__ == "__main__":
