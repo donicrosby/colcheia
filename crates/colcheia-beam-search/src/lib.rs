@@ -427,3 +427,528 @@ impl BeamSearch {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const END: u32 = 99;
+    const PAD: u32 = 0;
+
+    fn config(num_beams: usize) -> BeamSearchConfig {
+        BeamSearchConfig {
+            num_beams,
+            length_penalty: 1.0,
+            max_length: 64,
+            end_token: END,
+            pad_token: PAD,
+            prefix: vec![1, 2, 3, 4],
+        }
+    }
+
+    fn candidate(token: u32, log_prob: f32) -> Candidate {
+        Candidate { token, log_prob }
+    }
+
+    fn assert_approx_eq(actual: f32, expected: f32) {
+        assert!(
+            (actual - expected).abs() < 1e-6,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    /// A width-1 search completes end to end: it keeps the best candidate
+    /// each step, moves an end-token candidate to the finished set, and
+    /// returns it — the degenerate case that must coincide with greedy
+    /// decoding.
+    #[test]
+    fn width_1_follows_the_best_candidate_to_completion() {
+        let mut search = BeamSearch::new(config(1)).unwrap();
+
+        let first = search.step(&[vec![candidate(5, -0.1), candidate(6, -0.2)]]);
+        assert_eq!(first.active, 1);
+        assert_eq!(
+            first.mapping[0],
+            BeamMapping {
+                parent: 0,
+                token: 5
+            }
+        );
+        assert!(!first.stopped);
+
+        let second = search.step(&[vec![candidate(7, -0.2), candidate(END, -0.05)]]);
+        assert!(second.stopped);
+        assert_eq!(
+            second.active, 1,
+            "the unfinished candidate still refills the slot"
+        );
+        assert_eq!(search.result().tokens, vec![5, END]);
+        assert_approx_eq(search.result().normalized_score, -0.075);
+    }
+
+    /// At width 2 the kept candidates compete globally across both beams,
+    /// ranked by cumulative score: beam 1's locally better step score loses
+    /// to beam 0's better cumulative sum, and the mapping names the winning
+    /// parents.
+    #[test]
+    fn width_2_selects_across_beams_by_cumulative_score() {
+        let mut search = BeamSearch::new(config(2)).unwrap();
+        search.step(&[vec![candidate(10, -0.1), candidate(11, -0.2)]]);
+
+        let outcome = search.step(&[vec![candidate(12, -0.05)], vec![candidate(13, -0.01)]]);
+        // Cumulative: 12 at -0.15, 13 at -0.21 — beam 0 wins both slots even
+        // though 13's step-local score (-0.01) beats 12's (-0.05).
+        assert_eq!(outcome.active, 2);
+        assert_eq!(
+            outcome.mapping[0],
+            BeamMapping {
+                parent: 0,
+                token: 12
+            }
+        );
+        assert_eq!(
+            outcome.mapping[1],
+            BeamMapping {
+                parent: 1,
+                token: 13
+            }
+        );
+        assert_eq!(search.result().tokens, vec![10, 12]);
+    }
+
+    /// At width 5 the first step fills five beams from the prefix beam's
+    /// list, and the second step keeps five of the fifty handed candidates.
+    #[test]
+    fn width_5_expands_and_prunes() {
+        let mut search = BeamSearch::new(config(5)).unwrap();
+        let first_list: Vec<Candidate> = (0..10)
+            .map(|i| candidate(20 + i, -0.1 * (i as f32 + 1.0)))
+            .collect();
+        let first = search.step(&[first_list]);
+        assert_eq!(first.active, 5);
+        assert!(first.mapping.iter().all(|m| m.parent == 0));
+        assert_eq!(first.mapping[0].token, 20);
+        assert_eq!(first.mapping[4].token, 24);
+
+        let lists: Vec<Vec<Candidate>> = (0..5)
+            .map(|beam| {
+                (0..10)
+                    .map(|i| candidate(100 + beam * 10 + i, -0.01 * (i as f32 + 1.0)))
+                    .collect()
+            })
+            .collect();
+        let second = search.step(&lists);
+        assert_eq!(second.active, 5);
+        // The global pool takes the five best continuations wherever they
+        // come from: beam 0's row holds all five, its cumulative lead being
+        // large enough that no other beam's candidates survive.
+        assert_eq!(
+            second.mapping,
+            (0..5)
+                .map(|i| BeamMapping {
+                    parent: 0,
+                    token: 100 + i,
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// At width 8 a full sixteen-candidate first list fills eight beams.
+    #[test]
+    fn width_8_expands_to_eight_beams() {
+        let mut search = BeamSearch::new(config(8)).unwrap();
+        let first_list: Vec<Candidate> = (0..16)
+            .map(|i| candidate(50 + i, -0.1 * (i as f32 + 1.0)))
+            .collect();
+        let first = search.step(&[first_list]);
+        assert_eq!(first.active, 8);
+        assert_eq!(first.mapping.len(), 8);
+        assert!(first.mapping.iter().all(|m| m.parent == 0));
+    }
+
+    /// The pool is one global top `2 * num_beams` across all beams: three of
+    /// the four pool slots can come from a single beam, which a per-beam
+    /// quota would not allow.
+    #[test]
+    fn global_pool_beats_per_beam_quota() {
+        let mut search = BeamSearch::new(config(2)).unwrap();
+        search.step(&[vec![candidate(5, -0.1), candidate(6, -0.2)]]);
+
+        // Beam 0 holds the three best continuations; beam 1 the fourth.
+        let outcome = search.step(&[
+            vec![
+                candidate(20, -0.01),
+                candidate(21, -0.02),
+                candidate(22, -0.03),
+            ],
+            vec![candidate(23, -0.015)],
+        ]);
+        assert_eq!(outcome.active, 2);
+        assert_eq!(
+            outcome.mapping[0],
+            BeamMapping {
+                parent: 0,
+                token: 20
+            }
+        );
+        assert_eq!(
+            outcome.mapping[1],
+            BeamMapping {
+                parent: 0,
+                token: 21
+            }
+        );
+    }
+
+    /// Reducing each beam's row to its best `2 * num_beams` before the
+    /// global selection keeps exactly the global top `2 * num_beams` over the
+    /// unreduced rows: no candidate outside its own beam's best `2 *
+    /// num_beams` can rank among the best `2 * num_beams` over all beams.
+    #[test]
+    fn per_beam_reduction_keeps_the_global_pool() {
+        let mut search = BeamSearch::new(config(2)).unwrap();
+        search.step(&[vec![candidate(5, -0.1), candidate(6, -0.2)]]);
+
+        // Unreduced rows for the two active beams (stand-in vocabulary
+        // scores, worst-first tails omitted as irrelevant). Beam 0's two
+        // best candidates outrank everything in beam 1's row.
+        let row0 = [
+            (20, -0.01),
+            (21, -0.02),
+            (22, -0.03),
+            (23, -0.04),
+            (24, -5.0),
+        ];
+        let row1 = [(30, -0.05), (31, -0.06), (32, -7.0)];
+        // The caller-side reduction: each beam's best `2 * num_beams`.
+        let reduce = |row: &[(u32, f32)]| {
+            let mut best: Vec<(u32, f32)> = row.to_vec();
+            best.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap().then_with(|| a.0.cmp(&b.0)));
+            best.truncate(4);
+            best.iter()
+                .map(|&(t, s)| candidate(t, s))
+                .collect::<Vec<_>>()
+        };
+        let outcome = search.step(&[reduce(&row0), reduce(&row1)]);
+
+        // The global top `2 * num_beams` over the unreduced rows, computed
+        // independently: cumulative sums are -0.1 and -0.2 respectively.
+        let mut global: Vec<(f32, u32, usize)> = row0
+            .iter()
+            .map(|&(t, s)| (s - 0.1, t, 0))
+            .chain(row1.iter().map(|&(t, s)| (s - 0.2, t, 1)))
+            .collect();
+        global.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then_with(|| a.1.cmp(&b.1)));
+        global.truncate(4);
+        let expected: Vec<BeamMapping> = global
+            .iter()
+            .take(2)
+            .map(|&(_, t, p)| BeamMapping {
+                parent: p,
+                token: t,
+            })
+            .collect();
+        let actual: Vec<BeamMapping> = outcome.mapping.clone();
+        assert_eq!(actual, expected);
+    }
+
+    /// At the first generated step only the prefix beam's candidates are
+    /// eligible: the crate takes a single list and every new beam descends
+    /// from parent 0.
+    #[test]
+    fn first_step_only_prefix_beam_competes() {
+        let mut search = BeamSearch::new(config(3)).unwrap();
+        let outcome = search.step(&[vec![
+            candidate(7, -0.5),
+            candidate(8, -0.6),
+            candidate(9, -0.7),
+            candidate(10, -0.8),
+        ]]);
+        assert_eq!(outcome.active, 3);
+        assert_eq!(outcome.mapping.len(), 3);
+        assert!(outcome.mapping.iter().all(|m| m.parent == 0));
+        assert_eq!(
+            outcome.mapping,
+            vec![
+                BeamMapping {
+                    parent: 0,
+                    token: 7
+                },
+                BeamMapping {
+                    parent: 0,
+                    token: 8
+                },
+                BeamMapping {
+                    parent: 0,
+                    token: 9
+                },
+            ]
+        );
+        assert_eq!(search.result().tokens, vec![7]);
+    }
+
+    /// A candidate emitting the end token leaves the active set, joins the
+    /// finished set at its normalized score, and the remaining candidates
+    /// refill it.
+    #[test]
+    fn candidate_ending_early_leaves_the_active_set() {
+        let mut search = BeamSearch::new(config(2)).unwrap();
+        search.step(&[vec![candidate(5, -0.1), candidate(6, -0.2)]]);
+
+        let outcome = search.step(&[
+            vec![candidate(END, -0.05), candidate(7, -0.5)],
+            vec![candidate(8, -0.1), candidate(9, -0.6)],
+        ]);
+        assert_eq!(outcome.active, 2);
+        assert!(!outcome.mapping.iter().any(|m| m.token == END));
+        assert_eq!(
+            outcome.mapping[0],
+            BeamMapping {
+                parent: 1,
+                token: 8
+            }
+        );
+        assert_eq!(
+            outcome.mapping[1],
+            BeamMapping {
+                parent: 0,
+                token: 7
+            }
+        );
+
+        let finished = search.finished();
+        assert_eq!(finished.len(), 1);
+        assert_eq!(finished[0].tokens, vec![5, END]);
+        assert_approx_eq(finished[0].normalized_score, -0.075);
+        assert_eq!(search.result().tokens, vec![5, END]);
+    }
+
+    /// Two beams that converge to the same token sequence and both finish
+    /// are kept as two finished entries: the finished set never
+    /// deduplicates equal sequences.
+    #[test]
+    fn finished_set_keeps_duplicates() {
+        let mut search = BeamSearch::new(config(2)).unwrap();
+        // The prefix list names token 7 twice: both list positions are
+        // honoured, so two active beams carry the identical sequence [7].
+        search.step(&[vec![
+            candidate(7, -0.1),
+            candidate(7, -0.15),
+            candidate(8, -0.2),
+            candidate(9, -0.3),
+        ]]);
+        assert_eq!(search.result().tokens, vec![7]);
+
+        let outcome = search.step(&[vec![candidate(END, -0.1)], vec![candidate(END, -0.05)]]);
+        assert!(outcome.stopped);
+        let finished = search.finished();
+        assert_eq!(finished.len(), 2);
+        assert!(finished.iter().all(|h| h.tokens == vec![7, END]));
+    }
+
+    /// The stop heuristic fires while beams are still alive: once the best
+    /// alive beam's normalized bound no longer beats the worst finished
+    /// score, the loop stops even though the active set is full.
+    #[test]
+    fn stop_heuristic_fires_with_beams_alive() {
+        let mut search = BeamSearch::new(config(2)).unwrap();
+        search.step(&[vec![candidate(5, -0.1), candidate(6, -0.2)]]);
+
+        // Beam 0 ends with normalized score -0.1; the best alive beam's
+        // bound is -0.3 / 2 = -0.15, below the finished -0.1.
+        let outcome = search.step(&[
+            vec![candidate(END, -0.1), candidate(7, -0.9)],
+            vec![candidate(8, -0.1), candidate(9, -0.5)],
+        ]);
+        assert!(outcome.stopped);
+        assert_eq!(outcome.active, 2, "both beams are still alive");
+        assert_eq!(search.result().tokens, vec![5, END]);
+        assert_approx_eq(search.result().normalized_score, -0.1);
+    }
+
+    /// Without a completion the length bound ends the search: every
+    /// candidate reaching the cap is finished, the active set empties, and
+    /// the top beam is chosen among the capped hypotheses.
+    #[test]
+    fn length_cap_without_completion_stops_at_the_cap() {
+        let mut config = config(2);
+        config.max_length = 6; // prefix 4 + 2 generated tokens
+        let mut search = BeamSearch::new(config).unwrap();
+
+        let first = search.step(&[vec![candidate(5, -0.1), candidate(6, -0.2)]]);
+        assert!(!first.stopped);
+
+        let second = search.step(&[
+            vec![candidate(7, -0.1), candidate(8, -0.4)],
+            vec![candidate(9, -0.1), candidate(10, -0.4)],
+        ]);
+        assert!(second.stopped);
+        assert_eq!(second.active, 0);
+        assert_eq!(search.finished().len(), 2);
+        assert_eq!(search.result().tokens, vec![5, 7]);
+        assert_approx_eq(search.result().normalized_score, -0.1);
+    }
+
+    /// While no hypothesis has finished the search continues, whatever the
+    /// scores: an empty finished set can never satisfy the stop heuristic.
+    #[test]
+    fn continues_while_none_finished() {
+        let mut search = BeamSearch::new(config(2)).unwrap();
+        search.step(&[vec![candidate(5, -0.1), candidate(6, -0.2)]]);
+        for step in 0..3 {
+            let outcome = search.step(&[
+                vec![candidate(20 + step, -0.1)],
+                vec![candidate(30 + step, -0.4)],
+            ]);
+            assert!(!outcome.stopped, "step {step} stopped with none finished");
+            assert!(search.finished().is_empty());
+        }
+    }
+
+    /// When nothing has finished, the result is the best active beam by its
+    /// normalized score.
+    #[test]
+    fn best_active_beam_returned_when_none_finished() {
+        let mut search = BeamSearch::new(config(2)).unwrap();
+        search.step(&[vec![candidate(5, -0.1), candidate(6, -0.2)]]);
+        let hypothesis = search.result();
+        assert_eq!(hypothesis.tokens, vec![5]);
+        assert_approx_eq(hypothesis.normalized_score, -0.1);
+    }
+
+    /// Finished scores are normalized by the generated length to the length
+    /// penalty: raw sums of -10 over 4 generated tokens and -9 over 6 give
+    /// -2.5 and -1.5, and the second — the higher normalized score — is the
+    /// top beam.
+    #[test]
+    fn length_normalization_divides_by_generated_length() {
+        let mut search = BeamSearch::new(config(2)).unwrap();
+        // Beam A: three tokens of -2.5 each, then the end token at -2.5:
+        // raw sum -10 over 4 generated tokens (end token included).
+        // Beam B: five tokens of -1.5 each, then the end token at -1.5:
+        // raw sum -9 over 6 generated tokens.
+        search.step(&[vec![candidate(5, -2.5), candidate(6, -1.5)]]);
+        // Beam B (-1.5 a token) outranks beam A (-2.5 a token) from the
+        // second step on, so B holds slot 0 and A slot 1; the lists below
+        // follow the slots the search returns.
+        search.step(&[vec![candidate(8, -1.5)], vec![candidate(7, -2.5)]]);
+        search.step(&[vec![candidate(10, -1.5)], vec![candidate(9, -2.5)]]);
+        search.step(&[vec![candidate(11, -1.5)], vec![candidate(END, -2.5)]]);
+
+        // Beam A is finished at normalized -2.5; beam B's bound is its raw
+        // sum -6.0 over 4 tokens, -1.5, which beats -2.5, so the search goes on.
+        search.step(&[vec![candidate(12, -1.5)]]);
+        let outcome = search.step(&[vec![candidate(END, -1.5)]]);
+        assert!(outcome.stopped);
+
+        let finished = search.finished();
+        assert_eq!(finished.len(), 2);
+        assert_approx_eq(finished[0].normalized_score, -1.5);
+        assert_approx_eq(finished[1].normalized_score, -2.5);
+        assert_eq!(finished[0].tokens.len(), 6);
+        assert_eq!(finished[1].tokens.len(), 4);
+        assert_eq!(finished[0].tokens, vec![6, 8, 10, 11, 12, END]);
+        assert_eq!(finished[1].tokens, vec![5, 7, 9, END]);
+        assert_eq!(search.result().tokens.len(), 6);
+    }
+
+    /// Score ties are broken by the lower token id, then by the lower parent
+    /// beam.
+    #[test]
+    fn tie_breaks_by_token_then_parent() {
+        let mut search = BeamSearch::new(config(2)).unwrap();
+        // Equal scores: the lower token id wins the better slot.
+        let first = search.step(&[vec![candidate(9, -0.1), candidate(3, -0.1)]]);
+        assert_eq!(first.mapping[0].token, 3);
+        assert_eq!(first.mapping[1].token, 9);
+
+        // Equal scores and equal tokens from both parents: the lower parent
+        // beam wins the better slot.
+        let second = search.step(&[vec![candidate(20, -0.4)], vec![candidate(20, -0.4)]]);
+        assert_eq!(
+            second.mapping[0],
+            BeamMapping {
+                parent: 0,
+                token: 20
+            }
+        );
+        assert_eq!(
+            second.mapping[1],
+            BeamMapping {
+                parent: 1,
+                token: 20
+            }
+        );
+    }
+
+    /// When fewer unfinished candidates than the width remain, the active
+    /// set is short and the dead slots map to themselves with the pad token.
+    #[test]
+    fn refill_short_of_width_pads_dead_slots() {
+        let mut search = BeamSearch::new(config(3)).unwrap();
+        search.step(&[vec![
+            candidate(5, -0.1),
+            candidate(6, -0.2),
+            candidate(7, -0.3),
+        ]]);
+
+        // All three beams emit the end token; only one unfinished candidate
+        // remains in the pool, so one slot stays live and two go dead.
+        let outcome = search.step(&[
+            vec![candidate(END, -0.1), candidate(8, -0.5)],
+            vec![candidate(END, -0.15)],
+            vec![candidate(END, -0.2)],
+        ]);
+        assert_eq!(outcome.active, 1);
+        assert_eq!(
+            outcome.mapping,
+            vec![
+                BeamMapping {
+                    parent: 0,
+                    token: 8
+                },
+                BeamMapping {
+                    parent: 1,
+                    token: PAD
+                },
+                BeamMapping {
+                    parent: 2,
+                    token: PAD
+                },
+            ]
+        );
+        assert_eq!(search.finished().len(), 3);
+    }
+
+    /// A configuration with no room beyond the prefix, a zero width, or a
+    /// non-finite or negative length penalty is rejected.
+    #[test]
+    fn invalid_configurations_are_rejected() {
+        let mut bad = config(1);
+        bad.max_length = 4;
+        assert!(matches!(
+            BeamSearch::new(bad),
+            Err(ConfigError::LengthBoundNotBeyondPrefix {
+                max_length: 4,
+                prefix_len: 4,
+            })
+        ));
+
+        let mut bad = config(0);
+        bad.max_length = 64;
+        assert!(matches!(BeamSearch::new(bad), Err(ConfigError::ZeroWidth)));
+
+        let mut bad = config(1);
+        bad.length_penalty = f32::NAN;
+        assert!(matches!(
+            BeamSearch::new(bad),
+            Err(ConfigError::InvalidLengthPenalty)
+        ));
+
+        let mut bad = config(1);
+        bad.length_penalty = -1.0;
+        assert!(matches!(
+            BeamSearch::new(bad),
+            Err(ConfigError::InvalidLengthPenalty)
+        ));
+    }
+}
