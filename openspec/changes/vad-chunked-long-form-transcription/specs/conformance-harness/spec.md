@@ -58,7 +58,14 @@ restored times, and its transcript with sha256.
   `decoder_greedy_f16.npy`, `decoder_beam_w5_fp32.npy`,
   `decoder_beam_w5_score_fp32.npy`, `decoder_beam_w2_fp32.npy`,
   `decoder_beam_w2_score_fp32.npy`, `decoder_timestamped_fp32.npy`,
-  `decoder_timestamped_segments.json`, `waveform_f32.npy`,
+  `decoder_timestamped_segments.json`, `decoder_timestamped_windows.json` (per
+  window, in order: the cut's chunk sample bounds in the fixture audio, the
+  reference's post-prefix timestamped greedy ids including the end token when
+  emitted, the stop reason, and the paired segments with window-relative
+  start, end, text and tokens), `decoder_timestamped_windows_restored.json`
+  (per window, the reference's paired segments with start and end carried
+  through the installed library's silence map over the window's chunks — the
+  expected recording-time segments), `waveform_f32.npy`,
   `frontend_logmel_fp32.npy` and `frontend_logmel_fp64.npy`, and its beam
   reference differs from its greedy reference in token ids at both width 5 and
   width 2
