@@ -158,9 +158,10 @@ rule MUST run on the host, and the loop MUST NOT synchronize per beam.
 ### Requirement: The top beam's token sequence matches the torch reference's beam search
 
 The beam search output at each committed width — 5 and 2 — MUST match the
-reference's top beam token for token on each committed input (the golden mel
-and both voice fixtures) at the same width, compared position by position after
-the prefix with the first differing position reported.
+reference's top beam token for token on each committed input
+(the golden mel and each voice fixture set) at the same width, compared
+position by position after the prefix with the first differing position
+reported.
 
 #### Scenario: Beam-5 token identity
 - **WHEN** `whisper-conform decoder-beam 5` runs against each committed beam-5 reference
@@ -193,8 +194,8 @@ With `num_beams=1`, `beam_decode` MUST produce a token sequence identical to
 - Proved by: `whisper-conform decoder-beam 1` reporting `matches_greedy: true` (planned; not built)
 
 #### Scenario: Degenerate case on a voice fixture
-- **WHEN** both loops run with `num_beams=1` on either voice fixture
-- **THEN** the sequences are identical and end at the end token (the landed greedy record: 83 and 78 ids)
+- **WHEN** both loops run with `num_beams=1` on each voice fixture set
+- **THEN** the sequences are identical and end at the end token (the landed greedy record: 83, 78 and 20 ids)
 - Proved by: the same sub-test against the voice set (planned; not built)
 
 ### Requirement: The search crate works on any caller's scores without a model or a tensor library
