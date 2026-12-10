@@ -13,7 +13,7 @@ record item's gate names the text the record must carry.
 
 ## Reference facts — re-verified on the processor in the pinned reference image
 
-- [ ] Re-verify the recorded reference findings before implementation: one
+- [x] Re-verify the recorded reference findings before implementation: one
   central-processing run in the pinned reference image (the digest
   `golden/PROVENANCE.json` records as `image_digest`), `--network none`, no
   device, re-reading the live beam path, the stop heuristic, the pool width and
@@ -25,7 +25,7 @@ record item's gate names the text the record must carry.
 
 ## The search crate — created and unit-tested in the pinned build image, no device
 
-- [ ] Create `crates/colcheia-beam-search` as a second workspace member in the
+- [x] Create `crates/colcheia-beam-search` as a second workspace member in the
   root `Cargo.toml`: std-only Rust, no tensor library, no model named in its
   manifest, sources or tests. Implement the search over the caller's per-beam
   candidate lists — the global top-`2 * num_beams` pool, cumulative raw
@@ -38,7 +38,7 @@ record item's gate names the text the record must carry.
   (exit 128 today) and `git grep -n 'colcheia-beam-search' main -- Cargo.toml`
   (exit 1 today).
 
-- [ ] Unit-test the crate on the host with synthetic scores — no model, no
+- [x] Unit-test the crate on the host with synthetic scores — no model, no
   device: widths 1, 2, 5 and 8; the global pool against a per-beam quota; the
   first-step single-beam rule; a candidate that ends early; duplicate finished
   sequences kept (`finished_set_keeps_duplicates`); every branch of the stop
