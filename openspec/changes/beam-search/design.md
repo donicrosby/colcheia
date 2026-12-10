@@ -302,6 +302,58 @@ through the exercised kwargs merge; every other value stands as above. The
 reference default is therefore greedy, and the width stays the caller's
 argument.
 
+## Reference re-verification (2026-12-10)
+
+One container run in the pinned reference image (the digest
+`golden/PROVENANCE.json` records as `image_digest`), central processing only:
+`--network none`, no device flag, no GPU group, no generation, no forward
+pass — the run read the installed package's files and printed their lines,
+executing nothing of the library. It printed python 3.10.20, transformers
+4.57.3 and torch 2.10.0+rocm7.13.0a20260513 — the same versions the
+2026-12-09 read recorded. Its output is byte-identical to an earlier run of
+the same read script on 2026-12-10, except for the elapsed-seconds line. The
+script prints the lines the four findings below cite, from five files of
+the installed package; it prints nothing of `configuration_utils.py`,
+which the 2026-12-09 section also cites. Finding by finding, at
+transformers 4.57.3:
+
+- **The live beam path — unchanged.** `generate(num_beams=5)` still
+  dispatches to `GenerationMixin._beam_search`
+  (`generation/utils.py:3111`, `def _beam_search(`); `BeamSearchScorer` and
+  `BeamHypotheses` still carry the removal warning for v4.62.0
+  (`generation/beam_search.py:174-176,921-923`) and stay off the live path.
+- **The stop heuristic — unchanged.** `_check_early_stop_heuristic` still
+  computes the alive bound as
+  `best_possible_running_score = running_beam_scores[:, :1] / (best_hypothetical_length**length_penalty)`
+  (`generation/utils.py:2950-2951`), compares it against
+  `worst_finished_score` — `torch.where(is_sent_finished, …, -1.0e9)` at
+  :2952 — and continues only while the bound beats it (:2953-2955);
+  `_beam_search_has_unfinished_sequences` still gates on improvement
+  possible AND an open beam AND a valid continuation (:2957-2978), the
+  open-beam clause active only when `early_stopping is True` (:2972). The
+  deprecated `BeamHypotheses.is_done` states the same rule
+  (`generation/beam_search.py:983-986`).
+- **The pool width — unchanged.** The kept pool is still
+  `beams_to_keep = max(2, 1 + n_eos_tokens) * num_beams`
+  (`generation/utils.py:3189-3190`) — twice the beam count for this
+  checkpoint's single end token — taken as one `torch.topk` over the whole
+  flattened matrix (:3016), the parent beam recovered by floor division and
+  the token by modulo (:3019-3022). Global across beams, not a per-beam
+  quota.
+- **The first-step suppression — unchanged.** `SuppressTokensLogitsProcessor`
+  still masks its list at every call
+  (`generation/logits_process.py:1916-1920`), and
+  `SuppressTokensAtBeginLogitsProcessor` still fires only when
+  `input_ids.shape[-1] == self.begin_index` (:1877-1878) — the first
+  generated step, identically in every beam row. Whisper still installs both
+  with `begin_index` the initial-token count
+  (`generation_whisper.py:1804-1822,722,853-857`) — 4 for this checkpoint —
+  and the running scores still start at 0 for beam 0 and -1e9 for the rest
+  (`generation/utils.py:3236-3240`), so only the prefix beam competes at the
+  first generated step.
+
+No finding differs from the 2026-12-09 record; the delta is not amended.
+
 ## The crate split
 
 The project's rule for code layout: an algorithm that is not specific to one
