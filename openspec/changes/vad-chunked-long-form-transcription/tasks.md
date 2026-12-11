@@ -163,7 +163,7 @@ fixture's bytes are measured when generated, never named before.
 
 ## Voice-fixture timestamped goldens — processor-only containers in the reference and baseline images
 
-- [ ] Extend the voice path of `crates/colcheia-whisper/scripts/make_golden.py`
+- [x] Extend the voice path of `crates/colcheia-whisper/scripts/make_golden.py`
   and `scripts/golden_voice.py`: for each of the three voice fixture sets run
   the reference's timestamped greedy decode at fp32 (`return_timestamps=True`,
   `language="en"`, `task="transcribe"`, `do_sample=False`, `num_beams=1`,
