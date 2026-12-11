@@ -64,4 +64,4 @@ feeds.
 #### Scenario: A short window is padded before the encoder
 - **WHEN** a window shorter than the configured sample window is fed to the frontend
 - **THEN** the encoder receives the whole log-mel including the padding region, the padding region at the reference's content-tracking silence floor
-- Proved by: the frontend-short conformance sub-test and a host composition test on a short window (planned; not built)
+- Proved by: the frontend-short conformance sub-test and a host composition test on a short window (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")
