@@ -209,7 +209,7 @@ fixture's bytes are measured when generated, never named before.
 
 ## Conformance sub-tests — host wiring, no device
 
-- [ ] Wire `decoder-timestamped` and `frontend-short` into
+- [x] Wire `decoder-timestamped` and `frontend-short` into
   `crates/colcheia-whisper/src/bin/conform.rs`: the timestamped sub-test runs
   the timestamped loop on the set's `mel_input_f16.npy` and compares
   post-prefix tokens with `decoder_timestamped_fp32.npy` and paired segments
