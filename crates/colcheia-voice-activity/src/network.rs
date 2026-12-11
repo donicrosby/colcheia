@@ -4,8 +4,9 @@
 //! spectral convolution over the framed input, the magnitude step (the square
 //! root of the sum of squares, not a power), four convolutions with their
 //! strides, pads and ReLUs, a recurrent step over the positions the
-//! convolutions leave with the cell state carried across calls, and the
-//! projection with its sigmoid and mean over the position count.
+//! convolutions leave with the cell state carried across calls, a ReLU on the
+//! recurrent output, and the projection with its sigmoid and mean over the
+//! position count.
 
 use burn::module::{Module, ModuleVisitor, Param};
 use burn::nn::conv::{Conv1d, Conv1dConfig};
@@ -153,9 +154,10 @@ impl VoiceActivityNetwork {
         let conv4 = relu(self.conv4.forward(conv3.clone()));
         let recurrent_input = conv4.clone().swap_dims(0, 2).swap_dims(1, 2);
         let (recurrent_output, next_state) = self.lstm.forward(recurrent_input.clone(), state);
+        let recurrent_activation = relu(recurrent_output.clone());
         let projection = self
             .final_conv
-            .forward(recurrent_output.clone().swap_dims(0, 1).swap_dims(1, 2));
+            .forward(recurrent_activation.swap_dims(0, 1).swap_dims(1, 2));
         let probabilities = sigmoid(projection.clone()).mean_dim(2).squeeze_dim::<2>(2);
 
         (
