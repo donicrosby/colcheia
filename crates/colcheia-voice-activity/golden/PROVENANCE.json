@@ -1,0 +1,279 @@
+{
+  "device": "cpu",
+  "numeric_rule": {
+    "max_abs_diff": 1e-05,
+    "forbids": [
+      "NaN",
+      "Inf"
+    ]
+  },
+  "images": {
+    "release": {
+      "route": "the release's TorchScript export through the tag's init_jit_model, CPU, one frame per call",
+      "interpreter": "3.10.20",
+      "torch": "2.10.0+rocm7.13.0a20260513",
+      "numpy": "2.2.6",
+      "model_sha256": "07b3e9d41c520f59db3ca3f38fb944eb87e641bc3108ba14254f062b3fd9b24a",
+      "frames": {
+        "human-clip": 777,
+        "silence-and-tone": 188
+      },
+      "arrays": {
+        "human-clip": {
+          "bytes": 3108,
+          "sha256": "a1b3ce74fc0d451e2fb896d53340e33e8b20b883f708504fcb45f3f13cf542f3",
+          "frames": 777,
+          "oracle": "release",
+          "input": "human-clip"
+        },
+        "silence-and-tone": {
+          "bytes": 752,
+          "sha256": "30005e54b6e7b59165a94f7e57d7913f65db012e04cced1d1a146a20f61024e6",
+          "frames": 188,
+          "oracle": "release",
+          "input": "silence-and-tone"
+        }
+      }
+    },
+    "baseline": {
+      "route": "the installed detector's model class over the bundled asset through onnxruntime, CPU, intra-op and inter-op threads 1",
+      "interpreter": "3.12.16",
+      "faster_whisper": "1.2.1",
+      "onnxruntime": "1.31.0",
+      "numpy": "2.5.4",
+      "model_sha256": "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",
+      "bundled_asset_sha256": "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",
+      "frames": {
+        "human-clip": 777,
+        "silence-and-tone": 188
+      },
+      "arrays": {
+        "human-clip": {
+          "bytes": 3108,
+          "sha256": "7f6f19c327151c4bc3b00eb1a6c607eb9c60ae90b68aad72b3be4726114f8512",
+          "frames": 777,
+          "oracle": "baseline",
+          "input": "human-clip"
+        },
+        "silence-and-tone": {
+          "bytes": 752,
+          "sha256": "4b92f3a265059eb523f9d1076542f77f8ad1d91b7f053a0cc587f122828cfc41",
+          "frames": 188,
+          "oracle": "baseline",
+          "input": "silence-and-tone"
+        }
+      }
+    }
+  },
+  "weights": {
+    "release_safetensors": {
+      "sha256": "64cf7fecff23d5f1c4053940a94290b21959efae78b32b6e535f69758591797d",
+      "bytes": 1239740
+    },
+    "release_export_torchscript": {
+      "sha256": "07b3e9d41c520f59db3ca3f38fb944eb87e641bc3108ba14254f062b3fd9b24a",
+      "bytes": 2241404
+    },
+    "baseline_onnx": {
+      "sha256": "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",
+      "bytes": 1245151
+    },
+    "baseline_bundled_asset": {
+      "sha256": "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",
+      "equal_to_the_loaded_file": true
+    }
+  },
+  "inputs": {
+    "human-clip": {
+      "audio_copy_sha256": "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079",
+      "audio_copy_bytes": 500040,
+      "waveform_sha256": "385b7e864d55662632a089328df6cf78b8b1b79607f957187ceb4a9e3c8b40c1",
+      "waveform_bytes": 1590400,
+      "samples": 397600,
+      "frames": 777,
+      "kind": "audio",
+      "decoded_by": "release",
+      "other_route_decoding": {
+        "sha256": "385b7e864d55662632a089328df6cf78b8b1b79607f957187ceb4a9e3c8b40c1",
+        "equal": true
+      }
+    },
+    "silence-and-tone": {
+      "seed": 20261210,
+      "builder": "triangle tones and seeded uniform noise from integer phase arithmetic",
+      "waveform_sha256": "17e8ee99d77a75d43d32003aaacea3c448ee155a036fa12171c3e54c536987f6",
+      "waveform_bytes": 384000,
+      "samples": 96000,
+      "frames": 188,
+      "kind": "constructed"
+    }
+  },
+  "arrays": {
+    "probabilities_release_human-clip.f32": {
+      "sha256": "a1b3ce74fc0d451e2fb896d53340e33e8b20b883f708504fcb45f3f13cf542f3",
+      "bytes": 3108,
+      "dtype": "float32",
+      "order": "little-endian",
+      "oracle": "release",
+      "input": "human-clip",
+      "frames": 777,
+      "device": "cpu"
+    },
+    "probabilities_release_silence-and-tone.f32": {
+      "sha256": "30005e54b6e7b59165a94f7e57d7913f65db012e04cced1d1a146a20f61024e6",
+      "bytes": 752,
+      "dtype": "float32",
+      "order": "little-endian",
+      "oracle": "release",
+      "input": "silence-and-tone",
+      "frames": 188,
+      "device": "cpu"
+    },
+    "probabilities_baseline_human-clip.f32": {
+      "sha256": "7f6f19c327151c4bc3b00eb1a6c607eb9c60ae90b68aad72b3be4726114f8512",
+      "bytes": 3108,
+      "dtype": "float32",
+      "order": "little-endian",
+      "oracle": "baseline",
+      "input": "human-clip",
+      "frames": 777,
+      "device": "cpu"
+    },
+    "probabilities_baseline_silence-and-tone.f32": {
+      "sha256": "4b92f3a265059eb523f9d1076542f77f8ad1d91b7f053a0cc587f122828cfc41",
+      "bytes": 752,
+      "dtype": "float32",
+      "order": "little-endian",
+      "oracle": "baseline",
+      "input": "silence-and-tone",
+      "frames": 188,
+      "device": "cpu"
+    }
+  },
+  "numerics": {
+    "release_file": {
+      "human-clip": {
+        "at_frame": 712,
+        "frames": 777,
+        "max_abs_diff": 1.0132789611816406e-06,
+        "nan_or_inf": false
+      },
+      "silence-and-tone": {
+        "at_frame": 48,
+        "frames": 188,
+        "max_abs_diff": 7.249414920806885e-06,
+        "nan_or_inf": false
+      }
+    },
+    "baseline_file": {
+      "human-clip": {
+        "at_frame": 711,
+        "frames": 777,
+        "max_abs_diff": 7.152557373046875e-07,
+        "nan_or_inf": false
+      },
+      "silence-and-tone": {
+        "at_frame": 50,
+        "frames": 188,
+        "max_abs_diff": 1.4156103134155273e-07,
+        "nan_or_inf": false
+      }
+    }
+  },
+  "framing": {
+    "candidates": [
+      {
+        "bitwise_equal_to_declared": true,
+        "framing": {
+          "cell_row_order": "input,output,forget,candidate",
+          "context_samples": 64,
+          "new_samples": 512,
+          "reflect_pad_samples": 64,
+          "reflect_pad_side": "right"
+        },
+        "inputs": {
+          "human-clip": {
+            "at_frame": 711,
+            "frames": 777,
+            "max_abs_diff": 7.152557373046875e-07,
+            "nan_or_inf": false
+          },
+          "silence-and-tone": {
+            "at_frame": 50,
+            "frames": 188,
+            "max_abs_diff": 1.4156103134155273e-07,
+            "nan_or_inf": false
+          }
+        },
+        "name": "reflect-64-right",
+        "within_rule": true
+      },
+      {
+        "bitwise_equal_to_declared": false,
+        "framing": {
+          "cell_row_order": "input,output,forget,candidate",
+          "context_samples": 64,
+          "new_samples": 512,
+          "reflect_pad_samples": 128,
+          "reflect_pad_side": "left"
+        },
+        "inputs": {
+          "human-clip": {
+            "at_frame": 627,
+            "frames": 777,
+            "max_abs_diff": 0.4401727616786957,
+            "nan_or_inf": false
+          },
+          "silence-and-tone": {
+            "at_frame": 47,
+            "frames": 188,
+            "max_abs_diff": 0.4806380271911621,
+            "nan_or_inf": false
+          }
+        },
+        "name": "reflect-128-left",
+        "within_rule": false
+      },
+      {
+        "bitwise_equal_to_declared": true,
+        "framing": {
+          "cell_row_order": "input,output,forget,candidate",
+          "context_samples": 64,
+          "new_samples": 512,
+          "reflect_pad_samples": 128,
+          "reflect_pad_side": "right"
+        },
+        "inputs": {
+          "human-clip": {
+            "at_frame": 711,
+            "frames": 777,
+            "max_abs_diff": 7.152557373046875e-07,
+            "nan_or_inf": false
+          },
+          "silence-and-tone": {
+            "at_frame": 50,
+            "frames": 188,
+            "max_abs_diff": 1.4156103134155273e-07,
+            "nan_or_inf": false
+          }
+        },
+        "name": "reflect-128-right",
+        "within_rule": true
+      }
+    ],
+    "declared": "reflect-64-right",
+    "declared_framing": {
+      "cell_row_order": "input,output,forget,candidate",
+      "context_samples": 64,
+      "new_samples": 512,
+      "reflect_pad_samples": 64,
+      "reflect_pad_side": "right"
+    },
+    "matched": [
+      "reflect-64-right",
+      "reflect-128-right"
+    ],
+    "matched_behaviour": "a one-sided reflect pad on the right; a longer right pad is the same function because its extra samples fall outside every spectral window",
+    "rule": 9.999999747378752e-06
+  }
+}

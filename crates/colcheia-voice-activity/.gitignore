@@ -1,0 +1,2 @@
+# The human-clip audio is committed input: the exception to the root rule that keeps audio out of git.
+!golden/inputs/*.flac
