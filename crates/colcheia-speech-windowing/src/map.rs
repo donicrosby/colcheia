@@ -1,0 +1,161 @@
+//! The silence map: from a window-relative segment time back to recording
+//! time.
+//!
+//! [`SilenceMap`] is the speed baseline library's `SpeechTimestampsMap`
+//! (v1.2.1, commit `65882eee9f5cdbeeb2d877f1131d48cf241b327d`,
+//! `vad.py:246-285`):
+//!
+//! * the dropped silence before each chunk accumulates into
+//!   `total_silence_before` (`:255-263`);
+//! * a chunk's end in the concatenated-speech timeline is its recording end
+//!   less that accumulated silence (`:262`);
+//! * [`SilenceMap::chunk_index`] resolves a time by bisecting the
+//!   concatenated ends — the first end strictly greater than the time's
+//!   sample, clamped to the last chunk; an END time landing exactly on a
+//!   boundary belongs to the chunk that ends there (`:277-285`);
+//! * [`SilenceMap::original_time`] adds the silence before the resolved chunk
+//!   back and rounds to two decimals (`:265-275`).
+
+use crate::SpeechChunk;
+
+/// Restores window-relative segment times to recording time.
+#[derive(Debug, Clone)]
+pub struct SilenceMap {
+    /// Each chunk's end in the concatenated-speech timeline, in samples.
+    chunk_end_sample: Vec<usize>,
+    /// Seconds of dropped silence before each chunk.
+    total_silence_before: Vec<f64>,
+    sampling_rate: usize,
+}
+
+impl SilenceMap {
+    /// Builds the map from a recording's speech chunks in order.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `chunks` is empty: like the library's, the map needs at
+    /// least one chunk to resolve a time against.
+    #[must_use]
+    pub fn new(chunks: &[SpeechChunk], sampling_rate: usize) -> Self {
+        assert!(
+            !chunks.is_empty(),
+            "the silence map needs at least one speech chunk",
+        );
+        let mut chunk_end_sample = Vec::with_capacity(chunks.len());
+        let mut total_silence_before = Vec::with_capacity(chunks.len());
+        let mut previous_end = 0usize;
+        let mut silent_samples = 0usize;
+        for chunk in chunks {
+            silent_samples += chunk
+                .start
+                .checked_sub(previous_end)
+                .expect("speech chunks are in order and do not overlap");
+            previous_end = chunk.end;
+            chunk_end_sample.push(chunk.end - silent_samples);
+            total_silence_before.push(silent_samples as f64 / sampling_rate as f64);
+        }
+        Self {
+            chunk_end_sample,
+            total_silence_before,
+            sampling_rate,
+        }
+    }
+
+    /// The index of the chunk a window-relative `time` belongs to.
+    ///
+    /// With `is_end`, a time whose sample lands exactly on a concatenated
+    /// chunk end belongs to the chunk that ends there; otherwise it belongs to
+    /// the first chunk whose end is beyond it, clamped to the last chunk
+    /// (`vad.py:277-285`).
+    #[must_use]
+    pub fn chunk_index(&self, time: f64, is_end: bool) -> usize {
+        let sample = (time * self.sampling_rate as f64) as usize;
+        if is_end {
+            if let Some(index) = self.chunk_end_sample.iter().position(|&end| end == sample) {
+                return index;
+            }
+        }
+        let last = self.chunk_end_sample.len() - 1;
+        // `bisect` is a right bisect: the insertion point after every end at
+        // or below the sample (`vad.py:282-285`).
+        self.chunk_end_sample
+            .partition_point(|&end| end <= sample)
+            .min(last)
+    }
+
+    /// A window-relative `time` in recording time: the dropped silence before
+    /// the chunk that owns the time is added back and the sum is rounded to
+    /// two decimals (`vad.py:265-275`).
+    #[must_use]
+    pub fn original_time(&self, time: f64, chunk_index: Option<usize>, is_end: bool) -> f64 {
+        let index = chunk_index.unwrap_or_else(|| self.chunk_index(time, is_end));
+        round_to_two_decimals(self.total_silence_before[index] + time)
+    }
+}
+
+/// Rounds to two decimals as the library's `round(value, 2)` does.
+fn round_to_two_decimals(value: f64) -> f64 {
+    format!("{value:.2}")
+        .parse()
+        .expect("a two-decimal rendering of a finite float parses")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: usize = 16000;
+
+    fn chunk(start: usize, end: usize) -> SpeechChunk {
+        SpeechChunk { start, end }
+    }
+
+    // One chunk [3328, 397600): the silence before it is 3328 samples =
+    // 0.208 s, so window-relative 1.20 restores to round(0.208 + 1.2, 2) =
+    // round(1.408) = 1.41.
+    #[test]
+    fn restores_a_time_in_the_first_chunk() {
+        let map = SilenceMap::new(&[chunk(3328, 397600)], RATE);
+        assert_eq!(map.original_time(1.2, None, false), 1.41);
+        assert_eq!(map.chunk_index(1.2, false), 0);
+    }
+
+    // Two chunks [3328, 397600) and [448928, 843200): the silence before the
+    // first is 3328 samples, the gap between them is 448928 - 397600 = 51328
+    // samples, so the silence before the second is 54656 samples (3.416 s).
+    // The concatenated ends are 397600 - 3328 = 394272 and 843200 - 54656 =
+    // 788544.
+    //
+    // A time at sample 394272 (24.642 s) lands on the first chunk's
+    // concatenated end: as an END it belongs to chunk 0 (0.208 + 24.642 =
+    // 24.85); as a start the right bisect places it after the equal end,
+    // chunk 1 (3.416 + 24.642 = 28.058 -> 28.06).
+    #[test]
+    fn boundary_exact_end_belongs_to_the_chunk_that_ends_there() {
+        let chunks = [chunk(3328, 397600), chunk(448928, 843200)];
+        let map = SilenceMap::new(&chunks, RATE);
+        assert_eq!(map.chunk_index(24.642, true), 0);
+        assert_eq!(map.chunk_index(24.642, false), 1);
+        assert_eq!(map.original_time(24.642, None, true), 24.85);
+        assert_eq!(map.original_time(24.642, None, false), 28.06);
+    }
+
+    // A time past the last concatenated end clamps to the last chunk: sample
+    // 900000 bisects past 788544, and the clamp keeps chunk 1; the restored
+    // time adds its 3.416 s of silence: 3.416 + 56.25 = 59.666 -> 59.67.
+    #[test]
+    fn clamps_to_the_last_chunk() {
+        let chunks = [chunk(3328, 397600), chunk(448928, 843200)];
+        let map = SilenceMap::new(&chunks, RATE);
+        assert_eq!(map.chunk_index(900000.0 / 16000.0, false), 1);
+        assert_eq!(map.original_time(900000.0 / 16000.0, None, false), 59.67);
+    }
+
+    // The restored sum rounds to two decimals: 0.208 + 1.201 = 1.409
+    // restores to 1.41.
+    #[test]
+    fn restored_times_round_to_two_decimals() {
+        let map = SilenceMap::new(&[chunk(3328, 397600)], RATE);
+        assert_eq!(map.original_time(1.201, None, false), 1.41);
+    }
+}
