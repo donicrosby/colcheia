@@ -402,9 +402,10 @@ mod tests {
     }
 
     // An input whose length is already a multiple of 512 takes a FULL extra
-    // frame (`:86-88`): 1024 samples pad to 1536, three frames. Speech in all
-    // three frames gives one chunk 0..1024 (the tail rule and pads clamp to
-    // the unpadded length).
+    // frame (`:86-88`): 1024 samples pad to 1536, three frames, the last of
+    // which covers samples 1024..1536 beyond the audio. Frame 0 is silence,
+    // frames 1-2 speech start the chunk at 512; the tail rule and the pads
+    // clamp it to 0..1024.
     #[test]
     fn already_framed_audio_takes_a_full_extra_frame() {
         assert_eq!(padded_length(1024), 1536);
@@ -412,7 +413,7 @@ mod tests {
         assert_eq!(padded_length(1000), 1024);
         assert_eq!(frame_count(1000), 2);
         assert_eq!(padded_length(0), 512);
-        let probabilities = chain(&[(0.9, 3)]);
+        let probabilities = chain(&[(0.0, 1), (0.9, 2)]);
         let chunks = speech_chunks(&probabilities, 1024, RATE, &defaults());
         assert_eq!(chunks, vec![chunk(0, 1024)]);
     }
