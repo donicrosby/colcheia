@@ -2432,4 +2432,17 @@ mod tests {
         let error = LongFormConfig::parse(&args).expect_err("extra arguments are refused");
         assert!(error.contains("takes no arguments"));
     }
+
+    /// The userspace read addresses the toolkit the loader path points into;
+    /// it needs the pinned image's ROCm install, so it runs only there.
+    #[test]
+    #[ignore = "reads the container's ROCm toolkit through LD_LIBRARY_PATH; run in the pinned build image"]
+    fn engine_userspace_reads_the_loader_toolkits_hipconfig() {
+        let version = engine_userspace().expect("the loader toolkit reports its version");
+        assert!(
+            version.chars().next().is_some_and(|c| c.is_ascii_digit()),
+            "the reported version starts with a digit: {version}"
+        );
+        println!("engine userspace {version}");
+    }
 }
