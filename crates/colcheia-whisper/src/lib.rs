@@ -12,6 +12,7 @@ mod encoder;
 mod frontend;
 pub mod layernorm_direct;
 mod loader;
+mod long_form;
 pub mod provenance;
 
 pub use config::{
@@ -38,4 +39,8 @@ pub use encoder::{
 pub use frontend::{FrontendError, WhisperFrontend};
 pub use loader::{
     load_decoder, load_decoder_report, load_encoder, load_encoder_report, LoadCounts,
+};
+pub use long_form::{
+    transcribe_long_form, transcribe_long_form_with, LongFormError, LongFormOptions,
+    TranscribedSegment,
 };
