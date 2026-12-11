@@ -290,6 +290,27 @@ still `total_launches` over `forwards`), and the timed decode sample names
 `num_beams` and the top beam's generated length. Without `--beams` both JSON
 lines are unchanged; `decode-serve` does not take `--beams`.
 
+`whisper-rtf long-form-serve` and `scripts/run_rtf_measurement.py --line
+long-form --fixture <set>` measure the long-form entry point — the detector,
+the windowing machine, the frontend, the encoder and the timestamped greedy
+loop in one composition — against the standard's own chunked transcription
+(`WhisperModel.transcribe` with `language="en"`, `vad_filter=True` and the
+library's VAD defaults), on the same fixture recording in one interleaved
+session: ten warm-ups per arm, five timed repetitions, the quiet window, the
+co-tenant snapshots and the memory watchdogs. The runner first has the
+baseline image decode the fixture's committed audio with the library's own
+reader and write the `(1, N)` little-endian f32 `.npy` into the run's
+scratch directory, and asserts the window set's committed
+`waveform_f32.npy` byte for byte; both arms read that file through
+`WHISPER_LONG_FORM_WAVEFORM`, and the candidate's detector weights are
+mounted from the host's `WHISPER_DETECTOR_WEIGHTS_HOST` and read through
+`VOICE_ACTIVITY_BASELINE_WEIGHTS`. The summary reports each arm's minimum and
+median seconds, its real-time factor over the fixture's audio seconds —
+taken from the waveform's sample count — and their ratio. The arms do not
+share a decoder: the engine's timestamped segments come from its own greedy
+loop and the baseline's from its own search and its own timestamps, so no
+token identity is claimed between them.
+
 Build the candidate binary inside the pinned ROCm image as a release build with
 `--no-default-features` (the autotune-off path every conformance number uses):
 
