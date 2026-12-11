@@ -157,6 +157,19 @@ pins it as the file's declared framing. If no candidate reproduces the
 oracle within the numeric rule, that is a finding returned to this design
 before any device stage — never a widened tolerance.
 
+SETTLED 2026-12-11 — the golden. The port reproduces the installed
+detector's per-frame probabilities under a one-sided reflect pad on the
+right: the maximum absolute probability difference is 7.15e-07 on the human
+clip (777 frames) and 1.42e-07 on a constructed silence-and-tone waveform
+(188 frames), measured on the processor in the baseline image. The
+one-sided 128-sample left pad misses by 0.440 and 0.481. A one-sided
+128-sample right pad measures bitwise identically to the release's 64-sample
+right pad, because the extra 64 reflected samples fall outside every
+spectral window; the file's framing is therefore settled as a right-side
+reflect pad, the declared framing stays the 64-sample one, and the two
+right-side candidates are one function, not two settlements. The golden's
+provenance records every candidate's difference beside the match.
+
 ### 2.3 The port's shape
 
 Decision: one network, parameterized by the weights file's declared framing.

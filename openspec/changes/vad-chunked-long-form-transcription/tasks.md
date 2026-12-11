@@ -46,7 +46,7 @@ fixture's bytes are measured when generated, never named before.
 
 ## Detector goldens — processor-only containers in the two oracle images
 
-- [ ] Add `crates/colcheia-voice-activity/scripts/generate_golden.py`: on the
+- [x] Add `crates/colcheia-voice-activity/scripts/generate_golden.py`: on the
   committed human-clip input (a copy of the transcription crate's committed
   fixture audio, its sha256 asserted equal) and a constructed seeded
   silence-and-tone waveform, regenerate the release export's per-frame
@@ -60,7 +60,7 @@ fixture's bytes are measured when generated, never named before.
   (exit 128 today) and `git cat-file -e main:crates/colcheia-voice-activity/golden/PROVENANCE.json`
   (exit 128 today).
 
-- [ ] Prove the port's numerics on the processor path against each file's
+- [x] Prove the port's numerics on the processor path against each file's
   oracle: host golden tests consuming the committed dumps with the weights
   supplied at run time (skipped and documented when absent, as the
   checkpoint-dependent tests are), the maximum absolute difference at most

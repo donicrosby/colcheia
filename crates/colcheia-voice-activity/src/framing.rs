@@ -179,11 +179,12 @@ impl FramingConfig {
     /// samples, a 64-sample reflect pad on the right, cell rows in input,
     /// output, forget, candidate order.
     ///
-    /// The padding amount and side are the candidate this crate declares
-    /// until the baseline file's numeric golden settles it; the graph's own
-    /// pad constant was not determined by a controlled run. The golden runs
-    /// [`FramingConfig::baseline_candidates`] against the file's oracle and
-    /// records the match.
+    /// The numeric golden settles the pad: the file's per-frame
+    /// probabilities reproduce the installed detector's dump under this
+    /// right-side pad, and the 128-sample right candidate is bitwise
+    /// identical to it because the extra reflected samples fall outside
+    /// every spectral window. The candidates and their measured differences
+    /// are recorded in the golden's provenance.
     pub const fn baseline() -> Self {
         Self::new(
             64,

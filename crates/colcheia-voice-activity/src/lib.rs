@@ -11,12 +11,19 @@
 //! accelerator backend sits behind the `rocm` feature.
 //!
 //! Weights are an operator-supplied input: the repository bundles none, and
-//! the loader proves every source tensor's key before any tensor loads.
+//! the loader proves every source tensor's key before any tensor loads. The
+//! crate's golden tests take the two supported files at run time through
+//! `VOICE_ACTIVITY_RELEASE_WEIGHTS` (the detector release's safetensors file)
+//! and `VOICE_ACTIVITY_BASELINE_WEIGHTS` (the speed baseline's bundled ONNX
+//! file); a test whose variable is unset is skipped with the reason printed.
 
 pub mod framing;
 pub mod loader;
 pub mod network;
 pub mod streaming;
+
+#[cfg(test)]
+mod golden;
 
 pub use framing::{CellRowOrder, DetectorConfig, FramingConfig, PadSide, WeightsFile};
 pub use loader::{load_network, load_network_from_bytes, KeyProof, LoadError};
