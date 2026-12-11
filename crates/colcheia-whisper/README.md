@@ -124,10 +124,11 @@ attention path).
 ## The full-length conformance run
 
 `whisper-conform` runs the conformance sub-tests (`golden`, `frontend`,
-`property`, and the decoder set `decoder-golden`, `decoder-golden-incremental`,
+`property`, the decoder set `decoder-golden`, `decoder-golden-incremental`,
 `decoder-cache-identity [--beams <width>]`, `decoder-greedy`, `decoder-beam <width>`,
-`decoder-batch-invariance`) on the same container invocation. A voice fixture
-set is selected through
+`decoder-batch-invariance`, and the long-form set `decoder-timestamped`,
+`frontend-short`, `long-form`, `detector`) on the same container invocation. A
+voice fixture set is selected through
 `CONFORM_GOLDEN_DIR=golden/voice/<name>/`, and the guard reads the golden root's
 `PROVENANCE.json` under `CONFORM_GOLDEN_ROOT` (default `golden`). The full-length
 `golden` sub-test
@@ -177,6 +178,56 @@ device sub-test alone on the GPU, with a co-tenant snapshot before and after
 and `gpu_busy_percent` under `/sys/class/drm/card*/device`): the GTT limit
 is measured against the whole box, so a co-tenant's own GTT swing can abort
 a run that is nowhere near the budget.
+
+### The long-form sub-tests
+
+The four long-form sub-tests read their references from the fixture set the
+golden-directory variable selects and the files the variable names:
+
+- `CONFORM_GOLDEN_DIR=golden/voice/<name>/ CONFORM_GOLDEN_ROOT=golden
+  whisper-conform decoder-timestamped` runs the timestamped greedy loop on the
+  set's `mel_input_f16.npy` and compares the post-prefix ids and the paired
+  segments with `decoder_timestamped_fp32.npy` and
+  `decoder_timestamped_segments.json`.
+- `CONFORM_GOLDEN_DIR=golden/voice/librispeech-scarlet-letter-window/
+  whisper-conform frontend-short` reads the set's `waveform_f32.npy`
+  `(1, 96000)`, `frontend_logmel_fp64.npy` and `frontend_logmel_fp32.npy`,
+  runs the padded frontend and reports the padding region's maximum absolute
+  difference (frames 602 and on) beside the whole-mel percentiles.
+- `long-form` runs the long-form entry point with its defaults on the fixture's
+  waveform. `CONFORM_WAVEFORM` names a `(1, N)` little-endian f32 `.npy` of the
+  fixture's samples; its data bytes must hash to the input sha256 the set's
+  `decoder_timestamped_windows.json` records, or the sub-test refuses before
+  any decode. `VOICE_ACTIVITY_BASELINE_WEIGHTS` names the detector file (an
+  operator-supplied input, never committed). The window set's committed
+  `waveform_f32.npy` is used directly; each other set's waveform is written to
+  scratch from its committed audio by the baseline image's own reader, and
+  nothing of it is committed:
+
+  ```sh
+  docker run --rm --network none --memory 4g --memory-swap 4g \
+    -v "<the fixture set's directory>:/audio:ro" \
+    -v "<a scratch directory>:/out" \
+    ghcr.io/donicrosby/speakeasy:rocm@sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e \
+    /app/.venv/bin/python3 -c '
+  import numpy as np
+  from faster_whisper.audio import decode_audio
+  samples = decode_audio("/audio/<the set\'s audio file>", sampling_rate=16000)
+  np.save("/out/waveform.npy", np.asarray(samples, dtype="<f4").reshape(1, -1))
+  '
+  ```
+
+  The sub-test writes each window's post-prefix ids beside its summary
+  (`ids_window_NN.npy`), so the ids can be compared with the reference arrays
+  without a device.
+- `detector` takes `VOICE_ACTIVITY_GOLDEN_DIR` (the detector crate's golden
+  directory) and either or both of `VOICE_ACTIVITY_RELEASE_WEIGHTS` and
+  `VOICE_ACTIVITY_BASELINE_WEIGHTS`; each file runs against its own oracle
+  dumps. The summary names the weights file by its sha256, never by a path,
+  and each input's probabilities and verdict are written under `<input>/`
+  (`probabilities.npy`, `summary.json`). The pass is both chunk lists equal
+  (the windowing machine at the library's defaults), the maximum absolute
+  difference at most 1e-4 and no NaN or Inf.
 
 ## Pre-tuning the autotuner
 
