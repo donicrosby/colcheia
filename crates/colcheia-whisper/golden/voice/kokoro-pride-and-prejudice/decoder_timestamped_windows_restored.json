@@ -1,0 +1,46 @@
+{
+  "fixture": "kokoro-pride-and-prejudice",
+  "sampling_rate": 16000,
+  "library": {
+    "name": "faster_whisper",
+    "version": "1.2.1",
+    "pin": "tag v1.2.1, commit 65882eee9f5cdbeeb2d877f1131d48cf241b327d",
+    "sources": {
+      "vad.py": "37a9c774aefdd3162d936b896c8dcf5571b2ed938d65bffecfd631770049a18d",
+      "transcribe.py": "5d5ffb00018561d3d529b2c72e1d9f5fff055bea725f3cccc7c6c67f5cc8ffe4"
+    }
+  },
+  "rounding": "two decimals, the library's get_original_time",
+  "windows": [
+    {
+      "index": 0,
+      "segments": [
+        {
+          "start": 0.0,
+          "end": 4.96,
+          "text": " It is a truth universally acknowledged, that a single man in possession of a good fortune"
+        },
+        {
+          "start": 4.96,
+          "end": 6.78,
+          "text": " must be in want of a wife."
+        },
+        {
+          "start": 7.52,
+          "end": 11.88,
+          "text": " However little known the feelings or views of such a man may be on his first entering"
+        },
+        {
+          "start": 11.88,
+          "end": 16.44,
+          "text": " a neighborhood, this truth is so well fixed in the minds of the surrounding families,"
+        },
+        {
+          "start": 16.44,
+          "end": 21.0,
+          "text": " that he is considered as the rightful property of some one or other of their daughters."
+        }
+      ]
+    }
+  ]
+}

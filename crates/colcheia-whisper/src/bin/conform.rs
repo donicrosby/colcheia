@@ -9,7 +9,13 @@
 //!   reference, with the torch fp32 output as the baseline.
 //! * `property` — §6.3: determinism, no non-finite values, and batch invariance on a short mel.
 //! * `loader --check-all-keys` — proves both loader passes account for all checkpoint tensors.
+//! * `decoder-timestamped`, `frontend-short`, `long-form` and `detector` — the
+//!   long-form change's additions: the timestamped decode against each voice
+//!   fixture set, the whole log-mel including a short window's padding region,
+//!   the long-form entry point against the per-window references, and the
+//!   detector's device proof against its oracle dumps.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,11 +23,17 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
+use colcheia_speech_windowing::{speech_chunks, BoundaryOptions, SpeechChunk};
+use colcheia_voice_activity::{DetectorConfig, VoiceActivityDetector, WeightsFile};
 use colcheia_whisper::{
-    beam_decode, decode_transcript, greedy_decode, guard_config_provenance, load_decoder,
-    load_decoder_report, load_encoder, load_encoder_report, KVCache, WhisperCheckpointConfig,
-    WhisperDecoder, WhisperFrontend, WhisperModelConfig, WhisperPreprocessorConfig,
+    beam_decode, build_timestamped_segments, decode_transcript, greedy_decode,
+    greedy_decode_timestamped, guard_config_provenance, load_decoder, load_decoder_report,
+    load_encoder, load_encoder_report, sha256_hex, transcribe_long_form_windows, KVCache,
+    LongFormOptions, TimestampedSegment, TranscribedSegment, WhisperCheckpointConfig,
+    WhisperDecoder, WhisperFrontend, WhisperGenerationConfig, WhisperModelConfig,
+    WhisperPreprocessorConfig, WhisperTokenizer,
 };
+use serde::Deserialize;
 
 /// The short (2 s) mel used by the property tests: 200 frames -> 100 positions.
 const SHORT_FRAMES: usize = 200;
@@ -36,8 +48,31 @@ const RFE_EPSILON: f64 = 1e-8;
 const REFERENCE_LENGTH_PENALTY: f32 = 1.0;
 /// The per-token normalized-score bound of the beam conformance rule.
 const BEAM_SCORE_TOLERANCE: f64 = 1e-3;
+/// The timestamp resolution of a timestamp token: 0.02 s
+/// (`models/whisper/generation_whisper.py:407` at transformers 4.57.3 in the
+/// pinned reference image).
+const TIMESTAMP_PRECISION: f64 = 0.02;
+/// A window's length in timestamp units: 3000 log-mel frames at 0.01 s each
+/// divided by the 0.02 s timestamp resolution
+/// (`models/whisper/generation_whisper.py:2075`).
+const WINDOW_TIMESTAMP_UNITS: f64 = 1500.0;
+/// The short-frontend fixture's waveform: the window set's six seconds.
+const SHORT_WAVEFORM_SAMPLES: usize = 96_000;
+/// The first log-mel frame whose 400-sample window starts at or past the short
+/// waveform's last sample, so the content cannot reach it: the STFT centers
+/// with 200 samples of padding at hop 160, so frame `f` covers original
+/// samples `[160 f − 200, 160 f + 200)`; 160 × 601 − 200 = 95960 still holds
+/// sample 95999 and 160 × 602 − 200 = 96120 does not.
+const PADDING_FIRST_FRAME: usize = 602;
+/// The detector's device rule: the port's per-frame probabilities differ from
+/// its oracle's by at most 1e-4 in absolute value, with no NaN or Inf
+/// (`openspec/changes/vad-chunked-long-form-transcription/specs/voice-activity-detection/spec.md`,
+/// the device scenario's re-derived rule).
+const DETECTOR_DEVICE_RULE: f32 = 1e-4;
+/// The speech-windowing machine's rate, shared by the detector and the machine.
+const SPEECH_SAMPLING_RATE: usize = 16_000;
 /// The usage line every argument error prints before exiting with code 2.
-const USAGE: &str = "usage: whisper-conform <golden|frontend|property|loader --check-all-keys|decoder-golden [--layers DIR]|decoder-golden-incremental|decoder-cache-identity [--beams <width>]|decoder-greedy|decoder-beam <width>|decoder-batch-invariance>";
+const USAGE: &str = "usage: whisper-conform <golden|frontend|property|loader --check-all-keys|decoder-golden [--layers DIR]|decoder-golden-incremental|decoder-cache-identity [--beams <width>]|decoder-greedy|decoder-beam <width>|decoder-batch-invariance|decoder-timestamped|frontend-short|long-form|detector>";
 
 /// The expected encoder and frontend shapes, read from the configuration record.
 #[derive(Clone, Copy)]
@@ -137,6 +172,76 @@ enum ConformMode {
     DecoderGreedy,
     DecoderBeam(usize),
     DecoderBatchInvariance,
+    DecoderTimestamped,
+    FrontendShort,
+    LongForm,
+    Detector,
+}
+
+/// What the argument list says to run, or the usage line to print.
+enum ParsedArguments {
+    Mode(ConformMode),
+    Usage(&'static str),
+}
+
+/// The sub-test's arguments after its own word must be exactly `rest`.
+fn no_arguments(rest: &[String]) -> Option<()> {
+    rest.is_empty().then_some(())
+}
+
+/// Parse the whole argument list (the binary's name excluded) into a mode.
+fn parse_arguments(arguments: &[String]) -> ParsedArguments {
+    let Some((subcommand, rest)) = arguments.split_first() else {
+        return ParsedArguments::Usage(USAGE);
+    };
+    let mode = match subcommand.as_str() {
+        "golden" => match rest {
+            [] => Some(ConformMode::Golden(None)),
+            [flag, path] if flag == "--layers" => {
+                Some(ConformMode::Golden(Some(PathBuf::from(path))))
+            }
+            _ => return ParsedArguments::Usage("usage: whisper-conform golden [--layers DIR]"),
+        },
+        "frontend" if no_arguments(rest).is_some() => Some(ConformMode::Frontend),
+        "property" if no_arguments(rest).is_some() => Some(ConformMode::Property),
+        "loader" if rest.len() == 1 && rest[0] == "--check-all-keys" => Some(ConformMode::Loader),
+        "decoder-golden" => match rest {
+            [] => Some(ConformMode::DecoderGolden(None)),
+            [flag, path] if flag == "--layers" => {
+                Some(ConformMode::DecoderGolden(Some(PathBuf::from(path))))
+            }
+            _ => {
+                return ParsedArguments::Usage(
+                    "usage: whisper-conform decoder-golden [--layers DIR]",
+                )
+            }
+        },
+        "decoder-golden-incremental" if no_arguments(rest).is_some() => {
+            Some(ConformMode::DecoderGoldenIncremental)
+        }
+        "decoder-cache-identity" => {
+            parse_cache_identity_args(rest).map(ConformMode::DecoderCacheIdentity)
+        }
+        "decoder-greedy" if no_arguments(rest).is_some() => Some(ConformMode::DecoderGreedy),
+        "decoder-beam" => match rest {
+            [width] => parse_beam_width(Some(width)).map(ConformMode::DecoderBeam),
+            _ => None,
+        },
+        "decoder-batch-invariance" if no_arguments(rest).is_some() => {
+            Some(ConformMode::DecoderBatchInvariance)
+        }
+        "decoder-timestamped" if no_arguments(rest).is_some() => {
+            Some(ConformMode::DecoderTimestamped)
+        }
+        "frontend-short" if no_arguments(rest).is_some() => Some(ConformMode::FrontendShort),
+        "long-form" if no_arguments(rest).is_some() => Some(ConformMode::LongForm),
+        "detector" if no_arguments(rest).is_some() => Some(ConformMode::Detector),
+        _ => None,
+    };
+    match mode {
+        Some(mode) => ParsedArguments::Mode(mode),
+        None => ParsedArguments::Usage(USAGE),
+    }
 }
 
 /// Parse a beam width argument: a decimal integer of at least 1.
@@ -155,70 +260,11 @@ fn parse_cache_identity_args(arguments: &[String]) -> Option<Option<usize>> {
 }
 
 fn main() -> ExitCode {
-    let mut args = env::args().skip(1);
-    let subcommand = args.next().unwrap_or_default();
-    let mode = match subcommand.as_str() {
-        "golden" => match args.next() {
-            Some(flag) if flag == "--layers" => match args.next() {
-                Some(path) if args.next().is_none() => {
-                    ConformMode::Golden(Some(PathBuf::from(path)))
-                }
-                _ => {
-                    eprintln!("usage: whisper-conform golden [--layers DIR]");
-                    return ExitCode::from(2);
-                }
-            },
-            None => ConformMode::Golden(None),
-            Some(_) => {
-                eprintln!("usage: whisper-conform golden [--layers DIR]");
-                return ExitCode::from(2);
-            }
-        },
-        "frontend" if args.next().is_none() => ConformMode::Frontend,
-        "property" if args.next().is_none() => ConformMode::Property,
-        "loader" if args.next().as_deref() == Some("--check-all-keys") && args.next().is_none() => {
-            ConformMode::Loader
-        }
-        "decoder-golden" => match args.next() {
-            Some(flag) if flag == "--layers" => match args.next() {
-                Some(path) if args.next().is_none() => {
-                    ConformMode::DecoderGolden(Some(PathBuf::from(path)))
-                }
-                _ => {
-                    eprintln!("usage: whisper-conform decoder-golden [--layers DIR]");
-                    return ExitCode::from(2);
-                }
-            },
-            None => ConformMode::DecoderGolden(None),
-            Some(_) => {
-                eprintln!("usage: whisper-conform decoder-golden [--layers DIR]");
-                return ExitCode::from(2);
-            }
-        },
-        "decoder-golden-incremental" if args.next().is_none() => {
-            ConformMode::DecoderGoldenIncremental
-        }
-        "decoder-cache-identity" => {
-            let remaining: Vec<String> = args.collect();
-            match parse_cache_identity_args(&remaining) {
-                Some(num_beams) => ConformMode::DecoderCacheIdentity(num_beams),
-                None => {
-                    eprintln!("{USAGE}");
-                    return ExitCode::from(2);
-                }
-            }
-        }
-        "decoder-greedy" if args.next().is_none() => ConformMode::DecoderGreedy,
-        "decoder-beam" => match parse_beam_width(args.next().as_deref()) {
-            Some(width) if args.next().is_none() => ConformMode::DecoderBeam(width),
-            _ => {
-                eprintln!("{USAGE}");
-                return ExitCode::from(2);
-            }
-        },
-        "decoder-batch-invariance" if args.next().is_none() => ConformMode::DecoderBatchInvariance,
-        _ => {
-            eprintln!("{USAGE}");
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    let mode = match parse_arguments(&arguments) {
+        ParsedArguments::Mode(mode) => mode,
+        ParsedArguments::Usage(line) => {
+            eprintln!("{line}");
             return ExitCode::from(2);
         }
     };
@@ -238,6 +284,10 @@ fn main() -> ExitCode {
         ConformMode::DecoderGreedy => decoder_greedy(&run_id),
         ConformMode::DecoderBeam(width) => decoder_beam(&run_id, width),
         ConformMode::DecoderBatchInvariance => decoder_batch_invariance(&run_id),
+        ConformMode::DecoderTimestamped => decoder_timestamped(&run_id),
+        ConformMode::FrontendShort => frontend_short(&run_id),
+        ConformMode::LongForm => long_form(&run_id),
+        ConformMode::Detector => detector(&run_id),
     };
     match outcome {
         Ok(true) => ExitCode::SUCCESS,
@@ -1335,9 +1385,15 @@ fn within_cache_identity_bound(left: &[f32], right: &[f32]) -> (bool, f64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        beam_verdict, cache_identity_verdict, first_difference, parse_beam_width,
-        parse_cache_identity_args, provenance_path, repeat_encoder_rows, repeat_token_rows,
-        summary_json, within_cache_identity_bound, CacheIdentityArm, Npy, USAGE,
+        beam_verdict, cache_identity_verdict, detector_verdict, first_difference,
+        first_value_difference, load_reference, padding_max_abs_difference, parse_arguments,
+        parse_beam_width, parse_cache_identity_args, provenance_path, repeat_encoder_rows,
+        repeat_token_rows, restored_first_difference, segment_first_difference, summary_json,
+        two_decimals, waveform_samples, within_cache_identity_bound, write_npy_f32,
+        CacheIdentityArm, ConformMode, DetectorGolden, Npy, ParsedArguments,
+        RestoredSegmentReference, RestoredWindowsReference, SegmentRecord,
+        TimestampedSegmentsReference, TimestampedWindowsReference, TranscribedSegment,
+        DETECTOR_DEVICE_RULE, PADDING_FIRST_FRAME, SHORT_WAVEFORM_SAMPLES, USAGE,
     };
     use burn::tensor::{Device, Int, Tensor, TensorData};
     use std::fs;
@@ -1764,10 +1820,428 @@ mod tests {
                 repeated_encoder
                     .to_data()
                     .try_to_vec_as::<f32>()
-                    .expect("read repeated encoder output"),
+                    .expect("read encoder output"),
                 encoder_values.repeat(width)
             );
         }
+    }
+
+    /// The four long-form sub-tests parse by name, an extra argument is refused,
+    /// and the usage line names each of them.
+    #[test]
+    fn the_four_new_subcommands_are_parsed_and_the_usage_names_them() {
+        let parse = |arguments: &[&str]| {
+            let owned: Vec<String> = arguments
+                .iter()
+                .map(|argument| (*argument).to_owned())
+                .collect();
+            parse_arguments(&owned)
+        };
+
+        assert!(matches!(
+            parse(&["decoder-timestamped"]),
+            ParsedArguments::Mode(ConformMode::DecoderTimestamped)
+        ));
+        assert!(matches!(
+            parse(&["frontend-short"]),
+            ParsedArguments::Mode(ConformMode::FrontendShort)
+        ));
+        assert!(matches!(
+            parse(&["long-form"]),
+            ParsedArguments::Mode(ConformMode::LongForm)
+        ));
+        assert!(matches!(
+            parse(&["detector"]),
+            ParsedArguments::Mode(ConformMode::Detector)
+        ));
+        for name in [
+            "decoder-timestamped",
+            "frontend-short",
+            "long-form",
+            "detector",
+        ] {
+            assert!(USAGE.contains(name), "the usage line names {name}");
+        }
+        assert!(matches!(
+            parse(&["decoder-timestamped", "extra"]),
+            ParsedArguments::Usage(_)
+        ));
+        assert!(matches!(parse(&[]), ParsedArguments::Usage(_)));
+
+        // The existing sub-tests keep their parsing.
+        assert!(matches!(
+            parse(&["frontend"]),
+            ParsedArguments::Mode(ConformMode::Frontend)
+        ));
+        assert!(matches!(
+            parse(&["decoder-greedy"]),
+            ParsedArguments::Mode(ConformMode::DecoderGreedy)
+        ));
+        assert!(matches!(
+            parse(&["decoder-beam", "5"]),
+            ParsedArguments::Mode(ConformMode::DecoderBeam(5))
+        ));
+    }
+
+    /// One small constructed file per reader: every field the committed files
+    /// carry parses, and a missing field is refused naming the file and the
+    /// field.
+    #[test]
+    fn each_reference_reader_parses_a_constructed_file_and_refuses_a_missing_field() {
+        let directory = temp_dir("reference-readers");
+        let segments_body = r#"{
+                "fixture": "constructed",
+                "prompt": [50258, 50259, 50360],
+                "max_positions": 448,
+                "generated_length": 3,
+                "stop_reason": "eos",
+                "segments": [{"start": 0.0, "end": 1.2, "text": " hello", "tokens": [50365, 100, 50425]}]
+            }"#;
+        let windows_body = r#"{
+                "fixture": "constructed",
+                "window_max_seconds": 30.0,
+                "prompt": [50258, 50259, 50360],
+                "max_positions": 448,
+                "chunk_list": {"path": "chunks/constructed.txt", "sha256": "00", "chunks": [[0, 96000]]},
+                "input": {"path": "inputs/constructed.f32", "sha256": "11", "samples": 96000},
+                "windows": [{
+                    "index": 0,
+                    "chunks": [[0, 96000]],
+                    "audio_length_samples": 96000,
+                    "generated_length": 3,
+                    "stop_reason": "eos",
+                    "ids": [50365, 100, 50257],
+                    "segments": [{"start": 0.0, "end": 1.2, "text": " hello", "tokens": [50365, 100, 50425]}]
+                }]
+            }"#;
+        let restored_body = r#"{
+                "fixture": "constructed",
+                "sampling_rate": 16000,
+                "library": {"name": "faster_whisper", "version": "1.2.1", "pin": "tag v1.2.1"},
+                "rounding": "two decimals, the library's get_original_time",
+                "windows": [{"index": 0, "segments": [{"start": 0.0, "end": 1.2, "text": " hello"}]}]
+            }"#;
+        let detector_body = r#"{
+                "inputs": {"constructed": {"waveform_sha256": "aa", "samples": 4, "frames": 1, "kind": "constructed"}},
+                "arrays": {"probabilities_release_constructed.f32": {"sha256": "bb", "frames": 1, "oracle": "release", "input": "constructed", "dtype": "float32"}}
+            }"#;
+
+        let segments_path = directory.join("segments.json");
+        fs::write(&segments_path, segments_body).expect("write segments");
+        let segments: TimestampedSegmentsReference =
+            load_reference(&segments_path).expect("the segments reader parses");
+        assert_eq!(segments.fixture, "constructed");
+        assert_eq!(segments.segments[0].tokens, vec![50365, 100, 50425]);
+        assert_eq!(segments.generated_length, 3);
+
+        let windows_path = directory.join("windows.json");
+        fs::write(&windows_path, windows_body).expect("write windows");
+        let windows: TimestampedWindowsReference =
+            load_reference(&windows_path).expect("the windows reader parses");
+        assert_eq!(windows.chunk_list.chunks, vec![[0, 96000]]);
+        assert_eq!(windows.input.samples, 96000);
+        assert_eq!(windows.windows[0].audio_length_samples, 96000);
+        assert_eq!(windows.windows[0].ids, vec![50365, 100, 50257]);
+
+        let restored_path = directory.join("restored.json");
+        fs::write(&restored_path, restored_body).expect("write restored");
+        let restored: RestoredWindowsReference =
+            load_reference(&restored_path).expect("the restored reader parses");
+        assert_eq!(restored.sampling_rate, 16000);
+        assert_eq!(restored.windows[0].segments[0].end, 1.2);
+
+        let detector_path = directory.join("detector.json");
+        fs::write(&detector_path, detector_body).expect("write detector provenance");
+        let detector: DetectorGolden =
+            load_reference(&detector_path).expect("the detector provenance reader parses");
+        assert_eq!(detector.inputs["constructed"].frames, 1);
+        assert_eq!(
+            detector.arrays["probabilities_release_constructed.f32"].oracle,
+            "release"
+        );
+
+        // Missing fields are refused by name, with the file named too.
+        let missing = |filename: &str, body: &str, field: &str| {
+            let path = directory.join(filename);
+            fs::write(&path, body).expect("write malformed reference");
+            let errors = [
+                load_reference::<TimestampedSegmentsReference>(&path).err(),
+                load_reference::<TimestampedWindowsReference>(&path).err(),
+                load_reference::<RestoredWindowsReference>(&path).err(),
+                load_reference::<DetectorGolden>(&path).err(),
+            ];
+            let error = errors
+                .iter()
+                .flatten()
+                .find(|error| error.contains(field))
+                .unwrap_or_else(|| panic!("no reader refuses the missing {field}: {errors:?}"));
+            assert!(
+                error.contains(filename),
+                "the error names the file: {error}"
+            );
+        };
+        missing(
+            "segments-missing.json",
+            &segments_body.replace("\"stop_reason\": \"eos\",", ""),
+            "stop_reason",
+        );
+        missing(
+            "windows-missing.json",
+            &windows_body.replace("\"audio_length_samples\": 96000,", ""),
+            "audio_length_samples",
+        );
+        missing(
+            "restored-missing.json",
+            &restored_body.replace("\"sampling_rate\": 16000,", ""),
+            "sampling_rate",
+        );
+        missing(
+            "detector-missing.json",
+            &detector_body.replace("\"frames\": 1, \"oracle\"", "\"oracle\""),
+            "frames",
+        );
+        fs::remove_dir_all(directory).expect("remove temporary directory");
+    }
+
+    /// The readers parse the committed voice references and the detector's
+    /// committed provenance as they are, so the structs are the files' shape
+    /// before any device run reads them.
+    #[test]
+    fn the_readers_parse_the_committed_references() {
+        for set in [
+            "librispeech-scarlet-letter",
+            "librispeech-scarlet-letter-window",
+            "kokoro-pride-and-prejudice",
+        ] {
+            let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("golden/voice")
+                .join(set);
+            let segments: TimestampedSegmentsReference =
+                load_reference(&directory.join("decoder_timestamped_segments.json"))
+                    .expect("the committed segments reference parses");
+            let windows: TimestampedWindowsReference =
+                load_reference(&directory.join("decoder_timestamped_windows.json"))
+                    .expect("the committed windows reference parses");
+            let restored: RestoredWindowsReference =
+                load_reference(&directory.join("decoder_timestamped_windows_restored.json"))
+                    .expect("the committed restored reference parses");
+            assert_eq!(segments.fixture, set);
+            assert_eq!(windows.fixture, set);
+            assert_eq!(restored.fixture, set);
+            assert_eq!(
+                windows.windows.len(),
+                restored.windows.len(),
+                "{set}: every window has a restored reference"
+            );
+            assert!(!windows.windows.is_empty());
+        }
+
+        let detector: DetectorGolden = load_reference(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../colcheia-voice-activity/golden/PROVENANCE.json"),
+        )
+        .expect("the detector's committed provenance parses");
+        assert_eq!(detector.inputs.len(), 2, "two committed detector inputs");
+        assert_eq!(detector.arrays.len(), 4, "two oracles by two inputs");
+    }
+
+    /// The detector oracle reader finds the dump its provenance names, asserts
+    /// its bytes and frame count, and refuses a dump whose digest differs.
+    #[test]
+    fn the_detector_oracle_reader_reads_its_dump_and_refuses_a_foreign_digest() {
+        let directory = temp_dir("detector-oracle");
+        fs::create_dir_all(directory.join("inputs")).expect("create inputs directory");
+        let samples = [0.0_f32, 0.5, 0.25];
+        let raw: Vec<u8> = samples
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect();
+        fs::write(
+            directory.join("probabilities_release_constructed.f32"),
+            &raw,
+        )
+        .expect("write the oracle dump");
+        let digest = colcheia_whisper::sha256_hex(&raw);
+        let provenance = |sha256: &str| {
+            format!(
+                r#"{{"inputs": {{}}, "arrays": {{"probabilities_release_constructed.f32": {{"sha256": "{sha256}", "frames": 3, "oracle": "release", "input": "constructed"}}}}}}"#
+            )
+        };
+        let path = directory.join("PROVENANCE.json");
+        fs::write(&path, provenance(&digest)).expect("write the provenance");
+        let golden: DetectorGolden = load_reference(&path).expect("the provenance parses");
+        let (name, values) = golden
+            .oracle(&directory, "constructed", "release")
+            .expect("the named dump reads");
+        assert_eq!(name, "probabilities_release_constructed.f32");
+        assert_eq!(values, samples.to_vec());
+
+        fs::write(&path, provenance("0000")).expect("write the mismatched provenance");
+        let golden: DetectorGolden = load_reference(&path).expect("the provenance parses");
+        let error = golden
+            .oracle(&directory, "constructed", "release")
+            .expect_err("a dump whose digest differs is refused");
+        assert!(
+            error.contains(&digest),
+            "the error names the actual digest: {error}"
+        );
+        assert!(
+            error.contains("0000"),
+            "the error names the recorded digest: {error}"
+        );
+        fs::remove_dir_all(directory).expect("remove temporary directory");
+    }
+
+    /// The comparison helpers report the first difference with its index and
+    /// both values, for ids, segments and restored times.
+    #[test]
+    fn the_comparison_helpers_report_index_and_both_values() {
+        let value =
+            first_value_difference(&[10, 11, 12], &[10, 99, 12]).expect("a differing id is found");
+        assert_eq!(
+            (value.index, value.candidate, value.reference),
+            (1, Some(11), Some(99))
+        );
+        let prefix =
+            first_value_difference(&[1, 2], &[1, 2, 3]).expect("a missing tail id is found");
+        assert_eq!(
+            (prefix.index, prefix.candidate, prefix.reference),
+            (2, None, Some(3))
+        );
+
+        let segment = |start: f64, end: f64, text: &str, tokens: Vec<u32>| SegmentRecord {
+            start,
+            end,
+            text: text.to_owned(),
+            tokens,
+        };
+        let candidate = vec![segment(0.0, 1.0, "x", vec![1])];
+        let reference = vec![segment(0.0, 1.02, "x", vec![1])];
+        let difference = segment_first_difference(&candidate, &reference).expect("the end differs");
+        assert_eq!((difference.index, difference.field), (0, "end"));
+        assert!(difference.candidate.contains('1') && difference.reference.contains("1.02"));
+        let count =
+            segment_first_difference(&candidate, &[candidate[0].clone(), candidate[0].clone()])
+                .expect("the counts differ");
+        assert_eq!((count.index, count.field), (1, "count"));
+
+        let restored_candidate = vec![TranscribedSegment {
+            start: 0.21,
+            end: 11.27,
+            text: "x".to_owned(),
+        }];
+        let restored_reference = vec![RestoredSegmentReference {
+            start: 0.21,
+            end: 11.28,
+            text: "x".to_owned(),
+        }];
+        let restored = restored_first_difference(&restored_candidate, &restored_reference)
+            .expect("the restored end differs");
+        assert_eq!((restored.index, restored.field), (0, "end"));
+        assert!((restored.candidate - 11.27).abs() < 1e-12);
+        assert!((restored.reference - 11.28).abs() < 1e-12);
+        assert_eq!(two_decimals(0.214), two_decimals(0.21));
+        assert!(restored_first_difference(
+            &restored_candidate,
+            &[RestoredSegmentReference {
+                start: 0.214,
+                end: 11.27,
+                text: "x".to_owned(),
+            }],
+        )
+        .is_none());
+    }
+
+    /// The waveform guard refuses a sample file whose bytes hash differently,
+    /// naming both digests, and a wrong shape by name.
+    #[test]
+    fn the_waveform_guard_refuses_a_foreign_digest_and_a_wrong_shape() {
+        let directory = temp_dir("waveform-guard");
+        let path = directory.join("waveform.npy");
+        write_npy_f32(&path, &[0.0, 0.25], &[1, 2]).expect("write the waveform");
+        let waveform = Npy::load(&path).expect("the waveform reads");
+        let digest = colcheia_whisper::sha256_hex(&waveform.bytes);
+        assert_eq!(
+            waveform_samples(&waveform, &digest).expect("the right digest passes"),
+            vec![0.0, 0.25]
+        );
+        let error = waveform_samples(&waveform, "0000").expect_err("a foreign digest is refused");
+        assert!(
+            error.contains(&digest),
+            "the error names the actual digest: {error}"
+        );
+        assert!(
+            error.contains("0000"),
+            "the error names the expected digest: {error}"
+        );
+
+        let wrong = directory.join("wrong-shape.npy");
+        write_npy_f32(&wrong, &[0.0, 0.25, 0.5, 0.75], &[2, 2]).expect("write the wrong shape");
+        let wrong = Npy::load(&wrong).expect("the wrong-shape array reads");
+        let error = waveform_samples(&wrong, &digest).expect_err("a wrong shape is refused");
+        assert!(
+            error.contains("[2, 2]"),
+            "the error names the shape: {error}"
+        );
+        fs::remove_dir_all(directory).expect("remove temporary directory");
+    }
+
+    /// The padding region starts at the first frame whose 400-sample window
+    /// begins at or past the short waveform's last sample, and the reported
+    /// maximum ignores earlier frames.
+    #[test]
+    fn the_padding_region_starts_at_frame_602() {
+        let hop = 160_usize;
+        let centre_padding = 200_usize;
+        let content = SHORT_WAVEFORM_SAMPLES;
+        assert!(hop * 601 - centre_padding < content);
+        assert!(hop * 602 - centre_padding >= content);
+        assert_eq!(PADDING_FIRST_FRAME, 602);
+
+        let rows = 1;
+        let cols = 604;
+        let reference = vec![0.0_f64; rows * cols];
+        let mut candidate = vec![0.0_f32; rows * cols];
+        candidate[601] = 1.0;
+        candidate[602] = 0.5;
+        let maximum =
+            padding_max_abs_difference(&candidate, &reference, rows, cols, PADDING_FIRST_FRAME);
+        assert_eq!(maximum, 0.5);
+    }
+
+    /// The detector comparison fails by name for a differing chunk list, a
+    /// difference over the rule and a NaN.
+    #[test]
+    fn the_detector_comparison_fails_by_name() {
+        // 2048 samples: four frames plus the machine's full extra frame = 5.
+        let speech = vec![0.9_f32; 5];
+        let silence = vec![0.0_f32; 5];
+        let passed = detector_verdict(&speech, &speech, 2048);
+        assert!(
+            passed.pass,
+            "identical probabilities pass: {:?}",
+            passed.failures
+        );
+
+        let chunks = detector_verdict(&speech, &silence, 2048);
+        assert!(!chunks.pass);
+        assert!(chunks.failures.contains(&"chunk lists differ"));
+
+        let mut close = speech.clone();
+        close[2] = 0.89;
+        let over = detector_verdict(&close, &speech, 2048);
+        assert!(!over.pass);
+        assert!(over
+            .failures
+            .contains(&"maximum absolute difference above the rule"));
+        assert!(over.max_abs_diff > f64::from(DETECTOR_DEVICE_RULE));
+        assert!(over.max_abs_diff <= 0.02);
+
+        let mut nan = speech.clone();
+        nan[1] = f32::NAN;
+        let nonfinite = detector_verdict(&nan, &speech, 2048);
+        assert!(!nonfinite.pass);
+        assert!(nonfinite.failures.contains(&"NaN"));
     }
 }
 
@@ -2066,6 +2540,640 @@ fn decoder_batch_invariance(run_id: &str) -> Result<bool, String> {
     Ok(pass)
 }
 
+/// The stop reason of a decoded sequence: `eos`, `max_length` or `other`, the
+/// names the decode sub-tests report.
+fn stop_reason(
+    generated: &[u32],
+    generation: &WhisperGenerationConfig,
+    prefix_length: usize,
+) -> &'static str {
+    if generated.last() == Some(&generation.eos_token_id) {
+        "eos"
+    } else if prefix_length + generated.len() == generation.max_length as usize {
+        "max_length"
+    } else {
+        "other"
+    }
+}
+
+/// The generated ids with a trailing end token dropped, the segment builder's
+/// input.
+fn without_trailing_end_token(generated: &[u32], eos: u32) -> Vec<u32> {
+    let mut ids = generated.to_vec();
+    if ids.last() == Some(&eos) {
+        ids.pop();
+    }
+    ids
+}
+
+/// A whole-fixture timestamped decode against a voice fixture set: token
+/// identity, then paired-segment identity, through the golden directory.
+fn decoder_timestamped(run_id: &str) -> Result<bool, String> {
+    let device = Device::rocm(0);
+    let record = checkpoint_record()?;
+    let encoder_hidden = encoder_output(&device, &record.model)?;
+    let decoder = load_decoder(checkpoint_file()?, &device, &record.model)
+        .map_err(|error| error.to_string())?;
+    let golden = golden_dir();
+    let expected = Npy::load(&golden.join("decoder_timestamped_fp32.npy"))?.i64_values()?;
+    let reference = load_reference::<TimestampedSegmentsReference>(
+        &golden.join("decoder_timestamped_segments.json"),
+    )?;
+
+    let prefix = record
+        .generation
+        .timestamped_prefix()
+        .map_err(|error| error.to_string())?;
+    if reference.prompt != prefix {
+        return Err(format!(
+            "the reference's prompt {:?} is not the checkpoint's timestamped prefix {prefix:?}",
+            reference.prompt
+        ));
+    }
+    if reference.max_positions != record.generation.max_length as usize {
+        return Err(format!(
+            "the reference's max_positions {} is not the generation record's {}",
+            reference.max_positions, record.generation.max_length
+        ));
+    }
+
+    let started = SystemTime::now();
+    let tokens = greedy_decode_timestamped(&decoder, encoder_hidden, &record)?;
+    let decode_wall = elapsed_seconds(started);
+    if !tokens.starts_with(prefix.as_slice()) {
+        return Err("the timestamped decode does not start from its prefix".to_owned());
+    }
+    let generated = &tokens[prefix.len()..];
+    let generated_ids: Vec<i64> = generated.iter().map(|token| i64::from(*token)).collect();
+    let difference = first_value_difference(&generated_ids, &expected);
+    let identical = generated_ids.len() == expected.len() && difference.is_none();
+    let stop = stop_reason(generated, &record.generation, prefix.len());
+    if reference.generated_length != expected.len() {
+        return Err(format!(
+            "the reference records {} generated ids but its array holds {}",
+            reference.generated_length,
+            expected.len()
+        ));
+    }
+
+    let timestamp_begin = record
+        .generation
+        .timestamp_begin()
+        .map_err(|error| error.to_string())?;
+    let tokenizer =
+        WhisperTokenizer::from_config(&record.model).map_err(|error| error.to_string())?;
+    let pairs = without_trailing_end_token(generated, record.generation.eos_token_id);
+    let engine_segments: Vec<SegmentRecord> = build_timestamped_segments(
+        &pairs,
+        timestamp_begin,
+        TIMESTAMP_PRECISION,
+        WINDOW_TIMESTAMP_UNITS,
+        &tokenizer,
+    )?
+    .iter()
+    .map(SegmentRecord::from)
+    .collect();
+    let segment_difference = segment_first_difference(&engine_segments, &reference.segments);
+    let pass = identical && segment_difference.is_none();
+
+    let dir = results_dir("decoder-timestamped", run_id)?;
+    write_npy_i64(
+        &dir.join("tokens.npy"),
+        &generated_ids,
+        &[generated_ids.len()],
+    )?;
+    let summary = summary_json()
+        .string("subcommand", "decoder-timestamped")
+        .string("run_id", run_id)
+        .string("device", "rocm:0")
+        .string("fixture", &reference.fixture)
+        .int("generated_len", generated_ids.len())
+        .int("reference_len", expected.len())
+        .int(
+            "first_difference",
+            difference
+                .as_ref()
+                .map_or(generated_ids.len(), |difference| difference.index),
+        )
+        .raw_value(
+            "first_difference_candidate",
+            option_i64_json(difference.as_ref().and_then(|value| value.candidate)),
+        )
+        .raw_value(
+            "first_difference_reference",
+            option_i64_json(difference.as_ref().and_then(|value| value.reference)),
+        )
+        .string("stop", stop)
+        .string("reference_stop", &reference.stop_reason)
+        .int("segments_generated", engine_segments.len())
+        .int("segments_reference", reference.segments.len())
+        .raw_value(
+            "segment_difference",
+            segment_difference
+                .as_ref()
+                .map_or_else(|| "null".to_owned(), SegmentDifference::render),
+        )
+        .num("decode_wall_seconds", decode_wall)
+        .flag("pass", pass);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    Ok(pass)
+}
+
+/// The short-fixture frontend comparison: the whole log-mel including the
+/// padding region, under the frontend's 2× P50 rule against the fp64
+/// reference, with the padding region's maximum absolute difference reported.
+fn frontend_short(run_id: &str) -> Result<bool, String> {
+    let device = Device::rocm(0);
+    let config = checkpoint_config()?;
+    let preprocessor = checkpoint_preprocessor()?;
+    let shapes = Shapes::from_config(&config);
+    let golden = golden_dir();
+    let waveform = Npy::load(&golden.join("waveform_f32.npy"))?;
+    let reference = Npy::load(&golden.join("frontend_logmel_fp64.npy"))?;
+    let baseline = Npy::load(&golden.join("frontend_logmel_fp32.npy"))?;
+    waveform.expect_shape(&[1, SHORT_WAVEFORM_SAMPLES])?;
+    reference.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
+    baseline.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
+    let reference = reference.f64_values();
+    let baseline = baseline.f32_values();
+
+    let audio = Tensor::<2>::from_data(
+        TensorData::new(waveform.f32_values(), [1, SHORT_WAVEFORM_SAMPLES]),
+        (&device, DType::F32),
+    );
+    let frontend =
+        WhisperFrontend::new(&device, &config, &preprocessor).map_err(|error| error.to_string())?;
+    let output = frontend
+        .log_mel_f32(audio)
+        .map_err(|error| error.to_string())?;
+    let candidate = output.try_to_vec_as::<f32>().map_err(readback_error)?;
+    let (nan, inf) = nonfinite(&candidate);
+
+    let candidate_rfe = per_row_rfe(
+        &candidate,
+        &reference,
+        shapes.frontend_rows,
+        shapes.frontend_cols,
+    );
+    let baseline_rfe = per_row_rfe(
+        &baseline,
+        &reference,
+        shapes.frontend_rows,
+        shapes.frontend_cols,
+    );
+    let candidate_p = percentiles(&candidate_rfe);
+    let baseline_p = percentiles(&baseline_rfe);
+    let padding_max = padding_max_abs_difference(
+        &candidate,
+        &reference,
+        shapes.frontend_rows,
+        shapes.frontend_cols,
+        PADDING_FIRST_FRAME,
+    );
+    let pass = candidate_p[0] <= 2.0 * baseline_p[0] && nan == 0 && inf == 0;
+
+    let dir = results_dir("frontend-short", run_id)?;
+    write_npy_f32(
+        &dir.join("candidate.npy"),
+        &candidate,
+        &[1, shapes.frontend_rows, shapes.frontend_cols],
+    )?;
+    let summary = summary_json()
+        .string("subcommand", "frontend-short")
+        .string("run_id", run_id)
+        .string("device", "rocm:0")
+        .nested("candidate", &percentile_json(&candidate_p))
+        .nested("baseline", &percentile_json(&baseline_p))
+        .num("ratio", candidate_p[0] / baseline_p[0])
+        .num("padding_max_abs_diff", padding_max)
+        .int("padding_first_frame", PADDING_FIRST_FRAME)
+        .int("frames", shapes.frontend_cols)
+        .int("nan", nan)
+        .int("inf", inf)
+        .flag("pass", pass);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    Ok(pass)
+}
+
+/// The waveform guard: refuse anything but a `(1, N)` little-endian f32 array
+/// whose data bytes are the recorded input's, and return its samples.
+///
+/// The data bytes are the `.npy` payload, the raw little-endian f32 samples, so
+/// the digest is the one the reference recorded for the file the windows were
+/// cut from.
+fn waveform_samples(waveform: &Npy, expected_sha256: &str) -> Result<Vec<f32>, String> {
+    if waveform.dtype != NpyDtype::F32 {
+        return Err(format!(
+            "the waveform must hold little-endian f32 samples, found {:?}",
+            waveform.dtype
+        ));
+    }
+    if waveform.shape.len() != 2 || waveform.shape[0] != 1 {
+        return Err(format!(
+            "the waveform must hold a (1, N) array, found shape {:?}",
+            waveform.shape
+        ));
+    }
+    let data_sha256 = sha256_hex(&waveform.bytes);
+    if data_sha256 != expected_sha256 {
+        return Err(format!(
+            "the waveform's data bytes are sha256 {data_sha256}, not the reference's recorded input sha256 {expected_sha256} ({} bytes)",
+            waveform.bytes.len()
+        ));
+    }
+    Ok(waveform.f32_values())
+}
+
+/// The long-form entry point against the per-window references: the waveform
+/// guard, then each window's ids, segment texts and restored times.
+///
+/// The run uses [`LongFormOptions::default`], whose maximum-speech cut is
+/// thirty seconds; the per-window references were cut under the library's
+/// default (no maximum-speech cut), and the host test
+/// `the_voice_fixtures_chunk_lists_are_unaffected_by_the_maximum_speech_default`
+/// in `long_form.rs` asserts the two chunk lists agree on the windowing
+/// goldens' committed probability dumps.
+fn long_form(run_id: &str) -> Result<bool, String> {
+    let golden = golden_dir();
+    let reference = load_reference::<TimestampedWindowsReference>(
+        &golden.join("decoder_timestamped_windows.json"),
+    )?;
+    let restored = load_reference::<RestoredWindowsReference>(
+        &golden.join("decoder_timestamped_windows_restored.json"),
+    )?;
+    if reference.fixture != restored.fixture {
+        return Err(format!(
+            "the windows file names {} and the restored file names {}",
+            reference.fixture, restored.fixture
+        ));
+    }
+    if restored.sampling_rate != SPEECH_SAMPLING_RATE {
+        return Err(format!(
+            "the restored reference's rate {} is not the engine's {SPEECH_SAMPLING_RATE}",
+            restored.sampling_rate
+        ));
+    }
+
+    let waveform_path = env::var_os("CONFORM_WAVEFORM")
+        .map(PathBuf::from)
+        .ok_or("set CONFORM_WAVEFORM to the fixture's (1, N) little-endian f32 .npy waveform")?;
+    let waveform = Npy::load(&waveform_path)?;
+    let waveform_sha256 = sha256_hex(&waveform.bytes);
+    let samples = waveform_samples(&waveform, &reference.input.sha256)?;
+    if samples.len() != reference.input.samples {
+        return Err(format!(
+            "the waveform holds {} samples, not the reference's recorded {}",
+            samples.len(),
+            reference.input.samples
+        ));
+    }
+
+    let weights_variable = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
+    let weights = env::var_os(weights_variable)
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            format!("set {weights_variable} to the speed baseline's bundled detector file")
+        })?;
+    let device = Device::rocm(0);
+    let record = checkpoint_record()?;
+    if reference.prompt
+        != record
+            .generation
+            .timestamped_prefix()
+            .map_err(|error| error.to_string())?
+    {
+        return Err("the reference's prompt is not the checkpoint's timestamped prefix".to_owned());
+    }
+    if reference.max_positions != record.generation.max_length as usize {
+        return Err(format!(
+            "the reference's max_positions {} is not the generation record's {}",
+            reference.max_positions, record.generation.max_length
+        ));
+    }
+    if reference.window_max_seconds != LongFormOptions::default().max_window_seconds {
+        return Err(format!(
+            "the reference's window maximum {} is not the long-form default {}",
+            reference.window_max_seconds,
+            LongFormOptions::default().max_window_seconds
+        ));
+    }
+    let mut detector =
+        VoiceActivityDetector::from_file(&weights, &device, &DetectorConfig::default())
+            .map_err(|error| error.to_string())?;
+    let encoder = load_encoder(checkpoint_file()?, &device, &record.model)
+        .map_err(|error| error.to_string())?;
+    let decoder = load_decoder(checkpoint_file()?, &device, &record.model)
+        .map_err(|error| error.to_string())?;
+    let preprocessor = checkpoint_preprocessor()?;
+    let frontend = WhisperFrontend::new(&device, &record.model, &preprocessor)
+        .map_err(|error| error.to_string())?;
+
+    // The one composition: the library's long-form entry point.
+    let windows = transcribe_long_form_windows(
+        &mut detector,
+        &encoder,
+        &decoder,
+        &frontend,
+        &record,
+        &samples,
+        LongFormOptions::default(),
+    )
+    .map_err(|error| error.to_string())?;
+
+    let dir = results_dir("long-form", run_id)?;
+    let mut per_window = Vec::with_capacity(windows.len());
+    let mut concatenated = Vec::new();
+    let mut all_match =
+        windows.len() == reference.windows.len() && windows.len() == restored.windows.len();
+    for (position, window) in windows.iter().enumerate() {
+        let candidate = match (
+            reference.windows.get(position),
+            restored.windows.get(position),
+        ) {
+            (Some(expected), Some(expected_restored)) => (expected, expected_restored),
+            _ => {
+                all_match = false;
+                per_window.push(
+                    Json::new()
+                        .int("window", position)
+                        .flag("missing_reference", true),
+                );
+                continue;
+            }
+        };
+        let (expected, expected_restored) = candidate;
+        let expected_ids: Vec<i64> = if expected
+            .ids
+            .iter()
+            .any(|id| *id < 0 || *id > i64::from(u32::MAX))
+        {
+            return Err(format!(
+                "reference window {position} carries an id outside u32"
+            ));
+        } else {
+            expected.ids.clone()
+        };
+        let candidate_ids: Vec<i64> = window.ids.iter().map(|token| i64::from(*token)).collect();
+        let ids_difference = first_value_difference(&candidate_ids, &expected_ids);
+        let ids_equal = candidate_ids.len() == expected_ids.len() && ids_difference.is_none();
+        let stop = stop_reason(&window.ids, &record.generation, reference.prompt.len());
+        let reference_cut: Vec<SpeechChunk> = expected
+            .chunks
+            .iter()
+            .map(|[start, end]| SpeechChunk {
+                start: *start,
+                end: *end,
+            })
+            .collect();
+        let cut_equal = window.chunks == reference_cut;
+        let audio_length_equal = window.audio_samples == expected.audio_length_samples;
+        let generated_length_equal = expected.generated_length == expected_ids.len();
+        let candidate_segments: Vec<SegmentRecord> = window
+            .segments
+            .iter()
+            .map(|segment| SegmentRecord {
+                start: segment.start,
+                end: segment.end,
+                text: segment.text.clone(),
+                tokens: Vec::new(),
+            })
+            .collect();
+        let text_equal = candidate_segments
+            .iter()
+            .map(|segment| segment.text.as_str())
+            .eq(expected
+                .segments
+                .iter()
+                .map(|segment| segment.text.as_str()));
+        let restored_difference =
+            restored_first_difference(&window.segments, &expected_restored.segments);
+        let window_pass = ids_equal
+            && stop == expected.stop_reason
+            && cut_equal
+            && audio_length_equal
+            && generated_length_equal
+            && text_equal
+            && restored_difference.is_none()
+            && window.index == expected.index
+            && expected.index == expected_restored.index;
+        all_match &= window_pass;
+
+        let ids_path = dir.join(format!("ids_window_{position:02}.npy"));
+        write_npy_i64(&ids_path, &candidate_ids, &[candidate_ids.len()])?;
+        for segment in &window.segments {
+            concatenated.push(
+                Json::new()
+                    .num("start", segment.start)
+                    .num("end", segment.end)
+                    .string("text", &segment.text),
+            );
+        }
+        per_window.push(
+            Json::new()
+                .int("window", position)
+                .int("reference_index", expected.index)
+                .flag("chunk_cut_equal", cut_equal)
+                .raw_value("chunk_cut", format!("{:?}", window.chunks))
+                .flag("audio_length_equal", audio_length_equal)
+                .flag("reference_generated_length_equal", generated_length_equal)
+                .int("generated_len", candidate_ids.len())
+                .int("reference_len", expected_ids.len())
+                .raw_value(
+                    "first_difference",
+                    ids_difference
+                        .as_ref()
+                        .map_or_else(|| "null".to_owned(), ValueDifference::render),
+                )
+                .string("stop", stop)
+                .string("reference_stop", &expected.stop_reason)
+                .flag("texts_equal", text_equal)
+                .raw_value(
+                    "restored_difference",
+                    restored_difference
+                        .as_ref()
+                        .map_or_else(|| "null".to_owned(), RestoredDifference::render),
+                )
+                .flag("pass", window_pass),
+        );
+    }
+
+    let flattened: Vec<[usize; 2]> = windows
+        .iter()
+        .flat_map(|window| window.chunks.iter().map(|chunk| [chunk.start, chunk.end]))
+        .collect();
+    let chunk_list_equal = flattened == reference.chunk_list.chunks;
+    all_match &= chunk_list_equal;
+
+    let summary = summary_json()
+        .string("subcommand", "long-form")
+        .string("run_id", run_id)
+        .string("device", "rocm:0")
+        .string("fixture", &reference.fixture)
+        .string("waveform_sha256", &waveform_sha256)
+        .string("reference_input_sha256", &reference.input.sha256)
+        .string("chunk_list_sha256", &reference.chunk_list.sha256)
+        .string("chunk_list_path", &reference.chunk_list.path)
+        .string("input_path", &reference.input.path)
+        .int("input_samples", reference.input.samples)
+        .flag("chunk_list_equal", chunk_list_equal)
+        .int("windows", windows.len())
+        .int("reference_windows", reference.windows.len())
+        .raw_value(
+            "window",
+            format!(
+                "[{}]",
+                per_window
+                    .iter()
+                    .map(Json::render)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        )
+        .raw_value(
+            "segments",
+            format!(
+                "[{}]",
+                concatenated
+                    .iter()
+                    .map(Json::render)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        )
+        .string("restored_rounding", &restored.rounding)
+        .raw_value(
+            "restored_library",
+            serde_json::to_string(&restored.library).map_err(|error| error.to_string())?,
+        )
+        .flag("pass", all_match);
+    write_summary(&dir, &summary)?;
+    println!("{}", summary.render());
+    Ok(all_match)
+}
+
+/// The detector's device proof: each requested weights file against its own
+/// committed oracle dumps, with the chunk lists derived on both sides.
+fn detector(run_id: &str) -> Result<bool, String> {
+    let golden_directory = env::var_os("VOICE_ACTIVITY_GOLDEN_DIR")
+        .map(PathBuf::from)
+        .ok_or("set VOICE_ACTIVITY_GOLDEN_DIR to the detector crate's golden directory")?;
+    let golden = DetectorGolden::load(&golden_directory.join("PROVENANCE.json"))?;
+
+    let mut requested: Vec<(PathBuf, WeightsFile)> = Vec::new();
+    if let Some(path) = env::var_os("VOICE_ACTIVITY_RELEASE_WEIGHTS") {
+        requested.push((PathBuf::from(path), WeightsFile::ReleaseSafetensors));
+    }
+    if let Some(path) = env::var_os("VOICE_ACTIVITY_BASELINE_WEIGHTS") {
+        requested.push((PathBuf::from(path), WeightsFile::BaselineOnnx));
+    }
+    if requested.is_empty() {
+        return Err(
+            "set VOICE_ACTIVITY_RELEASE_WEIGHTS and/or VOICE_ACTIVITY_BASELINE_WEIGHTS to the weights file(s)"
+                .to_owned(),
+        );
+    }
+
+    let device = Device::rocm(0);
+    let mut all_pass = true;
+    for (weights_path, file) in requested {
+        let (label, oracle) = match file {
+            WeightsFile::ReleaseSafetensors => ("release", "release"),
+            WeightsFile::BaselineOnnx => ("baseline", "baseline"),
+        };
+        let weights_bytes =
+            fs::read(&weights_path).map_err(|error| format!("read the weights file: {error}"))?;
+        let weights_sha256 = sha256_hex(&weights_bytes);
+        let config = DetectorConfig::for_file(file);
+        let mut detector = VoiceActivityDetector::from_file(&weights_path, &device, &config)
+            .map_err(|error| error.to_string())?;
+        let dir = results_dir("detector", &format!("{run_id}-{label}"))?;
+
+        let mut per_input = Vec::new();
+        let mut file_pass = true;
+        for name in golden.inputs.keys() {
+            let (samples, frames) = golden.input(&golden_directory, name)?;
+            let (dump_name, oracle_probabilities) =
+                golden.oracle(&golden_directory, name, oracle)?;
+            let probabilities = detector
+                .score_recording(&samples)
+                .map_err(|error| error.to_string())?;
+            if probabilities.len() != frames {
+                return Err(format!(
+                    "the port scored {} frames on {name}, not the golden's {frames}",
+                    probabilities.len()
+                ));
+            }
+            let verdict = detector_verdict(&probabilities, &oracle_probabilities, samples.len());
+            let input_dir = dir.join(name);
+            fs::create_dir_all(&input_dir)
+                .map_err(|error| format!("create {}: {error}", input_dir.display()))?;
+            write_npy_f32(
+                &input_dir.join("probabilities.npy"),
+                &probabilities,
+                &[probabilities.len()],
+            )?;
+            let input_summary = Json::new()
+                .string("input", name)
+                .string("oracle", oracle)
+                .string("oracle_file", &dump_name)
+                .int("frames", verdict.frames)
+                .int("oracle_frames", verdict.oracle_frames)
+                .raw_value(
+                    "candidate_chunks",
+                    format!("{:?}", verdict.candidate_chunks),
+                )
+                .raw_value("oracle_chunks", format!("{:?}", verdict.oracle_chunks))
+                .flag("chunks_equal", verdict.chunks_equal)
+                .num("max_abs_diff", verdict.max_abs_diff)
+                .int("at_frame", verdict.at_frame)
+                .int("nan", verdict.nan)
+                .int("inf", verdict.inf)
+                .raw_value(
+                    "failures",
+                    format!(
+                        "[{}]",
+                        verdict
+                            .failures
+                            .iter()
+                            .map(|failure| format!("\"{failure}\""))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    ),
+                )
+                .flag("pass", verdict.pass);
+            write_summary(&input_dir, &input_summary)?;
+            file_pass &= verdict.pass;
+            per_input.push(input_summary);
+        }
+
+        let summary = summary_json()
+            .string("subcommand", "detector")
+            .string("run_id", run_id)
+            .string("device", "rocm:0")
+            .string("weights_file", label)
+            .string("weights_sha256", &weights_sha256)
+            .num("rule", f64::from(DETECTOR_DEVICE_RULE))
+            .raw_value(
+                "input",
+                format!(
+                    "[{}]",
+                    per_input
+                        .iter()
+                        .map(Json::render)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+            )
+            .flag("pass", file_pass);
+        write_summary(&dir, &summary)?;
+        println!("{}", summary.render());
+        all_pass &= file_pass;
+    }
+    Ok(all_pass)
+}
+
 /// A deterministic short mel window (`[128, 200]`) from a seed.
 ///
 /// A splitmix64 stream mapped to `[-1, 1)`; the sixteen windows differ only in
@@ -2224,6 +3332,498 @@ fn number_array(values: &[f64]) -> Json {
         .collect::<Vec<_>>()
         .join(",");
     Json::raw(format!("[{body}]"))
+}
+
+/// A finite integer as a JSON number, or `null`.
+fn option_i64_json(value: Option<i64>) -> String {
+    value.map_or_else(|| "null".to_owned(), |value| value.to_string())
+}
+
+/// The first token position at which two id sequences differ, with both
+/// values; `None` is the value of a side that ran out.
+#[derive(Debug, Clone, PartialEq)]
+struct ValueDifference {
+    index: usize,
+    candidate: Option<i64>,
+    reference: Option<i64>,
+}
+
+impl ValueDifference {
+    fn render(&self) -> String {
+        Json::new()
+            .int("index", self.index)
+            .raw_value("candidate", option_i64_json(self.candidate))
+            .raw_value("reference", option_i64_json(self.reference))
+            .render()
+    }
+}
+
+/// The first differing position of two id sequences: a differing value, or
+/// the shorter length when one sequence is a prefix of the other.
+fn first_value_difference(candidate: &[i64], reference: &[i64]) -> Option<ValueDifference> {
+    let common = candidate.len().min(reference.len());
+    for index in 0..common {
+        if candidate[index] != reference[index] {
+            return Some(ValueDifference {
+                index,
+                candidate: Some(candidate[index]),
+                reference: Some(reference[index]),
+            });
+        }
+    }
+    (candidate.len() != reference.len()).then(|| ValueDifference {
+        index: common,
+        candidate: candidate.get(common).copied(),
+        reference: reference.get(common).copied(),
+    })
+}
+
+/// One paired segment as the reference files carry it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SegmentRecord {
+    start: f64,
+    end: f64,
+    text: String,
+    tokens: Vec<u32>,
+}
+
+impl From<&TimestampedSegment> for SegmentRecord {
+    fn from(segment: &TimestampedSegment) -> Self {
+        Self {
+            start: segment.start,
+            end: segment.end,
+            text: segment.text.clone(),
+            tokens: segment.tokens.clone(),
+        }
+    }
+}
+
+/// The first differing segment of two segment lists, with the field and both
+/// values: the count when the lists differ in length.
+#[derive(Debug, Clone, PartialEq)]
+struct SegmentDifference {
+    index: usize,
+    field: &'static str,
+    candidate: String,
+    reference: String,
+}
+
+impl SegmentDifference {
+    fn render(&self) -> String {
+        Json::new()
+            .int("index", self.index)
+            .string("field", self.field)
+            .string("candidate", &self.candidate)
+            .string("reference", &self.reference)
+            .render()
+    }
+}
+
+/// The first differing segment position: `start`, `end`, `tokens` or `text`
+/// within a segment, or `count` when the lists differ in length.
+fn segment_first_difference(
+    candidate: &[SegmentRecord],
+    reference: &[SegmentRecord],
+) -> Option<SegmentDifference> {
+    if candidate.len() != reference.len() {
+        return Some(SegmentDifference {
+            index: candidate.len().min(reference.len()),
+            field: "count",
+            candidate: candidate.len().to_string(),
+            reference: reference.len().to_string(),
+        });
+    }
+    for index in 0..candidate.len() {
+        let (candidate, reference) = (&candidate[index], &reference[index]);
+        let compare = |field: &'static str,
+                       candidate_value: String,
+                       reference_value: String|
+         -> Option<SegmentDifference> {
+            (candidate_value != reference_value).then_some(SegmentDifference {
+                index,
+                field,
+                candidate: candidate_value,
+                reference: reference_value,
+            })
+        };
+        if let Some(difference) = compare(
+            "start",
+            format!("{}", candidate.start),
+            format!("{}", reference.start),
+        ) {
+            return Some(difference);
+        }
+        if let Some(difference) = compare(
+            "end",
+            format!("{}", candidate.end),
+            format!("{}", reference.end),
+        ) {
+            return Some(difference);
+        }
+        if let Some(difference) = compare(
+            "tokens",
+            format!("{:?}", candidate.tokens),
+            format!("{:?}", reference.tokens),
+        ) {
+            return Some(difference);
+        }
+        if let Some(difference) = compare(
+            "text",
+            format!("{:?}", candidate.text),
+            format!("{:?}", reference.text),
+        ) {
+            return Some(difference);
+        }
+    }
+    None
+}
+
+/// One segment of a restored-times reference: recording time at two decimals.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoredSegmentReference {
+    start: f64,
+    end: f64,
+    text: String,
+}
+
+/// The first differing restored time of two segment lists, with both values:
+/// `start` or `end` at two decimals, or `count` when the lists differ.
+#[derive(Debug, Clone, PartialEq)]
+struct RestoredDifference {
+    index: usize,
+    field: &'static str,
+    candidate: f64,
+    reference: f64,
+}
+
+impl RestoredDifference {
+    fn render(&self) -> String {
+        Json::new()
+            .int("index", self.index)
+            .string("field", self.field)
+            .num("candidate", self.candidate)
+            .num("reference", self.reference)
+            .render()
+    }
+}
+
+/// A time at the reference's two-decimal precision, as an integer of
+/// hundredths.
+fn two_decimals(value: f64) -> i64 {
+    (value * 100.0).round() as i64
+}
+
+/// The first differing restored time: `start` or `end` compared at two
+/// decimals (the library's `round(value, 2)`), or `count` when the lists
+/// differ in length.
+fn restored_first_difference(
+    candidate: &[TranscribedSegment],
+    reference: &[RestoredSegmentReference],
+) -> Option<RestoredDifference> {
+    if candidate.len() != reference.len() {
+        return Some(RestoredDifference {
+            index: candidate.len().min(reference.len()),
+            field: "count",
+            candidate: candidate.len() as f64,
+            reference: reference.len() as f64,
+        });
+    }
+    for index in 0..candidate.len() {
+        let (candidate, reference) = (&candidate[index], &reference[index]);
+        if two_decimals(candidate.start) != two_decimals(reference.start) {
+            return Some(RestoredDifference {
+                index,
+                field: "start",
+                candidate: candidate.start,
+                reference: reference.start,
+            });
+        }
+        if two_decimals(candidate.end) != two_decimals(reference.end) {
+            return Some(RestoredDifference {
+                index,
+                field: "end",
+                candidate: candidate.end,
+                reference: reference.end,
+            });
+        }
+    }
+    None
+}
+
+/// The largest `|candidate − reference|` over the frames from `first_frame`
+/// on, both arrays laid out as `[rows, cols]` row-major with the frame axis
+/// last.
+fn padding_max_abs_difference(
+    candidate: &[f32],
+    reference: &[f64],
+    rows: usize,
+    cols: usize,
+    first_frame: usize,
+) -> f64 {
+    let mut maximum = 0.0_f64;
+    for frame in first_frame..cols {
+        for row in 0..rows {
+            let index = row * cols + frame;
+            let difference = (candidate[index] as f64 - reference[index]).abs();
+            if difference > maximum {
+                maximum = difference;
+            }
+        }
+    }
+    maximum
+}
+
+/// A detector run's comparison against its oracle, with every failing
+/// condition named.
+#[derive(Debug, Clone, PartialEq)]
+struct DetectorVerdict {
+    frames: usize,
+    oracle_frames: usize,
+    candidate_chunks: Vec<SpeechChunk>,
+    oracle_chunks: Vec<SpeechChunk>,
+    chunks_equal: bool,
+    max_abs_diff: f64,
+    at_frame: usize,
+    nan: usize,
+    inf: usize,
+    failures: Vec<&'static str>,
+    pass: bool,
+}
+
+/// Compare a detector run with its oracle dump: the chunk lists derived on
+/// both sides with the windowing machine's library defaults, the maximum
+/// absolute difference frame by frame, and the non-finite counts.
+fn detector_verdict(candidate: &[f32], oracle: &[f32], audio_samples: usize) -> DetectorVerdict {
+    let options = BoundaryOptions::default();
+    let candidate_chunks = speech_chunks(candidate, audio_samples, SPEECH_SAMPLING_RATE, &options);
+    let oracle_chunks = speech_chunks(oracle, audio_samples, SPEECH_SAMPLING_RATE, &options);
+    let chunks_equal = candidate_chunks == oracle_chunks;
+    let (nan, inf) = nonfinite(candidate);
+    let mut max_abs_diff = 0.0_f64;
+    let mut at_frame = 0usize;
+    for (frame, (candidate, oracle)) in candidate.iter().zip(oracle).enumerate() {
+        let difference = (*candidate as f64 - *oracle as f64).abs();
+        if difference > max_abs_diff {
+            max_abs_diff = difference;
+            at_frame = frame;
+        }
+    }
+    let mut failures = Vec::new();
+    if candidate.len() != oracle.len() {
+        failures.push("frame counts differ");
+    }
+    if !chunks_equal {
+        failures.push("chunk lists differ");
+    }
+    if max_abs_diff > f64::from(DETECTOR_DEVICE_RULE) {
+        failures.push("maximum absolute difference above the rule");
+    }
+    if nan > 0 {
+        failures.push("NaN");
+    }
+    if inf > 0 {
+        failures.push("Inf");
+    }
+    DetectorVerdict {
+        frames: candidate.len(),
+        oracle_frames: oracle.len(),
+        candidate_chunks,
+        oracle_chunks,
+        chunks_equal,
+        max_abs_diff,
+        at_frame,
+        nan,
+        inf,
+        pass: failures.is_empty(),
+        failures,
+    }
+}
+
+/// The whole-fixture timestamped reference as its committed file carries it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimestampedSegmentsReference {
+    fixture: String,
+    prompt: Vec<u32>,
+    max_positions: usize,
+    generated_length: usize,
+    stop_reason: String,
+    segments: Vec<SegmentRecord>,
+}
+
+/// The committed chunk list a voice set's windows were cut by.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChunkListReference {
+    path: String,
+    sha256: String,
+    chunks: Vec<[usize; 2]>,
+}
+
+/// The waveform a voice set's windows were cut from.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WindowInputReference {
+    path: String,
+    sha256: String,
+    samples: usize,
+}
+
+/// One window of the per-window timestamped reference.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WindowReference {
+    index: usize,
+    chunks: Vec<[usize; 2]>,
+    audio_length_samples: usize,
+    generated_length: usize,
+    stop_reason: String,
+    ids: Vec<i64>,
+    segments: Vec<SegmentRecord>,
+}
+
+/// The per-window timestamped reference as its committed file carries it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimestampedWindowsReference {
+    fixture: String,
+    window_max_seconds: f64,
+    prompt: Vec<u32>,
+    max_positions: usize,
+    chunk_list: ChunkListReference,
+    input: WindowInputReference,
+    windows: Vec<WindowReference>,
+}
+
+/// One window of the restored-times reference.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoredWindowReference {
+    index: usize,
+    segments: Vec<RestoredSegmentReference>,
+}
+
+/// The restored-times reference as its committed file carries it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoredWindowsReference {
+    fixture: String,
+    sampling_rate: usize,
+    library: serde_json::Value,
+    rounding: String,
+    windows: Vec<RestoredWindowReference>,
+}
+
+/// Read one committed reference file, naming the file and the parse error.
+fn load_reference<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let text =
+        fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    serde_json::from_str(&text).map_err(|error| format!("parse {}: {error}", path.display()))
+}
+
+/// One committed detector input.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct DetectorGoldenInput {
+    waveform_sha256: String,
+    samples: usize,
+    frames: usize,
+    #[serde(flatten)]
+    rest: BTreeMap<String, serde_json::Value>,
+}
+
+/// One committed detector oracle dump.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct DetectorGoldenArray {
+    sha256: String,
+    frames: usize,
+    oracle: String,
+    input: String,
+    #[serde(flatten)]
+    rest: BTreeMap<String, serde_json::Value>,
+}
+
+/// The detector's committed golden record, every field carried.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct DetectorGolden {
+    inputs: BTreeMap<String, DetectorGoldenInput>,
+    arrays: BTreeMap<String, DetectorGoldenArray>,
+    #[serde(flatten)]
+    rest: BTreeMap<String, serde_json::Value>,
+}
+
+impl DetectorGolden {
+    fn load(path: &Path) -> Result<Self, String> {
+        load_reference(path)
+    }
+
+    /// One input's waveform samples and its recorded frame count, the bytes
+    /// asserted against the record's sha256.
+    fn input(&self, root: &Path, name: &str) -> Result<(Vec<f32>, usize), String> {
+        let entry = self
+            .inputs
+            .get(name)
+            .ok_or_else(|| format!("the golden records no input {name}"))?;
+        let path = root.join("inputs").join(format!("{name}.f32"));
+        let raw = fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+        let actual = sha256_hex(&raw);
+        if actual != entry.waveform_sha256 {
+            return Err(format!(
+                "{} holds sha256 {actual}, not the golden's recorded {}",
+                path.display(),
+                entry.waveform_sha256
+            ));
+        }
+        let (words, remainder) = raw.as_chunks::<4>();
+        if !remainder.is_empty() {
+            return Err(format!("{} holds a partial f32 sample", path.display()));
+        }
+        let samples: Vec<f32> = words.iter().map(|word| f32::from_le_bytes(*word)).collect();
+        if samples.len() != entry.samples {
+            return Err(format!(
+                "{} holds {} samples, not the golden's recorded {}",
+                path.display(),
+                samples.len(),
+                entry.samples
+            ));
+        }
+        Ok((samples, entry.frames))
+    }
+
+    /// One oracle's dump for an input: the file whose provenance entry names
+    /// that oracle and input, its bytes and frame count asserted.
+    fn oracle(&self, root: &Path, input: &str, oracle: &str) -> Result<(String, Vec<f32>), String> {
+        let (filename, entry) = self
+            .arrays
+            .iter()
+            .find(|(_, entry)| entry.oracle == oracle && entry.input == input)
+            .ok_or_else(|| format!("the golden records no {oracle} dump for {input}"))?;
+        let path = root.join(filename);
+        let raw = fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+        let actual = sha256_hex(&raw);
+        if actual != entry.sha256 {
+            return Err(format!(
+                "{} holds sha256 {actual}, not the golden's recorded {}",
+                path.display(),
+                entry.sha256
+            ));
+        }
+        let (words, remainder) = raw.as_chunks::<4>();
+        if !remainder.is_empty() {
+            return Err(format!("{} holds a partial f32 sample", path.display()));
+        }
+        let probabilities: Vec<f32> = words.iter().map(|word| f32::from_le_bytes(*word)).collect();
+        if probabilities.len() != entry.frames {
+            return Err(format!(
+                "{} holds {} frames, not the golden's recorded {}",
+                path.display(),
+                probabilities.len(),
+                entry.frames
+            ));
+        }
+        Ok((filename.clone(), probabilities))
+    }
 }
 
 /// A minimal `.npy` reader for little-endian f16/f32/f64, C order.

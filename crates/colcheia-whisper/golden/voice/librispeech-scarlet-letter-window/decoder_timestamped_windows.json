@@ -1,0 +1,99 @@
+{
+  "fixture": "librispeech-scarlet-letter-window",
+  "window_max_seconds": 30,
+  "prompt": [
+    50258,
+    50259,
+    50360
+  ],
+  "max_positions": 448,
+  "chunk_list": {
+    "path": "crates/colcheia-speech-windowing/golden/chunks/window-cut.txt",
+    "sha256": "15d6fdeaf1dd924d6a03d10b516d7c4989dd2322f2c4682203722a082d9bc876",
+    "chunks": [
+      [
+        0,
+        96000
+      ]
+    ]
+  },
+  "input": {
+    "path": "crates/colcheia-speech-windowing/golden/inputs/window-cut.f32",
+    "sha256": "4973c701b022cae50a0fe83501842ec66c136d8aaa3f7bf1eaae2070ad487a40",
+    "samples": 96000
+  },
+  "windows": [
+    {
+      "index": 0,
+      "chunks": [
+        [
+          0,
+          96000
+        ]
+      ],
+      "audio_length_samples": 96000,
+      "generated_length": 25,
+      "stop_reason": "eos",
+      "ids": [
+        50365,
+        293,
+        29833,
+        292,
+        281,
+        702,
+        1668,
+        11,
+        293,
+        597,
+        645,
+        281,
+        312,
+        15254,
+        322,
+        512,
+        869,
+        9674,
+        295,
+        1785,
+        11,
+        337,
+        264,
+        50665,
+        50257
+      ],
+      "segments": [
+        {
+          "start": 0.0,
+          "end": 6.0,
+          "text": " and embroidered to his order, and which were to be worn on some great occasion of state, for the",
+          "tokens": [
+            50365,
+            293,
+            29833,
+            292,
+            281,
+            702,
+            1668,
+            11,
+            293,
+            597,
+            645,
+            281,
+            312,
+            15254,
+            322,
+            512,
+            869,
+            9674,
+            295,
+            1785,
+            11,
+            337,
+            264,
+            50665
+          ]
+        }
+      ]
+    }
+  ]
+}

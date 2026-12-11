@@ -23,11 +23,24 @@
 //! window — the no-speech window, and the empty window flushed before an
 //! oversized chunk — is returned without a decode and without a silence map.
 //!
-//! The options are explicit inputs with the library's defaults
+//! The options are explicit inputs with the library's defaults except one
 //! ([`LongFormOptions`]): the boundary machine's options (threshold 0.5, the
-//! negative threshold by its rule, no minimum speech length, no maximum-speech
-//! cut, 2000 ms minimum silence, 400 ms speech pad), the window maximum (thirty
-//! seconds) and the decode length (the generation record's `max_length`).
+//! negative threshold by its rule, no minimum speech length, 2000 ms minimum
+//! silence, 400 ms speech pad) with the maximum-speech cut at thirty seconds,
+//! the window maximum (thirty seconds) and the decode length (the generation
+//! record's `max_length`).
+//!
+//! The thirty-second maximum-speech cut is the one deviation:
+//! [`BoundaryOptions::default`] carries no maximum-speech cut (`INFINITY`), and
+//! this path sets one because the engine builds no seek loop and the frontend
+//! refuses a window over thirty seconds. A speech run with no pause long
+//! enough to end a chunk is therefore cut at the machine's tracked silence, or
+//! at the current frame when no silence is tracked, so its pieces stay under
+//! the window bound: the constructed-long-run tests measure both arms and the
+//! two residual cases — on a 40 s run with one 160 ms pause at 30.208 s the
+//! pieces are 471552 and 155392 samples, and a run with no frame below the
+//! threshold for 35 s cuts to 467200 and 92800 samples; a pause shorter than
+//! twice the speech pad (0.8 s) merges no pieces past the bound.
 
 use burn::tensor::{Device, Tensor, TensorData};
 
@@ -70,10 +83,18 @@ pub struct TranscribedSegment {
     pub text: String,
 }
 
-/// The long-form entry point's explicit options, with the library's defaults.
+/// The long-form entry point's explicit options, with the library's defaults
+/// except the maximum-speech cut.
+///
+/// [`BoundaryOptions::default`] carries no maximum-speech cut; this path sets
+/// it to thirty seconds so an unbroken speech run is cut at the machine's
+/// tracked silence (or at the current frame when no silence is tracked) before
+/// it can become a window the frontend refuses. Every other default is the
+/// library's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LongFormOptions {
-    /// The boundary machine's options.
+    /// The boundary machine's options, with the maximum-speech cut at thirty
+    /// seconds by default.
     pub boundary: BoundaryOptions,
     /// The largest speech duration one window may hold, in seconds.
     pub max_window_seconds: f64,
@@ -85,7 +106,10 @@ pub struct LongFormOptions {
 impl Default for LongFormOptions {
     fn default() -> Self {
         Self {
-            boundary: BoundaryOptions::default(),
+            boundary: BoundaryOptions {
+                max_speech_duration_s: 30.0,
+                ..BoundaryOptions::default()
+            },
             max_window_seconds: DEFAULT_MAX_WINDOW_SECONDS,
             decode_length: None,
         }
@@ -133,13 +157,45 @@ impl std::fmt::Display for LongFormError {
 
 impl std::error::Error for LongFormError {}
 
+/// One transcribed window, with the decode detail the conformance comparison
+/// reads beside the segments.
+///
+/// The windows are the collector's non-empty windows in order; an empty window
+/// is never decoded and never reported. `ids` is the window's decode after the
+/// forced prefix, the end token included when the decode emitted one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TranscribedWindow {
+    /// The window's position in the collector's window list.
+    pub index: usize,
+    /// The chunks the window's audio was cut from, in order.
+    pub chunks: Vec<SpeechChunk>,
+    /// The window's audio length in samples: its chunks' summed lengths.
+    pub audio_samples: usize,
+    /// The decode's ids after the forced prefix, the end token included when
+    /// emitted.
+    pub ids: Vec<u32>,
+    /// The window's segments with their times restored to recording time.
+    pub segments: Vec<TranscribedSegment>,
+}
+
 /// Transcribe a recording of any length into segments in recording time.
 ///
-/// The flow and the options are [`transcribe_long_form_with`]'s; this entry
-/// point supplies the real pieces: the detector scores the recording, the
+/// The flow and the options are [`transcribe_long_form_windows`]'s; this entry
+/// point supplies the real pieces — the detector scores the recording, the
 /// frontend and the encoder turn each window into encoder hidden states, and
-/// the timestamped greedy loop decodes them with [`greedy_decode_timestamped_with_length`]
-/// at the given length bound.
+/// the timestamped greedy loop decodes them with
+/// [`greedy_decode_timestamped_with_length`] at the given length bound — and
+/// returns the segments flattened in recording order.
+///
+/// The options default to the library's except the maximum-speech cut: it is
+/// thirty seconds, where [`BoundaryOptions::default`] carries none, because
+/// the engine builds no seek loop and the frontend refuses a window over
+/// thirty seconds. An unbroken speech run is therefore cut at the machine's
+/// tracked silence, or at the current frame when no silence is tracked, and
+/// its pieces stay under the window bound (the constructed-long-run tests
+/// measure both arms and the residual pauses). A window longer than the
+/// configured sample window remains possible from an explicitly overridden
+/// machine, and the frontend's refusal names the bound.
 ///
 /// # Errors
 ///
@@ -156,7 +212,39 @@ pub fn transcribe_long_form(
     samples: &[f32],
     options: LongFormOptions,
 ) -> Result<Vec<TranscribedSegment>, LongFormError> {
-    transcribe_long_form_with(
+    Ok(flatten_windows(transcribe_long_form_windows(
+        detector, encoder, decoder, frontend, config, samples, options,
+    )?))
+}
+
+/// Transcribe a recording of any length into its windows' detail.
+///
+/// This is the one composition: the detector scores the recording
+/// ([`VoiceActivityDetector::score_recording`]), the speech-windowing machine
+/// cuts speech chunks ([`speech_chunks`]) and joins them into windows
+/// ([`collect_window_cuts`]), each window's audio is the concatenation of its
+/// chunks' samples, the frontend pads a short window to the sample window and
+/// returns the whole log-mel, the encoder runs it, the timestamped greedy loop
+/// decodes it from its own three-token prefix at batch one, the segment builder
+/// pairs its timestamp tokens into window-relative segments, and the silence
+/// map built from that window's chunks restores each segment's start and end
+/// to recording time. [`transcribe_long_form`] returns the same composition's
+/// segments flattened; this view adds each window's cut and its post-prefix
+/// ids so a conformance comparison can read them.
+///
+/// # Errors
+///
+/// The errors of [`LongFormError`], as its variants name.
+pub fn transcribe_long_form_windows(
+    detector: &mut VoiceActivityDetector,
+    encoder: &WhisperEncoder,
+    decoder: &WhisperDecoder,
+    frontend: &WhisperFrontend,
+    config: &WhisperCheckpointConfig,
+    samples: &[f32],
+    options: LongFormOptions,
+) -> Result<Vec<TranscribedWindow>, LongFormError> {
+    transcribe_long_form_with_windows(
         samples,
         config,
         frontend,
@@ -188,15 +276,43 @@ pub fn transcribe_long_form(
 /// # Errors
 ///
 /// The errors of [`LongFormError`], as its variants name.
-#[allow(clippy::too_many_arguments)]
 pub fn transcribe_long_form_with<Score, Decode>(
+    samples: &[f32],
+    config: &WhisperCheckpointConfig,
+    frontend: &WhisperFrontend,
+    options: LongFormOptions,
+    score_recording: Score,
+    decode_window: Decode,
+) -> Result<Vec<TranscribedSegment>, LongFormError>
+where
+    Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
+    Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
+{
+    Ok(flatten_windows(transcribe_long_form_with_windows(
+        samples,
+        config,
+        frontend,
+        options,
+        score_recording,
+        decode_window,
+    )?))
+}
+
+/// Transcribe a recording through the entry point's composition, returning
+/// each window's detail as [`transcribe_long_form_windows`] does.
+///
+/// # Errors
+///
+/// The errors of [`LongFormError`], as its variants name.
+#[allow(clippy::too_many_arguments)]
+pub fn transcribe_long_form_with_windows<Score, Decode>(
     samples: &[f32],
     config: &WhisperCheckpointConfig,
     frontend: &WhisperFrontend,
     options: LongFormOptions,
     mut score_recording: Score,
     mut decode_window: Decode,
-) -> Result<Vec<TranscribedSegment>, LongFormError>
+) -> Result<Vec<TranscribedWindow>, LongFormError>
 where
     Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
     Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
@@ -230,8 +346,8 @@ where
     let cuts = collect_window_cuts(&chunks, SAMPLING_RATE, options.max_window_seconds);
 
     let device: Device = frontend.mel_filters.device();
-    let mut segments: Vec<TranscribedSegment> = Vec::new();
-    for cut in &cuts {
+    let mut windows: Vec<TranscribedWindow> = Vec::new();
+    for (index, cut) in cuts.iter().enumerate() {
         if cut.is_empty() {
             // A zero-sample window — the no-speech window, and the empty
             // window flushed before an oversized chunk — is returned without
@@ -254,7 +370,8 @@ where
                 "the window's decode does not start from its timestamped prefix".to_owned(),
             )
         })?;
-        let mut generated = decoded.to_vec();
+        let ids = decoded.to_vec();
+        let mut generated = ids.clone();
         if generated.last() == Some(&config.generation.eos_token_id) {
             generated.pop();
         }
@@ -268,15 +385,31 @@ where
         .map_err(LongFormError::Decode)?;
 
         let map = SilenceMap::new(cut, SAMPLING_RATE);
-        for segment in window_segments {
-            segments.push(TranscribedSegment {
+        let segments = window_segments
+            .into_iter()
+            .map(|segment| TranscribedSegment {
                 start: map.original_time(segment.start, None, false),
                 end: map.original_time(segment.end, None, true),
                 text: segment.text,
-            });
-        }
+            })
+            .collect();
+        windows.push(TranscribedWindow {
+            index,
+            chunks: cut.clone(),
+            audio_samples: count,
+            ids,
+            segments,
+        });
     }
-    Ok(segments)
+    Ok(windows)
+}
+
+/// The windows' segments flattened in recording order.
+fn flatten_windows(windows: Vec<TranscribedWindow>) -> Vec<TranscribedSegment> {
+    windows
+        .into_iter()
+        .flat_map(|window| window.segments)
+        .collect()
 }
 
 /// The concatenation of `samples[start..end]` over `chunks` in order.
@@ -294,6 +427,7 @@ mod tests {
 
     use burn::tensor::Device;
     use colcheia_speech_windowing::frame_count;
+    use std::path::{Path, PathBuf};
 
     use crate::config::{WhisperGenerationConfig, WhisperModelConfig, WhisperPreprocessorConfig};
 
@@ -580,10 +714,23 @@ mod tests {
         };
 
         assert_eq!(
-            LongFormOptions::default().boundary,
-            BoundaryOptions::default(),
-            "the boundary defaults are the library's"
+            LongFormOptions::default().boundary.max_speech_duration_s,
+            30.0,
+            "the one deviation: the library's machine carries no maximum-speech cut"
         );
+        let library = BoundaryOptions::default();
+        let defaults = LongFormOptions::default();
+        assert_eq!(defaults.boundary.threshold, library.threshold);
+        assert_eq!(defaults.boundary.neg_threshold, library.neg_threshold);
+        assert_eq!(
+            defaults.boundary.min_speech_duration_ms,
+            library.min_speech_duration_ms
+        );
+        assert_eq!(
+            defaults.boundary.min_silence_duration_ms,
+            library.min_silence_duration_ms
+        );
+        assert_eq!(defaults.boundary.speech_pad_ms, library.speech_pad_ms);
         assert_eq!(LongFormOptions::default().max_window_seconds, 30.0);
         assert_eq!(LongFormOptions::default().decode_length, None);
 
@@ -734,5 +881,256 @@ mod tests {
             }],
             "the empty window contributes no segment"
         );
+    }
+
+    /// The constructed long run the maximum-speech default is tested on: 40 s
+    /// (640000 samples = 1250 whole frames, so the machine's full-extra-frame
+    /// padding gives 1251 probability frames). Frames 0-37 are silence (1.216
+    /// s); frames 38-943 speech; frames 944-948 a 160 ms pause at 30.208 s
+    /// (under the 2000 ms minimum silence, over the 98 ms tracking point);
+    /// frames 949-1250 speech.
+    fn long_run() -> (Vec<f32>, Vec<f32>) {
+        let samples = vec![0.0_f32; 640_000];
+        let probabilities = chain(&[(0.0, 38), (0.9, 906), (0.0, 5), (0.9, 302)]);
+        assert_eq!(probabilities.len(), frame_count(samples.len()));
+        (samples, probabilities)
+    }
+
+    /// The maximum-speech default cuts a run over thirty seconds into pieces
+    /// the frontend accepts, and the library's own default (no cut) refuses
+    /// the same recording; a pause shorter than twice the speech pad merges no
+    /// pieces past the window maximum.
+    ///
+    /// Arithmetic, the default arm: the chunk opens at frame 38 (19456
+    /// samples); `frame_start − chunk.start > 466688` first holds at frame 950
+    /// (486400 − 19456 = 466944), where the tracked `prev_end` is the pause's
+    /// first frame 483328, so the cut is [19456, 483328) and the next chunk
+    /// starts at 485888. The tail rule ends it at 640000. The 2560-sample gap
+    /// is under two pads (12800), so the pad pass splits it 1280/1280: the
+    /// chunks are [13056, 484608) = 471552 samples and [484608, 640000) =
+    /// 155392 samples. Their sum 626944 exceeds the 480000-sample window
+    /// maximum, so the collector keeps them in two windows, each under the
+    /// maximum.
+    ///
+    /// The library-default arm (an explicit `INFINITY` override): no cut, the
+    /// pause is under the minimum silence, one chunk [19456, 640000) whose pad
+    /// gives [13056, 640000) = 626944 samples, over the 480000-sample frontend
+    /// bound, so the entry point refuses it by that bound.
+    #[test]
+    fn the_maximum_speech_default_cuts_a_long_run_the_library_defaults_refuse() {
+        let config = config();
+        let frontend = frontend();
+        let (samples, probabilities) = long_run();
+        let decode = |mel: &Tensor<3>, prefix: &[u32], _max_length: usize| {
+            assert_eq!(mel.dims(), [1, 128, 3000]);
+            let mut ids = prefix.to_vec();
+            ids.extend_from_slice(&FIXED_IDS);
+            Ok(ids)
+        };
+
+        let windows = transcribe_long_form_with_windows(
+            &samples,
+            &config,
+            &frontend,
+            LongFormOptions::default(),
+            |_| Ok(probabilities.clone()),
+            decode,
+        )
+        .expect("the default maximum-speech cut leaves decodable windows");
+
+        assert_eq!(windows.len(), 2, "two windows are decoded");
+        assert_eq!(
+            windows[0].chunks,
+            vec![SpeechChunk {
+                start: 13_056,
+                end: 484_608,
+            }]
+        );
+        assert_eq!(
+            windows[1].chunks,
+            vec![SpeechChunk {
+                start: 484_608,
+                end: 640_000,
+            }]
+        );
+        assert_eq!(windows[0].audio_samples, 471_552);
+        assert_eq!(windows[1].audio_samples, 155_392);
+        for window in &windows {
+            assert!(
+                window.audio_samples <= 480_000,
+                "window {} carries {} samples, over the 480000-sample frontend bound",
+                window.index,
+                window.audio_samples
+            );
+            assert_eq!(window.ids, FIXED_IDS.to_vec());
+            assert_eq!(window.segments.len(), 2);
+        }
+
+        let overridden = LongFormOptions {
+            boundary: BoundaryOptions {
+                max_speech_duration_s: f64::INFINITY,
+                ..BoundaryOptions::default()
+            },
+            ..LongFormOptions::default()
+        };
+        let error = transcribe_long_form_with_windows(
+            &samples,
+            &config,
+            &frontend,
+            overridden,
+            |_| Ok(probabilities.clone()),
+            |_mel, prefix, _| {
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+        )
+        .expect_err("the library's no-cut default refuses the 626944-sample window");
+        match error {
+            LongFormError::Frontend(message) => {
+                assert!(
+                    message.contains("626944") && message.contains("480000"),
+                    "the refusal names the window and the bound: {message}"
+                );
+            }
+            other => panic!("expected the frontend's refusal, got {other}"),
+        }
+    }
+
+    /// A run with no frame below the threshold for 35 s has no tracked silence
+    /// to cut at; the machine cuts at the current frame instead, and the
+    /// pieces stay under the window maximum, so the refusal does not stay.
+    ///
+    /// Arithmetic: 560000 samples (1094 probability frames, the last 34 a
+    /// partial frame's padding). The chunk opens at 0 and `frame_start >
+    /// 466688` first holds at frame 912 (466944), where no `prev_end` is
+    /// tracked: the cut is [0, 466944) and the next chunk starts at 467456.
+    /// The tail rule ends it at 560000. The 512-sample gap splits 256/256: the
+    /// chunks are [0, 467200) = 467200 samples and [467200, 560000) = 92800
+    /// samples, both under the 480000-sample maximum, in two windows.
+    #[test]
+    fn a_run_with_no_frame_below_the_threshold_cuts_at_the_current_frame() {
+        let config = config();
+        let frontend = frontend();
+        let samples = vec![0.0_f32; 560_000];
+        let probabilities = vec![0.9_f32; frame_count(samples.len())];
+        let windows = transcribe_long_form_with_windows(
+            &samples,
+            &config,
+            &frontend,
+            LongFormOptions::default(),
+            |_| Ok(probabilities.clone()),
+            |mel, prefix, _| {
+                assert_eq!(mel.dims(), [1, 128, 3000]);
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+        )
+        .expect("the current-frame cut leaves decodable windows");
+
+        assert_eq!(windows.len(), 2);
+        assert_eq!(
+            windows[0].chunks,
+            vec![SpeechChunk {
+                start: 0,
+                end: 467_200,
+            }]
+        );
+        assert_eq!(
+            windows[1].chunks,
+            vec![SpeechChunk {
+                start: 467_200,
+                end: 560_000,
+            }]
+        );
+        assert_eq!(windows[0].audio_samples, 467_200);
+        assert_eq!(windows[1].audio_samples, 92_800);
+        for window in &windows {
+            assert!(window.audio_samples <= 480_000);
+        }
+    }
+
+    /// The windowing crate's golden directory and provenance.
+    fn windowing_golden() -> (PathBuf, serde_json::Value) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../colcheia-speech-windowing/golden")
+            .to_path_buf();
+        let text = std::fs::read_to_string(root.join("PROVENANCE.json"))
+            .expect("the windowing goldens' provenance reads");
+        // The provenance is Python `json.dump` output, which writes a float
+        // infinity as the bare literal `Infinity` — not strict JSON. The
+        // reader takes only the dump paths, sample counts and frame counts, so
+        // the non-finite literals are nulled before parsing; no string literal
+        // in the file contains the word.
+        let text = text.replace("Infinity", "null");
+        let document: serde_json::Value =
+            serde_json::from_str(&text).expect("the windowing provenance is JSON");
+        (root, document)
+    }
+
+    /// One windowing golden input's committed probability dump and sample
+    /// count, its bytes asserted against the provenance's sha256.
+    fn windowing_probabilities(
+        root: &Path,
+        document: &serde_json::Value,
+        name: &str,
+    ) -> (Vec<f32>, usize) {
+        let entry = &document["inputs"][name];
+        let dump = entry["probability_dump"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the provenance names {name}'s dump"));
+        let frames = entry["frames"].as_u64().expect("frames") as usize;
+        let samples = entry["samples"].as_u64().expect("samples") as usize;
+        let raw = std::fs::read(root.join(dump)).expect("the probability dump reads");
+        assert_eq!(
+            crate::sha256_hex(&raw),
+            entry["probability_dump_sha256"]
+                .as_str()
+                .expect("the provenance names the dump's sha256"),
+            "{dump} holds the bytes the provenance names"
+        );
+        let (words, remainder) = raw.as_chunks::<4>();
+        assert!(remainder.is_empty(), "{dump} holds whole f32 samples");
+        let probabilities: Vec<f32> = words.iter().map(|word| f32::from_le_bytes(*word)).collect();
+        assert_eq!(
+            probabilities.len(),
+            frames,
+            "{dump} holds the recorded frames"
+        );
+        (probabilities, samples)
+    }
+
+    /// The three voice fixtures' chunk lists are the same under the
+    /// thirty-second maximum-speech default as under the library's own
+    /// defaults, so the per-window references cut under the library's defaults
+    /// are the windows the long-form sub-test's default run decodes.
+    #[test]
+    fn the_voice_fixtures_chunk_lists_are_unaffected_by_the_maximum_speech_default() {
+        let (root, document) = windowing_golden();
+        let library = BoundaryOptions::default();
+        let long_form = LongFormOptions::default().boundary;
+        for name in ["human-clip", "window-cut", "synthesized-passage"] {
+            let (probabilities, samples) = windowing_probabilities(&root, &document, name);
+            let under_library = speech_chunks(&probabilities, samples, SAMPLING_RATE, &library);
+            let under_default = speech_chunks(&probabilities, samples, SAMPLING_RATE, &long_form);
+            let longest = under_library
+                .iter()
+                .map(|chunk| chunk.end - chunk.start)
+                .max()
+                .unwrap_or(0);
+            println!(
+                "{name}: longest speech run {longest} samples ({:.3} s); library defaults {under_library:?}; long-form default {under_default:?}",
+                longest as f64 / SAMPLING_RATE as f64
+            );
+            assert!(
+                (longest as f64) <= 30.0 * SAMPLING_RATE as f64,
+                "{name}: the longest run {longest} is within the thirty-second cut"
+            );
+            assert_eq!(
+                under_default, under_library,
+                "{name}: the thirty-second maximum-speech cut changes no chunk"
+            );
+        }
     }
 }

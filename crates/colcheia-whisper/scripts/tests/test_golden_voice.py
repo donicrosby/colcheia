@@ -33,6 +33,18 @@ def tearDownModule():
 
 EOT = 50257
 
+TIMESTAMPED_FILES = {
+    "decoder_timestamped_fp32.npy",
+    "decoder_timestamped_segments.json",
+    "decoder_timestamped_windows.json",
+    "decoder_timestamped_windows_restored.json",
+}
+WINDOW_ONLY_FILES = {
+    "waveform_f32.npy",
+    "frontend_logmel_fp32.npy",
+    "frontend_logmel_fp64.npy",
+}
+
 ACCEPTANCE_FIGURES = {
     "transcript_words",
     "decode_words",
@@ -61,6 +73,8 @@ COMMON_FIELDS = {
     "fp32_ends_with_eos",
     "f16_matches_fp32",
     "acceptance",
+    "timestamped",
+    "waveforms",
 }
 HUMAN_FIELDS = {
     "librivox_public_domain_sentence",
@@ -84,9 +98,10 @@ SYNTHESIZED_FIELDS = {
 }
 
 
-def write_f16_npy(path, shape):
-    """A little-endian F16 .npy v1.0 file, written by hand (no numpy here)."""
-    header = "{'descr': '<f2', 'fortran_order': False, 'shape': %s, }" % (
+def write_npy(path, shape, descr, itemsize):
+    """A little-endian .npy v1.0 file, written by hand (no numpy here)."""
+    header = "{'descr': '%s', 'fortran_order': False, 'shape': %s, }" % (
+        descr,
         str(tuple(shape)),
     )
     pad = (-(10 + len(header) + 1)) % 64
@@ -98,7 +113,24 @@ def write_f16_npy(path, shape):
         handle.write(b"\x93NUMPY\x01\x00")
         handle.write(struct.pack("<H", len(header)))
         handle.write(header.encode("latin1"))
-        handle.write(b"\x00" * (2 * elements))
+        handle.write(b"\x00" * (itemsize * elements))
+
+
+def write_f16_npy(path, shape):
+    """A little-endian F16 .npy v1.0 file."""
+    write_npy(path, shape, "<f2", 2)
+
+
+def read_i64_npy(path):
+    """The int64 payload of a committed id array, read by hand."""
+    raw = Path(path).read_bytes()
+    if raw[:6] != b"\x93NUMPY":
+        raise AssertionError(f"{path} is not a .npy file")
+    header_length = struct.unpack("<H", raw[8:10])[0]
+    payload = raw[10 + header_length:]
+    if len(payload) % 8:
+        raise AssertionError(f"{path} has a partial int64 payload")
+    return list(struct.unpack("<%dq" % (len(payload) // 8), payload))
 
 
 def make_fixture_dir(root, name):
@@ -115,8 +147,73 @@ def make_fixture_dir(root, name):
         ids_name, score_name = golden_voice.beam_file_names(width)
         (fixture_dir / ids_name).write_bytes(b"beam-ids")
         (fixture_dir / score_name).write_bytes(b"beam-score")
+    (fixture_dir / "decoder_timestamped_fp32.npy").write_bytes(b"timestamped-ids")
+    (fixture_dir / "decoder_timestamped_segments.json").write_text(
+        '{"segments": []}\n', encoding="utf-8"
+    )
+    (fixture_dir / "decoder_timestamped_windows.json").write_text(
+        '{"windows": []}\n', encoding="utf-8"
+    )
+    (fixture_dir / "decoder_timestamped_windows_restored.json").write_text(
+        '{"windows": []}\n', encoding="utf-8"
+    )
+    if name == golden_voice.WINDOW_FIXTURE:
+        write_npy(fixture_dir / "waveform_f32.npy", (1, 96000), "<f4", 4)
+        write_npy(fixture_dir / "frontend_logmel_fp32.npy", (1, 128, 3000), "<f4", 4)
+        write_npy(fixture_dir / "frontend_logmel_fp64.npy", (1, 128, 3000), "<f8", 8)
     (fixture_dir / "transcript.txt").write_text("a transcript\n", encoding="utf-8")
     return fixture_dir
+
+
+def sample_timestamped(name="librispeech-scarlet-letter"):
+    """A plausible timestamped provenance section for a fabricated entry."""
+    windowing = golden_voice.WINDOWING_INPUTS[name]
+    return {
+        "prompt": [50258, 50259, 50360],
+        "max_positions": 448,
+        "generated_length": 6,
+        "stop_reason": "eos",
+        "ids_file": "decoder_timestamped_fp32.npy",
+        "segments_file": "decoder_timestamped_segments.json",
+        "windows": {
+            "max_seconds": 30,
+            "count": 1,
+            "chunk_list": {
+                "path": "crates/colcheia-speech-windowing/golden/chunks/human-clip.txt",
+                "sha256": "1" * 64,
+            },
+            "input": {
+                "path": "crates/colcheia-speech-windowing/golden/inputs/human-clip.f32",
+                "sha256": windowing["sha256"],
+                "samples": windowing["samples"],
+            },
+            "entries": [
+                {
+                    "index": 0,
+                    "chunks": [[3328, 397600]],
+                    "audio_length_samples": 394272,
+                    "generated_length": 6,
+                    "stop_reason": "eos",
+                }
+            ],
+        },
+        "restored_file": "decoder_timestamped_windows_restored.json",
+        "images": {
+            "reference": {
+                "digest": "sha256:" + "2" * 64,
+                "transformers": "4.57.3",
+                "torch": "0.0.0",
+                "numpy": "0.0.0",
+            },
+            "baseline": {
+                "digest": golden_voice.BASELINE_IMAGE_DIGEST,
+                "name": "faster-whisper",
+                "version": "1.2.1",
+                "pin": golden_voice.BASELINE_LIBRARY["pin"],
+                "sources": dict(golden_voice.BASELINE_SOURCES),
+            },
+        },
+    }
 
 
 def sample_entry(name="librispeech-scarlet-letter"):
@@ -137,6 +234,7 @@ def sample_entry(name="librispeech-scarlet-letter"):
         "closing_matches": True,
         "accepted": True,
     }
+    windowing = golden_voice.WINDOWING_INPUTS[name]
     return golden_voice.fixture_entry(
         name,
         sha256=sha256,
@@ -151,6 +249,13 @@ def sample_entry(name="librispeech-scarlet-letter"):
         else None,
         audio_read="soundfile" if spec["kind"] == "synthesized" else None,
         audio_bytes=1034108 if spec["kind"] == "synthesized" else None,
+        timestamped=sample_timestamped(name),
+        waveforms={
+            "voice_pipeline_samples": windowing["samples"],
+            "library_samples": windowing["samples"],
+            "bitwise_equal": True,
+            "library_sha256": windowing["sha256"],
+        },
     )
 
 
@@ -168,22 +273,54 @@ class InventoryTests(unittest.TestCase):
                 }
                 for width in golden_voice.BEAM_COMMITTED_WIDTHS:
                     expected.update(golden_voice.beam_file_names(width))
+                expected |= TIMESTAMPED_FILES
+                if name == golden_voice.WINDOW_FIXTURE:
+                    expected |= WINDOW_ONLY_FILES
                 self.assertEqual(set(files), expected)
-                self.assertEqual(len(files), 9)
+                # 9 base files + the four timestamped files, and the window
+                # set's three short-frontend inputs on top.
+                self.assertEqual(len(files), 16 if name == golden_voice.WINDOW_FIXTURE else 13)
                 self.assertEqual(files["mel_input_f16.npy"], 768128)
         self.assertEqual(
             golden_voice.inventory("librispeech-scarlet-letter")["1221-135767-0000.flac"],
             500040,
         )
+        window = golden_voice.inventory(golden_voice.WINDOW_FIXTURE)
+        self.assertEqual(window["waveform_f32.npy"], 384128)
+        self.assertEqual(window["frontend_logmel_fp32.npy"], 1536128)
+        self.assertEqual(window["frontend_logmel_fp64.npy"], 3072128)
 
     def test_inventory_check_passes_on_a_complete_fixture(self):
+        for name in golden_voice.FIXTURES:
+            with self.subTest(fixture=name):
+                with tempfile.TemporaryDirectory() as root:
+                    fixture_dir = make_fixture_dir(root, name)
+                    # The hand-written mel is a real .npy of the design's
+                    # fixed size, and so are the window set's arrays.
+                    mel = fixture_dir / "mel_input_f16.npy"
+                    self.assertEqual(mel.stat().st_size, 768128)
+                    self.assertEqual(mel.read_bytes()[:6], b"\x93NUMPY")
+                    golden_voice.check_inventory(str(fixture_dir), name)
+
+    def test_the_restored_times_file_may_be_missing_until_it_is_produced(self):
         with tempfile.TemporaryDirectory() as root:
             fixture_dir = make_fixture_dir(root, "librispeech-scarlet-letter")
-            # The hand-written mel is a real .npy of the design's fixed size.
-            mel = fixture_dir / "mel_input_f16.npy"
-            self.assertEqual(mel.stat().st_size, 768128)
-            self.assertEqual(mel.read_bytes()[:6], b"\x93NUMPY")
-            golden_voice.check_inventory(str(fixture_dir), "librispeech-scarlet-letter")
+            restored = fixture_dir / "decoder_timestamped_windows_restored.json"
+            restored.unlink()
+            with self.assertRaises(SystemExit) as caught:
+                golden_voice.check_inventory(str(fixture_dir), "librispeech-scarlet-letter")
+            self.assertIn("decoder_timestamped_windows_restored.json", str(caught.exception))
+            golden_voice.check_inventory(
+                str(fixture_dir),
+                "librispeech-scarlet-letter",
+                allow_missing=("decoder_timestamped_windows_restored.json",),
+            )
+            table = golden_voice.sha256_table(
+                str(fixture_dir),
+                "librispeech-scarlet-letter",
+                allow_missing=("decoder_timestamped_windows_restored.json",),
+            )
+            self.assertNotIn("decoder_timestamped_windows_restored.json", table)
 
     def test_inventory_check_stops_on_a_missing_file(self):
         with tempfile.TemporaryDirectory() as root:
@@ -262,6 +399,76 @@ class DriftTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as caught:
             golden_voice.assert_no_drift(recorded, regenerated)
         self.assertIn("surprise", str(caught.exception))
+
+    def test_an_altered_timestamped_figure_stops_and_names_it(self):
+        recorded = sample_entry()
+        regenerated = copy.deepcopy(recorded)
+        regenerated["timestamped"]["windows"]["entries"][0]["stop_reason"] = "max_length"
+        with self.assertRaises(SystemExit) as caught:
+            golden_voice.assert_no_drift(recorded, regenerated)
+        message = str(caught.exception)
+        self.assertIn("regeneration changed", message)
+        self.assertIn("timestamped.windows.entries", message)
+
+    def test_a_missing_timestamped_section_stops(self):
+        recorded = sample_entry()
+        regenerated = copy.deepcopy(recorded)
+        del regenerated["timestamped"]
+        with self.assertRaises(SystemExit) as caught:
+            golden_voice.assert_no_drift(recorded, regenerated)
+        self.assertIn("timestamped", str(caught.exception))
+
+    def test_an_unexpected_timestamped_field_stops(self):
+        recorded = sample_entry()
+        regenerated = copy.deepcopy(recorded)
+        regenerated["timestamped"]["surprise"] = True
+        with self.assertRaises(SystemExit) as caught:
+            golden_voice.assert_no_drift(recorded, regenerated)
+        self.assertIn("timestamped.surprise", str(caught.exception))
+
+    def test_an_altered_waveform_fact_stops(self):
+        recorded = sample_entry()
+        regenerated = copy.deepcopy(recorded)
+        regenerated["waveforms"]["bitwise_equal"] = False
+        with self.assertRaises(SystemExit) as caught:
+            golden_voice.assert_no_drift(recorded, regenerated)
+        self.assertIn("waveforms.bitwise_equal", str(caught.exception))
+
+
+class WindowingRecordParserTests(unittest.TestCase):
+    """The windowing goldens' two text records, read without numpy."""
+
+    def test_chunk_list_reads_the_sample_pairs(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "chunks.txt"
+            path.write_text("3328 397600\n", encoding="utf-8")
+            self.assertEqual(golden_voice.read_chunk_list(str(path)), [(3328, 397600)])
+            path.write_text("3328 396544\n449280 843200\n", encoding="utf-8")
+            self.assertEqual(
+                golden_voice.read_chunk_list(str(path)),
+                [(3328, 396544), (449280, 843200)],
+            )
+            path.write_text("", encoding="utf-8")
+            self.assertEqual(golden_voice.read_chunk_list(str(path)), [])
+
+    def test_window_records_read_the_columns_and_the_listed_segments(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "windows.txt"
+            path.write_text(
+                "# audio_length_samples offset_seconds duration_seconds segments\n"
+                "394272 0.0 24.642 3328:397600\n"
+                "393920 24.576 24.62 -\n"
+                "100 0.0 0.006 0:50,60:100\n",
+                encoding="utf-8",
+            )
+            windows = golden_voice.read_window_records(str(path))
+        self.assertEqual(len(windows), 3)
+        self.assertEqual(windows[0]["audio_length_samples"], 394272)
+        self.assertEqual(windows[0]["offset_seconds"], 0.0)
+        self.assertEqual(windows[0]["duration_seconds"], 24.642)
+        self.assertEqual(windows[0]["segments"], [(3328, 397600)])
+        self.assertEqual(windows[1]["segments"], [])
+        self.assertEqual(windows[2]["segments"], [(0, 50), (60, 100)])
 
 
 class AcceptanceVerdictTests(unittest.TestCase):
@@ -410,6 +617,136 @@ class ProvenanceTests(unittest.TestCase):
                         (fixture_dir / "transcript.txt").read_text(encoding="utf-8"),
                         golden_voice.KOKORO_PASSAGE + "\n",
                     )
+
+
+class TimestampedRecordTests(unittest.TestCase):
+    """The committed timestamped references and their records, per set.
+
+    Every committed file's exact bytes are held by the provenance's hash
+    table; these checks read the records' own contents and hold them to the
+    shape the next sub-tests read.
+    """
+
+    def test_every_set_carries_the_timestamped_references_and_its_records(self):
+        provenance = json.loads(
+            (CRATE / "golden" / "PROVENANCE.json").read_text(encoding="utf-8")
+        )
+        voice = provenance.get("voice", {})
+        for name in sorted(voice):
+            if name not in golden_voice.FIXTURES:
+                continue
+            with self.subTest(fixture=name):
+                fixture_dir = CRATE / "golden" / "voice" / name
+                section = voice[name]["timestamped"]
+                self.assertEqual(section["prompt"], golden_voice.TIMESTAMPED_PROMPT)
+                self.assertEqual(section["max_positions"], 448)
+                self.assertEqual(section["ids_file"], "decoder_timestamped_fp32.npy")
+                self.assertEqual(section["segments_file"], "decoder_timestamped_segments.json")
+
+                ids = read_i64_npy(fixture_dir / "decoder_timestamped_fp32.npy")
+                self.assertEqual(len(ids), section["generated_length"])
+                self.assertLessEqual(len(ids) + 3, section["max_positions"])
+
+                segments = json.loads(
+                    (fixture_dir / "decoder_timestamped_segments.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
+                self.assertEqual(segments["fixture"], name)
+                self.assertEqual(segments["prompt"], section["prompt"])
+                self.assertEqual(segments["max_positions"], section["max_positions"])
+                self.assertEqual(segments["generated_length"], len(ids))
+                self.assertEqual(segments["stop_reason"], section["stop_reason"])
+                self.assertIn(segments["stop_reason"], {"eos", "max_length", "other"})
+                self.assertTrue(segments["segments"])
+                for segment in segments["segments"]:
+                    self.assertLessEqual(segment["start"], segment["end"])
+                    self.assertTrue(segment["tokens"])
+                    # The segment's tokens open on its timestamp token; its
+                    # text is built with special tokens skipped.
+                    self.assertGreaterEqual(segment["tokens"][0], 50258)
+                    self.assertNotIn("<|", segment["text"])
+
+                windows = json.loads(
+                    (fixture_dir / "decoder_timestamped_windows.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
+                self.assertEqual(windows["fixture"], name)
+                self.assertEqual(windows["window_max_seconds"], golden_voice.WINDOW_MAX_SECONDS)
+                self.assertEqual(windows["prompt"], section["prompt"])
+                self.assertEqual(
+                    windows["chunk_list"]["sha256"],
+                    section["windows"]["chunk_list"]["sha256"],
+                )
+                self.assertEqual(
+                    windows["input"]["sha256"], section["windows"]["input"]["sha256"]
+                )
+                self.assertEqual(
+                    windows["input"]["sha256"],
+                    golden_voice.WINDOWING_INPUTS[name]["sha256"],
+                )
+                self.assertEqual(
+                    windows["input"]["samples"], golden_voice.WINDOWING_INPUTS[name]["samples"]
+                )
+                self.assertEqual(len(windows["windows"]), section["windows"]["count"])
+                self.assertGreaterEqual(len(windows["windows"]), 1)
+                for index, window in enumerate(windows["windows"]):
+                    recorded = section["windows"]["entries"][index]
+                    self.assertEqual(window["index"], index)
+                    self.assertEqual(recorded["index"], index)
+                    self.assertEqual(recorded["chunks"], window["chunks"])
+                    self.assertEqual(
+                        sum(end - start for start, end in window["chunks"]),
+                        window["audio_length_samples"],
+                    )
+                    self.assertEqual(len(window["ids"]), window["generated_length"])
+                    self.assertEqual(window["generated_length"], recorded["generated_length"])
+                    self.assertEqual(window["stop_reason"], recorded["stop_reason"])
+                    self.assertEqual(
+                        recorded["audio_length_samples"], window["audio_length_samples"]
+                    )
+                    self.assertIn(window["stop_reason"], {"eos", "max_length", "other"})
+                    limit = window["audio_length_samples"] / 16000.0
+                    for segment in window["segments"]:
+                        self.assertLessEqual(segment["start"], segment["end"])
+                        self.assertLessEqual(segment["end"], limit + 1e-9)
+                        self.assertTrue(segment["tokens"])
+
+                restored = json.loads(
+                    (
+                        fixture_dir / "decoder_timestamped_windows_restored.json"
+                    ).read_text(encoding="utf-8")
+                )
+                self.assertEqual(restored["fixture"], name)
+                self.assertEqual(restored["sampling_rate"], 16000)
+                self.assertEqual(
+                    restored["library"]["version"], golden_voice.BASELINE_LIBRARY["version"]
+                )
+                self.assertEqual(
+                    restored["library"]["sources"], dict(golden_voice.BASELINE_SOURCES)
+                )
+                self.assertEqual(len(restored["windows"]), len(windows["windows"]))
+                for index, window in enumerate(restored["windows"]):
+                    self.assertEqual(window["index"], index)
+                    paired = windows["windows"][index]["segments"]
+                    self.assertEqual(len(window["segments"]), len(paired))
+                    zero_offset = bool(windows["windows"][index]["chunks"]) and (
+                        windows["windows"][index]["chunks"][0][0] == 0
+                    )
+                    for restored_segment, segment in zip(window["segments"], paired):
+                        self.assertLessEqual(restored_segment["start"], restored_segment["end"])
+                        self.assertGreaterEqual(restored_segment["start"], 0.0)
+                        # The library rounds to two decimals.
+                        self.assertEqual(round(restored_segment["start"], 2), restored_segment["start"])
+                        self.assertEqual(round(restored_segment["end"], 2), restored_segment["end"])
+                        self.assertEqual(restored_segment["text"], segment["text"])
+                        if zero_offset:
+                            # Nothing was dropped before this window's chunks,
+                            # so recording time is the window time rounded.
+                            self.assertEqual(
+                                restored_segment["start"], round(segment["start"], 2)
+                            )
 
 
 class WindowTests(unittest.TestCase):

@@ -22,6 +22,86 @@ EOT_ID = 50257
 # the width as a caller argument and these are its default.
 BEAM_COMMITTED_WIDTHS = (5, 2)
 
+# The numeric reference's timestamped prompt: the start-of-transcript, language
+# and task tokens with the no-timestamps token absent (the reference's own
+# ``_retrieve_init_tokens`` path with ``return_timestamps=True``).
+TIMESTAMPED_PROMPT = [50258, 50259, 50360]
+
+# The reference's total position bound for this call, read back from the
+# generation config at generation and asserted here.
+TIMESTAMPED_MAX_POSITIONS = 448
+
+TIMESTAMPED_IDS_FILE = "decoder_timestamped_fp32.npy"
+TIMESTAMPED_SEGMENTS_FILE = "decoder_timestamped_segments.json"
+TIMESTAMPED_WINDOWS_FILE = "decoder_timestamped_windows.json"
+TIMESTAMPED_RESTORED_FILE = "decoder_timestamped_windows_restored.json"
+WAVEFORM_FILE = "waveform_f32.npy"
+FRONTEND_FP32_FILE = "frontend_logmel_fp32.npy"
+FRONTEND_FP64_FILE = "frontend_logmel_fp64.npy"
+
+# Every voice fixture set carries the reference's whole-fixture timestamped
+# decode and the per-window references built from it.
+TIMESTAMPED_FILES = (
+    TIMESTAMPED_IDS_FILE,
+    TIMESTAMPED_SEGMENTS_FILE,
+    TIMESTAMPED_WINDOWS_FILE,
+    TIMESTAMPED_RESTORED_FILE,
+)
+
+# The window set alone carries the short-frontend comparison's inputs: its
+# waveform (the samples the per-window cut indexes, byte-equal to the
+# windowing crate's committed input) and the two frontend log-mel arrays.
+WAVEFORM_NPY_SIZE = 384128  # (1, 96000) f32 + the 128-byte header
+FRONTEND_FP32_NPY_SIZE = 1536128  # (1, 128, 3000) f32 + the header
+FRONTEND_FP64_NPY_SIZE = 3072128  # (1, 128, 3000) f64 + the header
+
+# The maximum the per-window references are built at: the long-form entry
+# point's own default window maximum.
+WINDOW_MAX_SECONDS = 30
+
+# The windowing crate's committed inputs the per-window references are cut
+# from — the speech-windowing goldens' ``inputs/<name>.f32``, written by that
+# crate's generator as its installed library decodes the committed audio.
+# Each fixture's entry names its input, that input's sha256 and its sample
+# count; the generator asserts both before it cuts anything.
+WINDOWING_INPUTS = {
+    "librispeech-scarlet-letter": {
+        "input": "human-clip",
+        "sha256": "385b7e864d55662632a089328df6cf78b8b1b79607f957187ceb4a9e3c8b40c1",
+        "samples": 397600,
+    },
+    "librispeech-scarlet-letter-window": {
+        "input": "window-cut",
+        "sha256": "4973c701b022cae50a0fe83501842ec66c136d8aaa3f7bf1eaae2070ad487a40",
+        "samples": 96000,
+    },
+    "kokoro-pride-and-prejudice": {
+        "input": "synthesized-passage",
+        "sha256": "3fbc1d5d9443ef56cb570951a6c4cbc61c15adc1c289bf2983a5af7ff300f133",
+        "samples": 344677,
+    },
+}
+
+# The speed baseline image and the library whose own restore turns the
+# window-level segments into recording-time segments. The digest, version and
+# installed-source sha256s were read in that image (2026-12-11): the image is
+# the one this repository's windowing goldens record, and the two sources are
+# the archived copies the windowing goldens assert at the same pin. They are
+# constants so a fixture's provenance entry is rebuilt from the committed code
+# on every regeneration and asserted against the recorded entry.
+BASELINE_IMAGE_DIGEST = (
+    "sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e"
+)
+BASELINE_LIBRARY = {
+    "name": "faster-whisper",
+    "version": "1.2.1",
+    "pin": "tag v1.2.1, commit 65882eee9f5cdbeeb2d877f1131d48cf241b327d",
+}
+BASELINE_SOURCES = {
+    "vad.py": "37a9c774aefdd3162d936b896c8dcf5571b2ed938d65bffecfd631770049a18d",
+    "transcribe.py": "5d5ffb00018561d3d529b2c72e1d9f5fff055bea725f3cccc7c6c67f5cc8ffe4",
+}
+
 
 def beam_file_names(width):
     """One width's committed beam reference files, ids then score."""
@@ -151,6 +231,9 @@ FIXTURES = {
     "librispeech-scarlet-letter-window": LIBRISPEECH_WINDOW,
 }
 
+# The one set that carries the short waveform and the frontend log-mel arrays.
+WINDOW_FIXTURE = "librispeech-scarlet-letter-window"
+
 
 def write_provenance(path, provenance):
     """The one writer of ``golden/PROVENANCE.json``: keys sorted, final newline.
@@ -189,15 +272,31 @@ def inventory(name):
     for width in BEAM_COMMITTED_WIDTHS:
         for filename in beam_file_names(width):
             files[filename] = None
+    for filename in TIMESTAMPED_FILES:
+        files[filename] = None
+    # Only the window set carries the short-frontend comparison's inputs; the
+    # other sets' waveform and frontend log-mel are derived from the committed
+    # audio and asserted at regeneration, never committed.
+    if name == WINDOW_FIXTURE:
+        files[WAVEFORM_FILE] = WAVEFORM_NPY_SIZE
+        files[FRONTEND_FP32_FILE] = FRONTEND_FP32_NPY_SIZE
+        files[FRONTEND_FP64_FILE] = FRONTEND_FP64_NPY_SIZE
     return files
 
 
-def check_inventory(fixture_dir, name):
-    """Stop unless every committed file of the fixture is present at its size."""
+def check_inventory(fixture_dir, name, allow_missing=()):
+    """Stop unless every committed file of the fixture is present at its size.
+
+    ``allow_missing`` names files this run has not produced yet: a fixture's
+    first generation records the restored-times file only after the baseline
+    image's step has produced it, so that file is absent on the run before.
+    """
     problems = []
     for filename, size in inventory(name).items():
         path = os.path.join(fixture_dir, filename)
         if not os.path.isfile(path):
+            if filename in allow_missing:
+                continue
             problems.append(f"missing {filename}")
         elif size is not None and os.path.getsize(path) != size:
             problems.append(
@@ -207,11 +306,15 @@ def check_inventory(fixture_dir, name):
         raise SystemExit("voice fixture inventory: " + "; ".join(problems))
 
 
-def sha256_table(fixture_dir, name):
+def sha256_table(fixture_dir, name, allow_missing=()):
     """The sha256 of every committed file of the fixture, by file name."""
     return {
         filename: sha256_file(os.path.join(fixture_dir, filename))
         for filename in inventory(name)
+        if not (
+            filename in allow_missing
+            and not os.path.isfile(os.path.join(fixture_dir, filename))
+        )
     }
 
 
@@ -242,18 +345,20 @@ def acceptance_verdict(transcript, decoded_text, fp32_ids):
     }
 
 
-def assert_no_drift(recorded, regenerated):
+def assert_no_drift(recorded, regenerated, prefix=""):
     """Stop, naming the field that drifted, in make_golden.py's discipline.
 
     A fixture that fails the comparison is not named: the message names the
     drifted field — a committed file's hash or a recorded figure — never the
-    fixture.
+    fixture. Nested mappings are compared key by key so the message names the
+    innermost field that moved.
     """
     for key, old in recorded.items():
+        path = f"{prefix}{key}"
         if key not in regenerated:
-            raise SystemExit(f"regeneration changed {key}: missing in the regenerated entry")
+            raise SystemExit(f"regeneration changed {path}: missing in the regenerated entry")
         new = regenerated[key]
-        if key == "sha256":
+        if key == "sha256" and not prefix:
             for filename, old_hash in old.items():
                 new_hash = new.get(filename)
                 if new_hash != old_hash:
@@ -263,30 +368,34 @@ def assert_no_drift(recorded, regenerated):
             for filename in new:
                 if filename not in old:
                     raise SystemExit(f"regeneration changed {filename}: unexpected new hash")
-        elif key == "acceptance":
+        elif key == "acceptance" and not prefix:
             for figure, old_value in old.items():
                 new_value = new.get(figure)
                 if new_value != old_value:
                     raise SystemExit(
                         f"regeneration changed {figure}: {new_value!r} != {old_value!r}"
                     )
+        elif isinstance(old, dict) and isinstance(new, dict):
+            assert_no_drift(old, new, prefix=f"{path}.")
         elif new != old:
-            raise SystemExit(f"regeneration changed {key}: {new!r} != {old!r}")
+            raise SystemExit(f"regeneration changed {path}: {new!r} != {old!r}")
     for key in regenerated:
         if key not in recorded:
-            raise SystemExit(f"regeneration changed {key}: unexpected new field")
+            raise SystemExit(f"regeneration changed {prefix}{key}: unexpected new field")
 
 
 def fixture_entry(name, *, sha256, devices, greedy_fp32_len, greedy_f16_len,
                   f16_matches_fp32, fp32_eos, acceptance, resample=None,
-                  audio_read=None, audio_bytes=None):
+                  audio_read=None, audio_bytes=None, timestamped=None,
+                  waveforms=None):
     """Assemble one fixture's provenance ``voice`` entry.
 
     Every field is rebuilt from the committed code and files: the licence
     facts are the constants above, the hashes and figures are recomputed by
     the caller, and the resample method and version come from the run that
     made the mel (``None`` for the human fixture, whose audio is already at
-    16000 Hz).
+    16000 Hz). ``timestamped`` carries the reference's timestamped section and
+    ``waveforms`` the two decodes' measured facts.
     """
     spec = FIXTURES[name]
     audio_file = spec["audio_file"]
@@ -347,4 +456,67 @@ def fixture_entry(name, *, sha256, devices, greedy_fp32_len, greedy_f16_len,
         )
     if "window" in spec:
         entry["window"] = dict(spec["window"])
+    if timestamped is not None:
+        entry["timestamped"] = timestamped
+    if waveforms is not None:
+        entry["waveforms"] = waveforms
     return entry
+
+
+def read_chunk_list(path):
+    """The windowing goldens' chunk list: one ``start end`` sample pair a line."""
+    chunks = []
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            fields = line.split()
+            if not fields:
+                continue
+            if len(fields) != 2:
+                raise SystemExit(f"malformed chunk line in {os.path.basename(path)}: {line!r}")
+            chunks.append((int(fields[0]), int(fields[1])))
+    return chunks
+
+
+def read_window_records(path):
+    """The windowing goldens' window records at one maximum.
+
+    The header line is a comment; each row is
+    ``audio_length_samples offset_seconds duration_seconds segments`` where
+    ``segments`` is ``-`` for a window the collector lists no segment for and
+    otherwise the chunk bounds joined by commas (``start:end``).
+    """
+    windows = []
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            fields = line.split()
+            if len(fields) != 4:
+                raise SystemExit(
+                    f"malformed window line in {os.path.basename(path)}: {line!r}"
+                )
+            segments = []
+            if fields[3] != "-":
+                for pair in fields[3].split(","):
+                    start, _, end = pair.partition(":")
+                    segments.append((int(start), int(end)))
+            windows.append(
+                {
+                    "audio_length_samples": int(fields[0]),
+                    "offset_seconds": float(fields[1]),
+                    "duration_seconds": float(fields[2]),
+                    "segments": segments,
+                }
+            )
+    return windows
+
+
+def merge_recorded_fields(recorded, regenerated):
+    """Populate the entry fields a regenerated entry adds; returns whether it
+    changed. Existing fields are left to :func:`assert_no_drift`."""
+    changed = False
+    for key, value in regenerated.items():
+        if key not in recorded:
+            recorded[key] = value
+            changed = True
+    return changed

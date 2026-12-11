@@ -64,6 +64,21 @@ and populates the provenance ``voice`` entry on the first run or asserts every
 recorded hash and figure on later runs, stopping on drift. The root set's
 command and behaviour are unchanged.
 
+The voice path also commits the reference's timestamped greedy decode: on the
+set's whole committed audio it writes ``decoder_timestamped_fp32.npy`` (the
+post-prefix ids, the end token included when emitted) and
+``decoder_timestamped_segments.json`` (the paired segments); from the
+windowing goldens' committed chunk list and window records it cuts each
+window's audio out of that crate's committed input and writes
+``decoder_timestamped_windows.json`` (per window: the cut's chunk bounds, the
+ids, the stop reason and the paired segments with window-relative times). The
+window set also commits ``waveform_f32.npy`` and the two frontend log-mel
+arrays, the inputs of the short-frontend comparison. The restored-times file
+(``decoder_timestamped_windows_restored.json``) is the baseline image's
+output, written by ``scripts/golden_voice_restore.py``; until that step has
+run the file is absent and unrecorded, and the run after it records and
+asserts its hash.
+
 Hand-off check::
 
     WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py --beam-handoff-check [--width N] [--out DIR]
@@ -445,9 +460,16 @@ def merge_width_entries(recorded_entries: dict, fresh_entries: dict) -> bool:
 
 def merge_file_hashes(recorded_hashes: dict, fresh_hashes: dict, names) -> bool:
     """Populate or assert one hash table's entries for ``names``. Returns
-    True when a name was newly recorded; a hash mismatch stops the run."""
+    True when a name was newly recorded; a hash mismatch stops the run.
+
+    A name the fresh table does not carry is skipped: the file was not
+    produced by this run (the restored-times file on the run before the
+    baseline image's step), so there is nothing to record or compare.
+    """
     changed = False
     for name in names:
+        if name not in fresh_hashes:
+            continue
         if name in recorded_hashes:
             if recorded_hashes[name] != fresh_hashes[name]:
                 raise SystemExit(
@@ -641,6 +663,275 @@ def decoder_golden(checkpoint: str, out_dir: str, layers_dir: str | None, widths
     return hashes, meta, layer_hashes, beam_hashes, beam_entries
 
 
+def window_reference_paths(name: str) -> dict[str, str]:
+    """The windowing crate's committed records one fixture's windows read.
+
+    The per-window references are cut from the speech-windowing goldens'
+    committed input — the samples that crate's own generator wrote as its
+    installed library decoded the fixture audio — and follow the chunk list and
+    window records that crate committed for the same input.
+    """
+    windowing = os.path.join(os.path.dirname(CRATE_ROOT), "colcheia-speech-windowing", "golden")
+    input_name = golden_voice.WINDOWING_INPUTS[name]["input"]
+    return {
+        "chunks": os.path.join(windowing, "chunks", input_name + ".txt"),
+        "windows": os.path.join(
+            windowing,
+            "windows",
+            f"{input_name}__max{golden_voice.WINDOW_MAX_SECONDS}.txt",
+        ),
+        "input": os.path.join(windowing, "inputs", input_name + ".f32"),
+    }
+
+
+def repository_path(path: str) -> str:
+    """A path recorded in a committed record: repository-relative, POSIX."""
+    root = os.path.dirname(os.path.dirname(CRATE_ROOT))
+    return os.path.relpath(path, root).replace(os.sep, "/")
+
+
+def timestamped_decode(model, features, encoder_hidden_states, tokenizer):
+    """The reference's timestamped greedy decode, read whole from its own call.
+
+    The call is the item's and nothing else that changes the decode is passed.
+    The returned sequence is the raw generate output, its three-token prompt
+    first; the post-prefix ids are what follows it, the end token included when
+    the decode emitted one. The paired segments are the reference's own
+    (``_retrieve_segment``), each with its start, end, tokens and the text the
+    committed tokenizer builds from them.
+    """
+    from transformers.modeling_outputs import BaseModelOutput
+
+    prefix = golden_voice.TIMESTAMPED_PROMPT
+    max_positions = int(model.generation_config.max_length)
+    if max_positions != golden_voice.TIMESTAMPED_MAX_POSITIONS:
+        raise SystemExit(
+            f"the generation record's max_length is {max_positions}, not the "
+            f"recorded {golden_voice.TIMESTAMPED_MAX_POSITIONS}"
+        )
+    kwargs = dict(
+        return_timestamps=True,
+        language="en",
+        task="transcribe",
+        do_sample=False,
+        num_beams=1,
+        return_dict_in_generate=True,
+    )
+    if encoder_hidden_states is not None:
+        kwargs["encoder_outputs"] = BaseModelOutput(
+            last_hidden_state=encoder_hidden_states
+        )
+    output = model.generate(features, **kwargs)
+    paired = output["segments"][0]
+    if not paired:
+        raise SystemExit("the timestamped reference returned no paired segments")
+    raw = [int(token) for token in paired[0]["result"]["sequences"].tolist()]
+    if raw[: len(prefix)] != prefix:
+        raise SystemExit(
+            f"timestamped reference prefix differ: {raw[: len(prefix)]} != {prefix}"
+        )
+    ids = raw[len(prefix):]
+    segments = []
+    for segment in paired:
+        tokens = [int(token) for token in segment["tokens"]]
+        segments.append(
+            {
+                "start": float(segment["start"]),
+                "end": float(segment["end"]),
+                "text": tokenizer.decode(tokens, skip_special_tokens=True),
+                "tokens": tokens,
+            }
+        )
+    return ids, segments, max_positions
+
+
+def timestamped_stop_reason(ids: list[int], max_positions: int) -> str:
+    """``eos``, ``max_length`` or ``other``, the names the decode reads use."""
+    if ids and ids[-1] == DECODER_EOS:
+        return "eos"
+    if len(ids) + len(golden_voice.TIMESTAMPED_PROMPT) == max_positions:
+        return "max_length"
+    return "other"
+
+
+def timestamped_reference(model, features, encoder_hidden_states, tokenizer, fixture_dir: str, name: str) -> dict:
+    """The whole-fixture timestamped reference and its committed files."""
+    ids, segments, max_positions = timestamped_decode(
+        model, features, encoder_hidden_states, tokenizer
+    )
+    record = {
+        "fixture": name,
+        "prompt": golden_voice.TIMESTAMPED_PROMPT,
+        "max_positions": max_positions,
+        "generated_length": len(ids),
+        "stop_reason": timestamped_stop_reason(ids, max_positions),
+        "segments": segments,
+    }
+    save(fixture_dir, golden_voice.TIMESTAMPED_IDS_FILE, np.asarray(ids, dtype=np.int64))
+    write_json(os.path.join(fixture_dir, golden_voice.TIMESTAMPED_SEGMENTS_FILE), record)
+    print(
+        f"timestamped reference on the whole fixture: {len(ids)} generated ids, "
+        f"stop {record['stop_reason']}, {len(segments)} segments"
+    )
+    return record
+
+
+def write_json(path: str, payload) -> str:
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, indent=2)
+        handle.write("\n")
+    return sha256_file(path)
+
+
+def read_windowing_input(name: str):
+    """The windowing crate's committed input for one fixture, asserted.
+
+    Returns the input's path, its sha256 and its samples as a little-endian
+    f32 array; the sha256 and the sample count are asserted against the
+    recorded entry before anything is cut.
+    """
+    import numpy as np
+
+    paths = window_reference_paths(name)
+    expected = golden_voice.WINDOWING_INPUTS[name]
+    for path in (paths["chunks"], paths["windows"], paths["input"]):
+        if not os.path.isfile(path):
+            raise SystemExit(f"the windowing record {os.path.basename(path)} is missing")
+    input_sha256 = sha256_file(paths["input"])
+    if input_sha256 != expected["sha256"]:
+        raise SystemExit(
+            f"the windowing input for {expected['input']} is {input_sha256}, "
+            f"not the recorded {expected['sha256']}"
+        )
+    samples = np.fromfile(paths["input"], dtype="<f4")
+    if len(samples) != expected["samples"]:
+        raise SystemExit(
+            f"the windowing input for {expected['input']} holds {len(samples)} "
+            f"samples, expected {expected['samples']}"
+        )
+    return paths, input_sha256, samples
+
+
+def window_references(model, extractor, tokenizer, name: str, fixture_dir: str) -> dict:
+    """The per-window timestamped references: the collector's cut, decoded.
+
+    Each window's audio is ``audio[start:end]`` over its chunks in order, the
+    collector's own cut, taken from the windowing crate's committed input; the
+    reference's feature extractor pads that cut to the sample window exactly as
+    it pads a whole fixture. The record carries, per window in order, the cut's
+    chunk bounds, its sample count, the post-prefix ids, the stop reason and
+    the paired segments with window-relative times.
+    """
+    import numpy as np
+
+    paths, input_sha256, samples = read_windowing_input(name)
+    expected = golden_voice.WINDOWING_INPUTS[name]
+    chunks = golden_voice.read_chunk_list(paths["chunks"])
+    windows = golden_voice.read_window_records(paths["windows"])
+    if not windows:
+        raise SystemExit(
+            f"the windowing goldens record no window for {expected['input']}: "
+            "a fixture with no window has no per-window reference"
+        )
+
+    entries = []
+    for index, window in enumerate(windows):
+        pieces = [samples[start:end] for start, end in window["segments"]]
+        cut = np.concatenate(pieces) if pieces else np.zeros(0, dtype="<f4")
+        if len(cut) != window["audio_length_samples"]:
+            raise SystemExit(
+                f"window {index} of {expected['input']}: the listed segments cut "
+                f"{len(cut)} samples, the window carries "
+                f"{window['audio_length_samples']}; the listing is not the cut"
+            )
+        if len(cut) == 0:
+            raise SystemExit(
+                f"window {index} of {expected['input']} carries no samples: "
+                "a zero-sample window has no reference decode"
+            )
+        features = extractor(
+            cut, sampling_rate=16000, padding="max_length", return_tensors="np"
+        )["input_features"]
+        ids, segments, max_positions = timestamped_decode(
+            model, torch.from_numpy(features).to(torch.float32), None, tokenizer
+        )
+        entries.append(
+            {
+                "index": index,
+                "chunks": [[int(start), int(end)] for start, end in window["segments"]],
+                "audio_length_samples": int(len(cut)),
+                "generated_length": len(ids),
+                "stop_reason": timestamped_stop_reason(ids, max_positions),
+                "ids": ids,
+                "segments": segments,
+            }
+        )
+        print(
+            f"window {index} of {expected['input']}: {len(cut)} samples, "
+            f"{len(ids)} generated ids, stop {entries[-1]['stop_reason']}, "
+            f"{len(segments)} segments"
+        )
+
+    record = {
+        "fixture": name,
+        "window_max_seconds": golden_voice.WINDOW_MAX_SECONDS,
+        "prompt": golden_voice.TIMESTAMPED_PROMPT,
+        "max_positions": max_positions,
+        "chunk_list": {
+            "path": repository_path(paths["chunks"]),
+            "sha256": sha256_file(paths["chunks"]),
+            "chunks": [[int(start), int(end)] for start, end in chunks],
+        },
+        "input": {
+            "path": repository_path(paths["input"]),
+            "sha256": input_sha256,
+            "samples": int(len(samples)),
+        },
+        "windows": entries,
+    }
+    write_json(os.path.join(fixture_dir, golden_voice.TIMESTAMPED_WINDOWS_FILE), record)
+    return record
+
+
+def frontend_arrays(extractor, samples, fixture_dir: str, expected_sha256: str) -> None:
+    """The window set's waveform and the two frontend log-mel arrays.
+
+    The waveform is the windowing crate's committed input as a ``(1, N)``
+    little-endian f32 array; its data bytes are asserted equal to that input's
+    bytes before the arrays are computed. The log-mel arrays are the root set's
+    two paths — the extractor at fp32, then the same extractor's pipeline
+    evaluated in float64 — on the waveform padded to the record's sample
+    window.
+    """
+    import numpy as np
+
+    waveform = np.ascontiguousarray(samples, dtype="<f4").reshape(1, -1)
+    digest = hashlib.sha256(waveform.tobytes()).hexdigest()
+    if digest != expected_sha256:
+        raise SystemExit(
+            f"the waveform's data bytes are {digest}, not the windowing input's "
+            f"{expected_sha256}"
+        )
+    save(fixture_dir, golden_voice.WAVEFORM_FILE, waveform)
+    features_fp32 = extractor(
+        waveform[0], sampling_rate=16000, return_tensors="np"
+    )["input_features"]
+    if features_fp32.shape != (1, N_MELS, N_FRAMES):
+        raise SystemExit(
+            f"the window set's frontend mel is {features_fp32.shape}, "
+            f"expected (1, {N_MELS}, {N_FRAMES})"
+        )
+    save(fixture_dir, golden_voice.FRONTEND_FP32_FILE, features_fp32)
+    features_fp64 = extract_logmel_fp64(extractor, waveform[0])
+    save(fixture_dir, golden_voice.FRONTEND_FP64_FILE, features_fp64)
+    print(
+        "window set frontend arrays: waveform "
+        f"{waveform.shape} sha256 {digest}, frontend "
+        f"{features_fp32.shape}, padding region constant "
+        f"{float(features_fp32[0, :, -1].max()):.16g}"
+    )
+
+
 def voice_golden(checkpoint: str, out_dir: str, name: str, widths) -> None:
     """Regenerate one voice fixture under ``golden/voice/<name>/``.
 
@@ -733,11 +1024,15 @@ def voice_golden(checkpoint: str, out_dir: str, name: str, widths) -> None:
     # 3. The fp32 and f16 encoder runs on the committed mel cast up, as the
     #    root set does, and the two greedy decodes through the same
     #    greedy_decode the root set uses, the encoder states in memory. The
-    #    fp32 pass also runs the beam reference at each width: the encoder
-    #    output is computed once per fixture (this pass) and handed to every
-    #    decode at every width.
+    #    fp32 pass also runs the beam reference at each width and the
+    #    timestamped reference on the whole fixture: the encoder output is
+    #    computed once per fixture (this pass) and handed to every decode at
+    #    every width, so the greedy and timestamped references share it.
+    tokenizer = AutoTokenizer.from_pretrained(checkpoint)
     generated = {}
     beam_entries: dict[str, dict] = {}
+    timestamped_whole: dict = {}
+    window_record: dict = {}
     for dtype_name, dtype in (("fp32", torch.float32), ("f16", torch.float16)):
         model = load_model(checkpoint, dtype)
         with torch.no_grad():
@@ -750,8 +1045,44 @@ def voice_golden(checkpoint: str, out_dir: str, name: str, widths) -> None:
             _, beam_entries = beam_references(
                 model, cast, encoder_states, fixture_dir, widths
             )
+            # The whole-fixture timestamped reference: the oracle of the
+            # decoder-timestamped sub-test alone, on the same encoder input
+            # the greedy reference was taken on.
+            timestamped_whole = timestamped_reference(
+                model, cast, encoder_states, tokenizer, fixture_dir, name
+            )
+            # The per-window references the long-form comparison reads: the
+            # collector's cut of the windowing goldens' committed input.
+            window_record = window_references(
+                model, extractor, tokenizer, name, fixture_dir
+            )
         del model, encoder_states
         gc.collect()
+
+    # 3b. The window set's waveform and frontend arrays, from the same
+    #     committed input the per-window cut indexes. The extractor's fp64
+    #     path patches it in place, so this runs after every fp32 use of it.
+    paths, library_sha256, library_samples = read_windowing_input(name)
+    if name == golden_voice.WINDOW_FIXTURE:
+        frontend_arrays(extractor, library_samples, fixture_dir, library_sha256)
+    waveforms = {
+        "voice_pipeline_samples": int(len(waveform)),
+        "library_samples": int(len(library_samples)),
+        "bitwise_equal": bool(
+            len(waveform) == len(library_samples)
+            and np.array_equal(
+                np.asarray(waveform, dtype="<f4").view(np.uint32),
+                library_samples.astype("<f4", copy=False).view(np.uint32),
+            )
+        ),
+        "library_sha256": library_sha256,
+    }
+    print(
+        "waveforms: the voice pipeline's decode "
+        f"{waveforms['voice_pipeline_samples']} samples, the library's "
+        f"{waveforms['library_samples']}, bitwise equal "
+        f"{waveforms['bitwise_equal']}"
+    )
 
     f16_matches = generated["f16"] == generated["fp32"]
     if not f16_matches:
@@ -763,8 +1094,9 @@ def voice_golden(checkpoint: str, out_dir: str, name: str, widths) -> None:
         )
 
     # 4. The fp32 ids decoded to text with the checkpoint's tokenizer,
-    #    special tokens skipped; that text goes to the rule.
-    tokenizer = AutoTokenizer.from_pretrained(checkpoint)
+    #    special tokens skipped; that text goes to the rule. The timestamped
+    #    references are the reference's own output and are not re-accepted
+    #    under the no-timestamps coverage rule.
     decoded_text = tokenizer.decode(generated["fp32"], skip_special_tokens=True)
     with open(transcript_path, encoding="utf-8") as handle:
         transcript = handle.read()
@@ -772,7 +1104,9 @@ def voice_golden(checkpoint: str, out_dir: str, name: str, widths) -> None:
     if not verdict["accepted"]:
         raise SystemExit(f"fixture {name} fails acceptance: {verdict}")
 
-    # 5. The id arrays, the inventory and the hash table.
+    # 5. The id arrays, the inventory and the hash table. The restored-times
+    #    file is the baseline image's output: on the run before that step it is
+    #    absent and not yet recorded, so it is allowed to be missing here.
     save(
         fixture_dir,
         golden_voice.GREEDY_FP32_FILE,
@@ -783,9 +1117,62 @@ def voice_golden(checkpoint: str, out_dir: str, name: str, widths) -> None:
         golden_voice.GREEDY_F16_FILE,
         np.asarray(generated["f16"], dtype=np.int64),
     )
-    golden_voice.check_inventory(fixture_dir, name)
-    sha256 = golden_voice.sha256_table(fixture_dir, name)
+    provenance_path = os.path.join(out_dir, "PROVENANCE.json")
+    with open(provenance_path, encoding="utf-8") as handle:
+        provenance = json.load(handle)
+    voice = provenance.setdefault("voice", {})
+    restored_name = golden_voice.TIMESTAMPED_RESTORED_FILE
+    recorded_hashes = voice[name]["sha256"] if name in voice else {}
+    allow_missing = () if restored_name in recorded_hashes else (restored_name,)
+    golden_voice.check_inventory(fixture_dir, name, allow_missing=allow_missing)
+    sha256 = golden_voice.sha256_table(fixture_dir, name, allow_missing=allow_missing)
     devices = {filename: "cpu" for filename in sha256}
+
+    timestamped_section = {
+        "prompt": golden_voice.TIMESTAMPED_PROMPT,
+        "max_positions": timestamped_whole["max_positions"],
+        "generated_length": timestamped_whole["generated_length"],
+        "stop_reason": timestamped_whole["stop_reason"],
+        "ids_file": golden_voice.TIMESTAMPED_IDS_FILE,
+        "segments_file": golden_voice.TIMESTAMPED_SEGMENTS_FILE,
+        "windows": {
+            "max_seconds": golden_voice.WINDOW_MAX_SECONDS,
+            "count": len(window_record["windows"]),
+            "chunk_list": {
+                "path": window_record["chunk_list"]["path"],
+                "sha256": window_record["chunk_list"]["sha256"],
+            },
+            "input": {
+                "path": window_record["input"]["path"],
+                "sha256": window_record["input"]["sha256"],
+                "samples": window_record["input"]["samples"],
+            },
+            "entries": [
+                {
+                    "index": window["index"],
+                    "chunks": window["chunks"],
+                    "audio_length_samples": window["audio_length_samples"],
+                    "generated_length": window["generated_length"],
+                    "stop_reason": window["stop_reason"],
+                }
+                for window in window_record["windows"]
+            ],
+        },
+        "restored_file": restored_name,
+        "images": {
+            "reference": {
+                "digest": IMAGE_DIGEST,
+                "transformers": transformers.__version__,
+                "torch": torch.__version__,
+                "numpy": np.__version__,
+            },
+            "baseline": {
+                "digest": golden_voice.BASELINE_IMAGE_DIGEST,
+                **golden_voice.BASELINE_LIBRARY,
+                "sources": dict(golden_voice.BASELINE_SOURCES),
+            },
+        },
+    }
 
     # 6. The provenance voice entry: populated on the first run, asserted
     #    against the recorded entry on every later run.
@@ -801,27 +1188,36 @@ def voice_golden(checkpoint: str, out_dir: str, name: str, widths) -> None:
         resample=resample,
         audio_read=audio_read,
         audio_bytes=os.path.getsize(audio_path),
+        timestamped=timestamped_section,
+        waveforms=waveforms,
     )
-    provenance_path = os.path.join(out_dir, "PROVENANCE.json")
-    with open(provenance_path, encoding="utf-8") as handle:
-        provenance = json.load(handle)
-    voice = provenance.setdefault("voice", {})
     beam_names = [fname for width in widths for fname in golden_voice.beam_file_names(width)]
+    new_names = list(golden_voice.TIMESTAMPED_FILES)
+    if name == golden_voice.WINDOW_FIXTURE:
+        new_names += [
+            golden_voice.WAVEFORM_FILE,
+            golden_voice.FRONTEND_FP32_FILE,
+            golden_voice.FRONTEND_FP64_FILE,
+        ]
     if name in voice:
         recorded_entry = voice[name]
-        # The beam reference's arrays and figures: asserted once recorded,
-        # populated on the first run that produces them — the entry's hash
-        # table and the top-level beam section alike.
-        changed = merge_file_hashes(recorded_entry["sha256"], entry["sha256"], beam_names)
-        for filename in beam_names:
+        # The beam reference's arrays and figures, and the timestamped
+        # section, are asserted once recorded and populated on the first run
+        # that produces them.
+        changed = merge_file_hashes(recorded_entry["sha256"], entry["sha256"], beam_names + new_names)
+        for filename in beam_names + new_names:
+            if filename not in entry["devices"]:
+                continue
             if filename not in recorded_entry["devices"]:
                 recorded_entry["devices"][filename] = "cpu"
                 changed = True
+        if golden_voice.merge_recorded_fields(recorded_entry, entry):
+            changed = True
         provenance, section_changed = merge_beam_section(provenance, name, beam_entries)
         changed = changed or section_changed
         if changed:
             golden_voice.write_provenance(provenance_path, provenance)
-            print(f"recorded the beam reference hashes and figures for {name}")
+            print(f"recorded the beam and timestamped references for {name}")
         golden_voice.assert_no_drift(recorded_entry, entry)
         print(f"regeneration reproduced every recorded hash and figure for {name}")
     else:

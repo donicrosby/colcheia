@@ -1,6 +1,7 @@
 import io
 import json
 import math
+import subprocess
 import sys
 import tempfile
 import time
@@ -533,15 +534,18 @@ class BaselineServeReplyTests(unittest.TestCase):
     runner reads and the writer drops fails on the host."""
 
     # Replays recorded wire lines through a real stub process: the ready
-    # line first, then one reply per command until a stop.
+    # line first, then one reply per command until a stop. After the stop
+    # reply the stub stays alive for a while, so the service's close path
+    # reaches its kill command every time and the stand-in below ends it.
     _REPLAY_STUB = (
-        "import sys, json\n"
+        "import sys, json, time\n"
         "replies = json.loads(sys.argv[1])\n"
         "print(replies.pop(0), flush=True)\n"
         "for line in sys.stdin:\n"
         "    command = json.loads(line)\n"
         "    if command.get('operation') == 'stop':\n"
         "        print('{\"event\": \"stopped\"}', flush=True)\n"
+        "        time.sleep(5)\n"
         "        break\n"
         "    print(replies.pop(0), flush=True)\n"
     )
@@ -549,6 +553,7 @@ class BaselineServeReplyTests(unittest.TestCase):
     def setUp(self):
         self._raw_stack = []
         self._sysfs_stack = []
+        self.kills = []
         self.addCleanup(self._restore_runner_state)
 
     def _restore_runner_state(self):
@@ -580,15 +585,40 @@ class BaselineServeReplyTests(unittest.TestCase):
             serve(model, *args)
         return emitted
 
+    def _recording_kill(self, holder):
+        """A stand-in for the service's kill command.
+
+        It records what the cleanup asked for and ends the stub process, so a
+        test never reaches the real container command.
+        """
+
+        def kill(name):
+            self.kills.append(name)
+            service = holder.get("service")
+            if service is not None and service.process.poll() is None:
+                service.process.terminate()
+                try:
+                    service.process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    service.process.kill()
+                    service.process.wait(timeout=5)
+
+        return kill
+
     def feed_through_service(self, ready_record, reply_records):
         """Replay the emitted records' wire bytes through the runner's real
-        Service read path: one command per reply, as the runner consumes."""
+        Service read path: one command per reply, as the runner consumes. The
+        service is built with a recording kill command for its whole life,
+        cleanup included."""
         wire = [json.dumps(record, sort_keys=True) for record in (ready_record, *reply_records)]
+        holder = {}
         service = runner.Service(
             "stub-replay",
             process_command=[sys.executable, "-c", self._REPLAY_STUB, json.dumps(wire)],
             container_pid_read=lambda: 7,
+            kill_command=self._recording_kill(holder),
         )
+        holder["service"] = service
         self.addCleanup(self._close_service, service)
         return service
 
@@ -685,6 +715,31 @@ class BaselineServeReplyTests(unittest.TestCase):
                 {"event": "sample"},
                 runner.OWED_BASELINE_ENCODER_MEASURE_KEYS,
             )
+
+    def test_the_close_path_reaches_the_injected_kill_command_only(self):
+        baseline, _ = load_baseline()
+        model = FakeWhisperModel()
+        features = types.SimpleNamespace(shape=(128, 3000), dtype="float32")
+        emitted = self.drive_serve(
+            baseline,
+            baseline.serve_encoder,
+            model,
+            ({"operation": "measure", "batch": 1}, {"operation": "stop"}),
+            features,
+            "revision",
+        )
+        sample = next(event for event in emitted if event.get("event") == "sample")
+        with tempfile.TemporaryDirectory() as directory:
+            self.use_raw_directory(directory)
+            self.use_stub_sysfs(directory)
+            service = self.feed_through_service(emitted[0], [sample])
+            service.call("measure", 1)
+            # The stub stays alive after its stop reply, so close() reaches
+            # the kill command; the real binary must not be run.
+            with patch.object(runner.subprocess, "run") as run_mock:
+                service.close()
+            run_mock.assert_not_called()
+        self.assertEqual(self.kills, ["stub-replay"])
 
 
 if __name__ == "__main__":

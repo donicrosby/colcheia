@@ -35,13 +35,15 @@ with start, end and text.
 ### Requirement: The long-form path takes its options as explicit inputs
 
 The long-form entry point SHALL take the boundary machine's options, the
-window maximum and the decode length as explicit inputs with the library's
-defaults, and SHALL NOT condition one window's decode on another's text,
+window maximum and the decode length as explicit inputs; every default SHALL
+be the library's except the maximum-speech cut, which SHALL be thirty seconds
+because the engine builds no seek loop and the frontend refuses a window over
+thirty seconds. It SHALL NOT condition one window's decode on another's text,
 retry at other temperatures, or filter segments by confidence.
 
 #### Scenario: An overridden option reaches the machine
 - **WHEN** the entry point runs with a non-default minimum silence and window maximum
-- **THEN** the chunks and windows follow the overrides, and the defaults are the library's (threshold 0.5, minimum silence 2000 ms, speech pad 400 ms, no minimum speech length, window maximum thirty seconds)
+- **THEN** the chunks and windows follow the overrides, and the defaults are the library's (threshold 0.5, minimum silence 2000 ms, speech pad 400 ms, no minimum speech length, window maximum thirty seconds) except the maximum-speech cut, which is thirty seconds — the library's machine carries none, and the cut keeps an unbroken run under the frontend's thirty-second bound
 - Proved by: the host test `an_overridden_option_reaches_the_machine` in
   `crates/colcheia-whisper/src/long_form.rs`, varying both overrides.
 

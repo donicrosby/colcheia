@@ -35,8 +35,11 @@ restored times, and its transcript with sha256.
   expected recording-time segments), and `transcript.txt`; the window set
   holds besides `waveform_f32.npy`, `frontend_logmel_fp32.npy` and
   `frontend_logmel_fp64.npy` for the short-frontend comparison
-- Proved by: `golden/voice/` and `golden/PROVENANCE.json`; the extended
-  inventory check in `test_golden_voice.py` (planned; not built)
+- Proved by: `golden/voice/` and `golden/PROVENANCE.json`; the inventory test
+  `test_inventory_lists_the_committed_files_with_the_fixed_sizes` and the
+  committed-record test
+  `test_every_set_carries_the_timestamped_references_and_its_records` in
+  `test_golden_voice.py`
 
 #### Scenario: The derived arrays are asserted, not committed
 - **WHEN** a voice fixture is regenerated
@@ -99,8 +102,8 @@ equal length and exact equality.
 - **THEN** the synthetic set at the golden root is byte-identical and keeps
   every existing sub-test; the timestamped sub-test runs against the voice
   fixture sets, which carry its references
-- Proved by: `git diff` over `golden/` showing only additions under
-  `golden/voice/` and the provenance voice section (planned; not built)
+- Proved by: the `git diff` gate over `crates/colcheia-whisper/golden` showing
+  additions under `golden/voice/` and the provenance voice section only
 
 ### Requirement: The frontend comparison covers a short fixture's padding region
 

@@ -555,6 +555,16 @@ def container_command(name, image, batch_memory, command, candidate, autotune_lo
     return docker + [image] + baseline
 
 
+def docker_kill(name):
+    """Stop one of this runner's service containers.
+
+    The production kill command; a ``Service`` built over a stub process takes
+    a recording stand-in at construction instead, so a host test's cleanup
+    never reaches the real binary.
+    """
+    subprocess.run(["docker", "kill", name], capture_output=True, text=True)
+
+
 class Service:
     """One measurement service process and its line protocol.
 
@@ -569,12 +579,13 @@ class Service:
 
     def __init__(self, name, image=None, memory=None, candidate=False, autotune_log=False,
                  line="encoder", relative_mel="golden/mel_input_f16.npy",
-                 process_command=None, container_pid_read=None,
+                 process_command=None, container_pid_read=None, kill_command=None,
                  ready_deadline=600.0, call_deadline=1800.0, autotune_deadline=600.0):
         self.name = name
         self.ready_deadline = ready_deadline
         self.call_deadline = call_deadline
         self.autotune_deadline = autotune_deadline
+        self.kill_command = kill_command if kill_command is not None else docker_kill
         self._managed_container = process_command is None
         if process_command is None:
             command = container_command(name, image, memory, None, candidate, autotune_log, line, relative_mel)
@@ -622,7 +633,7 @@ class Service:
                 self.process.kill()
                 self.process.wait(timeout=5)
         if self._managed_container:
-            subprocess.run(["docker", "kill", self.name], capture_output=True, text=True)
+            self.kill_command(self.name)
         for pipe in (self.process.stdin, self.process.stdout, self.process.stderr):
             if pipe is not None:
                 pipe.close()
@@ -731,7 +742,7 @@ class Service:
                     errors.append(
                         f"rss={rss} (limit {rss_limit}) or GTT delta={delta} (limit {gtt_limit})"
                     )
-                    subprocess.run(["docker", "kill", self.name], capture_output=True, text=True)
+                    self.kill_command(self.name)
                     return
             except (OSError, StopIteration, ValueError):
                 return
@@ -747,7 +758,7 @@ class Service:
         except (BrokenPipeError, OSError):
             pass
         if self.process.poll() is None:
-            subprocess.run(["docker", "kill", self.name], capture_output=True, text=True)
+            self.kill_command(self.name)
         self.process.wait(timeout=30)
         self.stderr_thread.join(timeout=2)
 

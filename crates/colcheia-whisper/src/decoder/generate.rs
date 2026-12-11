@@ -858,9 +858,17 @@ pub struct TimestampedSegment {
 /// The times are `(token − timestamp_begin) × time_precision` in float64 with
 /// no rounding; the reference rounds only at its tokenizer's timestamp format.
 ///
+/// The sequence's first slice must open with a timestamp token: the time of a
+/// position is its distance from `timestamp_begin`, so a first slice token
+/// below `timestamp_begin` has no time and is refused rather than wrapping.
+/// This is unreachable through the decode this crate produces (the reference's
+/// first generated token is always a timestamp) but the function is public.
+///
 /// # Errors
 ///
-/// Returns the tokenizer's error when a segment's text cannot be decoded.
+/// Returns the tokenizer's error when a segment's text cannot be decoded, and
+/// an error naming the id and `timestamp_begin` when a slice position lies
+/// below `timestamp_begin`.
 pub fn build_timestamped_segments(
     generated: &[u32],
     timestamp_begin: u32,
@@ -868,6 +876,11 @@ pub fn build_timestamped_segments(
     window_length_timestamp_units: f64,
     tokenizer: &WhisperTokenizer,
 ) -> Result<Vec<TimestampedSegment>, String> {
+    let position = |id: u32| -> Result<f64, String> {
+        id.checked_sub(timestamp_begin)
+            .map(f64::from)
+            .ok_or_else(|| format!("timestamp id {id} is below timestamp_begin {timestamp_begin}"))
+    };
     let is_timestamp = |id: u32| id >= timestamp_begin;
     let single_timestamp_ending = generated.len() >= 2
         && !is_timestamp(generated[generated.len() - 2])
@@ -878,7 +891,7 @@ pub fn build_timestamped_segments(
 
     if boundaries.is_empty() {
         let last_timestamp_position = match generated.iter().rev().find(|&&id| is_timestamp(id)) {
-            Some(&id) if id != timestamp_begin => f64::from(id - timestamp_begin),
+            Some(&id) if id != timestamp_begin => position(id)?,
             _ => window_length_timestamp_units,
         };
         let tokens = generated.to_vec();
@@ -908,13 +921,13 @@ pub fn build_timestamped_segments(
         // past the final timestamp token, so every slice is non-empty; the
         // last slice of a non-single ending holds at least the closing pair.
         let slice = &generated[slice_start..slice_end];
-        let start_position = f64::from(slice[0] - timestamp_begin);
+        let start_position = position(slice[0])?;
         let end_index = if is_last_slice && !single_timestamp_ending {
             slice.len() - 2
         } else {
             slice.len() - 1
         };
-        let end_position = f64::from(slice[end_index] - timestamp_begin);
+        let end_position = position(slice[end_index])?;
         let tokens = slice.to_vec();
         let text = tokenizer.decode(&tokens)?;
         segments.push(TimestampedSegment {
@@ -2150,5 +2163,23 @@ mod tests {
         assert_eq!((segments[0].start, segments[0].end), (0.0, 30.0));
         assert_eq!(segments[0].tokens, vec![50_365]);
         assert_eq!(segments[0].text, "");
+    }
+
+    /// A sequence whose first slice opens with a text token has no time for
+    /// that position: `(token − timestamp_begin)` would wrap below zero, so the
+    /// builder refuses it by name instead. The sequence [text, 50365, 50365,
+    /// text] holds one consecutive pair at index 2, so the first slice
+    /// [0..3] starts at the text token 100.
+    #[test]
+    fn a_text_first_sequence_is_refused_by_name() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![100, 50_365, 50_365, 220];
+        let error = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect_err("a text-first slice is refused");
+
+        assert!(
+            error.contains("100") && error.contains("50365"),
+            "the error names the id and timestamp_begin: {error}"
+        );
     }
 }
