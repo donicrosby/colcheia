@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -14,14 +15,17 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, ExecutionObserver};
 use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
+use colcheia_voice_activity::{DetectorConfig, VoiceActivityDetector};
 use colcheia_whisper::attention_direct::{decline_count, ATTENTION_PATH};
 use colcheia_whisper::layernorm_direct::{
     decline_count as layernorm_decline_count, LAYERNORM_PATH,
 };
 use colcheia_whisper::{
     beam_decode, decode_transcript, greedy_decode_observed, greedy_decode_with_length,
-    load_decoder, load_encoder, EncoderBlockStage, EncoderStage, EncoderTimingEvent,
-    WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperModelConfig,
+    load_decoder, load_encoder, sha256_hex, transcribe_long_form_windows, EncoderBlockStage,
+    EncoderStage, EncoderTimingEvent, LongFormOptions, TranscribedSegment, TranscribedWindow,
+    WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperFrontend, WhisperModelConfig,
+    WhisperPreprocessorConfig,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
@@ -72,7 +76,11 @@ fn run() -> Result<(), String> {
                 decode_once_shot(&config)
             }
         }
-        _ => Err("usage: whisper-rtf <run|serve|decode|decode-serve>".to_owned()),
+        "long-form-serve" => {
+            let config = LongFormConfig::parse(&rest)?;
+            long_form_serve(&config)
+        }
+        _ => Err("usage: whisper-rtf <run|serve|decode|decode-serve|long-form-serve>".to_owned()),
     }
 }
 
@@ -717,7 +725,15 @@ struct Npy {
 }
 
 impl Npy {
+    /// Read the committed little-endian F16 fixture the encoder and decode
+    /// lines consume.
     fn load(path: &Path) -> Result<Self, String> {
+        Self::load_typed(path, "'<f2'", 2)
+    }
+
+    /// Read a `.npy` whose descriptor is `dtype` with `element_bytes` bytes an
+    /// element, in C order.
+    fn load_typed(path: &Path, dtype: &str, element_bytes: usize) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
         if bytes.len() < 10 || &bytes[..6] != b"\x93NUMPY" {
             return Err(format!("{} is not an npy file", path.display()));
@@ -736,9 +752,9 @@ impl Npy {
             .ok_or_else(|| "invalid npy header length".to_owned())?;
         let header = std::str::from_utf8(&bytes[header_offset..header_end])
             .map_err(|error| format!("invalid npy header text: {error}"))?;
-        if !header.contains("'<f2'") || !header.contains("'fortran_order': False") {
+        if !header.contains(dtype) || !header.contains("'fortran_order': False") {
             return Err(format!(
-                "expected C-order little-endian f16 input, got {header}"
+                "expected C-order little-endian {dtype} input, got {header}"
             ));
         }
         let shape = parse_shape(header)?;
@@ -747,7 +763,7 @@ impl Npy {
             .iter()
             .try_fold(1usize, |count, dim| count.checked_mul(*dim))
             .ok_or_else(|| "npy shape overflows usize".to_owned())?;
-        if elements.checked_mul(2) != Some(payload.len()) {
+        if elements.checked_mul(element_bytes) != Some(payload.len()) {
             return Err("npy payload byte count does not match shape".to_owned());
         }
         Ok(Self {
@@ -765,6 +781,23 @@ impl Npy {
                 self.shape
             ))
         }
+    }
+
+    /// The count along a `(1, N)` waveform's sample axis.
+    fn expect_waveform_shape(&self) -> Result<usize, String> {
+        match self.shape.as_slice() {
+            [1, count] => Ok(*count),
+            other => Err(format!("expected waveform shape [1, N], got {other:?}")),
+        }
+    }
+
+    /// The payload as little-endian f32 values.
+    fn f32_values(&self) -> Result<Vec<f32>, String> {
+        let (words, remainder) = self.bytes.as_chunks::<4>();
+        if !remainder.is_empty() {
+            return Err("the npy payload is not whole f32 values".to_owned());
+        }
+        Ok(words.iter().map(|word| f32::from_le_bytes(*word)).collect())
     }
 }
 
@@ -1297,6 +1330,388 @@ fn decode_serve(config: &DecodeConfig) -> Result<(), String> {
     }
 }
 
+// --- Long-form line -------------------------------------------------------
+
+/// The detector weights file's variable, shared with the `long-form`
+/// conformance sub-test.
+const DETECTOR_WEIGHTS_VARIABLE: &str = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
+
+/// The waveform file's variable: a `(1, N)` little-endian f32 `.npy`.
+const LONG_FORM_WAVEFORM_VARIABLE: &str = "WHISPER_LONG_FORM_WAVEFORM";
+
+/// The long-form line's command-line inputs: none.
+#[derive(Debug)]
+struct LongFormConfig;
+
+impl LongFormConfig {
+    /// The mode takes no arguments; any argument is refused by name.
+    fn parse(args: &[String]) -> Result<Self, String> {
+        match args {
+            [] => Ok(Self),
+            other => Err(format!("long-form-serve takes no arguments, got {other:?}")),
+        }
+    }
+}
+
+/// One `measure` reply on the long-form line: the composition's wall clock,
+/// its windows' generated ids and stop reasons, and the segments it produced.
+#[derive(Clone)]
+struct LongFormSample {
+    elapsed_seconds: f64,
+    windows: usize,
+    generated: usize,
+    stops: Vec<&'static str>,
+    segments: Vec<TranscribedSegment>,
+}
+
+impl LongFormSample {
+    /// Build the reply from the composition's windows: the generated count is
+    /// every window's post-prefix ids summed, each stop reason is the window's
+    /// own, and the segments are the windows' segments in recording order.
+    fn from_windows(
+        elapsed_seconds: f64,
+        windows: &[TranscribedWindow],
+        eos_token_id: u32,
+        prefix_length: usize,
+        max_length: usize,
+    ) -> Self {
+        let mut stops = Vec::with_capacity(windows.len());
+        let mut generated = 0usize;
+        let mut segments = Vec::new();
+        for window in windows {
+            generated += window.ids.len();
+            stops.push(if window.ids.last() == Some(&eos_token_id) {
+                "eos"
+            } else if prefix_length + window.ids.len() == max_length {
+                "max_length"
+            } else {
+                "other"
+            });
+            segments.extend(window.segments.iter().cloned());
+        }
+        Self {
+            elapsed_seconds,
+            windows: windows.len(),
+            generated,
+            stops,
+            segments,
+        }
+    }
+
+    fn json(&self) -> String {
+        // serde_json serializes a non-finite float as null; a line the runner
+        // reads as a number is refused instead of emitted truncated.
+        let finite = self.elapsed_seconds.is_finite()
+            && self
+                .segments
+                .iter()
+                .all(|segment| segment.start.is_finite() && segment.end.is_finite());
+        if !finite {
+            return "{\"event\":\"error\",\"message\":\"sample serialization failed\"}".to_owned();
+        }
+        let stops = self
+            .stops
+            .iter()
+            .map(|stop| json_string(stop))
+            .collect::<Vec<_>>()
+            .join(",");
+        let segments = self
+            .segments
+            .iter()
+            .map(|segment| {
+                format!(
+                    "{{\"start\":{:?},\"end\":{:?},\"text\":{}}}",
+                    segment.start,
+                    segment.end,
+                    json_string(&segment.text)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{{\"event\":\"sample\",\"elapsed_seconds\":{:?},\"windows\":{},\"generated\":{},\"stop\":[{stops}],\"segments\":[{segments}]}}",
+            self.elapsed_seconds, self.windows, self.generated,
+        )
+    }
+}
+
+/// The long-form line's ready record: the engine's userspace, the two input
+/// files' hashes and the options the run carries.
+struct LongFormReady {
+    device: String,
+    userspace: String,
+    detector_weights_sha256: String,
+    waveform_sha256: String,
+    options: LongFormOptions,
+}
+
+impl LongFormReady {
+    fn json(&self) -> String {
+        let neg_threshold = self
+            .options
+            .boundary
+            .neg_threshold
+            .map_or_else(|| "null".to_owned(), |value| value.to_string());
+        let decode_length = self
+            .options
+            .decode_length
+            .map_or_else(|| "null".to_owned(), |value| value.to_string());
+        format!(
+            "{{\"event\":\"ready\",\"device\":{},\"userspace\":{},\"detector_weights_sha256\":{},\"waveform_sha256\":{},\"options\":{{\"max_window_seconds\":{:?},\"decode_length\":{decode_length},\"boundary\":{{\"threshold\":{:?},\"neg_threshold\":{neg_threshold},\"min_speech_duration_ms\":{},\"max_speech_duration_s\":{:?},\"min_silence_duration_ms\":{},\"speech_pad_ms\":{}}}}}}}",
+            json_string(&self.device),
+            json_string(&self.userspace),
+            json_string(&self.detector_weights_sha256),
+            json_string(&self.waveform_sha256),
+            self.options.max_window_seconds,
+            self.options.boundary.threshold,
+            self.options.boundary.min_speech_duration_ms,
+            self.options.boundary.max_speech_duration_s,
+            self.options.boundary.min_silence_duration_ms,
+            self.options.boundary.speech_pad_ms,
+        )
+    }
+}
+
+/// One measured long-form composition, as the serve loop sees it.
+trait LongFormComposition {
+    fn measure(&mut self) -> Result<LongFormSample, String>;
+}
+
+/// The long-form line's command loop: the decode line's protocol with the
+/// composition supplied as an argument, so the loop is host-testable with a
+/// stand-in.
+fn long_form_serve_loop<C, R, W>(
+    ready: &str,
+    composition: &mut C,
+    commands: &mut R,
+    out: &mut W,
+) -> Result<(), String>
+where
+    C: LongFormComposition,
+    R: BufRead,
+    W: Write,
+{
+    writeln!(out, "{ready}").map_err(|error| format!("write ready: {error}"))?;
+    out.flush()
+        .map_err(|error| format!("flush stdout: {error}"))?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if commands
+            .read_line(&mut line)
+            .map_err(|error| format!("read command: {error}"))?
+            == 0
+        {
+            return Ok(());
+        }
+        let command: serde_json::Value =
+            serde_json::from_str(&line).map_err(|error| format!("parse command: {error}"))?;
+        let operation = command
+            .get("operation")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "command missing operation".to_owned())?;
+        match operation {
+            "stop" => {
+                writeln!(out, "{{\"event\":\"stopped\"}}")
+                    .map_err(|error| format!("write reply: {error}"))?;
+                out.flush()
+                    .map_err(|error| format!("flush stdout: {error}"))?;
+                return Ok(());
+            }
+            "warmup" => {
+                for _ in 0..WARMUPS {
+                    let _ = composition.measure()?;
+                }
+                writeln!(out, "{{\"event\":\"warmed\",\"calls\":{WARMUPS}}}")
+                    .map_err(|error| format!("write reply: {error}"))?;
+            }
+            "measure" => {
+                writeln!(out, "{}", composition.measure()?.json())
+                    .map_err(|error| format!("write reply: {error}"))?;
+            }
+            other => return Err(format!("unsupported operation {other}")),
+        }
+        out.flush()
+            .map_err(|error| format!("flush stdout: {error}"))?;
+    }
+}
+
+/// The real composition: the detector, the frontend, the encoder and the
+/// timestamped greedy loop, loaded once and measured through the one public
+/// long-form entry point.
+struct LongFormRunner {
+    detector: VoiceActivityDetector,
+    encoder: WhisperEncoder,
+    decoder: WhisperDecoder,
+    frontend: WhisperFrontend,
+    record: WhisperCheckpointConfig,
+    samples: Vec<f32>,
+    client: cubecl::client::Client,
+    #[allow(dead_code)]
+    device: Device,
+}
+
+impl LongFormRunner {
+    /// Load the line's inputs and the engines, then the ready record.
+    ///
+    /// Every input is read and every file hashed before the device opens, so
+    /// a missing variable or an unreadable file refuses by name first.
+    fn load() -> Result<(Self, LongFormReady), String> {
+        let checkpoint = env::var_os("WHISPER_CHECKPOINT")
+            .map(PathBuf::from)
+            .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
+        let waveform_path =
+            env::var_os(LONG_FORM_WAVEFORM_VARIABLE)
+                .map(PathBuf::from)
+                .ok_or_else(|| {
+                    format!(
+                        "set {LONG_FORM_WAVEFORM_VARIABLE} to the fixture's (1, N) little-endian f32 .npy waveform"
+                    )
+                })?;
+        let weights_path = env::var_os(DETECTOR_WEIGHTS_VARIABLE)
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                format!("set {DETECTOR_WEIGHTS_VARIABLE} to the detector's weights file")
+            })?;
+        let record = WhisperCheckpointConfig::from_checkpoint_dir(&checkpoint)
+            .map_err(|error| error.to_string())?;
+        let preprocessor = WhisperPreprocessorConfig::from_checkpoint_dir(&checkpoint)
+            .map_err(|error| error.to_string())?;
+        let waveform = Npy::load_typed(&waveform_path, "'<f4'", 4)?;
+        let sample_count = waveform.expect_waveform_shape()?;
+        let samples = waveform.f32_values()?;
+        if samples.len() != sample_count {
+            return Err("the waveform's sample count and payload disagree".to_owned());
+        }
+        let detector_weights_sha256 = sha256_file(&weights_path)?;
+        let waveform_sha256 = sha256_hex(&waveform.bytes);
+        let userspace = engine_userspace()?;
+
+        let device = Device::rocm(0);
+        let detector =
+            VoiceActivityDetector::from_file(&weights_path, &device, &DetectorConfig::default())
+                .map_err(|error| error.to_string())?;
+        let model_file = checkpoint.join(DEFAULT_CHECKPOINT);
+        let encoder =
+            load_encoder(&model_file, &device, &record.model).map_err(|error| error.to_string())?;
+        let decoder =
+            load_decoder(&model_file, &device, &record.model).map_err(|error| error.to_string())?;
+        let frontend = WhisperFrontend::new(&device, &record.model, &preprocessor)
+            .map_err(|error| error.to_string())?;
+        let cube_device = CubeDevice::rocm(0).map_err(|error| error.to_string())?;
+        let client = cube_device.client();
+        let ready = LongFormReady {
+            device: client.name().to_owned(),
+            userspace,
+            detector_weights_sha256,
+            waveform_sha256,
+            options: LongFormOptions::default(),
+        };
+        Ok((
+            Self {
+                detector,
+                encoder,
+                decoder,
+                frontend,
+                record,
+                samples,
+                client,
+                device,
+            },
+            ready,
+        ))
+    }
+}
+
+impl LongFormComposition for LongFormRunner {
+    fn measure(&mut self) -> Result<LongFormSample, String> {
+        let options = LongFormOptions::default();
+        let max_length = options
+            .decode_length
+            .unwrap_or(self.record.generation.max_length as usize);
+        let prefix_length = self
+            .record
+            .generation
+            .timestamped_prefix()
+            .map_err(|error| error.to_string())?
+            .len();
+        sync(&self.client)?;
+        let started = Instant::now();
+        let windows = transcribe_long_form_windows(
+            &mut self.detector,
+            &self.encoder,
+            &self.decoder,
+            &self.frontend,
+            &self.record,
+            &self.samples,
+            options,
+        )
+        .map_err(|error| error.to_string())?;
+        sync(&self.client)?;
+        let elapsed_seconds = started.elapsed().as_secs_f64();
+        Ok(LongFormSample::from_windows(
+            elapsed_seconds,
+            &windows,
+            self.record.generation.eos_token_id,
+            prefix_length,
+            max_length,
+        ))
+    }
+}
+
+/// The stdin-driven long-form line the guarded runner interleaves with the
+/// baseline.
+fn long_form_serve(_config: &LongFormConfig) -> Result<(), String> {
+    use std::io;
+
+    let (mut runner, ready) = LongFormRunner::load()?;
+    let mut commands = io::stdin().lock();
+    let mut out = io::stdout();
+    long_form_serve_loop(&ready.json(), &mut runner, &mut commands, &mut out)
+}
+
+/// The file's sha256, read whole.
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    Ok(sha256_hex(&bytes))
+}
+
+/// The HIP runtime the engine loads, read from the toolkit its loader path
+/// points into — the first `LD_LIBRARY_PATH` entry whose toolkit carries
+/// `bin/hipconfig`, the same read the runner makes inside the same container.
+fn engine_userspace() -> Result<String, String> {
+    let loader = env::var_os("LD_LIBRARY_PATH")
+        .ok_or("set LD_LIBRARY_PATH to the engine's ROCm userspace library directory")?;
+    let loader = loader.to_string_lossy();
+    let hipconfig = loader
+        .split(':')
+        .filter(|entry| !entry.is_empty())
+        .find_map(|entry| {
+            let candidate = Path::new(entry).parent()?.join("bin").join("hipconfig");
+            candidate.is_file().then_some(candidate)
+        })
+        .ok_or_else(|| {
+            format!("no toolkit hipconfig is reachable through LD_LIBRARY_PATH {loader}")
+        })?;
+    let output = std::process::Command::new(&hipconfig)
+        .arg("--version")
+        .output()
+        .map_err(|error| format!("run {}: {error}", hipconfig.display()))?;
+    if !output.status.success() {
+        return Err(format!(
+            "{} --version exited with {}",
+            hipconfig.display(),
+            output.status
+        ));
+    }
+    let reported = String::from_utf8_lossy(&output.stdout);
+    let reported = reported.trim();
+    if reported.is_empty() {
+        return Err(format!("{} --version printed nothing", hipconfig.display()));
+    }
+    Ok(reported.split('-').next().unwrap_or(reported).to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1741,5 +2156,294 @@ mod tests {
             serialized.as_bytes(),
             include_bytes!("../../scripts/tests/candidate_breakdown_reply.json")
         );
+    }
+
+    // --- Long-form line ---------------------------------------------------
+
+    /// A `.npy` v1 file with a `(1, N)` little-endian f32 array, as the
+    /// fixture's waveform is written.
+    fn waveform_npy(values: &[f32]) -> Vec<u8> {
+        let mut header = format!(
+            "{{'descr': '<f4', 'fortran_order': False, 'shape': (1, {}), }}",
+            values.len()
+        );
+        while (10 + header.len() + 1) % 64 != 0 {
+            header.push(' ');
+        }
+        header.push('\n');
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"\x93NUMPY");
+        bytes.push(1);
+        bytes.push(0);
+        bytes.extend_from_slice(&(header.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(header.as_bytes());
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn waveform_npy_reads_its_shape_values_and_data_bytes() {
+        let directory = std::env::temp_dir().join(format!(
+            "whisper-rtf-waveform-{}-{}",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test").len()
+        ));
+        fs::create_dir_all(&directory).expect("the scratch directory is created");
+        let path = directory.join("waveform.npy");
+        let values = [0.0_f32, 0.5, -1.25];
+        let bytes = waveform_npy(&values);
+        fs::write(&path, &bytes).expect("the waveform is written");
+        let npy = Npy::load_typed(&path, "'<f4'", 4).expect("the waveform reads");
+        assert_eq!(npy.expect_waveform_shape().expect("one row"), 3);
+        assert_eq!(npy.f32_values().expect("f32 values"), values);
+        assert_eq!(npy.bytes.len(), 12);
+        fs::remove_dir_all(&directory).expect("the scratch directory is removed");
+    }
+
+    #[test]
+    fn long_form_ready_names_the_userspace_hashes_and_every_option() {
+        let ready = LongFormReady {
+            device: "hip".to_owned(),
+            userspace: "7.13.99004".to_owned(),
+            detector_weights_sha256:
+                "9f0c7a2d4b8e1f6a3c5d9e2b7a4f8c1d6e3b9a2f5c8d1e4b7a0f3c6d9e2b5a8f".to_owned(),
+            waveform_sha256: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"
+                .to_owned(),
+            options: LongFormOptions::default(),
+        };
+        let json: serde_json::Value =
+            serde_json::from_str(&ready.json()).expect("the ready record is JSON");
+        assert_eq!(json["event"], "ready");
+        assert_eq!(json["device"], "hip");
+        assert_eq!(json["userspace"], "7.13.99004");
+        assert_eq!(
+            json["detector_weights_sha256"],
+            "9f0c7a2d4b8e1f6a3c5d9e2b7a4f8c1d6e3b9a2f5c8d1e4b7a0f3c6d9e2b5a8f"
+        );
+        assert_eq!(
+            json["waveform_sha256"],
+            "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"
+        );
+        assert_eq!(
+            json["options"]["max_window_seconds"],
+            serde_json::json!(30.0)
+        );
+        assert_eq!(json["options"]["decode_length"], serde_json::Value::Null);
+        assert_eq!(
+            json["options"]["boundary"]["threshold"],
+            serde_json::json!(0.5)
+        );
+        assert_eq!(
+            json["options"]["boundary"]["neg_threshold"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            json["options"]["boundary"]["min_speech_duration_ms"],
+            serde_json::json!(0)
+        );
+        assert_eq!(
+            json["options"]["boundary"]["max_speech_duration_s"],
+            serde_json::json!(30.0)
+        );
+        assert_eq!(
+            json["options"]["boundary"]["min_silence_duration_ms"],
+            serde_json::json!(2000)
+        );
+        assert_eq!(
+            json["options"]["boundary"]["speech_pad_ms"],
+            serde_json::json!(400)
+        );
+        let serialized = format!("{}\n", ready.json());
+        assert_eq!(
+            serialized.as_bytes(),
+            include_bytes!("../../scripts/tests/candidate_long_form_ready.json")
+        );
+    }
+
+    fn long_form_window(ids: Vec<u32>, segments: Vec<TranscribedSegment>) -> TranscribedWindow {
+        TranscribedWindow {
+            index: 0,
+            chunks: Vec::new(),
+            audio_samples: 0,
+            ids,
+            segments,
+        }
+    }
+
+    #[test]
+    fn long_form_sample_counts_windows_ids_and_stops() {
+        let windows = vec![
+            long_form_window(
+                vec![1, 2, 50_257],
+                vec![TranscribedSegment {
+                    start: 0.0,
+                    end: 1.0,
+                    text: "a".to_owned(),
+                }],
+            ),
+            long_form_window(vec![0; 445], Vec::new()),
+            long_form_window(
+                vec![7],
+                vec![TranscribedSegment {
+                    start: 1.0,
+                    end: 1.5,
+                    text: "b".to_owned(),
+                }],
+            ),
+        ];
+        let sample = LongFormSample::from_windows(0.5, &windows, 50_257, 3, 448);
+        assert_eq!(sample.windows, 3);
+        assert_eq!(sample.generated, 449);
+        assert_eq!(sample.stops, vec!["eos", "max_length", "other"]);
+        assert_eq!(sample.segments.len(), 2);
+        let json: serde_json::Value =
+            serde_json::from_str(&sample.json()).expect("the sample is JSON");
+        assert_eq!(json["event"], "sample");
+        assert_eq!(json["elapsed_seconds"], serde_json::json!(0.5));
+        assert_eq!(json["windows"], serde_json::json!(3));
+        assert_eq!(json["generated"], serde_json::json!(449));
+        assert_eq!(
+            json["stop"],
+            serde_json::json!(["eos", "max_length", "other"])
+        );
+        assert_eq!(json["segments"][0]["text"], "a");
+        assert_eq!(json["segments"][1]["start"], serde_json::json!(1.0));
+    }
+
+    #[test]
+    fn long_form_sample_pins_its_committed_wire_line() {
+        let sample = LongFormSample {
+            elapsed_seconds: 0.75,
+            windows: 2,
+            generated: 6,
+            stops: vec!["eos", "eos"],
+            segments: vec![
+                TranscribedSegment {
+                    start: 0.0,
+                    end: 1.25,
+                    text: "Hello world".to_owned(),
+                },
+                TranscribedSegment {
+                    start: 1.25,
+                    end: 2.5,
+                    text: " 't".to_owned(),
+                },
+            ],
+        };
+        let serialized = format!("{}\n", sample.json());
+        assert_eq!(
+            serialized.as_bytes(),
+            include_bytes!("../../scripts/tests/candidate_long_form_sample.json")
+        );
+    }
+
+    #[test]
+    fn long_form_sample_refuses_a_non_finite_segment_time() {
+        let sample = LongFormSample {
+            elapsed_seconds: 0.5,
+            windows: 1,
+            generated: 1,
+            stops: vec!["other"],
+            segments: vec![TranscribedSegment {
+                start: f64::NAN,
+                end: 1.0,
+                text: "x".to_owned(),
+            }],
+        };
+        assert_eq!(
+            sample.json(),
+            "{\"event\":\"error\",\"message\":\"sample serialization failed\"}"
+        );
+    }
+
+    struct StandInComposition {
+        calls: usize,
+        sample: LongFormSample,
+    }
+
+    impl LongFormComposition for StandInComposition {
+        fn measure(&mut self) -> Result<LongFormSample, String> {
+            self.calls += 1;
+            Ok(self.sample.clone())
+        }
+    }
+
+    fn stand_in_composition() -> StandInComposition {
+        StandInComposition {
+            calls: 0,
+            sample: LongFormSample {
+                elapsed_seconds: 0.5,
+                windows: 1,
+                generated: 2,
+                stops: vec!["eos"],
+                segments: vec![TranscribedSegment {
+                    start: 0.0,
+                    end: 1.0,
+                    text: "a".to_owned(),
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn long_form_serve_loop_answers_warmup_measure_and_stop() {
+        let mut composition = stand_in_composition();
+        let mut commands = std::io::Cursor::new(
+            "{\"operation\":\"warmup\"}\n{\"operation\":\"measure\"}\n{\"operation\":\"stop\"}\n",
+        );
+        let mut out = Vec::new();
+        long_form_serve_loop(
+            "{\"event\":\"ready\"}",
+            &mut composition,
+            &mut commands,
+            &mut out,
+        )
+        .expect("the loop runs");
+        let text = String::from_utf8(out).expect("the loop writes UTF-8");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "{\"event\":\"ready\"}", "the ready line first");
+        assert_eq!(lines[1], "{\"event\":\"warmed\",\"calls\":10}");
+        assert_eq!(lines[2], composition.sample.json());
+        assert_eq!(lines[3], "{\"event\":\"stopped\"}");
+        assert_eq!(composition.calls, 11, "ten warm-ups and one measure");
+    }
+
+    #[test]
+    fn long_form_serve_loop_refuses_an_unknown_operation() {
+        let mut composition = stand_in_composition();
+        let mut commands = std::io::Cursor::new("{\"operation\":\"diagnostic\"}\n");
+        let mut out = Vec::new();
+        let error = long_form_serve_loop(
+            "{\"event\":\"ready\"}",
+            &mut composition,
+            &mut commands,
+            &mut out,
+        )
+        .expect_err("an unknown operation is refused");
+        assert!(error.contains("unsupported operation diagnostic"));
+        assert_eq!(composition.calls, 0);
+    }
+
+    #[test]
+    fn long_form_config_takes_no_arguments() {
+        assert!(LongFormConfig::parse(&[]).is_ok());
+        let args = vec!["--checkpoint".to_owned(), "checkpoint".to_owned()];
+        let error = LongFormConfig::parse(&args).expect_err("extra arguments are refused");
+        assert!(error.contains("takes no arguments"));
+    }
+
+    /// The userspace read addresses the toolkit the loader path points into;
+    /// it needs the pinned image's ROCm install, so it runs only there.
+    #[test]
+    #[ignore = "reads the container's ROCm toolkit through LD_LIBRARY_PATH; run in the pinned build image"]
+    fn engine_userspace_reads_the_loader_toolkits_hipconfig() {
+        let version = engine_userspace().expect("the loader toolkit reports its version");
+        assert!(
+            version.chars().next().is_some_and(|c| c.is_ascii_digit()),
+            "the reported version starts with a digit: {version}"
+        );
+        println!("engine userspace {version}");
     }
 }
