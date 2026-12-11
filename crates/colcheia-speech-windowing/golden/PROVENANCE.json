@@ -1,0 +1,855 @@
+{
+  "bundled_asset_sha256": "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",
+  "generated_on": "2026-12-11",
+  "human_clip": {
+    "archived_probe_chunks": [
+      [
+        3328,
+        397600
+      ]
+    ],
+    "archived_probe_window_samples": 394272,
+    "detector_dump": {
+      "bitwise_equal": true,
+      "frames": 777,
+      "max_abs_diff": null,
+      "sha256": "7f6f19c327151c4bc3b00eb1a6c607eb9c60ae90b68aad72b3be4726114f8512"
+    },
+    "matches_archived_probe": true
+  },
+  "image_digest": "sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e",
+  "inputs": {
+    "human-clip": {
+      "audio_copy": {
+        "bytes": 500040,
+        "name": "audio/human-clip.flac",
+        "sha256": "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079"
+      },
+      "chunks": [
+        [
+          3328,
+          397600
+        ]
+      ],
+      "frames": 777,
+      "probability_dump": "probabilities/human-clip.f32",
+      "probability_dump_sha256": "7f6f19c327151c4bc3b00eb1a6c607eb9c60ae90b68aad72b3be4726114f8512",
+      "role": "the committed human voice fixture, decoded at 16000 Hz",
+      "samples": 397600,
+      "waveform_bytes": 1590400,
+      "waveform_sha256": "385b7e864d55662632a089328df6cf78b8b1b79607f957187ceb4a9e3c8b40c1"
+    },
+    "maximum-speech-cut": {
+      "chunks": [
+        [
+          3328,
+          77056
+        ],
+        [
+          77056,
+          144640
+        ],
+        [
+          144640,
+          183808
+        ],
+        [
+          183808,
+          253184
+        ],
+        [
+          253184,
+          302848
+        ],
+        [
+          302848,
+          372480
+        ],
+        [
+          372480,
+          397600
+        ]
+      ],
+      "frames": 777,
+      "probability_dump": "probabilities/maximum-speech-cut.f32",
+      "probability_dump_sha256": "7f6f19c327151c4bc3b00eb1a6c607eb9c60ae90b68aad72b3be4726114f8512",
+      "role": "the human clip with a 5.0 s maximum speech duration",
+      "samples": 397600,
+      "waveform_bytes": 1590400,
+      "waveform_sha256": "385b7e864d55662632a089328df6cf78b8b1b79607f957187ceb4a9e3c8b40c1"
+    },
+    "multi-window": {
+      "chunks": [
+        [
+          3328,
+          396544
+        ],
+        [
+          449280,
+          843200
+        ]
+      ],
+      "frames": 1647,
+      "probability_dump": "probabilities/multi-window.f32",
+      "probability_dump_sha256": "d90b372bcb2579b575806a18520c4591e387424fb81a7848c4cd673fa2005a4c",
+      "role": "the human clip, 48000 samples of zeros, the human clip",
+      "samples": 843200,
+      "waveform_bytes": 3372800,
+      "waveform_sha256": "7ad024d793582147f903d727a399f15f4bb0421cb4cb8b5c9972de06ddfe6c1a"
+    },
+    "multiple-of-512": {
+      "chunks": [
+        [
+          3328,
+          397312
+        ]
+      ],
+      "frames": 777,
+      "probability_dump": "probabilities/multiple-of-512.f32",
+      "probability_dump_sha256": "97c226d81c0498aa8d25ec24182b10d2bf86c8139e81b26e692cc26f8d37840c",
+      "role": "the human clip truncated to 397312 samples (776 whole frames)",
+      "samples": 397312,
+      "waveform_bytes": 1589248,
+      "waveform_sha256": "059c43a3557d7577b2e34d420ea830ec22277ee5ce69c3624fe3055407d10024"
+    },
+    "no-speech": {
+      "chunks": [],
+      "frames": 313,
+      "probability_dump": "probabilities/no-speech.f32",
+      "probability_dump_sha256": "724b7a97811aca54850996c96aedc61aa82bf338edadf86cc8baeb4885bfa908",
+      "role": "10.0 s of zeros",
+      "samples": 160000,
+      "waveform_bytes": 640000,
+      "waveform_sha256": "3d00ed86b663cd1b8ac82b105257cd109412f92dca442048532439f920a7f645"
+    },
+    "pad-merge": {
+      "chunks": [
+        [
+          3328,
+          203264
+        ],
+        [
+          203264,
+          402688
+        ]
+      ],
+      "frames": 790,
+      "probability_dump": "probabilities/pad-merge.f32",
+      "probability_dump_sha256": "ac3d65565ad3d9c5e7375e01c30e32922bbef0c9809a8537f2aec99c9cd891ef",
+      "role": "the human clip with 6400 zeros inserted at sample 200000",
+      "samples": 404000,
+      "waveform_bytes": 1616000,
+      "waveform_sha256": "6afa22b9460e68f9fc4411aef8b98ed16faea2746f0911bda3d73b0746eba829"
+    },
+    "synthesized-passage": {
+      "audio_copy": {
+        "bytes": 1034108,
+        "name": "audio/synthesized-passage.wav",
+        "sha256": "c487919cc88cfa5973a8c9e55d7c813b5c0ab21aa34ec833844ed35ce2e68478"
+      },
+      "chunks": [
+        [
+          0,
+          344677
+        ]
+      ],
+      "frames": 674,
+      "probability_dump": "probabilities/synthesized-passage.f32",
+      "probability_dump_sha256": "04b128f9d19eea385ff8743b8e9ec56ceae6a583984ee526982f885335149bce",
+      "role": "the committed synthesized-passage fixture, decoded at 16000 Hz",
+      "samples": 344677,
+      "waveform_bytes": 1378708,
+      "waveform_sha256": "3fbc1d5d9443ef56cb570951a6c4cbc61c15adc1c289bf2983a5af7ff300f133"
+    },
+    "window-cut": {
+      "audio_copy": {
+        "bytes": 116163,
+        "name": "audio/window-cut.flac",
+        "sha256": "1bc8816f9b4f73c3c915193280f3905590cc01a20393924a37553d4057e17bbe"
+      },
+      "chunks": [
+        [
+          0,
+          96000
+        ]
+      ],
+      "frames": 188,
+      "probability_dump": "probabilities/window-cut.f32",
+      "probability_dump_sha256": "882fd314ea7d766ad3e68c92be0267053eb5cfeea83f1456a8fcbc75598e5d09",
+      "role": "the committed window-cut voice fixture, decoded at 16000 Hz",
+      "samples": 96000,
+      "waveform_bytes": 384000,
+      "waveform_sha256": "4973c701b022cae50a0fe83501842ec66c136d8aaa3f7bf1eaae2070ad487a40"
+    }
+  },
+  "interpreter": "3.12.16",
+  "library": {
+    "defaults_from": "the standard transcription entry point's plain default options: the voice-activity filter is on and no parameters are passed, so threshold 0.5, the negative threshold by its rule, no minimum speech, no maximum-speech cut, 2000 ms minimum silence and 400 ms speech pad; not the batched pipeline, which overrides the minimum silence to 160 ms and the maximum speech to its chunk length",
+    "pin": "tag v1.2.1, commit 65882eee9f5cdbeeb2d877f1131d48cf241b327d",
+    "role": "the speed baseline's speech-timestamp library",
+    "sources": [
+      {
+        "file": "vad.py",
+        "sha256": "37a9c774aefdd3162d936b896c8dcf5571b2ed938d65bffecfd631770049a18d"
+      },
+      {
+        "file": "transcribe.py",
+        "sha256": "5d5ffb00018561d3d529b2c72e1d9f5fff055bea725f3cccc7c6c67f5cc8ffe4"
+      }
+    ],
+    "version": "1.2.1"
+  },
+  "numpy": "2.5.4",
+  "onnxruntime": "1.31.0",
+  "records": {
+    "audio/human-clip.flac": {
+      "bytes": 500040,
+      "sha256": "3c2a567579ba2887aceba70a639f5ef78fbd75e896c4ee1f1af417697ceb9079"
+    },
+    "audio/synthesized-passage.wav": {
+      "bytes": 1034108,
+      "sha256": "c487919cc88cfa5973a8c9e55d7c813b5c0ab21aa34ec833844ed35ce2e68478"
+    },
+    "audio/window-cut.flac": {
+      "bytes": 116163,
+      "sha256": "1bc8816f9b4f73c3c915193280f3905590cc01a20393924a37553d4057e17bbe"
+    },
+    "chunks/human-clip.txt": {
+      "bytes": 12,
+      "sha256": "18ef0621763c77e261bd2bc8acb0875999297c083c26d1f46d1d06f906b87d60"
+    },
+    "chunks/maximum-speech-cut.txt": {
+      "bytes": 94,
+      "sha256": "032932663adb127fac78442ba570580925b7b9ed043deb5b3445d2f1e7e174e3"
+    },
+    "chunks/multi-window.txt": {
+      "bytes": 26,
+      "sha256": "40fb8c1451e4da40952c93d34f9fbdeabf96b48206913070a5aa72550418d1d6"
+    },
+    "chunks/multiple-of-512.txt": {
+      "bytes": 12,
+      "sha256": "e3c21931a2127fba36c459fa9f682720ff5344dbce4ca61ea63b8f1aa754723e"
+    },
+    "chunks/no-speech.txt": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "chunks/pad-merge.txt": {
+      "bytes": 26,
+      "sha256": "d20cdb36c3509f9cdb802aa174ba7028323130783f2680380830e67480dfa07b"
+    },
+    "chunks/synthesized-passage.txt": {
+      "bytes": 9,
+      "sha256": "44af2912f15dbd8d09194f51d08e00fdfb07c351ec931fa8ce7eeb6458036fb3"
+    },
+    "chunks/window-cut.txt": {
+      "bytes": 8,
+      "sha256": "15d6fdeaf1dd924d6a03d10b516d7c4989dd2322f2c4682203722a082d9bc876"
+    },
+    "inputs.txt": {
+      "bytes": 1384,
+      "sha256": "0d0ad2f7e25feacf2ba8ae320773ea3df16705535e591008ac12c12d279fd525"
+    },
+    "inputs/human-clip.f32": {
+      "bytes": 1590400,
+      "sha256": "385b7e864d55662632a089328df6cf78b8b1b79607f957187ceb4a9e3c8b40c1"
+    },
+    "inputs/maximum-speech-cut.f32": {
+      "bytes": 1590400,
+      "sha256": "385b7e864d55662632a089328df6cf78b8b1b79607f957187ceb4a9e3c8b40c1"
+    },
+    "inputs/multi-window.f32": {
+      "bytes": 3372800,
+      "sha256": "7ad024d793582147f903d727a399f15f4bb0421cb4cb8b5c9972de06ddfe6c1a"
+    },
+    "inputs/multiple-of-512.f32": {
+      "bytes": 1589248,
+      "sha256": "059c43a3557d7577b2e34d420ea830ec22277ee5ce69c3624fe3055407d10024"
+    },
+    "inputs/no-speech.f32": {
+      "bytes": 640000,
+      "sha256": "3d00ed86b663cd1b8ac82b105257cd109412f92dca442048532439f920a7f645"
+    },
+    "inputs/pad-merge.f32": {
+      "bytes": 1616000,
+      "sha256": "6afa22b9460e68f9fc4411aef8b98ed16faea2746f0911bda3d73b0746eba829"
+    },
+    "inputs/synthesized-passage.f32": {
+      "bytes": 1378708,
+      "sha256": "3fbc1d5d9443ef56cb570951a6c4cbc61c15adc1c289bf2983a5af7ff300f133"
+    },
+    "inputs/window-cut.f32": {
+      "bytes": 384000,
+      "sha256": "4973c701b022cae50a0fe83501842ec66c136d8aaa3f7bf1eaae2070ad487a40"
+    },
+    "probabilities/human-clip.f32": {
+      "bytes": 3108,
+      "frames": 777,
+      "sha256": "7f6f19c327151c4bc3b00eb1a6c607eb9c60ae90b68aad72b3be4726114f8512"
+    },
+    "probabilities/maximum-speech-cut.f32": {
+      "bytes": 3108,
+      "frames": 777,
+      "sha256": "7f6f19c327151c4bc3b00eb1a6c607eb9c60ae90b68aad72b3be4726114f8512"
+    },
+    "probabilities/multi-window.f32": {
+      "bytes": 6588,
+      "frames": 1647,
+      "sha256": "d90b372bcb2579b575806a18520c4591e387424fb81a7848c4cd673fa2005a4c"
+    },
+    "probabilities/multiple-of-512.f32": {
+      "bytes": 3108,
+      "frames": 777,
+      "sha256": "97c226d81c0498aa8d25ec24182b10d2bf86c8139e81b26e692cc26f8d37840c"
+    },
+    "probabilities/no-speech.f32": {
+      "bytes": 1252,
+      "frames": 313,
+      "sha256": "724b7a97811aca54850996c96aedc61aa82bf338edadf86cc8baeb4885bfa908"
+    },
+    "probabilities/pad-merge.f32": {
+      "bytes": 3160,
+      "frames": 790,
+      "sha256": "ac3d65565ad3d9c5e7375e01c30e32922bbef0c9809a8537f2aec99c9cd891ef"
+    },
+    "probabilities/seq-full-extra-frame.f32": {
+      "bytes": 12,
+      "frames": 3,
+      "sha256": "3fa55fb849b74cffaa06b42c3f0b5bf77efcf464d6dac9a3544bc13f62cb2a71"
+    },
+    "probabilities/seq-legacy-cut-with-prev-end.f32": {
+      "bytes": 168,
+      "frames": 42,
+      "sha256": "de2bcffb0721c4f4b5d4f96356e906e216ba62598e1eb72b847e2e79aeb791e3"
+    },
+    "probabilities/seq-legacy-cut-without-prev-end.f32": {
+      "bytes": 168,
+      "frames": 42,
+      "sha256": "45c91e72e2aed24e539a673c898c7d21917a1831f6f8ae87fba245a40535bec1"
+    },
+    "probabilities/seq-min-silence-default.f32": {
+      "bytes": 76,
+      "frames": 19,
+      "sha256": "864fa00527d0be78d54367ad4031ebfb2f9a065d48139a78bbbf8d5c948595b6"
+    },
+    "probabilities/seq-min-silence-shortened.f32": {
+      "bytes": 76,
+      "frames": 19,
+      "sha256": "864fa00527d0be78d54367ad4031ebfb2f9a065d48139a78bbbf8d5c948595b6"
+    },
+    "probabilities/seq-negative-threshold.f32": {
+      "bytes": 76,
+      "frames": 19,
+      "sha256": "a35526fe658d00854261b285ca378442c08cb4aab17ee0cd1dad149f655c39a4"
+    },
+    "probabilities/seq-pad-split.f32": {
+      "bytes": 76,
+      "frames": 19,
+      "sha256": "864fa00527d0be78d54367ad4031ebfb2f9a065d48139a78bbbf8d5c948595b6"
+    },
+    "probabilities/seq-silence-past-the-minimum.f32": {
+      "bytes": 276,
+      "frames": 69,
+      "sha256": "e31df2e45ad2cd30fe3208bef6435531bec1a9ae04d1e4934dcd210f4fe5191c"
+    },
+    "probabilities/seq-silence-shorter-than-minimum.f32": {
+      "bytes": 272,
+      "frames": 68,
+      "sha256": "c2019593dea4fc3ef2d012a6616abb30961b0b18fd604b49f4d82b8dd4e30c75"
+    },
+    "probabilities/seq-speech-pad-default.f32": {
+      "bytes": 84,
+      "frames": 21,
+      "sha256": "e7b9713ba6ed86d395f70caaa8376f55d9c2235b42e3003eac9a57e6ea2133b1"
+    },
+    "probabilities/seq-speech-pad-narrowed.f32": {
+      "bytes": 84,
+      "frames": 21,
+      "sha256": "e7b9713ba6ed86d395f70caaa8376f55d9c2235b42e3003eac9a57e6ea2133b1"
+    },
+    "probabilities/seq-speech-start-and-tail.f32": {
+      "bytes": 24,
+      "frames": 6,
+      "sha256": "f1ed3c8b4346d97c1499ac68f0170c5ab3d69fc36903f098ead409d15f01590b"
+    },
+    "probabilities/seq-tentative-end-cleared.f32": {
+      "bytes": 28,
+      "frames": 7,
+      "sha256": "9ee618f2d72a350e75d941d82fcf485a2778c922e400ebb0bd0f60902390eaa5"
+    },
+    "probabilities/seq-threshold-default.f32": {
+      "bytes": 16,
+      "frames": 4,
+      "sha256": "1b92c3664e1a2b5f0cd2533053c7e2dff4fe495d992be13251365da233653a7a"
+    },
+    "probabilities/seq-threshold-lowered.f32": {
+      "bytes": 16,
+      "frames": 4,
+      "sha256": "1b92c3664e1a2b5f0cd2533053c7e2dff4fe495d992be13251365da233653a7a"
+    },
+    "probabilities/synthesized-passage.f32": {
+      "bytes": 2696,
+      "frames": 674,
+      "sha256": "04b128f9d19eea385ff8743b8e9ec56ceae6a583984ee526982f885335149bce"
+    },
+    "probabilities/window-cut.f32": {
+      "bytes": 752,
+      "frames": 188,
+      "sha256": "882fd314ea7d766ad3e68c92be0267053eb5cfeea83f1456a8fcbc75598e5d09"
+    },
+    "restored/human-clip.txt": {
+      "bytes": 110,
+      "sha256": "c2ee1cd8bb75370348c0517a5b0b7060e0321a2587a7dcb957c40778930c867f"
+    },
+    "restored/maximum-speech-cut.txt": {
+      "bytes": 250,
+      "sha256": "97fe5305817b1f837ab60e7c3d5a91595d653e9b02942f7e17492cc22c7f961c"
+    },
+    "restored/multi-window.txt": {
+      "bytes": 131,
+      "sha256": "a0b1c5de6a6ccdba6ce3a2067c4d14fb64e1f0412cb2d81d650c85c46ef26320"
+    },
+    "restored/multiple-of-512.txt": {
+      "bytes": 110,
+      "sha256": "762365fe678c5bca53710dd6b06a0b626f0502e88ad55236b6ecad1b7361d87c"
+    },
+    "restored/pad-merge.txt": {
+      "bytes": 127,
+      "sha256": "798690b3b06e977f26bca668b88947aef2b9a7300dbcee524bb1cab086461c30"
+    },
+    "restored/synthesized-passage.txt": {
+      "bytes": 131,
+      "sha256": "0454e0716fccc96da4df8a20dfa27fbd009e76b50a190c415cb317aa4acef590"
+    },
+    "restored/window-cut.txt": {
+      "bytes": 84,
+      "sha256": "5e1b935df2d58a0c3b0a85089bd9aa1b99e712c97bf7bc14e0f77d8d282e6814"
+    },
+    "sequences/full-extra-frame.txt": {
+      "bytes": 205,
+      "sha256": "6ca585f80c0da222b2e9265a997a440f2189d650f9f9f41efc78253219628911"
+    },
+    "sequences/legacy-cut-with-prev-end.txt": {
+      "bytes": 232,
+      "sha256": "2cc08d7c9cad0be9a35c0186348a5e06d48ec9040c9ba1c9aa0f572c400436a0"
+    },
+    "sequences/legacy-cut-without-prev-end.txt": {
+      "bytes": 237,
+      "sha256": "de6cb0bf516107c0bd5dfacb3237ab5eb90a5e8e050fac7b0f6854d9fb8bd8c4"
+    },
+    "sequences/min-silence-default.txt": {
+      "bytes": 209,
+      "sha256": "9a524d48bac70cdf199cbe96d5d6316f61f06b7b7112566e55194d94727b045f"
+    },
+    "sequences/min-silence-shortened.txt": {
+      "bytes": 226,
+      "sha256": "0397b19109ba45d38a801aba4558603761d6cfd94612be8a486edb1906616f46"
+    },
+    "sequences/negative-threshold.txt": {
+      "bytes": 207,
+      "sha256": "9f080f0ec9135f23fa0863ccdddff05a4d8409987679cd7b4337f3b59195d15e"
+    },
+    "sequences/pad-split.txt": {
+      "bytes": 214,
+      "sha256": "3e29f37b3f587e405c3cb3eaa795021598ec9abc0a1f4ecc02d6220a60463296"
+    },
+    "sequences/silence-past-the-minimum.txt": {
+      "bytes": 233,
+      "sha256": "7f713098e665475aaedf778eb3a3371c96862273334668b7202b53d1e636d7d7"
+    },
+    "sequences/silence-shorter-than-minimum.txt": {
+      "bytes": 220,
+      "sha256": "73b505468f357e041256215c3932f1f89fd1adb4d53e90894d41bf18e8e5a3ff"
+    },
+    "sequences/speech-pad-default.txt": {
+      "bytes": 209,
+      "sha256": "cf5a1b2030c6adc5e5bc97ac1fcae430f5ff01eb2ffac10da55ce3bf132f0d19"
+    },
+    "sequences/speech-pad-narrowed.txt": {
+      "bytes": 211,
+      "sha256": "21aa2193e0e05a86c9a905607271e837fb257f9f9a522a05113334dc32cdd023"
+    },
+    "sequences/speech-start-and-tail.txt": {
+      "bytes": 210,
+      "sha256": "0331a1ded5978e1b557cb6ffdf90307626748c1cd7769624aae681e9add332ec"
+    },
+    "sequences/tentative-end-cleared.txt": {
+      "bytes": 210,
+      "sha256": "b1cb7c24ee30b117b04b4bb39ffc31aeb60a570e9ecb44954481508756ef5a6b"
+    },
+    "sequences/threshold-default.txt": {
+      "bytes": 193,
+      "sha256": "1e36b7785947d10e537cdfc83855581b126cfe4c7e3aa40011ef7c7cbce0df87"
+    },
+    "sequences/threshold-lowered.txt": {
+      "bytes": 206,
+      "sha256": "da4fcd25bc1c64387f69b740b5fe1811c2ac9a887176e05c9fc60bb3193cc124"
+    },
+    "windows/human-clip__max10.txt": {
+      "bytes": 96,
+      "sha256": "73704788808529306f81a48a6179367fef2ea42e62d7682921f8b71f54d6b4bf"
+    },
+    "windows/human-clip__max30.txt": {
+      "bytes": 94,
+      "sha256": "389dba3e09bc2613420b5cb2353750435b33ac0c2972d77ab9109c6805821d7b"
+    },
+    "windows/maximum-speech-cut__max10.txt": {
+      "bytes": 184,
+      "sha256": "40e6360a573c7f059cefe1c270f759ecb54755e84f70451473aade3451ac0d06"
+    },
+    "windows/maximum-speech-cut__max30.txt": {
+      "bytes": 176,
+      "sha256": "a45fa96ce930628f982a0e5fb8eac35a3a61ec58cd904a1d8013d7e93275ebc6"
+    },
+    "windows/multi-window__max10.txt": {
+      "bytes": 118,
+      "sha256": "f6d31c4f0b98244cc537149ddbae887360a5224bdc12cdf46530065c96fefa5e"
+    },
+    "windows/multi-window__max30.txt": {
+      "bytes": 116,
+      "sha256": "c8a8a87f0221f08178e92ab6514b109fca63a2e44e891190fc34ceb0a703ecd1"
+    },
+    "windows/multiple-of-512__max10.txt": {
+      "bytes": 96,
+      "sha256": "3868edf6c122419c66d3ad0d41db37b6eb8cd284ca3a96d0441a9d2a99792cdb"
+    },
+    "windows/multiple-of-512__max30.txt": {
+      "bytes": 94,
+      "sha256": "03d4969177724f8099b5505e544aa2cd91358bca6def8488d593568f871c2e6f"
+    },
+    "windows/no-speech__max10.txt": {
+      "bytes": 72,
+      "sha256": "cbb22a66f2e008a7d248541652cc349054a4d43fe2fb629a448e0ab956fb5925"
+    },
+    "windows/no-speech__max30.txt": {
+      "bytes": 72,
+      "sha256": "cbb22a66f2e008a7d248541652cc349054a4d43fe2fb629a448e0ab956fb5925"
+    },
+    "windows/pad-merge__max10.txt": {
+      "bytes": 119,
+      "sha256": "9f776c6ee1d2a0696f9207af6852661963e5b2133cc8d0011dda3e0ea226694e"
+    },
+    "windows/pad-merge__max30.txt": {
+      "bytes": 107,
+      "sha256": "6da75c0f4bd785630396722f54e630c437ed4495d1134c9be039af206130b05b"
+    },
+    "windows/synthesized-passage__max10.txt": {
+      "bytes": 100,
+      "sha256": "4409e2dfdc04686f4625495e26f4aa8d975bbc8cdbf9dbde99f5ee7792b16e25"
+    },
+    "windows/synthesized-passage__max30.txt": {
+      "bytes": 95,
+      "sha256": "c86318a54ffe4792ee4b60791c9e167f20dbce03cbeb4276190dbdb5f1a9af76"
+    },
+    "windows/window-cut__max10.txt": {
+      "bytes": 86,
+      "sha256": "6155a2efc607f87ce43e8ffbe9edc52812712ae0e9dc510c7e7d54d11f84cd02"
+    },
+    "windows/window-cut__max30.txt": {
+      "bytes": 86,
+      "sha256": "6155a2efc607f87ce43e8ffbe9edc52812712ae0e9dc510c7e7d54d11f84cd02"
+    }
+  },
+  "sequences": {
+    "full-extra-frame": {
+      "arithmetic": "1024 is already a multiple of 512, so the padding adds a FULL 512-sample frame: 1536 samples, three frames, of which the last covers samples 1024..1536 beyond the audio; frame 0 is silence, frames 1-2 speech start the chunk at 512, and the tail and pads clamp to 0..1024",
+      "chunks": [
+        [
+          0,
+          1024
+        ]
+      ],
+      "frames": 3,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 1024
+    },
+    "legacy-cut-with-prev-end": {
+      "arithmetic": "max_speech_samples = 32000 - 512 - 12800 = 18688; the silence of frames 10-19 passes 1568 samples so prev_end = 5120 and speech returning at frame 20 moves the next start to 10240; frame 37 starts at 18944 > 18688, so the chunk is cut at prev_end 5120 and restarts at 10240; the tail rule ends it at 20992; the 5120-sample gap splits into 2560 each: 7680 and 7680",
+      "chunks": [
+        [
+          0,
+          7680
+        ],
+        [
+          7680,
+          20992
+        ]
+      ],
+      "frames": 42,
+      "options": {
+        "max_speech_duration_s": 2.0,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 20992
+    },
+    "legacy-cut-without-prev-end": {
+      "arithmetic": "the two silence frames reach only 1024 samples, under the 1568-sample tracking point, so prev_end stays 0 and frame 37 starts at 18944 > 18688 cuts at the current frame 18944; the next speech start is 19456 and the tail rule ends it at 20992; the 512-sample gap splits into 256 each: 19200 and 19200",
+      "chunks": [
+        [
+          0,
+          19200
+        ],
+        [
+          19200,
+          20992
+        ]
+      ],
+      "frames": 42,
+      "options": {
+        "max_speech_duration_s": 2.0,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 20992
+    },
+    "min-silence-default": {
+      "arithmetic": "the 11 silence frames (5120 samples) stay under the default 32000-sample minimum, so speech returning at frame 16 keeps one chunk 0..9216",
+      "chunks": [
+        [
+          0,
+          9216
+        ]
+      ],
+      "frames": 19,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 9216
+    },
+    "min-silence-shortened": {
+      "arithmetic": "the same probabilities under a 4800-sample minimum: the chunk is cut at 2560, the next starts at 8192, and the 5632-sample gap splits into 2816 each",
+      "chunks": [
+        [
+          0,
+          5376
+        ],
+        [
+          5376,
+          9216
+        ]
+      ],
+      "frames": 19,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 300,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 9216
+    },
+    "negative-threshold": {
+      "arithmetic": "the negative threshold defaults to max(0.4 - 0.15, 0.01) = 0.25; the 0.3 frames are NOT below it, so no tentative end opens and the chunk runs to 9216",
+      "chunks": [
+        [
+          0,
+          9216
+        ]
+      ],
+      "frames": 19,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 300,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.4
+      },
+      "samples": 9216
+    },
+    "pad-split": {
+      "arithmetic": "with a 4800-sample minimum silence the 10 silence frames of 5120 samples cut the chunk at the tentative end 2560; the next speech start is 8192 and the tail rule ends it at 9216; the 5632-sample gap splits into 2816 each: 5376 and 5376",
+      "chunks": [
+        [
+          0,
+          5376
+        ],
+        [
+          5376,
+          9216
+        ]
+      ],
+      "frames": 19,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 300,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 9216
+    },
+    "silence-past-the-minimum": {
+      "arithmetic": "64 silence frames reach 63 * 512 = 32256 >= 32000 and the chunk ends at the tentative end 1024; the next speech start is 33792; the tail rule ends it at 34816; the 32768-sample gap is at least two pads, so each side takes 6400: 7424 and 27392",
+      "chunks": [
+        [
+          0,
+          7424
+        ],
+        [
+          27392,
+          34816
+        ]
+      ],
+      "frames": 69,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 34816
+    },
+    "silence-shorter-than-minimum": {
+      "arithmetic": "63 silence frames reach 62 * 512 = 31744 < 32000, so the chunk is not cut; speech returning at frame 65 clears the tentative end; the tail rule ends the chunk at 34304",
+      "chunks": [
+        [
+          0,
+          34304
+        ]
+      ],
+      "frames": 68,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 34304
+    },
+    "speech-pad-default": {
+      "arithmetic": "speech frames 5-8 start at 2560 and the 5120-sample silence ends the chunk at 4608; the 400 ms pad (6400) clamps the start to 0 and the end to the unpadded 10240",
+      "chunks": [
+        [
+          0,
+          10240
+        ]
+      ],
+      "frames": 21,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 300,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 10240
+    },
+    "speech-pad-narrowed": {
+      "arithmetic": "the same chunk under a 100 ms pad (1600): 2560 - 1600 = 960 and 4608 + 1600 = 6208",
+      "chunks": [
+        [
+          960,
+          6208
+        ]
+      ],
+      "frames": 21,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 300,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 100,
+        "threshold": 0.5
+      },
+      "samples": 10240
+    },
+    "speech-start-and-tail": {
+      "arithmetic": "frames 0-1 silence, 2-4 speech: the chunk starts at frame 2 = 1024; the tail rule ends it at the unpadded 2560; the first start's 6400-sample pad clamps to 0 and the last end's pad to 2560",
+      "chunks": [
+        [
+          0,
+          2560
+        ]
+      ],
+      "frames": 6,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 2560
+    },
+    "tentative-end-cleared": {
+      "arithmetic": "frames 2-3 open a tentative end at 1024 (1024 samples of silence stay under the 32000-sample minimum); frames 4-5 speech clear it; the tail rule ends the chunk at 3072",
+      "chunks": [
+        [
+          0,
+          3072
+        ]
+      ],
+      "frames": 7,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 3072
+    },
+    "threshold-default": {
+      "arithmetic": "three frames at 0.4 are below the default threshold 0.5: no chunks",
+      "chunks": [],
+      "frames": 4,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
+      "samples": 1536
+    },
+    "threshold-lowered": {
+      "arithmetic": "under threshold 0.3 the three frames are speech: one chunk 0..1536, the pads clamping at the unpadded length",
+      "chunks": [
+        [
+          0,
+          1536
+        ]
+      ],
+      "frames": 4,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.3
+      },
+      "samples": 1536
+    }
+  }
+}
