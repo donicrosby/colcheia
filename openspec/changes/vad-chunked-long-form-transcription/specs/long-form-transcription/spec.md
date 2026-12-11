@@ -23,7 +23,9 @@ with start, end and text.
 #### Scenario: The composition on stubbed pieces
 - **WHEN** the entry point runs on a constructed recording with a stubbed detector (fixed probabilities) and a stubbed decoder (fixed timestamped ids)
 - **THEN** the windows fed to the decoder are the collector's windows, each segment's returned start and end are its window-relative times restored through the silence map of the chunks its window was built from, and the segments are in recording order
-- Proved by: the host composition test with stubbed detector and decoder (planned; not built)
+- Proved by: the host test `composition_on_stubbed_pieces` in
+  `crates/colcheia-whisper/src/long_form.rs`, with a stubbed detector and
+  decoder and the real frontend on the host backend.
 
 #### Scenario: The device run on the committed voice fixtures
 - **WHEN** the entry point runs on each committed voice fixture's audio in the documented device invocation after every piece's golden passes
@@ -40,12 +42,15 @@ retry at other temperatures, or filter segments by confidence.
 #### Scenario: An overridden option reaches the machine
 - **WHEN** the entry point runs with a non-default minimum silence and window maximum
 - **THEN** the chunks and windows follow the overrides, and the defaults are the library's (threshold 0.5, minimum silence 2000 ms, speech pad 400 ms, no minimum speech length, window maximum thirty seconds)
-- Proved by: a host test varying the options (planned; not built)
+- Proved by: the host test `an_overridden_option_reaches_the_machine` in
+  `crates/colcheia-whisper/src/long_form.rs`, varying both overrides.
 
 #### Scenario: Windows decode independently
 - **WHEN** a multi-window recording is decoded with a stubbed scorer that records its prompts
 - **THEN** every window's decode starts from its own three-token prefix, no window's prompt carries another's text, and one decode pass runs per window at the given temperature zero
-- Proved by: a host test asserting the recorded prompts (planned; not built)
+- Proved by: the host test `windows_decode_independently` in
+  `crates/colcheia-whisper/src/long_form.rs`, asserting the recorded prompts,
+  their count and each window's own audio.
 
 ### Requirement: Each window is decoded alone at batch one
 

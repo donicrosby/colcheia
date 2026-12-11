@@ -398,6 +398,22 @@ with a stub probability source matched every hand-computed chunk list before
 the records were committed. The other two voice fixtures' chunk lists and
 window counts (ASSUMED in 6.1 and 10) are the ones committed here.
 
+SETTLED 2026-12-11 — the collector's window records. Two behaviours of the
+library's collector are rules of the engine's own: a chunk that overflows a
+running window supplies the next window's audio and is never listed in that
+window's segments, and when the running window is empty and the next chunk
+overflows it, an empty window is flushed first. Both are in the committed
+records: the human clip at a ten-second maximum yields an empty window, then
+the oversized chunk's window with no segment listed
+(`crates/colcheia-speech-windowing/golden/windows/human-clip__max10.txt`), and
+the multi-window recording at the thirty-second maximum lists no segment for
+its second window although that window carries its chunk's audio
+(`crates/colcheia-speech-windowing/golden/windows/multi-window__max30.txt`).
+The windowing crate exposes each window's true chunk cut — the chunks its
+audio was cut from, empty for an empty window — and the long-form entry point
+restores each window's segments through the silence map built from that cut,
+never from the listed segments.
+
 ## 4. The timestamped greedy decode
 
 Decision: a segment takes its time from the model's own timestamp tokens;

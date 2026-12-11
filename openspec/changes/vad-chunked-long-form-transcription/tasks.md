@@ -118,7 +118,7 @@ fixture's bytes are measured when generated, never named before.
 
 ## Timestamped decode and frontend padding — host, no device
 
-- [ ] Add the timestamped greedy loop to the transcription crate as additive
+- [x] Add the timestamped greedy loop to the transcription crate as additive
   entry points (`greedy_decode_timestamped` beside the production entries,
   whose signatures and behaviour are unchanged): the three-token prefix
   helper on the generation record, the six timestamp rules applied on the
@@ -134,7 +134,7 @@ fixture's bytes are measured when generated, never named before.
   (exit 1 today) and `git grep -n 'max_initial_timestamp_index' main -- crates/colcheia-whisper/src/config.rs`
   (exit 1 today); `cargo test -p colcheia-whisper --lib` passes at the tip.
 
-- [ ] Pad the frontend's short audio: the preprocessor record parse gains
+- [x] Pad the frontend's short audio: the preprocessor record parse gains
   `n_samples`; `log_mel_f32` zero-pads audio shorter than `n_samples` on the
   right before the STFT and rejects longer audio with an error naming the
   bound. Host tests: a 96 000-sample constructed waveform yields
@@ -147,7 +147,7 @@ fixture's bytes are measured when generated, never named before.
 
 ## Long-form composition — host, no device
 
-- [ ] Add the long-form entry point (`transcribe_long_form`) to the
+- [x] Add the long-form entry point (`transcribe_long_form`) to the
   transcription crate, consuming the two new crates: explicit options (the
   boundary machine's, the window maximum, the decode length) with the
   library's defaults; detector over the recording, windows from the
