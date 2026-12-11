@@ -32,10 +32,19 @@
         ]
       ],
       "frames": 777,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
       "probability_dump": "probabilities/human-clip.f32",
       "probability_dump_sha256": "7f6f19c327151c4bc3b00eb1a6c607eb9c60ae90b68aad72b3be4726114f8512",
       "role": "the committed human voice fixture, decoded at 16000 Hz",
       "samples": 397600,
+      "sampling_rate": 16000,
       "waveform_bytes": 1590400,
       "waveform_sha256": "385b7e864d55662632a089328df6cf78b8b1b79607f957187ceb4a9e3c8b40c1"
     },
@@ -71,10 +80,19 @@
         ]
       ],
       "frames": 777,
+      "options": {
+        "max_speech_duration_s": 5.0,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
       "probability_dump": "probabilities/maximum-speech-cut.f32",
       "probability_dump_sha256": "7f6f19c327151c4bc3b00eb1a6c607eb9c60ae90b68aad72b3be4726114f8512",
       "role": "the human clip with a 5.0 s maximum speech duration",
       "samples": 397600,
+      "sampling_rate": 16000,
       "waveform_bytes": 1590400,
       "waveform_sha256": "385b7e864d55662632a089328df6cf78b8b1b79607f957187ceb4a9e3c8b40c1"
     },
@@ -90,10 +108,19 @@
         ]
       ],
       "frames": 1647,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
       "probability_dump": "probabilities/multi-window.f32",
       "probability_dump_sha256": "d90b372bcb2579b575806a18520c4591e387424fb81a7848c4cd673fa2005a4c",
       "role": "the human clip, 48000 samples of zeros, the human clip",
       "samples": 843200,
+      "sampling_rate": 16000,
       "waveform_bytes": 3372800,
       "waveform_sha256": "7ad024d793582147f903d727a399f15f4bb0421cb4cb8b5c9972de06ddfe6c1a"
     },
@@ -105,20 +132,38 @@
         ]
       ],
       "frames": 777,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
       "probability_dump": "probabilities/multiple-of-512.f32",
       "probability_dump_sha256": "97c226d81c0498aa8d25ec24182b10d2bf86c8139e81b26e692cc26f8d37840c",
       "role": "the human clip truncated to 397312 samples (776 whole frames)",
       "samples": 397312,
+      "sampling_rate": 16000,
       "waveform_bytes": 1589248,
       "waveform_sha256": "059c43a3557d7577b2e34d420ea830ec22277ee5ce69c3624fe3055407d10024"
     },
     "no-speech": {
       "chunks": [],
       "frames": 313,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
       "probability_dump": "probabilities/no-speech.f32",
       "probability_dump_sha256": "724b7a97811aca54850996c96aedc61aa82bf338edadf86cc8baeb4885bfa908",
       "role": "10.0 s of zeros",
       "samples": 160000,
+      "sampling_rate": 16000,
       "waveform_bytes": 640000,
       "waveform_sha256": "3d00ed86b663cd1b8ac82b105257cd109412f92dca442048532439f920a7f645"
     },
@@ -134,10 +179,19 @@
         ]
       ],
       "frames": 790,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 300,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
       "probability_dump": "probabilities/pad-merge.f32",
       "probability_dump_sha256": "ac3d65565ad3d9c5e7375e01c30e32922bbef0c9809a8537f2aec99c9cd891ef",
       "role": "the human clip with 6400 zeros inserted at sample 200000",
       "samples": 404000,
+      "sampling_rate": 16000,
       "waveform_bytes": 1616000,
       "waveform_sha256": "6afa22b9460e68f9fc4411aef8b98ed16faea2746f0911bda3d73b0746eba829"
     },
@@ -154,10 +208,19 @@
         ]
       ],
       "frames": 674,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
       "probability_dump": "probabilities/synthesized-passage.f32",
       "probability_dump_sha256": "04b128f9d19eea385ff8743b8e9ec56ceae6a583984ee526982f885335149bce",
       "role": "the committed synthesized-passage fixture, decoded at 16000 Hz",
       "samples": 344677,
+      "sampling_rate": 16000,
       "waveform_bytes": 1378708,
       "waveform_sha256": "3fbc1d5d9443ef56cb570951a6c4cbc61c15adc1c289bf2983a5af7ff300f133"
     },
@@ -174,10 +237,19 @@
         ]
       ],
       "frames": 188,
+      "options": {
+        "max_speech_duration_s": Infinity,
+        "min_silence_duration_ms": 2000,
+        "min_speech_duration_ms": 0,
+        "neg_threshold": null,
+        "speech_pad_ms": 400,
+        "threshold": 0.5
+      },
       "probability_dump": "probabilities/window-cut.f32",
       "probability_dump_sha256": "882fd314ea7d766ad3e68c92be0267053eb5cfeea83f1456a8fcbc75598e5d09",
       "role": "the committed window-cut voice fixture, decoded at 16000 Hz",
       "samples": 96000,
+      "sampling_rate": 16000,
       "waveform_bytes": 384000,
       "waveform_sha256": "4973c701b022cae50a0fe83501842ec66c136d8aaa3f7bf1eaae2070ad487a40"
     }

@@ -709,6 +709,8 @@ def main(argv):
             "role": recipes[name],
             "samples": samples,
             "frames": frames,
+            "sampling_rate": SAMPLE_RATE,
+            "options": record,
             "waveform_sha256": waveform["sha256"],
             "waveform_bytes": waveform["bytes"],
             "probability_dump": "probabilities/" + name + ".f32",
