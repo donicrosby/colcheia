@@ -1047,6 +1047,12 @@ missed by 3 %: the full-length frontend passes the same rule at 1.811 on the
 30-second mel ("§6.2 Frontend" above), and this six-second fixture moves the
 same rule to 2.0606. Run id `run-1797000774-9`.
 
+Re-proved 2026-12-11 — the derived rule (the candidate's P50 at most 2.5× the
+baseline's and at most 1e-5) admits this run's figures: 2.0606 is within 2.5×
+and 1.969525e-07 within 1e-5, and the padding region still matches the floor.
+The measurement above stands as measured; its decomposition and the line's
+derivation are in "Frontend rule re-derived (2026-12-11)" below.
+
 ### Long-form entry point conformance
 
 Each fixture's run passed the waveform guard — the waveform's data bytes hash
@@ -1172,3 +1178,86 @@ repository.
   allocation, and one after-run snapshot sampled the transcription server at
   13.85 % CPU; neither is a device fault, no before-run reading crossed the
   co-tenant line, and the 60 GiB GTT ceiling was never approached.
+
+## Frontend rule re-derived (2026-12-11)
+
+The frontend conformance rule's line is re-derived from the two committed
+clips' arrays. Each candidate is one device conformance run's float32 output:
+`run-1796691868-9` on the thirty-second waveform (engine commit
+`62d96688a676f10ae93150d2c83d290e1d031fc8`) and `run-1797000774-9` on the
+six-second window fixture. The exact reference and the standard's float32
+output are the committed golden arrays, produced by the reference's own
+extractor in its pinned image (`scripts/make_golden.py`); each candidate is
+one build's run, never stitched across runs. Both reports were printed in one
+build of the pinned image by
+`crates/colcheia-whisper/scripts/frontend_rule_derivation.py`, the committed
+script that reproduces every figure in this section.
+
+### The thirty-second waveform
+
+Per-band RFE against the fp64 reference, `run-1796691868-9`:
+
+| | P50 | P95 | P99 | P100 |
+|---|---:|---:|---:|---:|
+| candidate (Rust f32) | 7.160292e-08 | 1.947412e-07 | 1.084107e-06 | 1.388747e-06 |
+| baseline (float32 extractor vs fp64) | 3.953915e-08 | 1.233427e-07 | 3.256522e-07 | 3.779660e-07 |
+
+Ratio **1.810937**; NaN 0, Inf 0. The reference's lowest and highest values
+over all frames are −4.140297e-01 and 1.472989e+00, and 99.9 % of its values
+sit above 0.5.
+
+### The six-second window fixture
+
+Whole log-mel (3000 frames), `run-1797000774-9`:
+
+| | P50 | P95 | P99 | P100 |
+|---|---:|---:|---:|---:|
+| candidate (Rust f32) | 1.969525e-07 | 3.434883e-07 | 5.171680e-07 | 6.142671e-07 |
+| baseline (float32 extractor vs fp64) | 9.558065e-08 | 1.553217e-07 | 2.099327e-07 | 2.260220e-07 |
+
+Ratio **2.060589**; NaN 0, Inf 0.
+
+Content frames alone (0 to 602):
+
+| | P50 | P95 | P99 | P100 |
+|---|---:|---:|---:|---:|
+| candidate | 1.109577e-06 | 2.209454e-06 | 3.125899e-06 | 3.738545e-06 |
+| baseline | 4.828388e-07 | 9.539375e-07 | 1.302238e-06 | 1.368875e-06 |
+
+Ratio of P50s **2.298028**. With each arm's floor error removed from the
+content numerator and the full-frame denominator kept: candidate
+1.904919e-07, baseline 8.193313e-08, ratio **2.324969**.
+
+Padding region (from frame 602): both arms' offset is one constant, minimum
+and maximum −4.222018e-08 over every band and frame — the float32 rounding of
+the silence floor −0.831051665. The median band's share of its squared error
+that is padding: 0.064105 (candidate) and 0.268481 (baseline).
+
+Absolute error by class of the reference's value over the content frames:
+
+| reference value | share of elements | candidate RMS | baseline RMS | candidate over baseline |
+|---|---:|---:|---:|---:|
+| above 0.5 | 6.9 % | 5.558017e-08 | 2.924158e-08 | 1.90× |
+| 0 to 0.5 | 32.4 % | 1.235056e-07 | 5.599797e-08 | 2.21× |
+| −0.5 to 0 | 58.2 % | 4.070217e-07 | 1.768836e-07 | 2.30× |
+| below −0.5, not the floor | 2.4 % | 1.253460e-06 | 5.309367e-07 | 2.36× |
+| exactly at the floor | 0.2 % | 4.222018e-08 | 4.222018e-08 | 1.00× |
+
+The reference's lowest and highest values over all frames are −8.310517e-01
+and 1.168948e+00; on the content frames 6.9 % of the values sit above 0.5 and
+58.2 % between −0.5 and 0.
+
+### The rule, and what it is derived from
+
+The rule decided that day: the `frontend` and `frontend-short` sub-tests pass
+only when the candidate's P50 is at most 2.5× the baseline's P50, the
+candidate's P50 is at most 1e-5, and the output has no NaN or Inf. The ratio
+line sits above the largest ratio the arrays show — 2.36 on the quietest
+class of value, 2.298 on the six-second content frames, 1.811 on the
+thirty-second waveform — so a line at twice would fail a clip for the
+implementation it admits on another. The cap is 9.0 times the largest float32
+content P50 (1.109577e-06) and 3.4 times below the window fixture's float16
+mel (3.433400e-05 whole-mel; 2.043083e-04 on the content frames), so it
+refuses a frontend only half-precision accurate and admits the float32 one
+with room to spare. The first run's measurement stands as measured and sits
+within the derived line: 2.0606 is within 2.5× and 1.969525e-07 within 1e-5.

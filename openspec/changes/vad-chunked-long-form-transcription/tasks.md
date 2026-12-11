@@ -226,6 +226,21 @@ fixture's bytes are measured when generated, never named before.
   (exit 1 today) and `git grep -n 'frontend-short' main -- crates/colcheia-whisper/src/bin/conform.rs`
   (exit 1 today).
 
+- [x] Re-derive the frontend rule's line from measurement: one rule for the
+  thirty-second and the short sub-tests — the candidate's P50 at most 2.5×
+  the baseline's and at most 1e-5 — with the derivation beside it in the
+  store and in the record, produced by a committed script. The rule's two
+  limits are named once and both sub-tests call one function; three unit
+  tests pin the two admitted pairs and the two refusals; the derivation
+  script reproduces both runs' figures and its tests run on hand-worked
+  arrays; the record's dated section carries the derivation. Gate:
+  `git grep -n -E 'const FRONTEND_(RATIO|CANDIDATE)_LIMIT: f64' HEAD -- crates/colcheia-whisper/src/bin/conform.rs`
+  prints two lines; `git grep -c -F 'candidate_p50_limit' HEAD -- crates/colcheia-whisper/src/bin/conform.rs`
+  prints a count of at least 2; `git ls-files crates/colcheia-whisper/scripts/frontend_rule_derivation.py`
+  prints the path; the three named tests pass; the derivation script's two
+  runs print the measured figures; `bash scripts/openspec-validate.sh` prints
+  `openspec: OK`.
+
 ## Device conformance — DEVICE; waits for the witnessed window
 
 - [ ] Run the device conformance: the detector's device proof against both

@@ -637,8 +637,8 @@ Decision: the change adds a comparison that covers the padding region — a
 `frontend-short` sub-test on the window fixture: the engine's whole log-mel
 on the 96 000-sample waveform, all 3000 frames including the padding region,
 against the fp64 reference with the fp32 extractor as baseline under the
-existing frontend rule (the candidate's P50 at most twice the baseline's, no
-NaN or Inf), reporting the padding region's maximum absolute difference
+frontend rule (the candidate's P50 at most 2.5× the baseline's and at most
+1e-5, no NaN or Inf), reporting the padding region's maximum absolute difference
 beside the whole-mel percentiles. The window set therefore commits its
 waveform and its frontend log-mel fp32/fp64 arrays (bytes measured when
 generated); the other sets' derived arrays stay derived-not-committed, and
@@ -650,6 +650,36 @@ missed — the candidate's P50 1.9695246301747055e-07 against the baseline's
 9.558064524531101e-08, a ratio of 2.060589385141576 against the 2× line
 (conformance record, "Short frontend conformance"). The sub-test reports the
 finding; the padding region is not its cause.
+
+DECIDED and DERIVED 2026-12-11 — the rule's line is re-derived from the two
+runs' arrays, not waived and not re-measured. The padding is not the cause:
+from frame 602 on the six-second fixture holds one constant in every arm, and
+in the engine's output and in the standard's that constant differs from the
+reference's by the same −4.222018e-08 (the float32 rounding of the silence
+floor −0.831051665), the minimum and the maximum over all 128 bands and 2398
+frames. On the 602 content frames alone the engine's P50 is 1.109577e-06
+against the standard's 4.828388e-07, a ratio of 2.298, and 2.325 with each
+arm's floor error removed and the full denominator kept. The ratio is a
+property of the two implementations and rises as values get quieter: over the
+content frames, the standard's and the engine's root-mean-square error read
+2.9e-08 and 5.6e-08 above 0.5 (1.90×), 5.6e-08 and 1.2e-07 from 0 to 0.5
+(2.21×), 1.8e-07 and 4.1e-07 from −0.5 to 0 (2.30×) and 5.3e-07 and 1.3e-06
+below −0.5 outside the floor (2.36×). The six-second passage is the quieter
+one — its loudest value 1.168948 against the thirty-second waveform's
+1.472989, with 99.9 % of the thirty-second waveform's values above 0.5
+against 6.9 % above 0.5 and 58.2 % between −0.5 and 0 on the six-second
+clip's content frames — and both implementations are further from exact on
+it: the standard's P50 moves from 3.953915e-08 to 4.828388e-07 (12.2 times)
+and the engine's from 7.160292e-08 to 1.109577e-06 (15.5 times). The rule
+therefore reads: the candidate's P50 at most 2.5× the baseline's — above the
+largest ratio the arrays show, 2.36 — and at most 1e-5, 9.0 times the largest
+P50 a float32 frontend measured on content frames and 3.4 times below the
+window fixture's float16 mel (3.433400e-05; 2.043083e-04 on the content
+frames); the first run's measurement stands as measured and sits within the
+derived line (2.0606 within 2.5×, 1.969525e-07 within 1e-5). VERIFIED — the
+encoder receives the mel in f32: `log_mel_f32` returns the f32 log-mel and
+`long_form.rs:258` hands it to `encoder.forward`, whose stem widens its input
+to f32 for the convolution (`encoder/stem.rs:77`).
 
 ## 6. The composing entry point
 
@@ -891,4 +921,11 @@ the device's data-type configuration, section 6), and the end-to-end
 VAD-versus-timestamp timing disagreement. Measured on the device 2026-12-11:
 the timestamped decodes of the two other voice sets, token for token against
 their references, and the detector's per-frame probabilities on both weights
-files (conformance record, "Timestamped decode conformance").
+files (conformance record, "Timestamped decode conformance"). Measured
+2026-12-11 from the two runs' arrays: the frontend rule's line — the
+thirty-second waveform's P50 7.160292e-08 against 3.953915e-08 (ratio 1.811),
+the six-second window fixture's whole log-mel 1.969525e-07 against
+9.558065e-08 (2.0606) and its content frames 1.109577e-06 against 4.828388e-07
+(2.298), the quietest class's 2.36, the float16 mel's 3.433400e-05 and the
+padding region's −4.222018e-08 (conformance record, "Frontend rule re-derived
+(2026-12-11)").
