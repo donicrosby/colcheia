@@ -1677,21 +1677,22 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 }
 
 /// The HIP runtime the engine loads, read from the toolkit its loader path
-/// points into — the first `LD_LIBRARY_PATH` entry's `bin/hipconfig` — the
-/// same read the runner makes inside the same container.
+/// points into — the first `LD_LIBRARY_PATH` entry whose toolkit carries
+/// `bin/hipconfig`, the same read the runner makes inside the same container.
 fn engine_userspace() -> Result<String, String> {
     let loader = env::var_os("LD_LIBRARY_PATH")
         .ok_or("set LD_LIBRARY_PATH to the engine's ROCm userspace library directory")?;
-    let first = loader
-        .to_string_lossy()
+    let loader = loader.to_string_lossy();
+    let hipconfig = loader
         .split(':')
-        .next()
-        .unwrap_or_default()
-        .to_owned();
-    let toolkit = Path::new(&first)
-        .parent()
-        .ok_or_else(|| format!("LD_LIBRARY_PATH entry {first} has no parent directory"))?;
-    let hipconfig = toolkit.join("bin").join("hipconfig");
+        .filter(|entry| !entry.is_empty())
+        .find_map(|entry| {
+            let candidate = Path::new(entry).parent()?.join("bin").join("hipconfig");
+            candidate.is_file().then_some(candidate)
+        })
+        .ok_or_else(|| {
+            format!("no toolkit hipconfig is reachable through LD_LIBRARY_PATH {loader}")
+        })?;
     let output = std::process::Command::new(&hipconfig)
         .arg("--version")
         .output()
