@@ -1,5 +1,25 @@
 # whisper-frontend Delta
 
+## MODIFIED Requirements
+
+### Requirement: Log-mel floor, dynamic range and normalization follow the reference
+
+The frontend SHALL clamp the mel at `1e-10`, take the natural log, reduce the
+maximum over the whole natural-log tensor, scale by `1 / LN_10`, clamp at
+`max / LN_10 − 8.0`, and normalize with `(x + 4.0) / 4.0` into `[0, 1]`. The
+maximum SHALL be taken on the natural-log values before the division, as the
+reference does; the `1e-10` floor is safe in f32, whose smallest subnormal is
+about 1e-45.
+
+#### Scenario: The normalized log-mel matches the fp64 reference within the rule
+- **WHEN** the candidate's per-band errors are compared against the fp64
+  reference with the fp32 extractor as the baseline
+- **THEN** P50, P95, P99 and P100 read 7.1603e-8, 1.9474e-7, 1.0841e-6 and
+  1.3887e-6 against the baseline's 3.9539e-8, 1.2334e-7, 3.2565e-7 and
+  3.7797e-7, and the P50 ratio 1.811 passes the derived line (2.5×, and a P50
+  under 1e-5)
+- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Frontend"
+
 ## ADDED Requirements
 
 ### Requirement: The frontend pads audio shorter than the configured sample window with zeros
