@@ -77,12 +77,14 @@ fn read_text(relative: &str) -> String {
 
 fn read_f32(relative: &str) -> Vec<f32> {
     let data = read_verified(relative);
+    let (chunks, remainder) = data.as_chunks::<4>();
     assert!(
-        data.len() % 4 == 0,
+        remainder.is_empty(),
         "golden/{relative} is a whole number of f32 samples",
     );
-    data.chunks_exact(4)
-        .map(|bytes| f32::from_bits(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])))
+    chunks
+        .iter()
+        .map(|bytes| f32::from_bits(u32::from_le_bytes(*bytes)))
         .collect()
 }
 
@@ -122,16 +124,17 @@ fn load_inputs() -> Vec<InputSpec> {
             assert_eq!(pair.len(), 2, "the input record is key/value pairs");
             fields.insert(pair[0], pair[1]);
         }
-        let mut options = BoundaryOptions::default();
-        options.threshold = parse_f64(fields["threshold"]);
-        options.neg_threshold = match fields["neg_threshold"] {
-            "auto" => None,
-            value => Some(parse_f64(value)),
+        let options = BoundaryOptions {
+            threshold: parse_f64(fields["threshold"]),
+            neg_threshold: match fields["neg_threshold"] {
+                "auto" => None,
+                value => Some(parse_f64(value)),
+            },
+            min_speech_duration_ms: parse_usize(fields["min_speech_ms"]) as u32,
+            max_speech_duration_s: parse_f64(fields["max_speech_s"]),
+            min_silence_duration_ms: parse_usize(fields["min_silence_ms"]) as u32,
+            speech_pad_ms: parse_usize(fields["pad_ms"]) as u32,
         };
-        options.min_speech_duration_ms = parse_usize(fields["min_speech_ms"]) as u32;
-        options.max_speech_duration_s = parse_f64(fields["max_speech_s"]);
-        options.min_silence_duration_ms = parse_usize(fields["min_silence_ms"]) as u32;
-        options.speech_pad_ms = parse_usize(fields["pad_ms"]) as u32;
         let samples = parse_usize(fields["samples"]);
         let frames = parse_usize(fields["frames"]);
         let sampling_rate = parse_usize(fields["sampling_rate"]);
@@ -376,16 +379,17 @@ fn rule_sequences_match_installed_library() {
         for pair in options_line[1..].chunks(2) {
             values.insert(pair[0], pair[1]);
         }
-        let mut options = BoundaryOptions::default();
-        options.threshold = parse_f64(values["threshold"]);
-        options.neg_threshold = match values["neg_threshold"] {
-            "auto" => None,
-            value => Some(parse_f64(value)),
+        let options = BoundaryOptions {
+            threshold: parse_f64(values["threshold"]),
+            neg_threshold: match values["neg_threshold"] {
+                "auto" => None,
+                value => Some(parse_f64(value)),
+            },
+            min_speech_duration_ms: parse_usize(values["min_speech_ms"]) as u32,
+            max_speech_duration_s: parse_f64(values["max_speech_s"]),
+            min_silence_duration_ms: parse_usize(values["min_silence_ms"]) as u32,
+            speech_pad_ms: parse_usize(values["pad_ms"]) as u32,
         };
-        options.min_speech_duration_ms = parse_usize(values["min_speech_ms"]) as u32;
-        options.max_speech_duration_s = parse_f64(values["max_speech_s"]);
-        options.min_silence_duration_ms = parse_usize(values["min_silence_ms"]) as u32;
-        options.speech_pad_ms = parse_usize(values["pad_ms"]) as u32;
         let sampling_rate = parse_usize(values["sampling_rate"]);
 
         let mut expected = Vec::new();
@@ -619,7 +623,9 @@ fn sha256_hex(data: &[u8]) -> String {
         message.push(0);
     }
     message.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
-    for block in message.chunks_exact(64) {
+    let (blocks, remainder) = message.as_chunks::<64>();
+    assert!(remainder.is_empty(), "the padded message is whole blocks");
+    for block in blocks {
         let mut words = [0u32; 64];
         for (index, word) in words.iter_mut().take(16).enumerate() {
             *word = u32::from_be_bytes([
