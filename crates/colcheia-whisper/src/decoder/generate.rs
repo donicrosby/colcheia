@@ -7,6 +7,7 @@ use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate, Hypothesis};
 use crate::config::{WhisperCheckpointConfig, WhisperModelConfig};
 
 use super::cache::KVCache;
+use super::tokenizer::WhisperTokenizer;
 use super::WhisperDecoder;
 
 type StepObserver<'a> = dyn FnMut(usize, &[f32], &[(u32, f32)]) + 'a;
@@ -166,6 +167,166 @@ where
                 .map_err(|error| format!("logits readback: {error}"))
         },
     )
+}
+
+/// Generate tokens from an encoder output with the reference's timestamp
+/// rules, at the generation record's total length bound.
+///
+/// This entry point is additive: [`greedy_decode`], [`greedy_decode_with_length`],
+/// [`greedy_decode_observed`], [`decode_transcript`](crate::decode_transcript)
+/// and [`beam_decode`] keep their signatures and their behaviour. The loop
+/// keeps the production loop's shape — the three-token timestamped prefix
+/// primes the cache once, then each step runs one incremental forward and one
+/// readback of the step's logits to the host; the suppression lists apply to
+/// that read-back tensor, then the reference's six timestamp rules
+/// (`WhisperTimeStampLogitsProcessor`, `generation/logits_process.py:2013-2060`
+/// at transformers 4.57.3 in the pinned reference image), then the argmax with
+/// the lowest-id tie-break. It stops on the end token or at `max_length` total
+/// positions, the prefix included, and returns the whole sequence, the prefix
+/// included, as [`greedy_decode`] does.
+///
+/// # Errors
+///
+/// As [`greedy_decode`], plus an error when the record carries no
+/// `no_timestamps_token_id` (the timestamp range has no start).
+pub fn greedy_decode_timestamped(
+    decoder: &WhisperDecoder,
+    encoder_hidden_states: Tensor<3>,
+    config: &WhisperCheckpointConfig,
+) -> Result<Vec<u32>, String> {
+    greedy_decode_timestamped_with_length(
+        decoder,
+        encoder_hidden_states,
+        config,
+        config.generation.max_length as usize,
+    )
+}
+
+/// Generate tokens with the reference's timestamp rules to an explicit total
+/// length, as [`greedy_decode_with_length`] does for the production loop.
+///
+/// # Errors
+///
+/// As [`greedy_decode_timestamped`].
+pub fn greedy_decode_timestamped_with_length(
+    decoder: &WhisperDecoder,
+    encoder_hidden_states: Tensor<3>,
+    config: &WhisperCheckpointConfig,
+    max_length: usize,
+) -> Result<Vec<u32>, String> {
+    let prefix = config
+        .generation
+        .timestamped_prefix()
+        .map_err(|error| error.to_string())?;
+    let timestamp_begin = config
+        .generation
+        .timestamp_begin()
+        .map_err(|error| error.to_string())?;
+    validate_request(&prefix, max_length, &config.model)?;
+    if max_length == prefix.len() {
+        return Ok(prefix);
+    }
+
+    let device = encoder_hidden_states.device();
+    let mut cache = KVCache::new(1, &device, &config.model);
+    let mut prefix_prefilled = false;
+    greedy_decode_timestamped_with(
+        &prefix,
+        max_length,
+        config.generation.eos_token_id,
+        &config.generation.suppress_tokens,
+        &config.generation.begin_suppress_tokens,
+        timestamp_begin,
+        config.generation.max_initial_timestamp_index,
+        |input_token| {
+            if !prefix_prefilled {
+                for token in prefix.iter().take(prefix.len() - 1) {
+                    decoder
+                        .forward(
+                            token_tensor(*token, &device),
+                            encoder_hidden_states.clone(),
+                            Some(&mut cache),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    cache.advance().map_err(|error| error.to_string())?;
+                }
+                prefix_prefilled = true;
+            }
+            let hidden = decoder
+                .forward(
+                    token_tensor(input_token, &device),
+                    encoder_hidden_states.clone(),
+                    Some(&mut cache),
+                )
+                .map_err(|error| error.to_string())?;
+            cache.advance().map_err(|error| error.to_string())?;
+            let logits = decoder.logits(hidden);
+            // This blocking readback is the one device synchronization boundary for the step.
+            logits
+                .try_to_vec_as::<f32>()
+                .map_err(|error| format!("logits readback: {error}"))
+        },
+    )
+}
+
+/// Drive the timestamped loop over a step-scoring seam.
+///
+/// `score_next` returns the step's read-back logits — exactly one call per
+/// generated position — and the suppression lists and the six rules run on
+/// that same tensor. Ties select the lower token id, as [`argmax_suppressed`]
+/// does for the production loop.
+#[allow(clippy::too_many_arguments)]
+fn greedy_decode_timestamped_with<F>(
+    forced_prefix: &[u32],
+    max_length: usize,
+    eos_token: u32,
+    suppress_tokens: &[u32],
+    begin_suppress_tokens: &[u32],
+    timestamp_begin: u32,
+    max_initial_timestamp_index: Option<u32>,
+    mut score_next: F,
+) -> Result<Vec<u32>, String>
+where
+    F: FnMut(u32) -> Result<Vec<f32>, String>,
+{
+    if forced_prefix.is_empty() {
+        return Err("forced decoder prefix must not be empty".to_owned());
+    }
+    let mut tokens = forced_prefix.to_vec();
+
+    while tokens.len() < max_length {
+        let input_token = *tokens
+            .last()
+            .ok_or("forced decoder prefix must not be empty")?;
+        let mut logits = score_next(input_token)?;
+        if logits.len() <= timestamp_begin as usize {
+            return Err(format!(
+                "the read-back logits hold {} entries, but the timestamp range starts at {timestamp_begin}",
+                logits.len()
+            ));
+        }
+        let first_position = tokens.len() == forced_prefix.len();
+        apply_suppression_lists(
+            &mut logits,
+            suppress_tokens,
+            begin_suppress_tokens,
+            first_position,
+        );
+        apply_timestamp_rules(
+            &mut logits,
+            &tokens[forced_prefix.len()..],
+            timestamp_begin,
+            eos_token,
+            max_initial_timestamp_index,
+        );
+        let next_token = argmax_suppressed(&logits, &[], &[])?;
+        tokens.push(next_token);
+        if next_token == eos_token {
+            break;
+        }
+    }
+
+    Ok(tokens)
 }
 
 /// Return the two highest finite, unsuppressed logits for one generation step.
@@ -527,6 +688,246 @@ fn argmax_suppressed(
     best.ok_or_else(|| "all decoder tokens are suppressed or have invalid logits".to_owned())
 }
 
+/// Apply the checkpoint's suppression lists to one step's logits, as the
+/// reference's `SuppressTokensLogitsProcessor` (every step) and
+/// `SuppressTokensAtBeginLogitsProcessor` (the first generated position) do:
+/// the listed ids are set to negative infinity before any timestamp rule reads
+/// the scores (`models/whisper/generation_whisper.py:1804-1822` at
+/// transformers 4.57.3 in the pinned reference image).
+fn apply_suppression_lists(
+    logits: &mut [f32],
+    suppress_tokens: &[u32],
+    begin_suppress_tokens: &[u32],
+    first_position: bool,
+) {
+    for &token in suppress_tokens {
+        if let Some(value) = logits.get_mut(token as usize) {
+            *value = f32::NEG_INFINITY;
+        }
+    }
+    if first_position {
+        for &token in begin_suppress_tokens {
+            if let Some(value) = logits.get_mut(token as usize) {
+                *value = f32::NEG_INFINITY;
+            }
+        }
+    }
+}
+
+/// Apply the reference's timestamp rules to one step's logits, in the source's
+/// order (`WhisperTimeStampLogitsProcessor.__call__`,
+/// `generation/logits_process.py:2013-2060` at transformers 4.57.3 in the
+/// pinned reference image).
+///
+/// `generated` holds the ids generated so far, the forced prefix excluded —
+/// the reference's `seq` (`:2020-2021`) — and `timestamp_begin` is
+/// `no_timestamps_token_id + 1` (`:1988`). The rules suppress with negative
+/// infinity; the caller's argmax then picks the lowest-id greatest finite
+/// entry. There is no seventh rule: the processor's `__call__` keys nothing on
+/// the last position, the length bound or the end token's proximity.
+fn apply_timestamp_rules(
+    logits: &mut [f32],
+    generated: &[u32],
+    timestamp_begin: u32,
+    eos_token: u32,
+    max_initial_timestamp_index: Option<u32>,
+) {
+    fn suppress_range(logits: &mut [f32], start: u32, end: u32) {
+        let len = logits.len();
+        let start = (start as usize).min(len);
+        let end = (end as usize).min(len);
+        if start < end {
+            logits[start..end].fill(f32::NEG_INFINITY);
+        }
+    }
+
+    // Rule 1 (`:2015-2016`): the no-timestamps token is suppressed at every
+    // step; it sits just below the timestamp range.
+    if let Some(value) = logits.get_mut((timestamp_begin - 1) as usize) {
+        *value = f32::NEG_INFINITY;
+    }
+
+    // Rule 2 (`:2023-2030`): timestamps appear in pairs. With fewer than two
+    // generated ids the penultimate counts as a timestamp (`:2024`).
+    let last_was_timestamp = generated.last().is_some_and(|&id| id >= timestamp_begin);
+    let penultimate_was_timestamp =
+        generated.len() < 2 || generated[generated.len() - 2] >= timestamp_begin;
+    if last_was_timestamp {
+        if penultimate_was_timestamp {
+            // A pair is already open: the next id must not be a timestamp.
+            suppress_range(logits, timestamp_begin, u32::MAX);
+        } else {
+            // A pair just closed: ordinary text ids cannot follow.
+            suppress_range(logits, 0, eos_token);
+        }
+    }
+
+    // Rule 3 (`:2032-2042`): timestamps do not decrease; after a pair's
+    // closing timestamp the next timestamp may equal it.
+    if let Some(&last_timestamp) = generated.iter().rev().find(|&&id| id >= timestamp_begin) {
+        let timestamp_last = if last_was_timestamp && !penultimate_was_timestamp {
+            last_timestamp
+        } else {
+            // Avoid emitting the opening timestamp again (`:2039-2040`).
+            last_timestamp + 1
+        };
+        suppress_range(logits, timestamp_begin, timestamp_last);
+    }
+
+    // Rule 4 (`:2044-2050`): at the first generated position every id below
+    // the timestamp range is suppressed, and with a maximum initial index the
+    // ids above `timestamp_begin + max_initial_timestamp_index` are too.
+    if generated.is_empty() {
+        suppress_range(logits, 0, timestamp_begin);
+        if let Some(maximum) = max_initial_timestamp_index {
+            suppress_range(
+                logits,
+                timestamp_begin.saturating_add(maximum) + 1,
+                u32::MAX,
+            );
+        }
+    }
+
+    // Rule 5 (`:2052-2058`): when the log-sum-exp of the timestamp
+    // log-probabilities exceeds every individual non-timestamp token's
+    // log-probability, all non-timestamps are suppressed. The log-softmax is
+    // taken in f32 as the reference casts the processed scores (`:2053`).
+    let logprobs = log_softmax_f32(logits);
+    let timestamp_logprob = logsumexp_f32(&logprobs[timestamp_begin as usize..]);
+    let max_text_logprob = logprobs[..timestamp_begin as usize]
+        .iter()
+        .copied()
+        .fold(f32::NEG_INFINITY, f32::max);
+    if timestamp_logprob > max_text_logprob {
+        suppress_range(logits, 0, timestamp_begin);
+    }
+}
+
+/// The log-softmax the timestamp-mass rule reads, in f32.
+fn log_softmax_f32(logits: &[f32]) -> Vec<f32> {
+    let maximum = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    if !maximum.is_finite() {
+        return vec![f32::NEG_INFINITY; logits.len()];
+    }
+    let sum: f32 = logits.iter().map(|&value| (value - maximum).exp()).sum();
+    let normalizer = maximum + sum.ln();
+    logits.iter().map(|&value| value - normalizer).collect()
+}
+
+/// `ln(Σ exp(value))`, negative infinity when every value is.
+fn logsumexp_f32(values: &[f32]) -> f32 {
+    let maximum = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    if !maximum.is_finite() {
+        return f32::NEG_INFINITY;
+    }
+    let sum: f32 = values.iter().map(|&value| (value - maximum).exp()).sum();
+    maximum + sum.ln()
+}
+
+/// One timed segment of a timestamped decode, in window-relative seconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimestampedSegment {
+    /// Segment start in seconds from the window's start, float64, no rounding.
+    pub start: f64,
+    /// Segment end in seconds from the window's start, float64, no rounding.
+    pub end: f64,
+    /// The segment's tokens, its timestamp tokens included.
+    pub tokens: Vec<u32>,
+    /// The segment's text through the committed tokenizer; the timestamp
+    /// tokens are special and stay out of the text.
+    pub text: String,
+}
+
+/// Pair a timestamped decode's generated ids into timed segments.
+///
+/// `generated` is the ids generated after the forced prefix with a trailing
+/// end token dropped — the reference strips it before pairing
+/// (`models/whisper/generation_whisper.py:1095-1097` at transformers 4.57.3 in
+/// the pinned reference image) — and the rules are `_retrieve_segment`
+/// (`:1999-2096`) with a zero `time_offset`: a token is a timestamp when it is
+/// at least `timestamp_begin`; boundaries are the second indices of
+/// consecutive timestamp pairs; a single-timestamp ending (last two tokens
+/// `[text, timestamp]`, `:2016`) appends the sequence's length as the last
+/// boundary (`:2029-2030`), otherwise the last boundary moves one further so
+/// the last slice includes its closing timestamp (`:2033`). Each slice starts
+/// at its first token's time and ends at its last token's — at its
+/// second-to-last when it is the last slice of an ending that is not single
+/// (`:2039-2042`). With no boundary, one segment spans the whole sequence,
+/// ending at the last timestamp's position when a timestamp exists and is not
+/// `timestamp_begin`, else at `window_length_timestamp_units` (`:2074-2084`).
+/// The times are `(token − timestamp_begin) × time_precision` in float64 with
+/// no rounding; the reference rounds only at its tokenizer's timestamp format.
+///
+/// # Errors
+///
+/// Returns the tokenizer's error when a segment's text cannot be decoded.
+pub fn build_timestamped_segments(
+    generated: &[u32],
+    timestamp_begin: u32,
+    time_precision: f64,
+    window_length_timestamp_units: f64,
+    tokenizer: &WhisperTokenizer,
+) -> Result<Vec<TimestampedSegment>, String> {
+    let is_timestamp = |id: u32| id >= timestamp_begin;
+    let single_timestamp_ending = generated.len() >= 2
+        && !is_timestamp(generated[generated.len() - 2])
+        && is_timestamp(generated[generated.len() - 1]);
+    let mut boundaries: Vec<usize> = (1..generated.len())
+        .filter(|&index| is_timestamp(generated[index]) && is_timestamp(generated[index - 1]))
+        .collect();
+
+    if boundaries.is_empty() {
+        let last_timestamp_position = match generated.iter().rev().find(|&&id| is_timestamp(id)) {
+            Some(&id) if id != timestamp_begin => f64::from(id - timestamp_begin),
+            _ => window_length_timestamp_units,
+        };
+        let tokens = generated.to_vec();
+        let text = tokenizer.decode(&tokens)?;
+        return Ok(vec![TimestampedSegment {
+            start: 0.0,
+            end: last_timestamp_position * time_precision,
+            tokens,
+            text,
+        }]);
+    }
+
+    if single_timestamp_ending {
+        boundaries.push(generated.len());
+    } else {
+        let last = boundaries
+            .last_mut()
+            .expect("a boundary list that is not empty has a last element");
+        *last += 1;
+    }
+
+    let mut segments = Vec::with_capacity(boundaries.len());
+    let mut slice_start = 0usize;
+    for (index, &slice_end) in boundaries.iter().enumerate() {
+        let is_last_slice = index == boundaries.len() - 1;
+        // The boundaries are strictly increasing and the last one was moved
+        // past the final timestamp token, so every slice is non-empty; the
+        // last slice of a non-single ending holds at least the closing pair.
+        let slice = &generated[slice_start..slice_end];
+        let start_position = f64::from(slice[0] - timestamp_begin);
+        let end_index = if is_last_slice && !single_timestamp_ending {
+            slice.len() - 2
+        } else {
+            slice.len() - 1
+        };
+        let end_position = f64::from(slice[end_index] - timestamp_begin);
+        let tokens = slice.to_vec();
+        let text = tokenizer.decode(&tokens)?;
+        segments.push(TimestampedSegment {
+            start: start_position * time_precision,
+            end: end_position * time_precision,
+            tokens,
+            text,
+        });
+        slice_start = slice_end;
+    }
+    Ok(segments)
+}
+
 #[cfg(test)]
 mod tests {
     use burn::module::Param;
@@ -536,10 +937,12 @@ mod tests {
     use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate};
 
     use super::{
-        beam_candidates, beam_decode, beam_decode_with, greedy_decode_with,
-        greedy_decode_with_length, leading_candidates, suppression_mask,
+        beam_candidates, beam_decode, beam_decode_with, build_timestamped_segments,
+        greedy_decode_timestamped_with, greedy_decode_with, greedy_decode_with_length,
+        leading_candidates, suppression_mask,
     };
     use crate::config::{WhisperCheckpointConfig, WhisperGenerationConfig};
+    use crate::decoder::whisper_tokenizer;
     use crate::decoder::{DecoderPositions, KVCache, WhisperDecoder, WhisperDecoderBlock};
     use crate::layernorm_direct;
 
@@ -1201,5 +1604,551 @@ mod tests {
             }
         }
         eprintln!("host beam-batch teacher-vs-incremental max_abs_difference={max_difference:e}");
+    }
+
+    /// The committed record's timestamp range and the three-token prefix,
+    /// resolved from the record the timestamped entry point reads.
+    ///
+    /// Arithmetic: the record carries `no_timestamps_token_id` 50364, so
+    /// `timestamp_begin = 50364 + 1 = 50365` (`generation/logits_process.py:1988`
+    /// at transformers 4.57.3 in the pinned reference image); the timestamped
+    /// prefix is the production prefix without that token
+    /// (`models/whisper/generation_whisper.py:1603-1608`).
+    #[test]
+    fn resolved_timestamped_prefix_reads_from_the_committed_record() {
+        let generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
+            .expect("the committed generation config parses");
+        // The timestamped entry point resolves its prefix through this helper.
+        let prefix = generation
+            .timestamped_prefix()
+            .expect("the committed record resolves the timestamped prefix");
+        assert_eq!(prefix, vec![50_258, 50_259, 50_360]);
+        assert_eq!(
+            generation.timestamp_begin().expect("timestamp range"),
+            50_365
+        );
+        // The production prefix still carries the no-timestamps token.
+        assert_eq!(
+            generation.forced_prefix().expect("the production prefix"),
+            vec![50_258, 50_259, 50_360, 50_364]
+        );
+    }
+
+    /// The total length bound counts the three-token prefix: with a scorer that
+    /// never lets the end token win, the sequence stops at 448 positions, 445
+    /// generated (`models/whisper/generation_whisper.py:1943-1968`).
+    ///
+    /// Arithmetic, step by step: the first position's rule 4 suppresses every
+    /// id below 50365, so the 10.0 at 50365 wins; the second position's rule 2
+    /// (last was a timestamp, fewer than two generated so the penultimate
+    /// counts, `:2024`) suppresses every timestamp, so the 5.0 at text token
+    /// 1000 wins; from then on rule 3 suppresses only 50365 (`timestamp_last =
+    /// last + 1`, `:2040`) and the remaining timestamps' mass (1500 entries at
+    /// -10: logsumexp ≈ -10 + ln(1500) = -2.69) stays below 1000's 5.0, so
+    /// 1000 keeps winning.
+    #[test]
+    fn the_length_cap_counts_the_three_token_prompt() {
+        let generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
+            .expect("the committed generation config parses");
+        let prefix = generation.timestamped_prefix().expect("timestamped prefix");
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            448,
+            generation.eos_token_id,
+            &[],
+            &[],
+            50_365,
+            Some(50),
+            |_| {
+                calls += 1;
+                let mut scores = vec![-10.0_f32; 51_866];
+                scores[50_365] = 10.0;
+                scores[1_000] = 5.0;
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+
+        assert_eq!(tokens.len(), 448, "the cap counts the prefix");
+        assert_eq!(tokens.len() - prefix.len(), 445, "445 generated tokens");
+        assert_eq!(calls, 445, "one readback per generated position");
+        assert_eq!(
+            &tokens[prefix.len()..prefix.len() + 2],
+            &[50_365, 1_000],
+            "the first timestamp, then text enforced by the pair rule"
+        );
+    }
+
+    /// The first generated position is a timestamp at most
+    /// `timestamp_begin + max_initial_timestamp_index` = 50365 + 50 = 50415
+    /// (`generation/logits_process.py:2044-2050`), and with the field absent
+    /// the position carries no upper bound (`:2048`).
+    ///
+    /// Arithmetic: a text token (100) at 100.0 and a timestamp above the bound
+    /// (50416) at 90.0 are both excluded, so the pick is the lowest allowed
+    /// timestamp (50365, all remaining at -100.0). Without the field, 50416's
+    /// 90.0 wins.
+    #[test]
+    fn the_first_generated_token_is_a_bounded_timestamp() {
+        let generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
+            .expect("the committed generation config parses");
+        let prefix = generation.timestamped_prefix().expect("timestamped prefix");
+        assert_eq!(generation.max_initial_timestamp_index, Some(50));
+
+        let bounded = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 1,
+            generation.eos_token_id,
+            &[],
+            &[],
+            50_365,
+            generation.max_initial_timestamp_index,
+            |_| {
+                let mut scores = vec![-100.0_f32; 51_866];
+                scores[100] = 100.0;
+                scores[50_416] = 90.0;
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(bounded.len(), prefix.len() + 1);
+        assert!(
+            (50_365..=50_415).contains(&bounded[prefix.len()]),
+            "the pick is a timestamp at most 50415, got {}",
+            bounded[prefix.len()]
+        );
+
+        let unbounded = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 1,
+            generation.eos_token_id,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                let mut scores = vec![-100.0_f32; 51_866];
+                scores[100] = 100.0;
+                scores[50_416] = 90.0;
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(
+            unbounded[prefix.len()],
+            50_416,
+            "with the field absent the high timestamp wins"
+        );
+    }
+
+    /// Rule 2's pair rule: after an opening timestamp the next pick is not a
+    /// timestamp (`generation/logits_process.py:2026-2028`).
+    ///
+    /// Arithmetic, per step: step 1 gives the opening timestamp 50365 the
+    /// greatest raw value (50.0) and picks it; step 2 gives a timestamp that
+    /// only rule 2 can stop — 50366 at 60.0, above 50365's 50.0, while text
+    /// token 1000 sits at -1.0. Rule 3 alone would suppress only the equal
+    /// opening timestamp (50365), so the 60.0 would win; rule 2 suppresses the
+    /// whole timestamp range and 1000 (-1.0) wins.
+    #[test]
+    fn a_timestamp_after_an_open_pair_is_suppressed() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 2,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                scores[50_365] = 50.0;
+                scores[1_000] = -1.0;
+                if calls >= 2 {
+                    scores[50_366] = 60.0;
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(&tokens[prefix.len()..], &[50_365, 1_000]);
+    }
+
+    /// Rule 1: the no-timestamps token is suppressed at every step
+    /// (`generation/logits_process.py:2015-2016`).
+    ///
+    /// Arithmetic, per step: step 1 picks 50365 (50.0); step 2 gives the
+    /// no-timestamps token 50364 the greatest raw value (60.0) while text
+    /// token 1000 sits at -1.0 and the timestamp range is suppressed by rule
+    /// 2, so only rule 1 stops 50364 — it is below `timestamp_begin` and no
+    /// other rule touches it.
+    #[test]
+    fn the_no_timestamps_token_is_suppressed_at_every_step() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 2,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                if calls == 1 {
+                    scores[50_365] = 50.0;
+                } else {
+                    scores[50_364] = 60.0;
+                    scores[1_000] = -1.0;
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(&tokens[prefix.len()..], &[50_365, 1_000]);
+    }
+
+    /// Rule 2's closing rule: after a closing timestamp ordinary text ids are
+    /// suppressed and the end token survives (`generation/logits_process.py:2029-2030`).
+    ///
+    /// Arithmetic, per step: step 1 picks 50365 (30.0); step 2's pair rule
+    /// suppresses the timestamp range and picks text 1000 (20.0); step 3
+    /// returns the closing timestamp 50366 (30.0, rule 3 suppresses only
+    /// 50365); step 4 gives text 1000 the greatest raw value (50.0) while the
+    /// end token sits at 10.0 and every timestamp at -100.0 — rule 2 excludes
+    /// every id below 50257, the timestamp mass (logsumexp ≈ -100 + ln(1500) =
+    /// -92.7) stays below 10.0, so the end token wins.
+    #[test]
+    fn text_below_the_end_token_is_suppressed_after_a_closing_timestamp() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 4,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                match calls {
+                    1 => scores[50_365] = 30.0,
+                    2 => scores[1_000] = 20.0,
+                    3 => scores[50_366] = 30.0,
+                    _ => {
+                        scores[1_000] = 50.0;
+                        scores[50_257] = 10.0;
+                    }
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(
+            &tokens[prefix.len()..],
+            &[50_365, 1_000, 50_366, 50_257],
+            "the text token's 50.0 loses to the pair rule and the end token wins"
+        );
+    }
+
+    /// Rule 3's strict case: before a pair closes, a timestamp must be strictly
+    /// greater than the last one (`generation/logits_process.py:2036-2042`).
+    ///
+    /// Arithmetic, per step: step 1 picks 50365; step 2 picks text 1000; step 3
+    /// gives 50365 the greatest raw value (50.0) — rule 3 suppresses
+    /// `[50365, 50366)` because the last token is text, so 1000 (-50.0) wins
+    /// over every remaining timestamp (-100.0, mass ≈ -92.7 is below -50.0).
+    #[test]
+    fn a_timestamp_must_be_strictly_greater_before_a_pair_closes() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 3,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                match calls {
+                    1 => scores[50_365] = 30.0,
+                    2 => scores[1_000] = 20.0,
+                    _ => {
+                        scores[50_365] = 50.0;
+                        scores[1_000] = -50.0;
+                    }
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(
+            &tokens[prefix.len()..],
+            &[50_365, 1_000, 1_000],
+            "the equal opening timestamp 50365 is suppressed before the pair closes"
+        );
+    }
+
+    /// Rule 3's equal-after-a-closing case: after a pair's closing timestamp
+    /// the next timestamp may equal it (`generation/logits_process.py:2036-2040`).
+    ///
+    /// Arithmetic, per step: step 1 picks 50365; step 2 picks text 1000; step 3
+    /// returns the closing timestamp 50366 (30.0; only 50365 is suppressed);
+    /// step 4 gives 50366 the greatest raw value (40.0) with every text id at
+    /// -100.0, and rule 3 suppresses `[50365, 50366)` only, so 50366 is picked
+    /// again — a timestamp equal to its closing neighbour.
+    #[test]
+    fn a_timestamp_may_equal_the_closing_timestamp() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 4,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                match calls {
+                    1 => scores[50_365] = 30.0,
+                    2 => scores[1_000] = 20.0,
+                    3 => scores[50_366] = 30.0,
+                    _ => scores[50_366] = 40.0,
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(
+            &tokens[prefix.len()..],
+            &[50_365, 1_000, 50_366, 50_366],
+            "the closing timestamp may be picked again"
+        );
+    }
+
+    /// Rule 5: the timestamp mass beats every text token when the timestamp
+    /// range's log-sum-exp exceeds the greatest text log-probability
+    /// (`generation/logits_process.py:2052-2058`).
+    ///
+    /// Arithmetic: at step 3 (seq = [50365, 1000]) the 1500 timestamps sit at
+    /// -100.0, so their logsumexp is -100 + ln(1500) ≈ -92.7. With text 1000
+    /// at -95.0 the mass is greater and the text id is suppressed; with 1000 at
+    /// -50.0 it is not. A language token (50259) at -50.0 carries the text
+    /// maximum of the reference's rule, which reads every id below 50365, not
+    /// only the ids below the end token.
+    #[test]
+    fn the_timestamp_mass_beats_every_text_token() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let run = |text_logit: f32, language_logit: f32| {
+            let mut calls = 0usize;
+            greedy_decode_timestamped_with(
+                &prefix,
+                prefix.len() + 3,
+                50_257,
+                &[],
+                &[],
+                50_365,
+                None,
+                |_| {
+                    calls += 1;
+                    let mut scores = vec![-100.0_f32; 51_866];
+                    match calls {
+                        1 => scores[50_365] = 30.0,
+                        2 => scores[1_000] = 20.0,
+                        _ => {
+                            scores[1_000] = text_logit;
+                            scores[50_259] = language_logit;
+                        }
+                    }
+                    Ok(scores)
+                },
+            )
+            .expect("the timestamped loop runs")
+        };
+
+        let above = run(-95.0, -100.0);
+        assert_eq!(
+            above[prefix.len() + 2],
+            50_366,
+            "the timestamp mass (-92.7) beats the text maximum (-95.0)"
+        );
+        let below = run(-50.0, -100.0);
+        assert_eq!(
+            below[prefix.len() + 2],
+            1_000,
+            "a text maximum of -50.0 beats the timestamp mass"
+        );
+        let language = run(-100.0, -50.0);
+        assert_eq!(
+            language[prefix.len() + 2],
+            50_259,
+            "the language token carries the text maximum the mass is compared against"
+        );
+    }
+
+    /// One readback per generated step, and the pick follows the logits that
+    /// step read back — not a neighbour's.
+    ///
+    /// Arithmetic, per step: four calls return a 10.0 at 50365, 1000, 2000 and
+    /// the end token in turn; each step's rules leave that entry finite and
+    /// greatest (rule 4 at the first position, the pair rule at the second,
+    /// rule 3's `[50365, 50366)` suppression at the third), so the generated
+    /// sequence follows the four read-backs in order and the loop's last-token
+    /// input follows the previous pick.
+    #[test]
+    fn one_readback_per_step_is_kept() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let mut inputs = Vec::new();
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 4,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |input| {
+                inputs.push(input);
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                match calls {
+                    1 => scores[50_365] = 10.0,
+                    2 => scores[1_000] = 10.0,
+                    3 => scores[2_000] = 10.0,
+                    _ => scores[50_257] = 10.0,
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+
+        assert_eq!(calls, 4, "one scorer call per generated position");
+        assert_eq!(
+            &tokens[prefix.len()..],
+            &[50_365, 1_000, 2_000, 50_257],
+            "each pick follows its own step's read-back logits"
+        );
+        assert_eq!(inputs, vec![50_360, 50_365, 1_000, 2_000]);
+    }
+
+    /// Two consecutive timestamp pairs around text: each slice's start and end
+    /// are its first and last timestamp's `(token − 50365) × 0.02`, its tokens
+    /// include its timestamps and its text excludes them
+    /// (`_retrieve_segment`, `models/whisper/generation_whisper.py:1999-2096`).
+    ///
+    /// Arithmetic: the sequence is [50365, "Hello", " world", 50465, 50465,
+    /// " ", "'t", 50565, 50565]. The consecutive pairs at indices (3,4) and
+    /// (7,8) give boundaries 4 and 8; the ending is not single (its last two
+    /// tokens are timestamps), so the last boundary moves to 9. The slices are
+    /// [0..4] → start (50365−50365)×0.02 = 0.0, end (50465−50365)×0.02 = 2.0;
+    /// and [4..9] → start 2.0, end (second-to-last 50565−50365)×0.02 = 4.0.
+    #[test]
+    fn consecutive_pairs_bound_the_segments() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![
+            50_365, 15_947, 1_002, 50_465, 50_465, 220, 380, 50_565, 50_585,
+        ];
+        let segments = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect("the segments build");
+
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].start, 0.0);
+        assert_eq!(segments[0].end, 2.0);
+        assert_eq!(segments[0].tokens, vec![50_365, 15_947, 1_002, 50_465]);
+        assert_eq!(segments[0].text, "Hello world");
+        assert_eq!(segments[1].start, 2.0);
+        assert_eq!(segments[1].end, 4.0);
+        assert_eq!(segments[1].tokens, vec![50_465, 220, 380, 50_565, 50_585]);
+        assert_eq!(segments[1].text, " 't");
+    }
+
+    /// A single trailing timestamp after text closes the last slice at the
+    /// decode's end (`:2016`, `:2029-2030`).
+    ///
+    /// Arithmetic: [50365, 50365, "Hello", " world", 50465] opens with a
+    /// consecutive pair (boundary 1) and ends [text, timestamp] (single), so
+    /// the last boundary is the sequence's length 5. Slice [0..1] is a
+    /// zero-length segment at 0.0; slice [1..5] runs 0.0 → (50465−50365)×0.02
+    /// = 2.0 with its closing timestamp.
+    #[test]
+    fn a_single_trailing_timestamp_closes_the_last_segment() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![50_365, 50_365, 15_947, 1_002, 50_465];
+        let segments = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect("the segments build");
+
+        assert_eq!(segments.len(), 2);
+        assert_eq!((segments[0].start, segments[0].end), (0.0, 0.0));
+        assert_eq!(segments[0].tokens, vec![50_365]);
+        assert_eq!((segments[1].start, segments[1].end), (0.0, 2.0));
+        assert_eq!(segments[1].tokens, vec![50_365, 15_947, 1_002, 50_465]);
+        assert_eq!(segments[1].text, "Hello world");
+    }
+
+    /// A lone opening timestamp (no consecutive pair) is one segment from zero
+    /// to the last timestamp's position (`_retrieve_segment`'s else branch,
+    /// `:2071-2084`).
+    ///
+    /// Arithmetic: [50365, "Hello", " world", 50465] has no consecutive pair;
+    /// the end is (50465−50365)×0.02 = 2.0 and the whole sequence is the
+    /// segment.
+    #[test]
+    fn a_lone_opening_timestamp_spans_from_zero_to_its_position() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![50_365, 15_947, 1_002, 50_465];
+        let segments = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect("the segments build");
+
+        assert_eq!(segments.len(), 1);
+        assert_eq!((segments[0].start, segments[0].end), (0.0, 2.0));
+        assert_eq!(segments[0].tokens, generated);
+        assert_eq!(segments[0].text, "Hello world");
+    }
+
+    /// No timestamp at all: one segment over the whole decode, ending at the
+    /// window's length in timestamp units (`:2075`). Arithmetic: 1500 × 0.02 =
+    /// 30.0 s for the whole three-thousand-frame window.
+    #[test]
+    fn no_timestamp_yields_the_window_length() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![15_947, 1_002];
+        let segments = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect("the segments build");
+
+        assert_eq!(segments.len(), 1);
+        assert_eq!((segments[0].start, segments[0].end), (0.0, 30.0));
+        assert_eq!(segments[0].tokens, generated);
+        assert_eq!(segments[0].text, "Hello world");
+    }
+
+    /// A lone `timestamp_begin` also takes the window's length: the reference
+    /// keeps the default end when the last timestamp is `timestamp_begin`
+    /// itself (`:2076-2077`).
+    #[test]
+    fn a_lone_timestamp_begin_yields_the_window_length() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![50_365];
+        let segments = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect("the segments build");
+
+        assert_eq!(segments.len(), 1);
+        assert_eq!((segments[0].start, segments[0].end), (0.0, 30.0));
+        assert_eq!(segments[0].tokens, vec![50_365]);
+        assert_eq!(segments[0].text, "");
     }
 }

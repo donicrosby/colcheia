@@ -25,9 +25,10 @@ pub use provenance::{
 };
 
 pub use decoder::{
-    beam_decode, decode_transcript, greedy_decode, greedy_decode_observed,
+    beam_decode, build_timestamped_segments, decode_transcript, greedy_decode,
+    greedy_decode_observed, greedy_decode_timestamped, greedy_decode_timestamped_with_length,
     greedy_decode_with_length, whisper_tokenizer, CacheError, DecoderPositions, KVCache,
-    MultiHeadAttention, WhisperDecoder, WhisperDecoderBlock, WhisperTokenizer,
+    MultiHeadAttention, TimestampedSegment, WhisperDecoder, WhisperDecoderBlock, WhisperTokenizer,
 };
 
 pub use encoder::{

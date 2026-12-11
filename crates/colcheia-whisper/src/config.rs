@@ -224,6 +224,18 @@ pub struct WhisperGenerationConfig {
     /// refuses rather than fabricating a token id.
     #[serde(default)]
     pub no_timestamps_token_id: Option<u32>,
+    /// The largest initial timestamp index the first generated position may
+    /// carry, as the file carries it.
+    ///
+    /// The reference reads this attribute only when the file sets it —
+    /// `getattr(generate_config, "max_initial_timestamp_index", None)`
+    /// (`generation/logits_process.py:2005` at transformers 4.57.3 in the
+    /// pinned reference image) — so its absence is modelled as `None`, and
+    /// with `None` the first position carries no upper bound (`:2048`). The
+    /// committed record carries 50, so its first timestamp is at most
+    /// [`Self::timestamp_begin`] plus 50.
+    #[serde(default)]
+    pub max_initial_timestamp_index: Option<u32>,
     /// Language token to id.
     #[serde(default)]
     pub lang_to_id: BTreeMap<String, u32>,
@@ -293,6 +305,41 @@ impl WhisperGenerationConfig {
             task,
             no_timestamps,
         ])
+    }
+
+    /// The timestamped prefix `[start, language, task]`: the production prefix
+    /// without the no-timestamps token.
+    ///
+    /// The reference builds it the same way when `return_timestamps` is true —
+    /// the no-timestamps token is appended only when it is not
+    /// (`models/whisper/generation_whisper.py:1603-1608` at transformers
+    /// 4.57.3 in the pinned reference image) — so on the committed record it
+    /// reads `[50258, 50259, 50360]`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::Prefix`] when the language or task table lacks the
+    /// token the prefix needs.
+    pub fn timestamped_prefix(&self) -> Result<Vec<u32>, ConfigError> {
+        let language = self.lookup(&self.lang_to_id, PRODUCTION_LANGUAGE, "lang_to_id")?;
+        let task = self.lookup(&self.task_to_id, PRODUCTION_TASK, "task_to_id")?;
+        Ok(vec![self.decoder_start_token_id, language, task])
+    }
+
+    /// The first id of the timestamp range: `no_timestamps_token_id + 1`.
+    ///
+    /// The reference sets `timestamp_begin = no_timestamps_token_id + 1`
+    /// (`generation/logits_process.py:1988` at transformers 4.57.3 in the
+    /// pinned reference image), so on the committed record it is 50365.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::NoTimestampsTokenAbsent`] when the file carries
+    /// no `no_timestamps_token_id`.
+    pub fn timestamp_begin(&self) -> Result<u32, ConfigError> {
+        self.no_timestamps_token_id
+            .map(|token| token + 1)
+            .ok_or(ConfigError::NoTimestampsTokenAbsent)
     }
 
     fn lookup(
@@ -893,6 +940,71 @@ mod tests {
             generation.forced_prefix().expect("prefix resolves"),
             vec![50258, 50259, 50360, 50364]
         );
+    }
+
+    /// The timestamped prefix drops the no-timestamps token the production
+    /// prefix ends with; both resolve from the same committed tables.
+    #[test]
+    fn timestamped_prefix_matches_committed_config() {
+        let generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
+            .expect("the committed generation config parses");
+        assert_eq!(
+            generation
+                .timestamped_prefix()
+                .expect("the timestamped prefix resolves"),
+            vec![50258, 50259, 50360]
+        );
+        assert_eq!(
+            generation
+                .forced_prefix()
+                .expect("the production prefix resolves"),
+            vec![50258, 50259, 50360, 50364],
+            "the production prefix still carries the no-timestamps token"
+        );
+        assert_eq!(
+            generation.timestamp_begin().expect("timestamp range"),
+            50365
+        );
+    }
+
+    #[test]
+    fn timestamped_prefix_missing_task_entry_is_refused() {
+        let generation = mutated_generation(|value| {
+            value["task_to_id"]
+                .as_object_mut()
+                .expect("task_to_id is an object")
+                .remove("transcribe");
+        })
+        .expect("the generation config parses without the transcribe entry");
+        let error = generation
+            .timestamped_prefix()
+            .expect_err("the timestamped prefix refuses when the task table lacks an entry");
+        assert_eq!(
+            error,
+            ConfigError::Prefix {
+                table: "task_to_id",
+                key: "transcribe".to_owned(),
+            }
+        );
+    }
+
+    /// The committed record carries the checkpoint's initial-timestamp bound;
+    /// a record without the key is modelled as `None`, which the reference
+    /// reads as "no upper bound at the first position".
+    #[test]
+    fn max_initial_timestamp_index_reads_the_committed_record() {
+        let generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
+            .expect("the committed generation config parses");
+        assert_eq!(generation.max_initial_timestamp_index, Some(50));
+
+        let without = mutated_generation(|value| {
+            value
+                .as_object_mut()
+                .expect("generation config is an object")
+                .remove("max_initial_timestamp_index");
+        })
+        .expect("the generation config parses without the bound");
+        assert_eq!(without.max_initial_timestamp_index, None);
     }
 
     /// A generation config parsed from the committed file with `mutate` applied.
