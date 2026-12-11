@@ -2045,6 +2045,89 @@ mod tests {
         assert_eq!(detector.arrays.len(), 4, "two oracles by two inputs");
     }
 
+    /// The numeric literals that follow a JSON key, in the file's own text.
+    ///
+    /// The parse test below compares the struct's values with Rust's standard
+    /// `str::parse` of these literals, so the file's text is read directly and
+    /// never through the deserializer the struct came from.
+    fn number_literals(text: &str, key: &str) -> Vec<f64> {
+        let mut values = Vec::new();
+        let mut cursor = 0;
+        while let Some(position) = text[cursor..].find(key) {
+            let after = cursor + position + key.len();
+            let literal: String = text[after..]
+                .chars()
+                .skip_while(|character| character.is_whitespace())
+                .take_while(|character| {
+                    character.is_ascii_digit() || matches!(character, '-' | '+' | '.' | 'e' | 'E')
+                })
+                .collect();
+            values.push(
+                literal
+                    .parse::<f64>()
+                    .unwrap_or_else(|error| panic!("parse {literal}: {error}")),
+            );
+            cursor = after;
+        }
+        values
+    }
+
+    /// The committed reference times parse to the f64 the engine computes: the
+    /// file's own text through the standard library's correctly rounded parser
+    /// equals the value `serde_json` produced, bit for bit.
+    #[test]
+    fn the_reference_times_parse_to_the_engine_s_own_values() {
+        for set in [
+            "librispeech-scarlet-letter",
+            "librispeech-scarlet-letter-window",
+            "kokoro-pride-and-prejudice",
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("golden/voice")
+                .join(set)
+                .join("decoder_timestamped_segments.json");
+            let reference: TimestampedSegmentsReference =
+                load_reference(&path).expect("the committed segments reference parses");
+            let text = fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+            let starts = number_literals(&text, "\"start\":");
+            let ends = number_literals(&text, "\"end\":");
+            assert_eq!(
+                starts.len(),
+                reference.segments.len(),
+                "{set}: every segment states a start"
+            );
+            assert_eq!(
+                ends.len(),
+                reference.segments.len(),
+                "{set}: every segment states an end"
+            );
+            for (index, segment) in reference.segments.iter().enumerate() {
+                assert_eq!(
+                    segment.start.to_bits(),
+                    starts[index].to_bits(),
+                    "{set} segment {index}: the parsed start is the file's own f64"
+                );
+                assert_eq!(
+                    segment.end.to_bits(),
+                    ends[index].to_bits(),
+                    "{set} segment {index}: the parsed end is the file's own f64"
+                );
+            }
+        }
+
+        let passage: TimestampedSegmentsReference = load_reference(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("golden/voice/kokoro-pride-and-prejudice/decoder_timestamped_segments.json"),
+        )
+        .expect("the synthesized passage's reference parses");
+        assert_eq!(
+            passage.segments[2].start.to_bits(),
+            (652.0f64 * 0.02).to_bits(),
+            "the passage's segment at index 2 starts at 652 frames of 0.02 seconds"
+        );
+    }
+
     /// The detector oracle reader finds the dump its provenance names, asserts
     /// its bytes and frame count, and refuses a dump whose digest differs.
     #[test]
@@ -3446,6 +3529,8 @@ fn segment_first_difference(
                 reference: reference_value,
             })
         };
+        // Rust's shortest round-trip formatting prints equal strings exactly
+        // when the two f64 values are equal, so this compares the times exactly.
         if let Some(difference) = compare(
             "start",
             format!("{}", candidate.start),
