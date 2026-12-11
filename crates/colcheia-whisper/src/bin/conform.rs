@@ -29,9 +29,9 @@ use colcheia_whisper::{
     beam_decode, build_timestamped_segments, decode_transcript, greedy_decode,
     greedy_decode_timestamped, guard_config_provenance, load_decoder, load_decoder_report,
     load_encoder, load_encoder_report, sha256_hex, transcribe_long_form_windows, KVCache,
-    LongFormOptions, TimestampedSegment, TranscribedSegment, WhisperCheckpointConfig,
-    WhisperDecoder, WhisperFrontend, WhisperGenerationConfig, WhisperModelConfig,
-    WhisperPreprocessorConfig, WhisperTokenizer,
+    LongFormOptions, LongFormPieces, TimestampedSegment, TranscribedSegment,
+    WhisperCheckpointConfig, WhisperDecoder, WhisperFrontend, WhisperGenerationConfig,
+    WhisperModelConfig, WhisperPreprocessorConfig, WhisperTokenizer,
 };
 use serde::Deserialize;
 
@@ -2859,23 +2859,22 @@ fn long_form(run_id: &str) -> Result<bool, String> {
             LongFormOptions::default().max_window_seconds
         ));
     }
-    let mut detector =
-        VoiceActivityDetector::from_file(&weights, &device, &DetectorConfig::default())
-            .map_err(|error| error.to_string())?;
-    let encoder = load_encoder(checkpoint_file()?, &device, &record.model)
-        .map_err(|error| error.to_string())?;
-    let decoder = load_decoder(checkpoint_file()?, &device, &record.model)
-        .map_err(|error| error.to_string())?;
     let preprocessor = checkpoint_preprocessor()?;
-    let frontend = WhisperFrontend::new(&device, &record.model, &preprocessor)
-        .map_err(|error| error.to_string())?;
+    let mut pieces = LongFormPieces::load(
+        &device,
+        &weights,
+        checkpoint_file()?,
+        &record,
+        &preprocessor,
+    )
+    .map_err(|error| error.to_string())?;
 
     // The one composition: the library's long-form entry point.
     let windows = transcribe_long_form_windows(
-        &mut detector,
-        &encoder,
-        &decoder,
-        &frontend,
+        &mut pieces.detector,
+        &pieces.encoder,
+        &pieces.decoder,
+        &pieces.frontend,
         &record,
         &samples,
         LongFormOptions::default(),

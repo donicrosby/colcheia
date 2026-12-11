@@ -42,21 +42,24 @@
 //! threshold for 35 s cuts to 467200 and 92800 samples; a pause shorter than
 //! twice the speech pad (0.8 s) merges no pieces past the bound.
 
-use burn::tensor::{Device, Tensor, TensorData};
+use burn::tensor::{Device, DeviceError, Tensor, TensorData};
 
 use colcheia_speech_windowing::{
     collect_window_cuts, speech_chunks, BoundaryOptions, SilenceMap, SpeechChunk,
     DEFAULT_MAX_WINDOW_SECONDS,
 };
-use colcheia_voice_activity::VoiceActivityDetector;
+use colcheia_voice_activity::{
+    DetectorConfig, LoadError as DetectorLoadError, VoiceActivityDetector,
+};
 
-use crate::config::WhisperCheckpointConfig;
+use crate::config::{WhisperCheckpointConfig, WhisperPreprocessorConfig};
 use crate::decoder::{
     build_timestamped_segments, greedy_decode_timestamped_with_length, WhisperDecoder,
     WhisperTokenizer,
 };
 use crate::encoder::WhisperEncoder;
-use crate::frontend::WhisperFrontend;
+use crate::frontend::{FrontendError, WhisperFrontend};
+use crate::loader::{device_configured_for_checkpoint, load_decoder, load_encoder};
 
 /// The recording rate the detector, the boundary machine and the frontend
 /// share.
@@ -115,6 +118,107 @@ impl Default for LongFormOptions {
         }
     }
 }
+
+/// The four pieces the long-form path composes, constructed on one device.
+///
+/// The device is configured for the checkpoint's F16 default before any tensor
+/// is created on it; the detector loads its own F32 weights on that device, and
+/// the encoder, the decoder and the frontend follow on the same one.
+#[derive(Debug)]
+pub struct LongFormPieces {
+    /// The voice-activity detector.
+    pub detector: VoiceActivityDetector,
+    /// The encoder.
+    pub encoder: WhisperEncoder,
+    /// The decoder.
+    pub decoder: WhisperDecoder,
+    /// The frontend.
+    pub frontend: WhisperFrontend,
+}
+
+impl LongFormPieces {
+    /// Construct the four pieces in the one order a device accepts.
+    ///
+    /// The first act is [`device_configured_for_checkpoint`]: it configures
+    /// the device's default float dtype to F16 before any tensor exists on it,
+    /// and every piece is constructed afterwards on the device that call
+    /// returns, in this order — the detector (from `weights_file` with
+    /// [`DetectorConfig::default`]), the encoder and the decoder (from
+    /// `checkpoint_file`), and the frontend (from `preprocessor`). A caller
+    /// therefore keeps no construction sequence of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LongFormLoadError`], whose variant names the piece that
+    /// failed and carries its error: the device's own when its settings were
+    /// already initialized at another dtype, the detector's when its weights
+    /// file does not prove its keys, the encoder's or the decoder's when the
+    /// checkpoint does not apply, and the frontend's when the configuration
+    /// record does not match the embedded filterbank.
+    pub fn load(
+        device: &Device,
+        weights_file: impl AsRef<std::path::Path>,
+        checkpoint_file: impl AsRef<std::path::Path>,
+        record: &WhisperCheckpointConfig,
+        preprocessor: &WhisperPreprocessorConfig,
+    ) -> Result<Self, LongFormLoadError> {
+        let device = device_configured_for_checkpoint(device).map_err(LongFormLoadError::Device)?;
+        let detector =
+            VoiceActivityDetector::from_file(weights_file, &device, &DetectorConfig::default())
+                .map_err(LongFormLoadError::Detector)?;
+        let encoder = load_encoder(checkpoint_file.as_ref(), &device, &record.model)
+            .map_err(LongFormLoadError::Encoder)?;
+        let decoder = load_decoder(checkpoint_file.as_ref(), &device, &record.model)
+            .map_err(LongFormLoadError::Decoder)?;
+        let frontend = WhisperFrontend::new(&device, &record.model, preprocessor)
+            .map_err(LongFormLoadError::Frontend)?;
+        Ok(Self {
+            detector,
+            encoder,
+            decoder,
+            frontend,
+        })
+    }
+}
+
+/// Reasons the long-form pieces cannot be constructed.
+#[derive(Debug)]
+pub enum LongFormLoadError {
+    /// The device's default float dtype could not be configured for the
+    /// checkpoint.
+    Device(DeviceError),
+    /// The detector refused its weights file.
+    Detector(DetectorLoadError),
+    /// The encoder refused the checkpoint.
+    Encoder(burn_store::SafetensorsStoreError),
+    /// The decoder refused the checkpoint.
+    Decoder(burn_store::SafetensorsStoreError),
+    /// The frontend refused the configuration record.
+    Frontend(FrontendError),
+}
+
+impl std::fmt::Display for LongFormLoadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Device(error) => write!(
+                formatter,
+                "the device could not be configured for the checkpoint: {error}"
+            ),
+            Self::Detector(error) => write!(formatter, "the detector refused: {error}"),
+            Self::Encoder(error) => {
+                write!(formatter, "the encoder refused the checkpoint: {error}")
+            }
+            Self::Decoder(error) => {
+                write!(formatter, "the decoder refused the checkpoint: {error}")
+            }
+            Self::Frontend(error) => {
+                write!(formatter, "the frontend refused the record: {error}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LongFormLoadError {}
 
 /// Reasons the long-form path cannot finish.
 #[derive(Debug, Clone, PartialEq, Eq)]

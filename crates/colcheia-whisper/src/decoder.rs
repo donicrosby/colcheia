@@ -55,10 +55,7 @@ impl WhisperDecoder {
     /// weights are loaded from the safetensors checkpoint by the weight loader.
     pub fn new(device: &Device, config: &WhisperModelConfig) -> Result<Self, DeviceError> {
         let d_model = config.d_model as usize;
-        let mut decoder_device = device.clone();
-        if decoder_device.settings().float_dtype != burn::tensor::FloatDType::F16 {
-            decoder_device.configure(burn::tensor::FloatDType::F16)?;
-        }
+        let decoder_device = crate::loader::device_configured_for_checkpoint(device)?;
         Ok(Self {
             embed_tokens: EmbeddingConfig::new(config.vocab_size as usize, d_model)
                 .init(&decoder_device),

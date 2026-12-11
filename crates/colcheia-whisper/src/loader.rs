@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use burn::tensor::{Device, FloatDType};
+use burn::tensor::{Device, DeviceError, FloatDType};
 use burn_store::{
     KeyRemapper, ModuleSnapshot, PyTorchToBurnAdapter, SafetensorsStore, SafetensorsStoreError,
 };
@@ -19,6 +19,33 @@ pub struct LoadCounts {
     pub missing: usize,
     /// Checkpoint tensors no module parameter consumed.
     pub unused: usize,
+}
+
+/// Configure `device` for the checkpoint's default float dtype, F16.
+///
+/// It must be called before any tensor is created on the device, and before
+/// any other configuration call: a device's default data types lock on its
+/// first tensor operation or on a first `configure`, and a later change is
+/// refused with [`DeviceError::AlreadyInitialized`] (burn at
+/// `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
+/// `crates/burn-tensor/src/device.rs`, `configure`). The decoder's attention
+/// cache is allocated in the device's configured dtype, so the configuration
+/// is not skippable: a device left at its default would allocate that cache at
+/// F32 and change the decode's numerics.
+///
+/// A device whose settings are already F16 is returned unchanged.
+///
+/// # Errors
+///
+/// Returns the device's own error when its settings were initialized at
+/// another dtype, and [`DeviceError::UnsupportedDType`] when the backend does
+/// not support F16.
+pub fn device_configured_for_checkpoint(device: &Device) -> Result<Device, DeviceError> {
+    let mut configured = device.clone();
+    if configured.settings().float_dtype != FloatDType::F16 {
+        configured.configure(FloatDType::F16)?;
+    }
+    Ok(configured)
 }
 
 /// Load the full checkpoint's `model.safetensors` file onto `device`.
@@ -52,12 +79,8 @@ pub fn load_encoder_report(
     cross_check_safetensors_header(config, path.as_ref())
         .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
 
-    let mut encoder_device = device.clone();
-    if encoder_device.settings().float_dtype != FloatDType::F16 {
-        encoder_device
-            .configure(FloatDType::F16)
-            .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
-    }
+    let encoder_device = device_configured_for_checkpoint(device)
+        .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
     let mut store = SafetensorsStore::from_file(path.as_ref().to_path_buf())
         .remap(key_remapper())
         .with_from_adapter(PyTorchToBurnAdapter)
