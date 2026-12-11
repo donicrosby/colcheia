@@ -316,14 +316,26 @@ mod tests {
     }
 
     // Frames 0-1 speech (start 0), frames 2-3 silence begin a tentative end at
-    // sample 1024 (`:136-137`, 512 and 1024 samples of silence stay under the
-    // 2000 ms minimum so the chunk is not cut), frames 4-5 speech clear it
-    // (`:103-104`); the tail rule ends the chunk at 3072.
+    // sample 1024 (`:135-137`, 512 and 1024 samples of silence stay under the
+    // 2000 ms minimum so the chunk is not cut), frame 4 speech clears it
+    // (`:103-104`). Frames 5-65 are a second silence of 61 * 512 = 31232
+    // samples, under the 32000-sample minimum, so the chunk is not cut; at
+    // frame 9 the silence is 9 * 512 - 2560 = 2048 > 1568 (98 ms), so
+    // `prev_end` records the second tentative end 2560 (`:139-140`). Frames
+    // 66-67 speech clear it and move `next_start` to 33792 (`:105-106`); the
+    // tail rule ends the chunk at 68 * 512 = 34816.
+    //
+    // The expectation depends on the clearing: without it `temp_end` stays
+    // 1024, so at frame 65 the second silence measures 65 * 512 - 1024 =
+    // 32256 >= 32000 and ends the chunk at 1024; frames 66-67 then start a
+    // new chunk at 33792, the tail rule ends it at 34816, and the pad pass
+    // splits the 32768-sample gap with full pads into [(0, 7424), (27392,
+    // 34816)] instead of the one chunk below.
     #[test]
     fn returning_speech_clears_a_tentative_end() {
-        let probabilities = chain(&[(0.9, 2), (0.1, 2), (0.9, 2), (0.0, 1)]);
-        let chunks = speech_chunks(&probabilities, 6 * FRAME_SAMPLES, RATE, &defaults());
-        assert_eq!(chunks, vec![chunk(0, 3072)]);
+        let probabilities = chain(&[(0.9, 2), (0.1, 2), (0.9, 1), (0.1, 61), (0.9, 2), (0.0, 1)]);
+        let chunks = speech_chunks(&probabilities, 68 * FRAME_SAMPLES, RATE, &defaults());
+        assert_eq!(chunks, vec![chunk(0, 34816)]);
     }
 
     // Frames 0-1 speech, frames 2-64 silence: at frame 6 the silence is
