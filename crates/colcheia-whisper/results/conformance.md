@@ -1110,6 +1110,10 @@ after each run; peaks are the in-container probe's own summary.
 | `control-2-restored-start` | 26.33 → 26.33 | 0.43 → 0.43 | 82.45 → 82.58 | 1.46 MiB | 0.00 |
 | `control-3-detector-frame` | 26.33 → 26.33 | 0.43 → 0.43 | 82.52 → 82.63 | 0.28 | 0.15 |
 
+*Amendment (2026-12-11):* the `long-form-human` row's peak RSS prints 1.46 MiB;
+that run's probe record gives 1 646 592 bytes (1.57 MiB). The cell stands as
+printed, and this sentence records the probe's figure.
+
 Across the session's 32 before/after snapshots, box-wide GTT used moved from
 16 297 578 496 B (15.18 GiB) to 28 275 818 496 B (26.33 GiB) — an
 allocation made between the timestamped group and the frontend run by a
@@ -1261,3 +1265,260 @@ mel (3.433400e-05 whole-mel; 2.043083e-04 on the content frames), so it
 refuses a frontend only half-precision accurate and admits the float32 one
 with room to spare. The first run's measurement stands as measured and sits
 within the derived line: 2.0606 is within 2.5× and 1.969525e-07 within 1e-5.
+
+## Timestamped decode conformance, second run (2026-12-11)
+
+The four long-form sub-tests again, with the detector's device configuration
+repaired, on the engine at commit
+`a42fe5ddca097d8399b7e243b57c3d771110b386` (`main`): `whisper-conform` built
+with `--no-default-features` (autotune off) in the release profile, SHA-256
+`eafb74d498ebdc559183cc5d73b271fd3a8657ad7a21b3a769c6c9234a19c7e7`. The first
+run was also a release build; the README documents the dev profile for the
+conformance build, and the profile is named in Deviations below. Checkpoint
+`config.json` SHA-256
+`c5b526b3e3cd64cd8940dabb45e8ba726629e22d8ed389c29b552f9140daf04a`; the
+detector's release weights file SHA-256
+`64cf7fecff23d5f1c4053940a94290b21959efae78b32b6e535f69758591797d`
+(1 239 740 bytes) and baseline file SHA-256
+`4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2`
+(1 245 151 bytes); image
+`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697`;
+the image's `hipconfig --version` reports `7.13.26183-83e9908b71`; candidate
+device `rocm:0` (`gfx1151`). Every run executed alone on the GPU in the
+README's documented invocation: 6 GiB cgroup with no swap, the crate's
+process-tree probe at 3 GiB RSS and 6 GiB GTT delta, the 40 GiB host
+`MemAvailable` floor, and the persistent CubeCL cache. Every summary reports
+`Burn autotune-off`, attention path `direct-launch`, LayerNorm path
+`fused-layernorm`, and zero attention and LayerNorm declines. Wall times below
+record how long the evidence took; they are not benchmarks.
+
+The guard passed all four of its oracles. The detector's device proof passed on
+both weights files, on a device this time configured for the checkpoint
+(`device_default_float_dtype` **`F16`**). The timestamped decode passed on all
+three voice fixture sets, segment comparison included. The frontend rule passed
+on both of its sub-tests. The long-form entry point got past its load this time
+— the device-configuration defect the first run found is gone — and then
+stopped at its first window's forward on a mixed-dtype matmul: the three
+runs exited 101 with no window decoded. That failure is recorded below as a
+finding; it is not worked around and its proof line stays marked.
+
+### The guard — `decoder-greedy`, one run per input
+
+Each run alone, its bound the landed one: the generated ids equal the
+committed greedy array for that input (`first_difference` at the sequence
+length) and the stop is the one the record states.
+
+| order | input | generated / reference | `first_difference` | stop | run id |
+|---:|---|---|---|---|---|
+| 1 | the golden mel | 444 / 444 | 444 | `max_length` | `run-1797023047-9` |
+| 2 | `librispeech-scarlet-letter` | 83 / 83 | 83 | `eos` | `run-1797023093-9` |
+| 3 | `librispeech-scarlet-letter-window` | 20 / 20 | 20 | `eos` | `run-1797023111-9` |
+| 4 | `kokoro-pride-and-prejudice` | 78 / 78 | 78 | `eos` | `run-1797023129-9` |
+
+### Detector on an F16-configured device
+
+Each weights file against its own oracle dumps on the detector crate's two
+committed inputs, the rule a maximum absolute difference of at most 1e-4 with
+no NaN or Inf. The device's default float dtype is `F16` in both summaries.
+The device run's difference from the oracle dump is this run's measurement; the
+first run's figure for the same file and input stands beside it (read from its
+section, "Detector device proof"); the processor path's difference is this
+session's measurement beside the provenance's; the sum column is the bound on
+the device-versus-processor difference by the triangle inequality (the two
+measured figures added), never measured directly. The room the rule leaves on
+each input is 9.8987e-05 (release, human-clip), 9.2751e-05 (release,
+silence-and-tone), 9.9285e-05 (baseline, human-clip) and 9.9858e-05 (baseline,
+silence-and-tone), so every sum sits well inside it.
+
+| weights file | input | dtype | frames | chunk lists (both sides) | equal | device `max_abs_diff` | at frame | first run's figure | processor path (this session) | provenance | sum bound | NaN/Inf | pass |
+|---|---|---|---:|---:|---|---|---:|---|---|---|---|---|---|
+| release | human-clip | F16 | 777 | `[(2816, 397600)]` | true | 1.430511474609375e-06 | 579 | 1.430511474609375e-06 | 1.0132789611816406e-06 | 1.013279e-06 | 2.4437904357910156e-06 | 0/0 | true |
+| release | silence-and-tone | F16 | 188 | `[]` | true | 2.376735210418701e-06 | 48 | 2.376735210418701e-06 | 7.249414920806885e-06 | 7.249415e-06 | 9.626150131225586e-06 | 0/0 | true |
+| baseline | human-clip | F16 | 777 | `[(3328, 397600)]` | true | 7.152557373046875e-07 | 374 | 7.152557373046875e-07 | 7.152557373046875e-07 | 7.152557e-07 | 1.430511474609375e-06 | 0/0 | true |
+| baseline | silence-and-tone | F16 | 188 | `[]` | true | 6.705522537231445e-07 | 126 | 6.705522537231445e-07 | 1.4156103134155273e-07 | 1.415610e-07 | 8.121132850646973e-07 | 0/0 | true |
+
+Every figure equals the first run's on the same file and input, to the last
+digit: an F16-configured device reproduces the first, F32-configured device
+run's probabilities on both weights files, on every input, which is the
+behaviour the host test that compares an F16-configured device with the default
+device asserts. The summaries are valid JSON; each names the weights file by
+SHA-256, never by a path. Run ids `run-1797023178-9` (release) and
+`run-1797023190-9` (baseline); the rule in both summaries is
+`9.999999747378752e-05`.
+
+### Timestamped decode
+
+Each fixture set's `mel_input_f16.npy` through the timestamped greedy loop,
+the post-prefix tokens against `decoder_timestamped_fp32.npy` and the paired
+segments against `decoder_timestamped_segments.json`, exact equality.
+
+| run | generated / reference | `first_difference` | stop | segments (generated / reference) | segment difference | pass |
+|---|---|---|---|---|---|---|
+| `librispeech-scarlet-letter` | 87 / 87 | 87 | `eos` | 2 / 2 | none | true |
+| `librispeech-scarlet-letter-window` | 25 / 25 | 25 | `eos` | 1 / 1 | none | true |
+| `kokoro-pride-and-prejudice` | 86 / 86 | 86 | `eos` | 4 / 4 | none | true |
+
+The segment comparison that failed in the first run on `kokoro-pride-and-prejudice`
+at segment 2's start now reports no difference on any set: the harness parses
+the reference's times with the correctly rounded parser, and the reference's
+`13.040000000000001` is compared with the value the engine computes. Run ids
+`run-1797023246-9`, `run-1797023264-9`, `run-1797023283-9`; each summary's
+`decode_wall_seconds` (0.2514 s, 0.0831 s, 0.2475 s) is the decode loop's wall
+time inside the evidence run, not a benchmark.
+
+### The frontend rule on both sub-tests
+
+The derived rule — the candidate's P50 at most 2.5× the baseline's, the
+candidate's P50 at most 1e-5, no NaN or Inf — on the padded six-second window
+and on the thirty-second waveform. Both summaries carry `ratio_limit` 2.5 and
+`candidate_p50_limit` 1e-05.
+
+| sub-test | frames | candidate P50 | baseline P50 | ratio | NaN/Inf | pass |
+|---|---:|---:|---:|---:|---|---|
+| `frontend-short` (window set) | 3000 | 1.9695246301747055e-07 | 9.558064524531101e-08 | 2.060589385141576 | 0/0 | true |
+| `frontend` (golden root) | 3000 | 7.160292101108115e-08 | 3.9539147626071054e-08 | 1.8109373952175971 | 0/0 | true |
+
+The window fixture's padding region (from frame 602 on) matches the reference's
+content-tracking silence floor to a maximum absolute difference of
+**4.2220178464447145e-08**; the whole-mel percentiles are as in the first run's
+measurement. The committed derivation script on this run's own arrays, in a
+container without a device, reproduces the rule's dated derivation to the last
+digit: the window fixture's content-frame ratio of P50s 2.298028 and its
+floor-removed 2.324969, the quietest class's 2.36, the padding offset's minimum
+and maximum −4.222018e-08 (median band shares 0.064105 candidate and 0.268481
+baseline), and the thirty-second waveform's ratio 1.810937; both reports end
+`rule verdict: PASS`. Run ids `run-1797023333-9` (short) and
+`run-1797023343-9` (thirty-second).
+
+### Long-form entry point conformance
+
+The entry point at its defaults on each fixture's audio, its first execution on
+any device. Each run passed the waveform guard's hash — the waveform's data
+bytes are the set's recorded input SHA-256 in `decoder_timestamped_windows.json`
+(`385b7e86…c8b40c1` for the human clip, `4973c701…487a40` for the window cut,
+`3fbc1d5d…300f133` for the synthesized passage) — and then stopped at its first
+window's forward, before any decode, with:
+
+```
+thread 'main' (9) panicked at burn-cubecl/src/ops/tensor.rs:150:66:
+called `Result::unwrap()` on an `Err` value: Unable to launch matmul because the config is invalid: "unit-registers@default declines: the microkernel matmul takes f32, f16, bf16 and i32 operands of one element"
+```
+
+| fixture | windows in the reference | ids / texts / restored times | outcome |
+|---|---:|---|---|
+| `librispeech-scarlet-letter` | 1 | not compared | exit 101 at the first window's forward |
+| `librispeech-scarlet-letter-window` | 1 | not compared | exit 101, the same message |
+| `kokoro-pride-and-prejudice` | 1 | not compared | exit 101, the same message |
+
+The finding: the load order is fixed — `LongFormPieces::load` configures the
+device for the checkpoint before any tensor exists on it — and the process now
+reaches the first window with the detector and both checkpoints resident. It
+then reaches a matmul whose operands are not one float type. Read at the commit
+and the burn pin: the device's default float dtype is F16 there;
+`WhisperFrontend::new` builds its mel filterbank from a bare device
+(`crates/colcheia-whisper/src/frontend.rs:142`) and burn resolves a tensor
+created without an explicit dtype through the device settings
+(`crates/burn-tensor/src/tensor/api/options.rs`, `resolve_dtype`:
+`self.dtype.unwrap_or(default)`, the default from `settings.float_dtype`), so
+the filterbank is F16; `log_mel_f32` computes in F32
+(`audio.cast(DType::F32)`, `frontend.rs:196`) and the mel projection is
+`mel_filters.matmul(power)` (`frontend.rs:229`), an F16 × F32 matmul, which
+cubecl's matmul selector declines. The Hann window inside `log_mel_f32` is the
+same bare-device construction (line 203). The frontend sub-tests pass because
+their device is never configured for the checkpoint, so those tensors are F32
+there. The mechanism is read from the source at this commit; what the device
+recorded is the message above. Nothing was decoded — no window's tokens, texts
+or restored times exist in this run, so the long-form device proof line stays
+marked and the device-conformance task item stays open.
+
+### Memory and co-tenant record
+
+Probe budgets were 3 GiB process-tree RSS and 6 GiB GTT delta under a 6 GiB
+cgroup with no swap on every run; no run stepped its budget and no watchdog
+aborted. Every cell is read from the in-container probe's record: GTT and VRAM
+are the box-wide readings at the run's start and end, `MemAvailable` the host
+figure at start and end, and the peaks the probe's own summary.
+
+| run | GTT used start → end (GiB) | VRAM start → end (GiB) | `MemAvailable` start → end (GiB) | peak RSS (GiB) | peak GTT delta (GiB) |
+|---|---|---|---:|---:|---:|
+| `guard-1-greedy-golden` | 15.17 → 16.91 | 0.35 → 0.35 | 90.69 → 89.03 | 1.40 | 1.88 |
+| `guard-2-greedy-human` | 15.17 → 15.17 | 0.35 → 0.35 | 90.82 → 90.23 | 1.53 | 1.88 |
+| `guard-3-greedy-window` | 15.17 → 15.17 | 0.35 → 0.35 | 90.46 → 90.68 | 1.54 | 1.88 |
+| `guard-4-greedy-kokoro` | 15.17 → 15.17 | 0.35 → 0.35 | 90.37 → 90.42 | 1.56 | 1.88 |
+| `detector-release` | 15.17 → 15.17 | 0.35 → 0.35 | 90.89 → 90.84 | 0.33 | 0.15 |
+| `detector-baseline` | 15.17 → 15.17 | 0.35 → 0.35 | 90.84 → 90.76 | 0.28 | 0.15 |
+| `timestamped-human` | 15.17 → 15.17 | 0.35 → 0.35 | 90.58 → 90.40 | 1.59 | 1.88 |
+| `timestamped-window` | 15.17 → 15.17 | 0.35 → 0.35 | 90.51 → 90.47 | 1.57 | 1.74 |
+| `timestamped-kokoro` | 15.17 → 15.17 | 0.35 → 0.35 | 90.51 → 90.58 | 1.41 | 1.88 |
+| `frontend-short-window` | 15.17 → 15.30 | 0.35 → 0.35 | 90.85 → 90.67 | 0.36 | 0.27 |
+| `frontend-golden` | 15.17 → 15.17 | 0.35 → 0.35 | 90.73 → 90.63 | one sample | 0.00 |
+| `long-form-human` | 15.17 → 15.17 | 0.35 → 0.35 | 90.44 → 88.23 | 1.18 | 1.81 |
+| `long-form-window` | 15.17 → 15.17 | 0.35 → 0.35 | 87.64 → 90.03 | 1.60 | 1.80 |
+| `long-form-kokoro` | 15.17 → 15.17 | 0.35 → 0.35 | 88.54 → 87.67 | 1.54 | 1.81 |
+| `control-1-timestamped-id` | 15.17 → 15.17 | 0.35 → 0.35 | 89.49 → 87.83 | 1.52 | 1.88 |
+| `control-2-restored-start` | 15.17 → 15.17 | 0.35 → 0.35 | 87.09 → 86.38 | 1.48 | 1.81 |
+| `control-3-detector-frame` | 15.17 → 15.17 | 0.35 → 0.35 | 86.38 → 86.26 | 0.28 | 0.15 |
+
+The `frontend-golden` row's peak cells are not a peak: the in-container probe
+sampled only once, before the child's first tenth of a second, and its summary
+therefore reports the probe's own tree — the run's true peaks are above those
+cells and were not measured. Across the session's 34 before/after snapshots,
+box-wide GTT used stayed at 16 290 234 368 B (15.17 GiB) and VRAM used at
+370 511 872 B (0.35 GiB); one run's in-probe end reading (`guard-1`, at its end
+instant, before the allocation was released) recorded 18 153 132 032 B
+(16.91 GiB), and the after-snapshot 1 second later was back at 15.17 GiB.
+`gpu_busy_percent` ranged 0–7 (recorded, never gated); host `MemAvailable`
+ranged 86.24–91.06 GiB. Sampled CPU of the accelerator's other users by role
+over those snapshots: local model server 0.13–1.36 %, image-generation server
+0.45–0.71 %, model-server host 0.00–5.95 %, transcription server 0.11–0.17 %,
+batch whisper server 0.15–0.24 %. No reading crossed the 10 % line, so no run
+waited and none was delayed. No live container was stopped, restarted or
+reconfigured.
+
+### Negative controls
+
+Each control ran alone on a scratch copy; nothing of the mutation entered the
+repository.
+
+| control | mutation | exit | outcome |
+|---|---|---:|---|
+| 1 | one id of `decoder_timestamped_fp32.npy` changed at index 5 (716 → 717), the copy mounted over the set | 1 | `pass` false, `first_difference` 5 (candidate 716, reference 717), generated / reference 87 / 87 |
+| 2 | the id restored and the first restored segment's start moved 0.21 → 0.23 | 101 | not reached: the run stopped at the first window's forward on the mixed-dtype matmul (the long-form finding above), so this control does not show the restored-time comparison distinguishing the field; the mutation is sound, the path cannot run |
+| 3 | one frame of `probabilities_baseline_human-clip.f32` moved by 1e-3 (frame 296, 0.997247576713562 → 0.998247576713562), the copy's provenance SHA-256 updated to the mutated dump's bytes so the rule is reached | 1 | `pass` false on human-clip: `max_abs_diff` 0.001000046730041504 at frame 296, `failures` `["maximum absolute difference above the rule"]`, chunk lists still equal, NaN/Inf 0/0; silence-and-tone passed; the device dtype was F16 |
+
+### Not measured
+
+- Every timing figure: no warm-up-plus-repetition series, no min/median step
+  or token time, and no CTranslate2 baseline arm were taken. The wall times
+  above are evidence-collection times, not benchmarks.
+- The detector's device cost per frame.
+- The long-form windows' token identity, segment texts and restored
+  recording-time segments: no window was decoded (the run stopped at its first
+  window's forward).
+- The `frontend-golden` run's true peak RSS and GTT delta (the probe sampled it
+  once), and the short frontend's rule on any input other than the window set.
+
+### Deviations
+
+- The device-phase binary is a release build of the `--no-default-features`
+  features; the README documents the conformance build as the dev profile. The
+  first run's binary was a release build too. No figure here is a timing
+  figure, so the profile affects none of them; the deviation is named for the
+  record's completeness.
+- The long-form entry point's failure is a finding, not a deviation: the three
+  runs are recorded as they failed, no bound was widened, no sub-test skipped
+  and no fixture re-run. The device-conformance task item is not ticked and the
+  long-form device proof line keeps its marker.
+- Each run was watched by two probe processes: the crate's probe inside the
+  container wrapping the binary (its process-tree RSS and GTT-delta budgets
+  are the operative guards) and a second probe on the host wrapping the whole
+  container (its process tree is the container's client, so its RSS budget is
+  not a measure of the run; its record carries the box-wide GTT and
+  `MemAvailable` trajectory). Both records are kept with the run's evidence.
+- No run stepped its 6 GiB cgroup or probe budget, no run was aborted by the
+  probe, no hang met the 300-second no-progress signature, and no device fault
+  or fault signature appeared. No canary or retry was needed.
+- The one in-probe end reading above 16.29 GB of GTT used (`guard-1`) is the
+  run's own allocation read before its release; no co-tenant allocation moved
+  box-wide GTT over the session, and the 60 GiB GTT ceiling was never
+  approached.
