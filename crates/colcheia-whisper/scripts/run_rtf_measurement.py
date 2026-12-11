@@ -8,6 +8,7 @@ import json
 import os
 import re
 import select
+import struct
 import subprocess
 import sys
 import threading
@@ -40,6 +41,9 @@ MAX_GTT_BATCH1 = 6 * 1024**3
 MAX_GTT_BATCH16 = 32 * 1024**3
 MAX_RSS_BATCH16 = 34 * 1024**3
 SAMPLE_SECONDS = 1.0
+SAMPLE_RATE = 16000
+WARMUPS = 10
+REPETITIONS = 5
 
 _current_raw_file = None
 
@@ -145,9 +149,7 @@ def resolve_fixture_path(crate_root, fixture=None):
     """Resolve the default synthetic mel or a named voice fixture mel."""
     if not fixture:
         return crate_root / "golden" / "mel_input_f16.npy"
-    if Path(fixture).name != fixture or fixture in {".", ".."}:
-        raise ValueError("fixture name must be one path component")
-    return crate_root / "golden" / "voice" / fixture / "mel_input_f16.npy"
+    return resolve_fixture_directory(crate_root, fixture) / "mel_input_f16.npy"
 
 
 def fixture_transcript(crate_root, fixture):
@@ -197,6 +199,131 @@ OWED_BASELINE_DECODE_MEASURE_KEYS = (
     "event", "token_ids", "generated", "elapsed_seconds", "transcript",
 )
 OWED_BASELINE_NOT_MEASURED_KEYS = ("event",)
+
+# The long-form line's replies: the candidate service's ready record and
+# measure sample, and the baseline's ready record and measure sample.
+OWED_CANDIDATE_LONG_FORM_READY_KEYS = (
+    "event", "device", "userspace", "detector_weights_sha256", "waveform_sha256",
+    "options",
+)
+OWED_CANDIDATE_LONG_FORM_SAMPLE_KEYS = (
+    "event", "elapsed_seconds", "windows", "generated", "stop", "segments",
+)
+OWED_BASELINE_READY_LONG_FORM_KEYS = (
+    "event", "line", "language", "vad_filter", "vad_parameters",
+    "ctranslate2", "faster_whisper", "torch", "hip", "model_snapshot",
+)
+OWED_BASELINE_LONG_FORM_MEASURE_KEYS = ("event", "elapsed_seconds", "segments")
+
+
+def require_owed_keys(reply, owed, what):
+    """Refuse a reply that drops a field the runner reads."""
+    missing = [key for key in owed if key not in reply]
+    if missing:
+        raise RuntimeError(f"{what} reply is missing {missing}")
+
+
+def require_long_form_environment():
+    """Refuse a long-form session before any container when a variable is unset."""
+    for name in (
+        "WHISPER_CHECKPOINT_HOST", "WHISPER_CACHE_HOST", "WHISPER_TARGET_HOST",
+        "WHISPER_GPU_GID", "WHISPER_DETECTOR_WEIGHTS_HOST",
+    ):
+        if not os.environ.get(name):
+            raise RuntimeError(f"set {name} before a long-form session")
+
+
+def resolve_fixture_directory(crate_root, fixture):
+    """Resolve one voice fixture set's directory under the golden root."""
+    if not fixture or Path(fixture).name != fixture or fixture in {".", ".."}:
+        raise ValueError("fixture name must be one path component")
+    return crate_root / "golden" / "voice" / fixture
+
+
+AUDIO_SUFFIXES = (".flac", ".wav", ".mp3")
+
+
+def fixture_audio(fixture_directory):
+    """The one committed audio file a fixture set carries."""
+    candidates = sorted(
+        path for path in fixture_directory.iterdir()
+        if path.is_file() and path.suffix.lower() in AUDIO_SUFFIXES
+    )
+    if len(candidates) != 1:
+        names = [path.name for path in candidates]
+        raise FileNotFoundError(
+            f"{fixture_directory} holds {len(candidates)} audio files, expected one: {names}"
+        )
+    return candidates[0]
+
+
+# The baseline image's own reader decodes the fixture audio; the waveform is
+# the exact bytes both arms are then fed.
+WAVEFORM_READER = (
+    "import sys\n"
+    "import numpy as np\n"
+    "from faster_whisper.audio import decode_audio\n"
+    "samples = decode_audio('/audio/' + sys.argv[1], sampling_rate=%d)\n"
+    "np.save('/out/waveform.npy', np.asarray(samples, dtype='<f4').reshape(1, -1))\n"
+) % SAMPLE_RATE
+
+
+def waveform_container_command(fixture_directory, output_directory, audio_name, image=None):
+    """The bounded, device-free container that decodes a fixture's audio."""
+    return [
+        "docker", "run", "--rm", "--network", "none",
+        "--user", "1000:1000", "-e", "HOME=/tmp",
+        "--cpus", "4", "--memory", "12g", "--memory-swap", "12g",
+        "-v", f"{fixture_directory}:/audio:ro",
+        "-v", f"{output_directory}:/out",
+        image or IMAGE_BASELINE,
+        "/app/.venv/bin/python3", "-c", WAVEFORM_READER, audio_name,
+    ]
+
+
+def decode_fixture_waveform(fixture_directory, audio, output_path):
+    """Decode one fixture's committed audio to a `(1, N)` f32 `.npy`."""
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    run(waveform_container_command(fixture_directory, Path(output_path).parent, audio.name))
+    return output_path
+
+
+def read_waveform_samples(path):
+    """The sample count of a `(1, N)` little-endian f32 `.npy` waveform."""
+    data = Path(path).read_bytes()
+    if len(data) < 10 or data[:6] != b"\x93NUMPY":
+        raise ValueError(f"{path} is not an npy file")
+    if data[6] == 1:
+        offset, length = 10, struct.unpack("<H", data[8:10])[0]
+    else:
+        offset, length = 12, struct.unpack("<I", data[8:12])[0]
+    header = data[offset:offset + length].decode("latin-1")
+    if "'<f4'" not in header or "'fortran_order': False" not in header:
+        raise ValueError(f"{path} is not a C-order little-endian f32 array: {header}")
+    match = re.search(r"'shape':\s*\(([^)]*)\)", header)
+    if not match:
+        raise ValueError(f"{path} carries no shape: {header}")
+    shape = tuple(int(field) for field in match.group(1).split(",") if field.strip())
+    if len(shape) != 2 or shape[0] != 1:
+        raise ValueError(f"{path} is not a (1, N) waveform: {shape}")
+    payload = data[offset + length:]
+    if len(payload) != shape[1] * 4:
+        raise ValueError(f"{path} carries {len(payload)} bytes for {shape[1]} f32 samples")
+    return shape[1]
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def segment_text_sha256(segments):
+    """The sha256 of the segments' texts in order, newline-joined as UTF-8."""
+    text = "\n".join(str(segment["text"]) for segment in segments)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def require_baseline_input_contract(metadata):
@@ -520,7 +647,7 @@ def append_jsonl(value):
         os.fsync(handle.fileno())
 
 
-def container_command(name, image, batch_memory, command, candidate, autotune_log=False, line="encoder", relative_mel="golden/mel_input_f16.npy"):
+def container_command(name, image, batch_memory, command, candidate, autotune_log=False, line="encoder", relative_mel="golden/mel_input_f16.npy", long_form_waveform=None, detector_weights=None):
     docker = [
         "docker", "run", "--rm", "-i", "--name", name,
         "--network", "none",
@@ -542,16 +669,34 @@ def container_command(name, image, batch_memory, command, candidate, autotune_lo
         # baseline image already exports its own (the venv's bundled ROCm).
         docker += ["-e", f"LD_LIBRARY_PATH={ROCM_CORE_LIB}"]
         docker += ["-e", "WHISPER_RTF_RESULTS_DIR=/out"]
+        if long_form_waveform is not None:
+            docker += [
+                "-v", f"{long_form_waveform}:/waveform.npy:ro",
+                "-e", "WHISPER_LONG_FORM_WAVEFORM=/waveform.npy",
+            ]
+        if detector_weights is not None:
+            docker += [
+                "-v", f"{detector_weights}:/detector.onnx:ro",
+                "-e", "VOICE_ACTIVITY_BASELINE_WEIGHTS=/detector.onnx",
+            ]
         binary = RTF_BINARY
         if autotune_log:
             docker += ["-e", "CUBECL_DEBUG_LOG=/out/cubecl-autotune.log"]
-        mode = "decode-serve" if line == "decode" else "serve"
+        mode = {"decode": "decode-serve", "long-form": "long-form-serve"}.get(line, "serve")
         runline = f"mkdir -p /cache/cubecl && exec {binary} {mode}"
         return docker + [image, "sh", "-c", runline]
     docker += ["-v", f"{MEMBERSHIP}:/models:ro"]
     baseline = ["/app/.venv/bin/python3", "/repo/crates/colcheia-whisper/scripts/rtf_baseline.py", "serve"]
     if line == "decode":
         baseline += ["--decode", "greedy"]
+    elif line == "long-form":
+        if long_form_waveform is None:
+            raise ValueError("the long-form baseline arm needs the waveform file")
+        docker += [
+            "-v", f"{long_form_waveform}:/waveform.npy:ro",
+            "-e", "WHISPER_LONG_FORM_WAVEFORM=/waveform.npy",
+        ]
+        baseline += ["--long-form"]
     return docker + [image] + baseline
 
 
@@ -579,6 +724,7 @@ class Service:
 
     def __init__(self, name, image=None, memory=None, candidate=False, autotune_log=False,
                  line="encoder", relative_mel="golden/mel_input_f16.npy",
+                 long_form_waveform=None, detector_weights=None,
                  process_command=None, container_pid_read=None, kill_command=None,
                  ready_deadline=600.0, call_deadline=1800.0, autotune_deadline=600.0):
         self.name = name
@@ -588,7 +734,8 @@ class Service:
         self.kill_command = kill_command if kill_command is not None else docker_kill
         self._managed_container = process_command is None
         if process_command is None:
-            command = container_command(name, image, memory, None, candidate, autotune_log, line, relative_mel)
+            command = container_command(name, image, memory, None, candidate, autotune_log,
+                                        line, relative_mel, long_form_waveform, detector_weights)
         elif callable(process_command):
             command = process_command()
         else:
@@ -1033,13 +1180,149 @@ def main_decode(line, fixture=None):
             baseline.close()
 
 
+def main_long_form(fixture):
+    """Interleave the long-form entry point with the library's own chunked transcription."""
+    require_long_form_environment()
+    configure_runner(runtime_settings())
+    if not fixture:
+        raise RuntimeError("the long-form line requires --fixture <set>")
+    detector_weights = Path(os.environ["WHISPER_DETECTOR_WEIGHTS_HOST"]).resolve()
+    if not detector_weights.is_file():
+        raise FileNotFoundError(f"detector weights do not exist: {detector_weights}")
+    fixture_directory = resolve_fixture_directory(CRATE, fixture)
+    if not fixture_directory.is_dir():
+        raise FileNotFoundError(f"fixture set does not exist: {fixture_directory}")
+    audio = fixture_audio(fixture_directory)
+
+    run_id = f"run-{int(time.time())}-{os.getpid()}"
+    start_run(run_id)
+    scratch = RAW / run_id
+    scratch.mkdir(parents=True, exist_ok=True)
+    waveform = scratch / "waveform.npy"
+    decode_fixture_waveform(fixture_directory, audio, waveform)
+    audio_samples = read_waveform_samples(waveform)
+    audio_seconds = audio_samples / SAMPLE_RATE
+    waveform_sha256 = file_sha256(waveform)
+    committed = fixture_directory / "waveform_f32.npy"
+    committed_sha256 = None
+    if committed.is_file():
+        committed_sha256 = file_sha256(committed)
+        if committed_sha256 != waveform_sha256:
+            raise RuntimeError(
+                f"the decoded waveform is sha256 {waveform_sha256}, not the committed "
+                f"{committed.name} {committed_sha256}"
+            )
+    append_jsonl({
+        "kind": "measurement_setup", "line": "long-form", "run_id": run_id,
+        "fixture": fixture, "audio_file": audio.name,
+        "audio_samples": audio_samples, "audio_seconds": audio_seconds,
+        "sample_rate": SAMPLE_RATE,
+        "waveform_sha256": waveform_sha256,
+        "committed_waveform_sha256": committed_sha256,
+        "candidate_image": IMAGE_CANDIDATE, "baseline_image": IMAGE_BASELINE,
+        "candidate_build_profile": BUILD_PROFILE,
+        "warmups": WARMUPS, "timed_repetitions": REPETITIONS,
+    })
+    candidate = baseline = None
+    try:
+        candidate = Service(CANDIDATE_NAME, IMAGE_CANDIDATE, "12g", True,
+                            line="long-form", long_form_waveform=waveform,
+                            detector_weights=detector_weights)
+        candidate_userspace = read_candidate_userspace(CANDIDATE_NAME)
+        require_owed_keys(candidate.metadata, OWED_CANDIDATE_LONG_FORM_READY_KEYS,
+                          "candidate ready")
+        baseline = Service(BASELINE_NAME, IMAGE_BASELINE, "12g", False,
+                           line="long-form", long_form_waveform=waveform)
+        require_owed_keys(baseline.metadata, OWED_BASELINE_READY_LONG_FORM_KEYS,
+                          "baseline ready")
+        if baseline.metadata.get("line") != "long-form":
+            raise RuntimeError(f"baseline long-form contract mismatch: {baseline.metadata}")
+        candidate_warmup = candidate.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        baseline_warmup = baseline.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        for arm, warmed in (("candidate", candidate_warmup), ("baseline", baseline_warmup)):
+            if warmed.get("calls") != WARMUPS:
+                raise RuntimeError(f"{arm} warmed {warmed.get('calls')} calls, not {WARMUPS}")
+
+        candidate_times, baseline_times = [], []
+        candidate_hashes, baseline_hashes = [], []
+        for repetition in range(1, REPETITIONS + 1):
+            candidate_snapshot = snapshot("candidate", 1, repetition, excluded={CANDIDATE_NAME})
+            c = candidate.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            require_owed_keys(c, OWED_CANDIDATE_LONG_FORM_SAMPLE_KEYS, "candidate measure")
+            candidate_text_sha256 = segment_text_sha256(c["segments"])
+            candidate_hashes.append(candidate_text_sha256)
+            append_jsonl({
+                "kind": "timing", "arm": "candidate", "line": "long-form", "batch": 1,
+                "repetition": repetition, "elapsed_seconds": c["elapsed_seconds"],
+                "windows": c["windows"], "generated": c["generated"], "stop": c["stop"],
+                "segments": c["segments"], "segment_text_sha256": candidate_text_sha256,
+                "watchdog_peak": c.get("watchdog_peak"), "snapshot": candidate_snapshot,
+            })
+            candidate_times.append(c["elapsed_seconds"])
+
+            baseline_snapshot = snapshot("baseline", 1, repetition, excluded={BASELINE_NAME})
+            b = baseline.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            require_owed_keys(b, OWED_BASELINE_LONG_FORM_MEASURE_KEYS, "baseline measure")
+            baseline_text_sha256 = segment_text_sha256(b["segments"])
+            baseline_hashes.append(baseline_text_sha256)
+            append_jsonl({
+                "kind": "timing", "arm": "baseline", "line": "long-form", "batch": 1,
+                "repetition": repetition, "elapsed_seconds": b["elapsed_seconds"],
+                "segments": b["segments"], "segment_text_sha256": baseline_text_sha256,
+                "watchdog_peak": b.get("watchdog_peak"), "snapshot": baseline_snapshot,
+            })
+            baseline_times.append(b["elapsed_seconds"])
+
+        baseline_versions = {key: baseline.metadata.get(key)
+                             for key in ("ctranslate2", "faster_whisper", "torch", "hip")}
+        baseline.close()
+        baseline = None
+        result = {
+            "run_id": run_id, "line": "long-form", "fixture": fixture,
+            "audio_file": audio.name, "audio_samples": audio_samples,
+            "audio_seconds": audio_seconds, "sample_rate": SAMPLE_RATE,
+            "waveform_sha256": waveform_sha256,
+            "committed_waveform_sha256": committed_sha256,
+            "warmups": WARMUPS, "timed_repetitions": REPETITIONS,
+            "candidate": {
+                "image": IMAGE_CANDIDATE, "hip": candidate_userspace,
+                "min_seconds": min(candidate_times), "median_seconds": median(candidate_times),
+                "rtf_min": min(candidate_times) / audio_seconds,
+                "rtf_median": median(candidate_times) / audio_seconds,
+                "repetitions_seconds": candidate_times,
+                "segment_text_sha256": candidate_hashes,
+            },
+            "baseline": {
+                "image": IMAGE_BASELINE, **baseline_versions,
+                "min_seconds": min(baseline_times), "median_seconds": median(baseline_times),
+                "rtf_min": min(baseline_times) / audio_seconds,
+                "rtf_median": median(baseline_times) / audio_seconds,
+                "repetitions_seconds": baseline_times,
+                "segment_text_sha256": baseline_hashes,
+            },
+            "ratio_candidate_over_baseline": median(candidate_times) / median(baseline_times),
+            "ratio_by_minima": min(candidate_times) / min(baseline_times),
+        }
+        (RAW / "long-form-timing-summary.json").write_text(
+            json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        print(json.dumps(result, sort_keys=True))
+    finally:
+        if candidate is not None:
+            candidate.close()
+        if baseline is not None:
+            baseline.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--line", choices=["encoder", "decode"], default="encoder")
+    parser.add_argument("--line", choices=["encoder", "decode", "long-form"], default="encoder")
     parser.add_argument("--fixture", default=None)
     args = parser.parse_args()
     if args.line == "decode":
         main_decode(args.line, args.fixture)
+    elif args.line == "long-form":
+        main_long_form(args.fixture)
     else:
         main_encoder()
 
