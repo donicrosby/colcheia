@@ -29,9 +29,9 @@ use colcheia_whisper::{
     beam_decode, build_timestamped_segments, decode_transcript, greedy_decode,
     greedy_decode_timestamped, guard_config_provenance, load_decoder, load_decoder_report,
     load_encoder, load_encoder_report, sha256_hex, transcribe_long_form_windows, KVCache,
-    LongFormOptions, TimestampedSegment, TranscribedSegment, WhisperCheckpointConfig,
-    WhisperDecoder, WhisperFrontend, WhisperGenerationConfig, WhisperModelConfig,
-    WhisperPreprocessorConfig, WhisperTokenizer,
+    LongFormOptions, LongFormPieces, TimestampedSegment, TranscribedSegment,
+    WhisperCheckpointConfig, WhisperDecoder, WhisperFrontend, WhisperGenerationConfig,
+    WhisperModelConfig, WhisperPreprocessorConfig, WhisperTokenizer,
 };
 use serde::Deserialize;
 
@@ -1385,15 +1385,16 @@ fn within_cache_identity_bound(left: &[f32], right: &[f32]) -> (bool, f64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        beam_verdict, cache_identity_verdict, detector_verdict, first_difference,
-        first_value_difference, load_reference, padding_max_abs_difference, parse_arguments,
-        parse_beam_width, parse_cache_identity_args, provenance_path, repeat_encoder_rows,
-        repeat_token_rows, restored_first_difference, segment_first_difference, summary_json,
-        two_decimals, waveform_samples, within_cache_identity_bound, write_npy_f32,
-        CacheIdentityArm, ConformMode, DetectorGolden, Npy, ParsedArguments,
-        RestoredSegmentReference, RestoredWindowsReference, SegmentRecord,
-        TimestampedSegmentsReference, TimestampedWindowsReference, TranscribedSegment,
-        DETECTOR_DEVICE_RULE, PADDING_FIRST_FRAME, SHORT_WAVEFORM_SAMPLES, USAGE,
+        beam_verdict, cache_identity_verdict, detector_input_summary, detector_verdict,
+        first_difference, first_value_difference, load_reference, padding_max_abs_difference,
+        parse_arguments, parse_beam_width, parse_cache_identity_args, provenance_path,
+        repeat_encoder_rows, repeat_token_rows, restored_first_difference,
+        segment_first_difference, summary_json, two_decimals, waveform_samples,
+        within_cache_identity_bound, write_npy_f32, CacheIdentityArm, ConformMode, DetectorGolden,
+        DetectorVerdict, Npy, ParsedArguments, RestoredSegmentReference, RestoredWindowsReference,
+        SegmentRecord, SpeechChunk, TimestampedSegmentsReference, TimestampedWindowsReference,
+        TranscribedSegment, WindowSummary, DETECTOR_DEVICE_RULE, PADDING_FIRST_FRAME,
+        SHORT_WAVEFORM_SAMPLES, USAGE,
     };
     use burn::tensor::{Device, Int, Tensor, TensorData};
     use std::fs;
@@ -1503,6 +1504,83 @@ mod tests {
             colcheia_whisper::layernorm_direct::decline_count()
         );
         assert!(json.get("engine_commit").is_none());
+    }
+
+    #[test]
+    fn the_detector_summary_is_json() {
+        let verdict = DetectorVerdict {
+            frames: 777,
+            oracle_frames: 777,
+            candidate_chunks: vec![
+                SpeechChunk {
+                    start: 2816,
+                    end: 397600,
+                },
+                SpeechChunk {
+                    start: 500000,
+                    end: 600000,
+                },
+            ],
+            oracle_chunks: vec![SpeechChunk {
+                start: 3328,
+                end: 397600,
+            }],
+            chunks_equal: false,
+            max_abs_diff: 0.0,
+            at_frame: 0,
+            nan: 0,
+            inf: 0,
+            failures: Vec::new(),
+            pass: false,
+        };
+        let input: serde_json::Value = serde_json::from_str(
+            &detector_input_summary(
+                "human-clip",
+                "release",
+                "probabilities_release_human-clip.f32",
+                &verdict,
+            )
+            .render(),
+        )
+        .expect("the detector's per-input summary is JSON");
+        assert_eq!(
+            input["candidate_chunks"],
+            serde_json::json!([[2816, 397600], [500000, 600000]])
+        );
+        assert_eq!(input["oracle_chunks"], serde_json::json!([[3328, 397600]]));
+
+        let cut = [
+            SpeechChunk {
+                start: 100,
+                end: 200,
+            },
+            SpeechChunk {
+                start: 300,
+                end: 400,
+            },
+        ];
+        let window = WindowSummary {
+            position: 0,
+            reference_index: 0,
+            chunk_cut_equal: true,
+            chunk_cut: &cut,
+            audio_length_equal: true,
+            generated_length_equal: true,
+            generated_len: 20,
+            reference_len: 20,
+            first_difference: None,
+            stop: "eos",
+            reference_stop: "eos",
+            texts_equal: true,
+            restored_difference: None,
+            pass: true,
+        };
+        let summary: serde_json::Value = serde_json::from_str(&window.json().render())
+            .expect("the long-form per-window summary is JSON");
+        assert_eq!(
+            summary["chunk_cut"],
+            serde_json::json!([[100, 200], [300, 400]])
+        );
     }
 
     #[test]
@@ -2043,6 +2121,89 @@ mod tests {
         .expect("the detector's committed provenance parses");
         assert_eq!(detector.inputs.len(), 2, "two committed detector inputs");
         assert_eq!(detector.arrays.len(), 4, "two oracles by two inputs");
+    }
+
+    /// The numeric literals that follow a JSON key, in the file's own text.
+    ///
+    /// The parse test below compares the struct's values with Rust's standard
+    /// `str::parse` of these literals, so the file's text is read directly and
+    /// never through the deserializer the struct came from.
+    fn number_literals(text: &str, key: &str) -> Vec<f64> {
+        let mut values = Vec::new();
+        let mut cursor = 0;
+        while let Some(position) = text[cursor..].find(key) {
+            let after = cursor + position + key.len();
+            let literal: String = text[after..]
+                .chars()
+                .skip_while(|character| character.is_whitespace())
+                .take_while(|character| {
+                    character.is_ascii_digit() || matches!(character, '-' | '+' | '.' | 'e' | 'E')
+                })
+                .collect();
+            values.push(
+                literal
+                    .parse::<f64>()
+                    .unwrap_or_else(|error| panic!("parse {literal}: {error}")),
+            );
+            cursor = after;
+        }
+        values
+    }
+
+    /// The committed reference times parse to the f64 the engine computes: the
+    /// file's own text through the standard library's correctly rounded parser
+    /// equals the value `serde_json` produced, bit for bit.
+    #[test]
+    fn the_reference_times_parse_to_the_engine_s_own_values() {
+        for set in [
+            "librispeech-scarlet-letter",
+            "librispeech-scarlet-letter-window",
+            "kokoro-pride-and-prejudice",
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("golden/voice")
+                .join(set)
+                .join("decoder_timestamped_segments.json");
+            let reference: TimestampedSegmentsReference =
+                load_reference(&path).expect("the committed segments reference parses");
+            let text = fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+            let starts = number_literals(&text, "\"start\":");
+            let ends = number_literals(&text, "\"end\":");
+            assert_eq!(
+                starts.len(),
+                reference.segments.len(),
+                "{set}: every segment states a start"
+            );
+            assert_eq!(
+                ends.len(),
+                reference.segments.len(),
+                "{set}: every segment states an end"
+            );
+            for (index, segment) in reference.segments.iter().enumerate() {
+                assert_eq!(
+                    segment.start.to_bits(),
+                    starts[index].to_bits(),
+                    "{set} segment {index}: the parsed start is the file's own f64"
+                );
+                assert_eq!(
+                    segment.end.to_bits(),
+                    ends[index].to_bits(),
+                    "{set} segment {index}: the parsed end is the file's own f64"
+                );
+            }
+        }
+
+        let passage: TimestampedSegmentsReference = load_reference(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("golden/voice/kokoro-pride-and-prejudice/decoder_timestamped_segments.json"),
+        )
+        .expect("the synthesized passage's reference parses");
+        assert_eq!(
+            passage.segments[2].start.to_bits(),
+            (652.0f64 * 0.02).to_bits(),
+            "the passage's segment at index 2 starts at 652 frames of 0.02 seconds"
+        );
     }
 
     /// The detector oracle reader finds the dump its provenance names, asserts
@@ -2859,23 +3020,22 @@ fn long_form(run_id: &str) -> Result<bool, String> {
             LongFormOptions::default().max_window_seconds
         ));
     }
-    let mut detector =
-        VoiceActivityDetector::from_file(&weights, &device, &DetectorConfig::default())
-            .map_err(|error| error.to_string())?;
-    let encoder = load_encoder(checkpoint_file()?, &device, &record.model)
-        .map_err(|error| error.to_string())?;
-    let decoder = load_decoder(checkpoint_file()?, &device, &record.model)
-        .map_err(|error| error.to_string())?;
     let preprocessor = checkpoint_preprocessor()?;
-    let frontend = WhisperFrontend::new(&device, &record.model, &preprocessor)
-        .map_err(|error| error.to_string())?;
+    let mut pieces = LongFormPieces::load(
+        &device,
+        &weights,
+        checkpoint_file()?,
+        &record,
+        &preprocessor,
+    )
+    .map_err(|error| error.to_string())?;
 
     // The one composition: the library's long-form entry point.
     let windows = transcribe_long_form_windows(
-        &mut detector,
-        &encoder,
-        &decoder,
-        &frontend,
+        &mut pieces.detector,
+        &pieces.encoder,
+        &pieces.decoder,
+        &pieces.frontend,
         &record,
         &samples,
         LongFormOptions::default(),
@@ -2971,31 +3131,23 @@ fn long_form(run_id: &str) -> Result<bool, String> {
             );
         }
         per_window.push(
-            Json::new()
-                .int("window", position)
-                .int("reference_index", expected.index)
-                .flag("chunk_cut_equal", cut_equal)
-                .raw_value("chunk_cut", format!("{:?}", window.chunks))
-                .flag("audio_length_equal", audio_length_equal)
-                .flag("reference_generated_length_equal", generated_length_equal)
-                .int("generated_len", candidate_ids.len())
-                .int("reference_len", expected_ids.len())
-                .raw_value(
-                    "first_difference",
-                    ids_difference
-                        .as_ref()
-                        .map_or_else(|| "null".to_owned(), ValueDifference::render),
-                )
-                .string("stop", stop)
-                .string("reference_stop", &expected.stop_reason)
-                .flag("texts_equal", text_equal)
-                .raw_value(
-                    "restored_difference",
-                    restored_difference
-                        .as_ref()
-                        .map_or_else(|| "null".to_owned(), RestoredDifference::render),
-                )
-                .flag("pass", window_pass),
+            WindowSummary {
+                position,
+                reference_index: expected.index,
+                chunk_cut_equal: cut_equal,
+                chunk_cut: &window.chunks,
+                audio_length_equal,
+                generated_length_equal,
+                generated_len: candidate_ids.len(),
+                reference_len: expected_ids.len(),
+                first_difference: ids_difference.as_ref(),
+                stop,
+                reference_stop: &expected.stop_reason,
+                texts_equal: text_equal,
+                restored_difference: restored_difference.as_ref(),
+                pass: window_pass,
+            }
+            .json(),
         );
     }
 
@@ -3114,35 +3266,7 @@ fn detector(run_id: &str) -> Result<bool, String> {
                 &probabilities,
                 &[probabilities.len()],
             )?;
-            let input_summary = Json::new()
-                .string("input", name)
-                .string("oracle", oracle)
-                .string("oracle_file", &dump_name)
-                .int("frames", verdict.frames)
-                .int("oracle_frames", verdict.oracle_frames)
-                .raw_value(
-                    "candidate_chunks",
-                    format!("{:?}", verdict.candidate_chunks),
-                )
-                .raw_value("oracle_chunks", format!("{:?}", verdict.oracle_chunks))
-                .flag("chunks_equal", verdict.chunks_equal)
-                .num("max_abs_diff", verdict.max_abs_diff)
-                .int("at_frame", verdict.at_frame)
-                .int("nan", verdict.nan)
-                .int("inf", verdict.inf)
-                .raw_value(
-                    "failures",
-                    format!(
-                        "[{}]",
-                        verdict
-                            .failures
-                            .iter()
-                            .map(|failure| format!("\"{failure}\""))
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    ),
-                )
-                .flag("pass", verdict.pass);
+            let input_summary = detector_input_summary(name, oracle, &dump_name, &verdict);
             write_summary(&input_dir, &input_summary)?;
             file_pass &= verdict.pass;
             per_input.push(input_summary);
@@ -3447,6 +3571,8 @@ fn segment_first_difference(
                 reference: reference_value,
             })
         };
+        // Rust's shortest round-trip formatting prints equal strings exactly
+        // when the two f64 values are equal, so this compares the times exactly.
         if let Some(difference) = compare(
             "start",
             format!("{}", candidate.start),
@@ -3590,6 +3716,105 @@ struct DetectorVerdict {
     inf: usize,
     failures: Vec<&'static str>,
     pass: bool,
+}
+
+/// Render a chunk list as a JSON array of two-integer arrays.
+///
+/// The shape is `[[start, end], ...]`, the one the reference files carry, so
+/// every reader parses the document as JSON.
+fn chunk_list_json(chunks: &[SpeechChunk]) -> String {
+    let pairs: Vec<[usize; 2]> = chunks
+        .iter()
+        .map(|chunk| [chunk.start, chunk.end])
+        .collect();
+    serde_json::to_string(&pairs).expect("a chunk list of integers serializes")
+}
+
+/// The detector sub-test's per-input summary document.
+fn detector_input_summary(
+    name: &str,
+    oracle: &str,
+    oracle_file: &str,
+    verdict: &DetectorVerdict,
+) -> Json {
+    Json::new()
+        .string("input", name)
+        .string("oracle", oracle)
+        .string("oracle_file", oracle_file)
+        .int("frames", verdict.frames)
+        .int("oracle_frames", verdict.oracle_frames)
+        .raw_value(
+            "candidate_chunks",
+            chunk_list_json(&verdict.candidate_chunks),
+        )
+        .raw_value("oracle_chunks", chunk_list_json(&verdict.oracle_chunks))
+        .flag("chunks_equal", verdict.chunks_equal)
+        .num("max_abs_diff", verdict.max_abs_diff)
+        .int("at_frame", verdict.at_frame)
+        .int("nan", verdict.nan)
+        .int("inf", verdict.inf)
+        .raw_value(
+            "failures",
+            format!(
+                "[{}]",
+                verdict
+                    .failures
+                    .iter()
+                    .map(|failure| format!("\"{failure}\""))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        )
+        .flag("pass", verdict.pass)
+}
+
+/// One window's summary document: the long-form sub-test's per-window entry.
+struct WindowSummary<'a> {
+    position: usize,
+    reference_index: usize,
+    chunk_cut_equal: bool,
+    chunk_cut: &'a [SpeechChunk],
+    audio_length_equal: bool,
+    generated_length_equal: bool,
+    generated_len: usize,
+    reference_len: usize,
+    first_difference: Option<&'a ValueDifference>,
+    stop: &'a str,
+    reference_stop: &'a str,
+    texts_equal: bool,
+    restored_difference: Option<&'a RestoredDifference>,
+    pass: bool,
+}
+
+impl WindowSummary<'_> {
+    fn json(&self) -> Json {
+        Json::new()
+            .int("window", self.position)
+            .int("reference_index", self.reference_index)
+            .flag("chunk_cut_equal", self.chunk_cut_equal)
+            .raw_value("chunk_cut", chunk_list_json(self.chunk_cut))
+            .flag("audio_length_equal", self.audio_length_equal)
+            .flag(
+                "reference_generated_length_equal",
+                self.generated_length_equal,
+            )
+            .int("generated_len", self.generated_len)
+            .int("reference_len", self.reference_len)
+            .raw_value(
+                "first_difference",
+                self.first_difference
+                    .map_or_else(|| "null".to_owned(), ValueDifference::render),
+            )
+            .string("stop", self.stop)
+            .string("reference_stop", self.reference_stop)
+            .flag("texts_equal", self.texts_equal)
+            .raw_value(
+                "restored_difference",
+                self.restored_difference
+                    .map_or_else(|| "null".to_owned(), RestoredDifference::render),
+            )
+            .flag("pass", self.pass)
+    }
 }
 
 /// Compare a detector run with its oracle dump: the chunk lists derived on

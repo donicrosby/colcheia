@@ -684,6 +684,24 @@ the silence the VAD boundaries dropped. The oracle is therefore the
 reference's decode of the same windows with its times carried through the
 same silence map, never the whole-fixture decode (6.1).
 
+Amendment (2026-12-11): the ordering alone does not correct the composition.
+The detector crate took its parameters' dtype, its recurrent cell's initial
+state and that cell's output buffer from the device's default float dtype
+(burn's `Initializer` and `Lstm::forward` allocate without an explicit
+dtype), so no construction order built both models on one device: the
+detector first locks the device at F32 and the encoder's loader is refused,
+and with the device configured first the detector's own key proof refuses
+its now-F16 census. The detector was therefore made independent of the
+default: its parameters are built from F32 data at construction, and its
+recurrent step is the crate's own, mirroring burn's `forward_iter` operation
+for operation with an F32 initial state and joined per-step outputs. The
+decoder's side was not changed: its validated numerics and its attention
+cache assume the F16 default, while the detector's two oracles compute in
+F32. This is proved on the host — the F16-configured device's per-frame
+probability arrays equal the default-configured device's bit for bit on both
+committed inputs — and not yet measured on the device, which is the second
+device run's to state.
+
 ### 6.1 The long-form oracle decodes the windows the engine decodes
 
 The whole-fixture timestamped reference cannot be the long-form oracle.

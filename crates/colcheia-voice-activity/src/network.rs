@@ -8,12 +8,12 @@
 //! recurrent output, and the projection with its sigmoid and mean over the
 //! position count.
 
-use burn::module::{Module, ModuleVisitor, Param};
+use burn::module::{Module, ModuleMapper, ModuleVisitor, Param};
 use burn::nn::conv::{Conv1d, Conv1dConfig};
 use burn::nn::{Lstm, LstmConfig, LstmState, PaddingConfig1d};
 use burn::tensor::activation::{relu, sigmoid};
 use burn::tensor::ops::PadMode;
-use burn::tensor::{DType, Device, Tensor};
+use burn::tensor::{DType, Device, Tensor, TensorData};
 
 use crate::framing::FramingConfig;
 
@@ -112,6 +112,32 @@ impl VoiceActivityNetwork {
             final_conv,
             framing,
         }
+        .with_f32_parameters()
+    }
+
+    /// Rebuild every float parameter from F32 data, whatever the device's
+    /// default float dtype is.
+    ///
+    /// An uninitialized parameter reports the device's default float dtype
+    /// (`Param::lazy_dtype`), and the loader writes the files' F32 payloads
+    /// over a parameter census that must say F32 on any device. A tensor
+    /// created without an explicit dtype takes the device's default
+    /// (`Tensor::from_data` resolves the dtype through the device settings),
+    /// so each parameter is created with an explicit F32 dtype here. The
+    /// parameter paths, count and shapes are unchanged.
+    fn with_f32_parameters(self) -> Self {
+        struct FromF32Data;
+
+        impl ModuleMapper for FromF32Data {
+            fn map_float<const D: usize>(&mut self, param: Param<Tensor<D>>) -> Param<Tensor<D>> {
+                Param::from_tensor(Tensor::<D>::from_data(
+                    TensorData::zeros::<f32, _>(param.lazy_shape()),
+                    (&param.lazy_device(), DType::F32),
+                ))
+            }
+        }
+
+        self.map(&mut FromF32Data)
     }
 
     /// The framing the network runs with.
@@ -153,7 +179,8 @@ impl VoiceActivityNetwork {
         let conv3 = relu(self.conv3.forward(conv2.clone()));
         let conv4 = relu(self.conv4.forward(conv3.clone()));
         let recurrent_input = conv4.clone().swap_dims(0, 2).swap_dims(1, 2);
-        let (recurrent_output, next_state) = self.lstm.forward(recurrent_input.clone(), state);
+        let (recurrent_output, next_state) =
+            crate::recurrent::forward(&self.lstm, recurrent_input.clone(), state);
         let recurrent_activation = relu(recurrent_output.clone());
         let projection = self
             .final_conv

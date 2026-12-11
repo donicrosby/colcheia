@@ -2,14 +2,14 @@
 
 use std::path::Path;
 
-use burn::tensor::{Device, FloatDType};
+use burn::tensor::Device;
 use burn_store::{
     KeyRemapper, ModuleSnapshot, PyTorchToBurnAdapter, SafetensorsStore, SafetensorsStoreError,
 };
 
 use crate::config::{cross_check_safetensors_header, WhisperModelConfig};
 use crate::decoder::WhisperDecoder;
-use crate::loader::LoadCounts;
+use crate::loader::{device_configured_for_checkpoint, LoadCounts};
 
 /// Load the decoder parameters from a full Whisper safetensors checkpoint.
 pub fn load_decoder(
@@ -36,12 +36,8 @@ pub fn load_decoder_report(
     cross_check_safetensors_header(config, path.as_ref())
         .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
 
-    let mut decoder_device = device.clone();
-    if decoder_device.settings().float_dtype != FloatDType::F16 {
-        decoder_device
-            .configure(FloatDType::F16)
-            .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
-    }
+    let decoder_device = device_configured_for_checkpoint(device)
+        .map_err(|error| SafetensorsStoreError::Other(error.to_string()))?;
     let mut store = SafetensorsStore::from_file(path.as_ref().to_path_buf())
         .remap(key_remapper())
         .with_from_adapter(PyTorchToBurnAdapter)

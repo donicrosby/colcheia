@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, ExecutionObserver};
 use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
-use colcheia_voice_activity::{DetectorConfig, VoiceActivityDetector};
+use colcheia_voice_activity::VoiceActivityDetector;
 use colcheia_whisper::attention_direct::{decline_count, ATTENTION_PATH};
 use colcheia_whisper::layernorm_direct::{
     decline_count as layernorm_decline_count, LAYERNORM_PATH,
@@ -23,9 +23,9 @@ use colcheia_whisper::layernorm_direct::{
 use colcheia_whisper::{
     beam_decode, decode_transcript, greedy_decode_observed, greedy_decode_with_length,
     load_decoder, load_encoder, sha256_hex, transcribe_long_form_windows, EncoderBlockStage,
-    EncoderStage, EncoderTimingEvent, LongFormOptions, TranscribedSegment, TranscribedWindow,
-    WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperFrontend, WhisperModelConfig,
-    WhisperPreprocessorConfig,
+    EncoderStage, EncoderTimingEvent, LongFormOptions, LongFormPieces, TranscribedSegment,
+    TranscribedWindow, WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperFrontend,
+    WhisperModelConfig, WhisperPreprocessorConfig,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
@@ -735,6 +735,13 @@ impl Npy {
     /// element, in C order.
     fn load_typed(path: &Path, dtype: &str, element_bytes: usize) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+        // The refusal names the dtype the way this reader's documentation
+        // does, not the descriptor literal it matched.
+        let dtype_label = match dtype {
+            "'<f2'" => "little-endian f16 input",
+            "'<f4'" => "little-endian f32 input",
+            other => other,
+        };
         if bytes.len() < 10 || &bytes[..6] != b"\x93NUMPY" {
             return Err(format!("{} is not an npy file", path.display()));
         }
@@ -753,9 +760,7 @@ impl Npy {
         let header = std::str::from_utf8(&bytes[header_offset..header_end])
             .map_err(|error| format!("invalid npy header text: {error}"))?;
         if !header.contains(dtype) || !header.contains("'fortran_order': False") {
-            return Err(format!(
-                "expected C-order little-endian {dtype} input, got {header}"
-            ));
+            return Err(format!("expected C-order {dtype_label}, got {header}"));
         }
         let shape = parse_shape(header)?;
         let payload = bytes[header_end..].to_vec();
@@ -1588,16 +1593,10 @@ impl LongFormRunner {
         let userspace = engine_userspace()?;
 
         let device = Device::rocm(0);
-        let detector =
-            VoiceActivityDetector::from_file(&weights_path, &device, &DetectorConfig::default())
-                .map_err(|error| error.to_string())?;
         let model_file = checkpoint.join(DEFAULT_CHECKPOINT);
-        let encoder =
-            load_encoder(&model_file, &device, &record.model).map_err(|error| error.to_string())?;
-        let decoder =
-            load_decoder(&model_file, &device, &record.model).map_err(|error| error.to_string())?;
-        let frontend = WhisperFrontend::new(&device, &record.model, &preprocessor)
-            .map_err(|error| error.to_string())?;
+        let pieces =
+            LongFormPieces::load(&device, &weights_path, &model_file, &record, &preprocessor)
+                .map_err(|error| error.to_string())?;
         let cube_device = CubeDevice::rocm(0).map_err(|error| error.to_string())?;
         let client = cube_device.client();
         let ready = LongFormReady {
@@ -1609,10 +1608,10 @@ impl LongFormRunner {
         };
         Ok((
             Self {
-                detector,
-                encoder,
-                decoder,
-                frontend,
+                detector: pieces.detector,
+                encoder: pieces.encoder,
+                decoder: pieces.decoder,
+                frontend: pieces.frontend,
                 record,
                 samples,
                 client,
