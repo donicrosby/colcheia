@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use colcheia_speech_windowing::{
-    collect_windows, frame_count, speech_chunks, BoundaryOptions, SilenceMap, SpeechChunk, Window,
+    collect_window_cuts, collect_windows, frame_count, speech_chunks, BoundaryOptions, SilenceMap,
+    SpeechChunk, Window,
 };
 
 fn crate_dir() -> &'static Path {
@@ -254,6 +255,68 @@ fn windows_match_installed_library() {
                 computed, expected,
                 "{}: the collector reproduces the installed library's windows at the {} s maximum",
                 input.name, maximum,
+            );
+        }
+    }
+}
+
+/// The cut behind every committed window record: the same input's chunk list,
+/// the maximum the record's name carries, and the record's own window lines.
+///
+/// Each window's chunk lengths sum to its recorded `audio_length_samples`, and
+/// the recorded segments are the window's chunks with the first removed for
+/// every window after the first and unaltered for the first — the library
+/// carries the chunk that opened a window but never lists it in that window's
+/// segments (`vad.py:225-233`).
+#[test]
+fn window_cuts_match_committed_records() {
+    let mut names: Vec<String> = std::fs::read_dir(golden_dir().join("windows"))
+        .expect("golden/windows exists")
+        .map(|entry| {
+            entry
+                .expect("a windows entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 16, "the 16 committed window records");
+
+    let inputs = load_inputs();
+    for name in &names {
+        let stem = name.strip_suffix(".txt").expect("records are .txt");
+        let (input_name, maximum) = stem
+            .rsplit_once("__max")
+            .expect("a record name carries its maximum");
+        let maximum: f64 = maximum.parse().expect("the maximum is a number");
+        let input = inputs
+            .iter()
+            .find(|input| input.name == input_name)
+            .unwrap_or_else(|| panic!("{name}: the record names a committed input"));
+        let chunks = load_chunks(&format!("chunks/{}.txt", input.name));
+        let records = load_windows(&format!("windows/{name}"));
+        let cuts = collect_window_cuts(&chunks, input.sampling_rate, maximum);
+
+        assert_eq!(
+            cuts.len(),
+            records.len(),
+            "{name}: one cut per recorded window"
+        );
+        for (index, (cut, record)) in cuts.iter().zip(&records).enumerate() {
+            let samples: usize = cut.iter().map(|chunk| chunk.end - chunk.start).sum();
+            assert_eq!(
+                samples, record.audio_length_samples,
+                "{name}: window {index}'s cut sums to its audio length"
+            );
+            let expected: Vec<SpeechChunk> = if index == 0 {
+                cut.clone()
+            } else {
+                cut.iter().skip(1).copied().collect()
+            };
+            assert_eq!(
+                expected, record.segments,
+                "{name}: window {index}'s listed segments are its cut with the first removed"
             );
         }
     }
