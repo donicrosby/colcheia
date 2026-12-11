@@ -30,6 +30,9 @@ MODEL_ROOT = Path(
 # The greedy decode contract, matching the candidate.
 BEAM_SIZE = 1
 MAX_LENGTH = 448
+# The long-form line's warm-up count, matching the candidate service and the
+# runner's protocol.
+WARMUPS = 10
 
 
 def emit(**fields):
@@ -52,7 +55,7 @@ def sha256_ids(token_ids):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def load_model(golden):
+def load_model(golden, load_features=True):
     snapshots = sorted(path for path in MODEL_ROOT.iterdir() if path.is_dir())
     if len(snapshots) != 1:
         raise RuntimeError(f"expected one model snapshot, found {len(snapshots)}")
@@ -60,12 +63,14 @@ def load_model(golden):
     model = faster_whisper.WhisperModel(
         str(snapshot), device="cuda", compute_type="float16", local_files_only=True
     )
-    array = np.load(golden, allow_pickle=False)
-    if array.shape != (1, 128, 3000) or array.dtype != np.float16:
-        raise RuntimeError(f"unexpected golden input {array.shape} {array.dtype}")
-    features = np.squeeze(array, axis=0).astype(np.float32)
-    if features.shape != (128, 3000):
-        raise RuntimeError(f"encode input must be (128, 3000), got {features.shape}")
+    features = None
+    if load_features:
+        array = np.load(golden, allow_pickle=False)
+        if array.shape != (1, 128, 3000) or array.dtype != np.float16:
+            raise RuntimeError(f"unexpected golden input {array.shape} {array.dtype}")
+        features = np.squeeze(array, axis=0).astype(np.float32)
+        if features.shape != (128, 3000):
+            raise RuntimeError(f"encode input must be (128, 3000), got {features.shape}")
     return model, features, snapshot.name, snapshot
 
 
@@ -203,6 +208,65 @@ def serve_decode(model, features, revision, snapshot):
             raise RuntimeError(f"unsupported operation {operation!r}")
 
 
+def serve_long_form(model, waveform, revision):
+    """Time the library's own chunked transcription on the fixture's waveform.
+
+    The call is the service's: `language="en"`, `vad_filter=True` and no
+    `vad_parameters`, so the library's own VAD defaults — not the batched
+    pipeline's overrides, which belong to another entry point.
+    """
+    emit(**long_form_ready_record(revision))
+    for line in sys.stdin:
+        command = json.loads(line)
+        operation = command.get("operation")
+        if operation == "stop":
+            emit(event="stopped")
+            return
+        if command.get("batch") != 1:
+            emit(event="not_measured", batch=command.get("batch"),
+                 reason="the long-form arm runs one recording per call")
+            continue
+        if operation == "warmup":
+            for _ in range(WARMUPS):
+                transcribe_long_form(model, waveform)
+            torch.cuda.synchronize()
+            emit(event="warmed", batch=1, calls=WARMUPS)
+        elif operation == "measure":
+            torch.cuda.synchronize()
+            started = time.perf_counter()
+            segments = transcribe_long_form(model, waveform)
+            torch.cuda.synchronize()
+            emit(event="sample", batch=1, elapsed_seconds=time.perf_counter()-started,
+                 segments=segment_records(segments))
+        else:
+            raise RuntimeError(f"unsupported operation {operation!r}")
+
+
+def transcribe_long_form(model, waveform):
+    """One library call: the chunked transcription, materialized inside the clock."""
+    segments, _info = model.transcribe(str(waveform), language="en", vad_filter=True)
+    return list(segments)
+
+
+def segment_records(segments):
+    """The service's own segment fields: bounds at its two-decimal rounding."""
+    return [
+        {"start": round(segment.start, 2), "end": round(segment.end, 2), "text": segment.text}
+        for segment in segments
+    ]
+
+
+def long_form_ready_record(revision):
+    return {
+        "event": "ready", "line": "long-form",
+        "language": "en", "vad_filter": True, "vad_parameters": None,
+        "ctranslate2": ctranslate2.__version__,
+        "faster_whisper": faster_whisper.__version__, "torch": torch.__version__,
+        "hip": torch.version.hip, "cuda_available": torch.cuda.is_available(),
+        "model_snapshot": revision,
+    }
+
+
 def serve_encoder(model, features, revision):
     emit(event="ready", ctranslate2=ctranslate2.__version__,
          faster_whisper=faster_whisper.__version__, torch=torch.__version__,
@@ -236,7 +300,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["serve"])
     parser.add_argument("--decode", choices=["greedy"], default=None)
+    parser.add_argument("--long-form", action="store_true")
     args = parser.parse_args()
+    if args.long_form:
+        waveform = os.environ.get("WHISPER_LONG_FORM_WAVEFORM")
+        if not waveform:
+            raise RuntimeError(
+                "set WHISPER_LONG_FORM_WAVEFORM to the fixture's (1, N) little-endian f32 .npy"
+            )
+        golden = Path(os.environ.get("WHISPER_GOLDEN_INPUT", "/repo/golden/mel_input_f16.npy"))
+        model, _features, revision, _snapshot = load_model(golden, load_features=False)
+        serve_long_form(model, Path(waveform), revision)
+        return
     golden = Path(os.environ.get("WHISPER_GOLDEN_INPUT", "/repo/golden/mel_input_f16.npy"))
     model, features, revision, snapshot = load_model(golden)
     if args.decode == "greedy":
