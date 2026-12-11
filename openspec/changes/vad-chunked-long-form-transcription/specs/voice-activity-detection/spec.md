@@ -107,4 +107,4 @@ witnessed window and runs alone on the GPU under the memory probe.
 #### Scenario: The device run reproduces the processor-path probabilities
 - **WHEN** the detector's device forward runs on the committed input after the processor-path goldens pass, in the documented container invocation with autotune off
 - **THEN** its per-frame probabilities stay within the numeric rule of the same oracle dumps, and the run's summary and memory-probe record are written
-- Proved by: the device conformance record's detector section (planned; not built)
+- Proved by: the device conformance record's detector section (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance (2026-12-11)")
