@@ -735,6 +735,13 @@ impl Npy {
     /// element, in C order.
     fn load_typed(path: &Path, dtype: &str, element_bytes: usize) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+        // The refusal names the dtype the way this reader's documentation
+        // does, not the descriptor literal it matched.
+        let dtype_label = match dtype {
+            "'<f2'" => "little-endian f16 input",
+            "'<f4'" => "little-endian f32 input",
+            other => other,
+        };
         if bytes.len() < 10 || &bytes[..6] != b"\x93NUMPY" {
             return Err(format!("{} is not an npy file", path.display()));
         }
@@ -753,9 +760,7 @@ impl Npy {
         let header = std::str::from_utf8(&bytes[header_offset..header_end])
             .map_err(|error| format!("invalid npy header text: {error}"))?;
         if !header.contains(dtype) || !header.contains("'fortran_order': False") {
-            return Err(format!(
-                "expected C-order little-endian {dtype} input, got {header}"
-            ));
+            return Err(format!("expected C-order {dtype_label}, got {header}"));
         }
         let shape = parse_shape(header)?;
         let payload = bytes[header_end..].to_vec();
