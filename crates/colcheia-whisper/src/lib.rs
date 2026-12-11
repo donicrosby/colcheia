@@ -41,6 +41,6 @@ pub use loader::{
     load_decoder, load_decoder_report, load_encoder, load_encoder_report, LoadCounts,
 };
 pub use long_form::{
-    transcribe_long_form, transcribe_long_form_with, LongFormError, LongFormOptions,
-    TranscribedSegment,
+    transcribe_long_form, transcribe_long_form_windows, transcribe_long_form_with, LongFormError,
+    LongFormOptions, TranscribedSegment, TranscribedWindow,
 };
