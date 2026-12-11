@@ -244,7 +244,10 @@ fixture's bytes are measured when generated, never named before.
   per-window token identity against `decoder_timestamped_windows.json` and
   its restored recording-time segments against
   `decoder_timestamped_windows_restored.json` (window by window, concatenated
-  in recording order for a multi-window fixture), and the deviations. No
+  in recording order for a multi-window fixture), and the deviations. The
+  detector's runs are judged by the voice-activity delta's numeric rule: a
+  maximum absolute difference of at most 1e-4 with no NaN or Inf against each
+  weights file's own oracle dump. No
   timing figure is taken. Clears the device proof markers of every delta.
   Gate (the record's text, not a run):
   `git grep -n 'Timestamped decode conformance' main -- crates/colcheia-whisper/results/conformance.md`

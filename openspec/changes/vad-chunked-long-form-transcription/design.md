@@ -248,15 +248,23 @@ crate's committed fixture) and a constructed silence-and-tone waveform
 region the speech clip barely visits. Every new fixture's bytes are measured
 when generated, never named before.
 
-The numeric rule: the port's per-frame probabilities on the processor path
-differ from the oracle's by at most 1e-5 in absolute value, with no NaN or
-Inf. The observed cross-export rounding of the tag's own two routes,
-9.54e-07 (2026-12-10), is context for the line's headroom, not the line
-itself; the port's actual difference is recorded at the first golden run,
-never backfilled. A failure returns to this design with its numbers; the
-tolerance is never widened in code to make a test pass. The baseline file's
-framing is settled by this golden (2.2) and recorded in the golden's
-provenance with the candidate it matched.
+The numeric rule: the rule of record is the voice-activity delta's, for the
+processor path and the device run alike — each file's per-frame
+probabilities differ from that file's own oracle dump by at most 1e-4 in
+absolute value, with no NaN or Inf. The line is derived beside measured
+figures: fourteen times the largest difference measured on the processor
+path (7.25e-6, the release file's constructed input) and half the nearest
+any committed fixture's probability comes to either threshold (2.016e-4),
+the derivation the delta's scenario carries. The host golden tests hold a
+tighter 1e-5 bound of their own on the processor path, and the differences
+recorded in the golden-run note above (2.2) sit well below it. The device
+run's own difference from the oracle dump is recorded at the run, never
+backfilled; the device-versus-processor difference is stated as the sum of
+the two measured figures per input, never measured directly. A failure
+returns to this design with its numbers; the tolerance is never widened in
+code to make a test pass. The baseline file's framing is settled by this
+golden (2.2) and recorded in the golden's provenance with the candidate it
+matched.
 
 The streaming discipline the port must reproduce (VERIFIED —
 `utils_vad.py:103-162` at the tag for the wrapper discipline;
@@ -273,7 +281,12 @@ already a multiple (section 3).
 Decision: the detector runs on the device through the pinned model framework
 after its processor-path proof. Its first device run waits for a witnessed
 window, runs alone on the GPU under the memory probe with autotune off, and
-follows the crate README's documented invocation. The device cost per frame
+follows the crate README's documented invocation. MEASURED 2026-12-11 — the
+first device run, on both weights files and both committed inputs, stayed
+within the rule of record (the largest difference 2.376735210418701e-06, no
+NaN or Inf) and its chunk lists equalled the oracles' on every input; the
+figures and conditions are in the conformance record's "Detector device
+proof" subsection. The device cost per frame
 is not measured; this change takes no timing figure.
 
 ## 3. Speech boundaries, windows and the silence map
@@ -571,7 +584,15 @@ NUMERIC REFERENCE token for token on the committed goldens (the reference's
 448-position bound, its prompt, its rules, its pairing). It claims rule-level
 agreement with the speed baseline's decoder as read above, and NO output
 equality with it — the length bound alone breaks that on long decodes, and
-the service's windowing already differs (section 3).
+the service's windowing already differs (section 3). MEASURED 2026-12-11 —
+the first device run of the timestamped decode reproduced the reference's
+ids token for token on all three committed voice sets (87 / 87, 25 / 25 and
+86 / 86, `first_difference` at each length, stop `eos`); the paired-segment
+comparison reports false on `kokoro-pride-and-prejudice` at segment 2's
+start alone (candidate `13.040000000000001`, reference parsed `13.04`), a
+one-ulp loss in the harness's JSON parse of a reference that itself records
+`13.040000000000001`, recorded as a finding in the conformance record's
+"Timestamped decode conformance" section.
 
 ## 5. Short windows are fed what their oracle feeds
 
@@ -622,6 +643,13 @@ beside the whole-mel percentiles. The window set therefore commits its
 waveform and its frontend log-mel fp32/fp64 arrays (bytes measured when
 generated); the other sets' derived arrays stay derived-not-committed, and
 the store's voice-fixture requirement is restated accordingly.
+MEASURED 2026-12-11 — the first device run of `frontend-short` on the window
+fixture: 3000 frames, the padding region matching the reference's silence
+floor to 4.2220178464447145e-08 with no NaN or Inf, and the whole-mel rule
+missed — the candidate's P50 1.9695246301747055e-07 against the baseline's
+9.558064524531101e-08, a ratio of 2.060589385141576 against the 2× line
+(conformance record, "Short frontend conformance"). The sub-test reports the
+finding; the padding region is not its cause.
 
 ## 6. The composing entry point
 
@@ -639,10 +667,13 @@ than thirty seconds is fed the waveform-padded frontend (section 5).
 
 The composition is proven on the host with stubbed detector and decoder
 (fixed probabilities and ids, asserting the windows fed and the restored
-times) and on the device against the committed voice fixtures, where each
-piece already has its own golden: the detector's probabilities, the
-machine's chunks, the collector's windows, the decode's tokens and segments,
-the map's restored times. The end-to-end disagreement between VAD-boundary
+times). On the device it is not proven: the first device run of 2026-12-11
+stopped before any checkpoint tensor was read, because the detector's weight
+load locks the device's default data types before the decoder's F16
+configuration and the encoder/decoder load then refuses the change (the
+conformance record's "Long-form entry point conformance"). The windows'
+token identity, segment texts and restored recording-time segments are not
+measured until that ordering is corrected. The end-to-end disagreement between VAD-boundary
 times and timestamp-token times (the two granularities, 32 ms frames versus
 20 ms tokens) is not measured; this change keeps the timestamp tokens as the
 segment times and the VAD boundaries only as the window cuts, so the
@@ -836,6 +867,10 @@ golden against the installed detector); the port's own numerics (the same
 goldens — nothing is built by this change); the other two voice fixtures'
 chunk lists and window counts (the windowing goldens task commits them). Not
 measured: the detector's device cost, the long-form path's speed, the new
-fixtures' bytes, the timestamped decodes of the golden mel and the two other
-voice sets, the window-level timestamped decodes of the three voice fixtures,
-and the end-to-end VAD-versus-timestamp timing disagreement.
+fixtures' bytes, the timestamped decode of the golden mel, the window-level
+timestamped decodes of the three voice fixtures (the long-form run stopped at
+the device's data-type configuration, section 6), and the end-to-end
+VAD-versus-timestamp timing disagreement. Measured on the device 2026-12-11:
+the timestamped decodes of the two other voice sets, token for token against
+their references, and the detector's per-frame probabilities on both weights
+files (conformance record, "Timestamped decode conformance").
