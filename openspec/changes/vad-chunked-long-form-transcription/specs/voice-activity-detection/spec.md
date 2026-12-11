@@ -108,3 +108,12 @@ witnessed window and runs alone on the GPU under the memory probe.
 - **WHEN** the detector's device forward runs on the committed input after the processor-path goldens pass, in the documented container invocation with autotune off
 - **THEN** its per-frame probabilities stay within the numeric rule of the same oracle dumps, and the run's summary and memory-probe record are written
 - Proved by: the device conformance record's detector section (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance (2026-12-11)")
+
+### Requirement: The detector is independent of the device's default float dtype
+
+The detector SHALL load its weights and compute its probabilities in F32 on a device whatever default float dtype that device is configured with, so that it can share a device configured for another model.
+
+#### Scenario: An F16-configured device scores as the default device does
+- **WHEN** the detector is constructed on a device whose default float dtype was set to F16 before any tensor of the detector's existed
+- **THEN** its weights load, its parameters are F32, and its per-frame probabilities equal the default-configured device's bit for bit on both committed inputs
+- Proved by: the host tests `the_recurrence_is_burn_s_step_bit_for_bit` (the recurrent step equals burn's own forward bit for bit), `the_default_device_probabilities_are_recorded` (the default-configured device's arrays) and `the_detector_is_the_same_on_a_device_configured_for_f16` (the F16-configured device's arrays equal the default device's bit for bit); the device proof is the second device run's
