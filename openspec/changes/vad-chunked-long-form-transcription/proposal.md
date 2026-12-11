@@ -62,8 +62,9 @@ builds one at a time.
   production requirements stand unchanged.
 - `whisper-frontend` — ADDED requirement for short-audio waveform padding.
 - `conformance-harness` — MODIFIED voice-fixture requirement (each set carries
-  the timestamped reference; the window set carries its waveform and frontend
-  arrays) and ADDED sub-test requirements.
+  the timestamped reference and per-window timestamped references with their
+  restored recording-time segments; the window set carries its waveform and
+  frontend arrays) and ADDED sub-test requirements.
 
 ## Non-goals
 
