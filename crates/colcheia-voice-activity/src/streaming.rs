@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use burn::nn::LstmState;
-use burn::tensor::{Device, Tensor, TensorData};
+use burn::tensor::{DType, Device, Tensor, TensorData};
 
 use crate::framing::{DetectorConfig, FramingConfig, WeightsFile};
 use crate::loader::{load_network, load_network_from_bytes, LoadError};
@@ -146,7 +146,7 @@ impl VoiceActivityDetector {
         framed.extend_from_slice(new_samples);
         let input = Tensor::<2>::from_data(
             TensorData::new(framed, [1, self.framing.frame_samples()]),
-            &self.device,
+            (&self.device, DType::F32),
         );
         let (probabilities, next_state) = self.network.forward(input, self.state.take());
         let values = probabilities

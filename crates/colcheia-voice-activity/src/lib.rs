@@ -20,6 +20,7 @@
 pub mod framing;
 pub mod loader;
 pub mod network;
+pub mod recurrent;
 pub mod streaming;
 
 #[cfg(test)]
