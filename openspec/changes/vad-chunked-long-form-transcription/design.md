@@ -357,6 +357,31 @@ clamped to the last. VERIFIED — `restore_speech_timestamps`
 is_end=True)`. The word-midpoint path is not built (word-level timestamps
 are a non-goal).
 
+DECIDED 2026-12-11 — the long-form default maximum-speech cut. The long-form
+options default to a thirty-second maximum-speech cut: `LongFormOptions::default`
+sets `max_speech_duration_s` to 30.0, while `BoundaryOptions::default` stays the
+library's (`INFINITY`), so the deviation lives in the long-form path alone. The
+reason: the engine builds no seek loop and the frontend refuses a window over
+thirty seconds. Measured 2026-12-11 on the host with the constructed-long-run
+tests: a 40 s recording (640000 samples) with 1.216 s of leading silence and one
+160 ms pause at 30.208 s is cut at the machine's tracked end (483328), and the
+pad pass leaves pieces of 471552 and 155392 samples, both under the
+480000-sample bound, with the collector keeping them in two windows; the same
+recording under an explicit `INFINITY` override is one 626944-sample window,
+which the frontend refuses by its bound. The two residual cases are measured: a
+pause shorter than twice the speech pad (0.8 s) does not merge the pieces past
+the bound — the 2560-sample pause splits 1280/1280, the pieces total 626944
+samples, and no window exceeds 480000; a run with no frame below the threshold
+for 35 s has no tracked end, so the cut falls at the current frame (466944) and
+the pieces measure 467200 and 92800 samples, both under the bound, so the
+refusal does not stay. The three voice fixtures' chunk lists are unchanged under
+the default, asserted on the windowing goldens' probability dumps (their longest
+speech runs are 394272 samples / 24.642 s, 96000 / 6.000 s and 344677 / 21.542 s
+for the human clip, the window cut and the synthesized passage). Not measured:
+any recording other than the two constructed runs and the three voice fixtures —
+in particular a pause between 0.8 s and the 2 s minimum silence, whose gap takes
+a full pad on each side rather than splitting.
+
 ### 3.1 The windowing goldens
 
 The oracle is the installed library in the baseline image. The golden
