@@ -141,6 +141,13 @@ impl std::error::Error for LongFormError {}
 /// the timestamped greedy loop decodes them with [`greedy_decode_timestamped_with_length`]
 /// at the given length bound.
 ///
+/// A window longer than the configured sample window is refused, which is what
+/// speech running past it with no pause long enough to cut leaves: the
+/// boundary machine's defaults carry no maximum-speech cut, so the window is
+/// one oversized chunk. This entry point builds no seek loop — the speed
+/// baseline's decoder slides such a run through in thirty-second pieces — so
+/// the frontend's refusal names the bound instead.
+///
 /// # Errors
 ///
 /// Returns [`LongFormError::Detector`] when the detector fails,
