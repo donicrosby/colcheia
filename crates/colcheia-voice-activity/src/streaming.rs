@@ -230,6 +230,7 @@ mod tests {
         let (mut one_call, _device) = release_detector();
         let framing = frame_by_frame.framing();
         let samples = constructed_waveform(framing.new_samples() * 3, 7);
+        let frames: Vec<&[f32]> = samples.chunks_exact(framing.new_samples()).collect();
 
         assert!(
             frame_by_frame.context().iter().all(|value| *value == 0.0),
@@ -237,7 +238,7 @@ mod tests {
         );
 
         let mut stepped = Vec::new();
-        for frame in samples.chunks_exact(framing.new_samples()) {
+        for frame in &frames {
             stepped.push(
                 frame_by_frame
                     .score_frame(frame)
@@ -265,6 +266,28 @@ mod tests {
             one_call.context(),
             &samples[samples.len() - framing.context_samples()..],
             "the whole-recording call leaves the last frame's trailing context"
+        );
+
+        // The second frame scored with the state the first frame left must not
+        // equal the same frame on a detector whose context is identical but
+        // whose recurrent state is zero: the carried state reaches the forward.
+        let (mut zero_state, _device) = release_detector();
+        zero_state
+            .score_frame(frames[0])
+            .expect("score the first frame to reach its trailing context");
+        zero_state.state = None;
+        assert_eq!(
+            zero_state.context(),
+            &frames[0][frames[0].len() - framing.context_samples()..],
+            "the zero-state run starts from the first frame's trailing context"
+        );
+        let from_zero_state = zero_state
+            .score_frame(frames[1])
+            .expect("score the second frame from zero state");
+        assert_ne!(
+            stepped[1].to_bits(),
+            from_zero_state.to_bits(),
+            "the second frame's probability depends on the first frame's recurrent state"
         );
     }
 
