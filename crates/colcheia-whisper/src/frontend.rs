@@ -11,6 +11,12 @@
 //! waveform (`models/whisper/feature_extraction_whisper.py:295-302,314-319` at
 //! transformers 4.57.3 in the pinned reference image); audio longer than
 //! `n_samples` is refused before any STFT runs.
+//!
+//! Both tensors the frontend embeds are created with an explicit F32 dtype,
+//! whatever the device's default float dtype is: a tensor created without a
+//! dtype takes the device settings' `float_dtype` at the burn pin
+//! (`crates/burn-tensor/src/tensor/api/options.rs`, `resolve_dtype`), and the
+//! long-form path configures the device to F16 for the checkpoint.
 
 use std::fmt;
 
@@ -104,6 +110,8 @@ impl std::error::Error for FrontendError {}
 pub struct WhisperFrontend {
     /// `(num_mel_bins, 201)`, f32, embedded from the committed `.npy`.
     pub mel_filters: Tensor<2>,
+    /// The 400-sample Hann window, f32, embedded from the committed `.npy`.
+    pub hann_window: Tensor<1>,
     /// The preprocessor record's sample window: waveforms are zero-padded on
     /// the right to this many samples before the STFT.
     pub n_samples: usize,
@@ -111,7 +119,12 @@ pub struct WhisperFrontend {
 
 impl WhisperFrontend {
     /// Build the frontend from the configuration record, embedding the
-    /// committed filterbank.
+    /// committed window and filterbank.
+    ///
+    /// Both tensors are created in F32 explicitly, whatever the device's
+    /// default float dtype is: the frontend computes in F32 (spec §3), and the
+    /// device settings' `float_dtype` resolves every creation without an
+    /// explicit dtype (burn pin `b4c723732`, `tensor/api/options.rs`).
     ///
     /// # Errors
     ///
@@ -139,9 +152,19 @@ impl WhisperFrontend {
             });
         }
         assert_eq!(shape, vec![filterbank[0], N_FFT_BINS], "filterbank shape");
-        let mel_filters = Tensor::from_data(TensorData::new(values, filterbank), device);
+        let mel_filters =
+            Tensor::from_data(TensorData::new(values, filterbank), (device, DType::F32));
+
+        let (window_values, window_shape) = parse_npy_f32(HANN_WINDOW_NPY);
+        assert_eq!(window_shape, vec![WIN_LENGTH], "hann window shape");
+        let hann_window = Tensor::from_data(
+            TensorData::new(window_values, [WIN_LENGTH]),
+            (device, DType::F32),
+        );
+
         Ok(Self {
             mel_filters,
+            hann_window,
             n_samples: preprocessor.n_samples as usize,
         })
     }
@@ -174,7 +197,6 @@ impl WhisperFrontend {
     /// Returns [`FrontendError::Samples`] when the waveform holds more samples
     /// than the record's `n_samples`.
     pub fn log_mel_f32(&self, audio: Tensor<2>) -> Result<Tensor<3>, FrontendError> {
-        let device = audio.device();
         let [_, samples] = audio.dims();
 
         // The reference pads each waveform to `n_samples` and truncates longer
@@ -195,9 +217,8 @@ impl WhisperFrontend {
         // The frontend computes in f32 (spec §3).
         let audio = audio.cast(DType::F32);
 
-        let (window_values, window_shape) = parse_npy_f32(HANN_WINDOW_NPY);
-        assert_eq!(window_shape, vec![WIN_LENGTH], "hann window shape");
-        let window = Tensor::from_data(TensorData::new(window_values, [WIN_LENGTH]), &device);
+        // The window is embedded by `new` in F32, like the filterbank.
+        let window = self.hann_window.clone();
 
         // 1. STFT. center/reflect matches the reference (VERIFIED —
         //    `crates/burn-signal/src/functions/stft.rs:18` at the pin); a
