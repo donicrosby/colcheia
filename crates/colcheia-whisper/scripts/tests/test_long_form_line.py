@@ -231,6 +231,26 @@ class LongFormRunnerTests(unittest.TestCase):
         )
         self.assertEqual(ready["options"]["boundary"]["max_speech_duration_s"], 30)
 
+    def test_the_lines_owed_key_sets_are_pinned(self):
+        self.assertEqual(
+            set(runner.OWED_CANDIDATE_LONG_FORM_READY_KEYS),
+            {"event", "device", "userspace", "detector_weights_sha256", "waveform_sha256",
+             "options"},
+        )
+        self.assertEqual(
+            set(runner.OWED_CANDIDATE_LONG_FORM_SAMPLE_KEYS),
+            {"event", "elapsed_seconds", "windows", "generated", "stop", "segments"},
+        )
+        self.assertEqual(
+            set(runner.OWED_BASELINE_READY_LONG_FORM_KEYS),
+            {"event", "line", "language", "vad_filter", "vad_parameters", "ctranslate2",
+             "faster_whisper", "torch", "hip", "model_snapshot"},
+        )
+        self.assertEqual(
+            set(runner.OWED_BASELINE_LONG_FORM_MEASURE_KEYS),
+            {"event", "elapsed_seconds", "segments"},
+        )
+
     def _fixture_environment(self, directory, committed):
         fixture_directory = directory / "fixture"
         fixture_directory.mkdir()
