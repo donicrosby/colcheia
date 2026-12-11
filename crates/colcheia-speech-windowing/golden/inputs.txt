@@ -1,0 +1,9 @@
+# name samples frames options; every record's bytes and sha256 are in MANIFEST.txt
+input human-clip samples 397600 frames 777 threshold 0.5 neg_threshold auto min_speech_ms 0 max_speech_s inf min_silence_ms 2000 pad_ms 400 sampling_rate 16000
+input window-cut samples 96000 frames 188 threshold 0.5 neg_threshold auto min_speech_ms 0 max_speech_s inf min_silence_ms 2000 pad_ms 400 sampling_rate 16000
+input synthesized-passage samples 344677 frames 674 threshold 0.5 neg_threshold auto min_speech_ms 0 max_speech_s inf min_silence_ms 2000 pad_ms 400 sampling_rate 16000
+input multi-window samples 843200 frames 1647 threshold 0.5 neg_threshold auto min_speech_ms 0 max_speech_s inf min_silence_ms 2000 pad_ms 400 sampling_rate 16000
+input maximum-speech-cut samples 397600 frames 777 threshold 0.5 neg_threshold auto min_speech_ms 0 max_speech_s 5.0 min_silence_ms 2000 pad_ms 400 sampling_rate 16000
+input pad-merge samples 404000 frames 790 threshold 0.5 neg_threshold auto min_speech_ms 0 max_speech_s inf min_silence_ms 300 pad_ms 400 sampling_rate 16000
+input no-speech samples 160000 frames 313 threshold 0.5 neg_threshold auto min_speech_ms 0 max_speech_s inf min_silence_ms 2000 pad_ms 400 sampling_rate 16000
+input multiple-of-512 samples 397312 frames 777 threshold 0.5 neg_threshold auto min_speech_ms 0 max_speech_s inf min_silence_ms 2000 pad_ms 400 sampling_rate 16000

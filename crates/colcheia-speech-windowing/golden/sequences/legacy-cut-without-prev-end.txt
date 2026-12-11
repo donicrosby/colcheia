@@ -1,0 +1,4 @@
+samples 20992 frames 42 probs probabilities/seq-legacy-cut-without-prev-end.f32
+options threshold 0.5 neg_threshold auto min_speech_ms 0 max_speech_s 2.0 min_silence_ms 2000 pad_ms 400 sampling_rate 16000
+chunk 0 19200
+chunk 19200 20992

@@ -76,7 +76,7 @@ fixture's bytes are measured when generated, never named before.
 
 ## The windowing crate — host, no device
 
-- [ ] Create `crates/colcheia-speech-windowing` as a workspace member:
+- [x] Create `crates/colcheia-speech-windowing` as a workspace member:
   std-only, no tensor library, no model named; the boundary machine (the
   library's ordered rules with every option an explicit input — threshold,
   negative-threshold rule, no minimum speech, 2000 ms minimum silence,
@@ -97,7 +97,7 @@ fixture's bytes are measured when generated, never named before.
 
 ## Windowing goldens — processor-only container in the baseline image
 
-- [ ] Add `crates/colcheia-speech-windowing/scripts/generate_golden.py`: in
+- [x] Add `crates/colcheia-speech-windowing/scripts/generate_golden.py`: in
   the baseline image run the installed `get_speech_timestamps`,
   `collect_chunks` and `restore_speech_timestamps` on the named inputs — the
   three committed voice fixture audios and constructed inputs (the committed

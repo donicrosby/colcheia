@@ -1133,6 +1133,10 @@ name = "colcheia-beam-search"
 version = "0.1.0"
 
 [[package]]
+name = "colcheia-speech-windowing"
+version = "0.1.0"
+
+[[package]]
 name = "colcheia-voice-activity"
 version = "0.1.0"
 dependencies = [

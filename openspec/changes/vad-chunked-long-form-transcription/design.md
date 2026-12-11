@@ -373,6 +373,31 @@ sequences cover each ordered rule above, including the full-extra-frame
 padding and the legacy cut's two branches. Every new fixture's bytes are
 measured when generated.
 
+SETTLED 2026-12-11 — the windowing goldens. The installed library was run in
+its image on the three voice fixtures and five constructed inputs, and the
+committed records are its own output (2026-12-11). The human clip yields one
+chunk 3328–397600 and one window of 394272 samples, matching the archived
+probe and the service's plain defaults; its probability dump is bitwise equal
+to the detector crate's committed baseline dump for the same clip (777
+frames, sha256 `7f6f19c327151c4bc3b00eb1a6c607eb9c60ae90b68aad72b3be4726114f8512`),
+so the two probability routes agree on that input. The window cut (96 000
+samples) and the synthesized passage (344 677 samples) each yield one chunk
+covering the whole fixture, hence one window. The multi-window recording
+(843 200 samples) yields two chunks, 3328–396544 and 449280–843200, and two
+windows at the thirty-second maximum (393 216 and 393 920 samples, the second
+at offset 24.576 s); the second window carries its chunk's audio but the
+library's collector lists no segment for it, which is the collector rule the
+crate reproduces. The maximum-speech cut (5.0 s) yields seven chunks covering
+3328–397600. The pad merge (0.4 s of zeros inserted at sample 200000, a
+300 ms minimum silence) yields two chunks, 3328–203264 and 203264–402688,
+whose pads meet exactly, and one window of 399 360 samples at the default
+maximum. The no-speech recording yields no chunks and one empty window. The
+whole-multiple-of-512 input (397 312 samples, 776 whole frames plus the full
+extra frame, 777 frames) yields one chunk 3328–397312. Rule-level sequences
+with a stub probability source matched every hand-computed chunk list before
+the records were committed. The other two voice fixtures' chunk lists and
+window counts (ASSUMED in 6.1 and 10) are the ones committed here.
+
 ## 4. The timestamped greedy decode
 
 Decision: a segment takes its time from the model's own timestamp tokens;
