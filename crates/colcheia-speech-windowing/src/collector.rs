@@ -1,9 +1,16 @@
 //! The chunk collector: whole speech chunks, joined in order up to a caller's
 //! maximum.
 //!
-//! [`collect_windows`] is the speed baseline library's `collect_chunks`
+//! [`collect_window_cuts`] is the speed baseline library's `collect_chunks`
 //! (v1.2.1, commit `65882eee9f5cdbeeb2d877f1131d48cf241b327d`,
-//! `vad.py:186-243`). The ordered rules:
+//! `vad.py:186-243`) reduced to each window's cut: a chunk that overflows the
+//! running window supplies the next window's audio and is never listed in
+//! that window's segments, and when the running window is empty and the next
+//! chunk overflows it, an empty window is flushed first. [`collect_windows`]
+//! derives the library's metadata records from the same cuts, so the join rule
+//! has one implementation.
+//!
+//! The ordered rules:
 //!
 //! * no speech chunks: one empty window with zero offset, duration and
 //!   segments (`:193-199`);
@@ -40,6 +47,55 @@ pub struct Window {
     pub segments: Vec<SpeechChunk>,
 }
 
+/// The chunks each window's audio is cut from, in window order.
+///
+/// An empty window — the no-speech window, and the empty window flushed before
+/// a first chunk that alone exceeds the maximum — contributes an empty list.
+/// The library's join rule has this one implementation; [`collect_windows`]
+/// builds its [`Window`] records from the result, so every window's
+/// `audio_length_samples` is the sum of its chunks' lengths by construction.
+///
+/// A chunk whose bounds are inverted is a caller bug and panics.
+///
+/// # Panics
+///
+/// Panics when a chunk's `end` is before its `start`.
+#[must_use]
+pub fn collect_window_cuts(
+    chunks: &[SpeechChunk],
+    sampling_rate: usize,
+    max_duration_s: f64,
+) -> Vec<Vec<SpeechChunk>> {
+    if chunks.is_empty() {
+        return vec![Vec::new()];
+    }
+
+    let max_samples = max_duration_s * sampling_rate as f64;
+    let mut cuts: Vec<Vec<SpeechChunk>> = Vec::new();
+    let mut current: Vec<SpeechChunk> = Vec::new();
+    let mut current_duration = 0usize;
+
+    for &chunk in chunks {
+        let chunk_samples = chunk
+            .end
+            .checked_sub(chunk.start)
+            .expect("a speech chunk's end is not before its start");
+        if (current_duration + chunk_samples) as f64 > max_samples {
+            // Flush the running window; the triggering chunk opens the next
+            // one alone, and the library does not list it in that window's
+            // segments.
+            cuts.push(std::mem::take(&mut current));
+            current.push(chunk);
+            current_duration = chunk_samples;
+        } else {
+            current.push(chunk);
+            current_duration += chunk_samples;
+        }
+    }
+    cuts.push(current);
+    cuts
+}
+
 /// Joins whole speech chunks into windows of at most `max_duration_s` seconds
 /// of speech, in order.
 ///
@@ -56,50 +112,30 @@ pub fn collect_windows(
     sampling_rate: usize,
     max_duration_s: f64,
 ) -> Vec<Window> {
-    if chunks.is_empty() {
-        return vec![Window {
-            audio_length_samples: 0,
-            offset_seconds: 0.0,
-            duration_seconds: 0.0,
-            segments: Vec::new(),
-        }];
-    }
-
-    let max_samples = max_duration_s * sampling_rate as f64;
-    let mut windows: Vec<Window> = Vec::new();
-    let mut current_segments: Vec<SpeechChunk> = Vec::new();
-    let mut current_duration = 0usize;
+    let cuts = collect_window_cuts(chunks, sampling_rate, max_duration_s);
+    let mut windows: Vec<Window> = Vec::with_capacity(cuts.len());
     let mut total_duration = 0usize;
 
-    for &chunk in chunks {
-        let chunk_samples = chunk
-            .end
-            .checked_sub(chunk.start)
-            .expect("a speech chunk's end is not before its start");
-        if (current_duration + chunk_samples) as f64 > max_samples {
-            // Flush the current window. The triggering chunk opens the next
-            // one alone, and the library does not add it to that window's
-            // segment list.
-            windows.push(Window {
-                audio_length_samples: current_duration,
-                offset_seconds: total_duration as f64 / sampling_rate as f64,
-                duration_seconds: current_duration as f64 / sampling_rate as f64,
-                segments: std::mem::take(&mut current_segments),
-            });
-            total_duration += current_duration;
-            current_duration = chunk_samples;
+    for (index, cut) in cuts.iter().enumerate() {
+        let audio_length_samples: usize = cut
+            .iter()
+            .map(|chunk| chunk.end - chunk.start)
+            .sum::<usize>();
+        let segments = if index == 0 {
+            cut.clone()
         } else {
-            current_segments.push(chunk);
-            current_duration += chunk_samples;
-        }
+            // The chunk that opened the window carries its audio but is not
+            // in the library's segment list.
+            cut.iter().skip(1).copied().collect()
+        };
+        windows.push(Window {
+            audio_length_samples,
+            offset_seconds: total_duration as f64 / sampling_rate as f64,
+            duration_seconds: audio_length_samples as f64 / sampling_rate as f64,
+            segments,
+        });
+        total_duration += audio_length_samples;
     }
-
-    windows.push(Window {
-        audio_length_samples: current_duration,
-        offset_seconds: total_duration as f64 / sampling_rate as f64,
-        duration_seconds: current_duration as f64 / sampling_rate as f64,
-        segments: current_segments,
-    });
     windows
 }
 
@@ -182,6 +218,47 @@ mod tests {
                 duration_seconds: 0.0,
                 segments: Vec::new(),
             }]
+        );
+    }
+
+    // The cut behind `a_chunk_longer_than_the_maximum_is_never_split`: the
+    // flush fires before the oversized first chunk, so the empty window is
+    // recorded first and the chunk's own window carries it alone
+    // (`vad.py:210-226`).
+    #[test]
+    fn an_oversized_first_chunk_is_an_empty_window_then_the_chunk() {
+        let chunks = vec![chunk(0, 600_000)];
+        let cuts = collect_window_cuts(&chunks, RATE, DEFAULT_MAX_WINDOW_SECONDS);
+        assert_eq!(cuts, vec![Vec::new(), chunks.clone()]);
+    }
+
+    // Two consecutive chunks each longer than a 0.125 s maximum (2000
+    // samples): the first flushes the empty window and opens its own window;
+    // the second overflows that running window, so it takes a window alone and
+    // is not listed in it (`vad.py:210-233`).
+    #[test]
+    fn two_consecutive_oversized_chunks_each_take_their_own_window() {
+        let chunks = vec![chunk(0, 5000), chunk(6000, 11000)];
+        let cuts = collect_window_cuts(&chunks, RATE, 0.125);
+        assert_eq!(
+            cuts,
+            vec![Vec::new(), vec![chunk(0, 5000)], vec![chunk(6000, 11000)],]
+        );
+    }
+
+    // The multi-window shape: three 1000-sample chunks under a 0.125 s maximum
+    // (2000 samples) — the first two join one window, the third overflows the
+    // running window and opens its own (`vad.py:209-233`).
+    #[test]
+    fn the_multi_window_cut_keeps_each_windows_chunks() {
+        let chunks = vec![chunk(0, 1000), chunk(2000, 3000), chunk(4000, 5000)];
+        let cuts = collect_window_cuts(&chunks, RATE, 0.125);
+        assert_eq!(
+            cuts,
+            vec![
+                vec![chunk(0, 1000), chunk(2000, 3000)],
+                vec![chunk(4000, 5000)],
+            ]
         );
     }
 }

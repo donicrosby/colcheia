@@ -442,7 +442,9 @@ fn frontend(run_id: &str) -> Result<bool, String> {
     );
     let frontend =
         WhisperFrontend::new(&device, &config, &preprocessor).map_err(|error| error.to_string())?;
-    let output = frontend.log_mel_f32(audio);
+    let output = frontend
+        .log_mel_f32(audio)
+        .map_err(|error| error.to_string())?;
     let candidate = output.try_to_vec_as::<f32>().map_err(readback_error)?;
     let (nan, inf) = nonfinite(&candidate);
 

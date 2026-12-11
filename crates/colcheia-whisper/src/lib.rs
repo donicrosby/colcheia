@@ -12,6 +12,7 @@ mod encoder;
 mod frontend;
 pub mod layernorm_direct;
 mod loader;
+mod long_form;
 pub mod provenance;
 
 pub use config::{
@@ -25,9 +26,10 @@ pub use provenance::{
 };
 
 pub use decoder::{
-    beam_decode, decode_transcript, greedy_decode, greedy_decode_observed,
+    beam_decode, build_timestamped_segments, decode_transcript, greedy_decode,
+    greedy_decode_observed, greedy_decode_timestamped, greedy_decode_timestamped_with_length,
     greedy_decode_with_length, whisper_tokenizer, CacheError, DecoderPositions, KVCache,
-    MultiHeadAttention, WhisperDecoder, WhisperDecoderBlock, WhisperTokenizer,
+    MultiHeadAttention, TimestampedSegment, WhisperDecoder, WhisperDecoderBlock, WhisperTokenizer,
 };
 
 pub use encoder::{
@@ -37,4 +39,8 @@ pub use encoder::{
 pub use frontend::{FrontendError, WhisperFrontend};
 pub use loader::{
     load_decoder, load_decoder_report, load_encoder, load_encoder_report, LoadCounts,
+};
+pub use long_form::{
+    transcribe_long_form, transcribe_long_form_with, LongFormError, LongFormOptions,
+    TranscribedSegment,
 };

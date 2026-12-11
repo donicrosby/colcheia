@@ -1156,6 +1156,8 @@ dependencies = [
  "burn-signal",
  "burn-store",
  "colcheia-beam-search",
+ "colcheia-speech-windowing",
+ "colcheia-voice-activity",
  "cubek",
  "serde",
  "serde_json",

@@ -5,11 +5,18 @@
 //! It mirrors the reference pipeline the pin-bump spike's harness ran as its
 //! Whisper STFT cell at the bumped pins (spec §4.1): measured 2026-12-01, the
 //! cell passed parity against the torch reference (RFE 3.830e-07).
+//!
+//! Audio shorter than the preprocessor record's `n_samples` is zero-padded on
+//! the right to that many samples before the STFT, as the reference pads the
+//! waveform (`models/whisper/feature_extraction_whisper.py:295-302,314-319` at
+//! transformers 4.57.3 in the pinned reference image); audio longer than
+//! `n_samples` is refused before any STFT runs.
 
 use std::fmt;
 
 use burn::module::Module;
 use burn::signal::{stft, StftOptions};
+use burn::tensor::ops::PadMode;
 use burn::tensor::{DType, Device, Tensor, TensorData};
 
 use crate::config::{WhisperModelConfig, WhisperPreprocessorConfig};
@@ -58,6 +65,13 @@ pub enum FrontendError {
         /// The embedded Hann window's length.
         window: usize,
     },
+    /// The waveform is longer than the preprocessor record's sample window.
+    Samples {
+        /// The preprocessor record's `n_samples`.
+        limit: usize,
+        /// The waveform's sample count.
+        got: usize,
+    },
 }
 
 impl fmt::Display for FrontendError {
@@ -75,6 +89,10 @@ impl fmt::Display for FrontendError {
                 f,
                 "n_fft: the embedded window is {window} samples, but the configuration names n_fft {configured}"
             ),
+            Self::Samples { limit, got } => write!(
+                f,
+                "audio: the waveform holds {got} samples, but the preprocessor record's n_samples bounds it at {limit}"
+            ),
         }
     }
 }
@@ -86,6 +104,9 @@ impl std::error::Error for FrontendError {}
 pub struct WhisperFrontend {
     /// `(num_mel_bins, 201)`, f32, embedded from the committed `.npy`.
     pub mel_filters: Tensor<2>,
+    /// The preprocessor record's sample window: waveforms are zero-padded on
+    /// the right to this many samples before the STFT.
+    pub n_samples: usize,
 }
 
 impl WhisperFrontend {
@@ -119,13 +140,20 @@ impl WhisperFrontend {
         }
         assert_eq!(shape, vec![filterbank[0], N_FFT_BINS], "filterbank shape");
         let mel_filters = Tensor::from_data(TensorData::new(values, filterbank), device);
-        Ok(Self { mel_filters })
+        Ok(Self {
+            mel_filters,
+            n_samples: preprocessor.n_samples as usize,
+        })
     }
 
     /// Raw audio `(batch, samples)` at 16 kHz -> log-mel `(batch, 128, 3000)`
     /// in F16 (spec §4.1).
-    pub fn forward(&self, audio: Tensor<2>) -> Tensor<3> {
-        self.log_mel_f32(audio).cast(DType::F16)
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::log_mel_f32`].
+    pub fn forward(&self, audio: Tensor<2>) -> Result<Tensor<3>, FrontendError> {
+        Ok(self.log_mel_f32(audio)?.cast(DType::F16))
     }
 
     /// Raw audio -> log-mel in f32, before the F16 output cast.
@@ -133,8 +161,36 @@ impl WhisperFrontend {
     /// This is the precision class the frontend conformance sub-test compares
     /// against the torch fp64 reference (spec §6.2); [`Self::forward`] is this
     /// pipeline followed by the boundary cast to F16 (spec §3).
-    pub fn log_mel_f32(&self, audio: Tensor<2>) -> Tensor<3> {
+    ///
+    /// Audio shorter than the preprocessor record's `n_samples` is zero-padded
+    /// on the right to that many samples before the STFT — the reference pads
+    /// the WAVEFORM, not the log-mel
+    /// (`models/whisper/feature_extraction_whisper.py:295-302,314-319` at
+    /// transformers 4.57.3 in the pinned reference image) — and audio longer
+    /// than `n_samples` is refused before the STFT call.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrontendError::Samples`] when the waveform holds more samples
+    /// than the record's `n_samples`.
+    pub fn log_mel_f32(&self, audio: Tensor<2>) -> Result<Tensor<3>, FrontendError> {
         let device = audio.device();
+        let [_, samples] = audio.dims();
+
+        // The reference pads each waveform to `n_samples` and truncates longer
+        // input to it; the engine refuses the longer input instead of silently
+        // decoding a cut window.
+        if samples > self.n_samples {
+            return Err(FrontendError::Samples {
+                limit: self.n_samples,
+                got: samples,
+            });
+        }
+        let audio = if samples < self.n_samples {
+            audio.pad([(0usize, self.n_samples - samples)], PadMode::Constant(0.0))
+        } else {
+            audio
+        };
 
         // The frontend computes in f32 (spec §3).
         let audio = audio.cast(DType::F32);
@@ -183,7 +239,7 @@ impl WhisperFrontend {
 
         // 6. Normalize into [0, 1] (spec §4.1 step 6). The F16 boundary cast is
         //    applied by `forward`, not here (§3).
-        (log + 4.0) / 4.0
+        Ok((log + 4.0) / 4.0)
     }
 }
 
@@ -244,10 +300,58 @@ mod tests {
     /// The committed checkpoint's `config.json`, verbatim.
     const COMMITTED_CONFIG_JSON: &str =
         include_str!("../tests/fixtures/whisper-large-v3-turbo/config.json");
+    /// The committed checkpoint's `preprocessor_config.json`, verbatim (sha256
+    /// `7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711`).
+    const COMMITTED_PREPROCESSOR_JSON: &str =
+        include_str!("../tests/fixtures/whisper-large-v3-turbo/preprocessor_config.json");
+    /// The committed thirty-second waveform, `[1, 480000]` f32 (sha256
+    /// `81f72d03ed280f4b0d04b0ce0ec2cf434847a7f61bfcf2d3e97fdc6cbd4bc61f`).
+    const COMMITTED_WAVEFORM_NPY: &[u8] = include_bytes!("../golden/waveform_f32.npy");
 
     fn model_config() -> WhisperModelConfig {
         WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
             .expect("the committed config parses")
+    }
+
+    fn preprocessor_config() -> WhisperPreprocessorConfig {
+        WhisperPreprocessorConfig::from_json_str(COMMITTED_PREPROCESSOR_JSON)
+            .expect("the committed preprocessor record parses")
+    }
+
+    fn frontend() -> WhisperFrontend {
+        WhisperFrontend::new(&Device::flex(), &model_config(), &preprocessor_config())
+            .expect("the committed records build the frontend")
+    }
+
+    fn committed_waveform() -> Vec<f32> {
+        let (values, shape) = parse_npy_f32(COMMITTED_WAVEFORM_NPY);
+        assert_eq!(shape, vec![1, 480_000], "the waveform's committed shape");
+        values
+    }
+
+    fn audio_tensor(samples: Vec<f32>, device: &Device) -> Tensor<2> {
+        let count = samples.len();
+        Tensor::<2>::from_data(TensorData::new(samples, [1, count]), (device, DType::F32))
+    }
+
+    /// The mel as `[frames][bins]` rows in f32: the tensor is
+    /// `(batch, bins, frames)`, so a frame's bins are strided by the frame
+    /// count.
+    fn mel_rows(mel: Tensor<3>) -> (Vec<usize>, Vec<Vec<f32>>) {
+        let dims = mel.dims().to_vec();
+        let values = mel
+            .into_data()
+            .try_to_vec_as::<f32>()
+            .expect("the mel reads back as f32");
+        let bins = dims[1];
+        let frames = dims[2];
+        let mut rows: Vec<Vec<f32>> = vec![Vec::with_capacity(bins); frames];
+        for bin in 0..bins {
+            for (frame, row) in rows.iter_mut().enumerate() {
+                row.push(values[bin * frames + frame]);
+            }
+        }
+        (dims, rows)
     }
 
     #[test]
@@ -266,7 +370,7 @@ mod tests {
         let device = Device::flex();
         let mut model = model_config();
         model.num_mel_bins = 80;
-        let preprocessor = WhisperPreprocessorConfig { n_fft: 400 };
+        let preprocessor = preprocessor_config();
         let error = WhisperFrontend::new(&device, &model, &preprocessor)
             .expect_err("a config with 80 mel bins is refused");
         assert_eq!(
@@ -286,7 +390,8 @@ mod tests {
     fn n_fft_not_400_is_refused() {
         let device = Device::flex();
         let model = model_config();
-        let preprocessor = WhisperPreprocessorConfig { n_fft: 512 };
+        let mut preprocessor = preprocessor_config();
+        preprocessor.n_fft = 512;
         let error = WhisperFrontend::new(&device, &model, &preprocessor)
             .expect_err("a preprocessor n_fft of 512 is refused");
         assert_eq!(
@@ -306,8 +411,325 @@ mod tests {
     fn committed_record_builds_the_frontend() {
         let device = Device::flex();
         let model = model_config();
-        let preprocessor = WhisperPreprocessorConfig { n_fft: 400 };
-        WhisperFrontend::new(&device, &model, &preprocessor)
+        let preprocessor = preprocessor_config();
+        let frontend = WhisperFrontend::new(&device, &model, &preprocessor)
             .expect("the committed record builds the frontend");
+        assert_eq!(frontend.n_samples, 480_000);
+    }
+
+    /// The preprocessor record's sample window is part of the record, not a
+    /// built-in: the committed record carries it and a record without the key
+    /// is refused naming the field.
+    #[test]
+    fn preprocessor_record_carries_the_sample_window() {
+        let preprocessor = preprocessor_config();
+        assert_eq!(preprocessor.n_samples, 480_000);
+
+        let mut value: serde_json::Value =
+            serde_json::from_str(COMMITTED_PREPROCESSOR_JSON).expect("the record parses");
+        value
+            .as_object_mut()
+            .expect("the preprocessor record is an object")
+            .remove("n_samples");
+        let error = WhisperPreprocessorConfig::from_json_str(&value.to_string())
+            .expect_err("a record without n_samples is refused");
+        assert!(
+            error.to_string().contains("n_samples"),
+            "the refusal names the missing field: {error}"
+        );
+    }
+
+    /// A waveform shorter than the record's sample window is padded on the
+    /// right before the STFT: the first 96 000 samples of the committed
+    /// waveform give the whole three-thousand-frame log-mel, and every frame
+    /// from index 700 on is the reference's silence floor — the output's
+    /// greatest value less 2, the content maximum less eight decibels before
+    /// the `(x + 4) / 4` normalization
+    /// (`models/whisper/feature_extraction_whisper.py:158-164` at transformers
+    /// 4.57.3 in the pinned reference image) — which is not zero.
+    ///
+    /// Arithmetic: frame k covers samples `160k − 200 .. 160k + 200`; the
+    /// 96 000-sample content ends there, so frames from 602 on see only zeros
+    /// and the test's frames from 700 on are all inside the padded region
+    /// (`3000 − 700 = 2300` frames).
+    #[test]
+    fn padding_a_short_waveform_yields_the_whole_log_mel() {
+        let device = Device::flex();
+        let frontend = frontend();
+        let short: Vec<f32> = committed_waveform()[..96_000].to_vec();
+        let (dims, rows) = mel_rows(
+            frontend
+                .log_mel_f32(audio_tensor(short, &device))
+                .expect("the short waveform runs"),
+        );
+
+        assert_eq!(dims, vec![1, 128, 3000], "the whole log-mel's shape");
+        let floor = rows[700][0];
+        for (index, row) in rows.iter().enumerate().skip(700) {
+            for &value in row {
+                assert_eq!(
+                    value.to_bits(),
+                    floor.to_bits(),
+                    "frame {index} is not bitwise the padding constant"
+                );
+            }
+        }
+        assert_ne!(
+            floor, 0.0,
+            "the padding region is the silence floor, not zero"
+        );
+        let content_max = rows
+            .iter()
+            .flat_map(|row| row.iter().copied())
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (floor - (content_max - 2.0)).abs() <= 1e-6,
+            "the padding constant {} tracks the content maximum {} less 2",
+            floor,
+            content_max
+        );
+    }
+
+    /// The padding constant tracks the content: halving the waveform's
+    /// amplitude quarters the mel power, so the floor drops by
+    /// `log10(0.25) / 4` after the normalization, for either scale.
+    #[test]
+    fn the_padding_floor_tracks_the_content_scale() {
+        let device = Device::flex();
+        let frontend = frontend();
+        let short: Vec<f32> = committed_waveform()[..96_000].to_vec();
+        let halved: Vec<f32> = short.iter().map(|value| value * 0.5).collect();
+        let (_, plain) = mel_rows(
+            frontend
+                .log_mel_f32(audio_tensor(short, &device))
+                .expect("the short waveform runs"),
+        );
+        let (_, scaled) = mel_rows(
+            frontend
+                .log_mel_f32(audio_tensor(halved, &device))
+                .expect("the halved waveform runs"),
+        );
+
+        let plain_floor = plain[700][0];
+        let scaled_floor = scaled[700][0];
+        let expected = plain_floor + 0.25_f64.log10() as f32 / 4.0;
+        assert!(
+            (scaled_floor - expected).abs() <= 1e-6,
+            "the halved floor {scaled_floor} is {expected} (log10(0.25) / 4 below {plain_floor})"
+        );
+    }
+
+    /// A waveform longer than the record's sample window is refused before any
+    /// STFT runs; the refusal names the bound and the length given.
+    #[test]
+    fn audio_longer_than_the_sample_window_is_refused() {
+        let device = Device::flex();
+        let frontend = frontend();
+        let over_long = vec![0.0_f32; 480_001];
+        let error = frontend
+            .log_mel_f32(audio_tensor(over_long, &device))
+            .expect_err("a waveform over the sample window is refused");
+        assert_eq!(
+            error,
+            FrontendError::Samples {
+                limit: 480_000,
+                got: 480_001,
+            }
+        );
+        let message = error.to_string();
+        assert!(message.contains("480001"), "{message}");
+        assert!(message.contains("480000"), "{message}");
+    }
+
+    /// The thirty-second path is unchanged: the committed 480 000-sample
+    /// waveform's `log_mel_f32` and `forward` bytes hash to the digests
+    /// measured at the base commit `33538b44f495a6d2512865f6b0da2f9da5b61977`
+    /// in two separate runs of the pinned build image, which agreed bitwise.
+    /// Padding to 480 000 is a no-op on this input, so the padded path must
+    /// produce the unpadded pipeline's bytes exactly.
+    #[test]
+    fn the_thirty_second_path_is_byte_identical_to_the_unpadded_pipeline() {
+        let device = Device::flex();
+        let frontend = frontend();
+        let audio = audio_tensor(committed_waveform(), &device);
+
+        let mel_data = frontend
+            .log_mel_f32(audio.clone())
+            .expect("the committed waveform runs")
+            .into_data();
+        let mel = mel_data.as_slice::<f32>().expect("f32 log-mel");
+        let mel_bytes: Vec<u8> = mel.iter().flat_map(|value| value.to_le_bytes()).collect();
+        assert_eq!(
+            sha256_hex(&mel_bytes),
+            "29f4e4731e666d00aaeeb223b2b176b33d5d4830dec217687c07089aa7fde981",
+            "log_mel_f32's f32 bytes on the committed waveform"
+        );
+
+        let out_data = frontend
+            .forward(audio)
+            .expect("the committed waveform runs")
+            .into_data();
+        assert_eq!(out_data.dtype(), DType::F16, "the forward cast is F16");
+        let out = out_data.as_slice::<f16>().expect("f16 log-mel");
+        let out_bytes: Vec<u8> = out
+            .iter()
+            .flat_map(|value| value.to_bits().to_le_bytes())
+            .collect();
+        assert_eq!(
+            sha256_hex(&out_bytes),
+            "e408a36d1d6dceda2cd9256b28e32dea5155b25571c9ac98cee22703fd484f4f",
+            "forward's F16 bytes on the committed waveform"
+        );
+    }
+
+    use burn::tensor::f16;
+
+    /// The standard library's SHA-256 is not in scope; the digest test carries
+    /// its own, as the windowing crate's golden test does.
+    fn sha256_hex(data: &[u8]) -> String {
+        const K: [u32; 64] = [
+            0x428a_2f98,
+            0x7137_4491,
+            0xb5c0_fbcf,
+            0xe9b5_dba5,
+            0x3956_c25b,
+            0x59f1_11f1,
+            0x923f_82a4,
+            0xab1c_5ed5,
+            0xd807_aa98,
+            0x1283_5b01,
+            0x2431_85be,
+            0x550c_7dc3,
+            0x72be_5d74,
+            0x80de_b1fe,
+            0x9bdc_06a7,
+            0xc19b_f174,
+            0xe49b_69c1,
+            0xefbe_4786,
+            0x0fc1_9dc6,
+            0x240c_a1cc,
+            0x2de9_2c6f,
+            0x4a74_84aa,
+            0x5cb0_a9dc,
+            0x76f9_88da,
+            0x983e_5152,
+            0xa831_c66d,
+            0xb003_27c8,
+            0xbf59_7fc7,
+            0xc6e0_0bf3,
+            0xd5a7_9147,
+            0x06ca_6351,
+            0x1429_2967,
+            0x27b7_0a85,
+            0x2e1b_2138,
+            0x4d2c_6dfc,
+            0x5338_0d13,
+            0x650a_7354,
+            0x766a_0abb,
+            0x81c2_c92e,
+            0x9272_2c85,
+            0xa2bf_e8a1,
+            0xa81a_664b,
+            0xc24b_8b70,
+            0xc76c_51a3,
+            0xd192_e819,
+            0xd699_0624,
+            0xf40e_3585,
+            0x106a_a070,
+            0x19a4_c116,
+            0x1e37_6c08,
+            0x2748_774c,
+            0x34b0_bcb5,
+            0x391c_0cb3,
+            0x4ed8_aa4a,
+            0x5b9c_ca4f,
+            0x682e_6ff3,
+            0x748f_82ee,
+            0x78a5_636f,
+            0x84c8_7814,
+            0x8cc7_0208,
+            0x90be_fffa,
+            0xa450_6ceb,
+            0xbef9_a3f7,
+            0xc671_78f2,
+        ];
+        let mut state: [u32; 8] = [
+            0x6a09_e667,
+            0xbb67_ae85,
+            0x3c6e_f372,
+            0xa54f_f53a,
+            0x510e_527f,
+            0x9b05_688c,
+            0x1f83_d9ab,
+            0x5be0_cd19,
+        ];
+        let mut message = data.to_vec();
+        message.push(0x80);
+        while message.len() % 64 != 56 {
+            message.push(0);
+        }
+        message.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+        let (blocks, remainder) = message.as_chunks::<64>();
+        assert!(remainder.is_empty(), "the padded message is whole blocks");
+        for block in blocks {
+            let mut words = [0u32; 64];
+            for (index, word) in words.iter_mut().take(16).enumerate() {
+                *word = u32::from_be_bytes([
+                    block[4 * index],
+                    block[4 * index + 1],
+                    block[4 * index + 2],
+                    block[4 * index + 3],
+                ]);
+            }
+            for index in 16..64 {
+                let s0 = words[index - 15].rotate_right(7)
+                    ^ words[index - 15].rotate_right(18)
+                    ^ (words[index - 15] >> 3);
+                let s1 = words[index - 2].rotate_right(17)
+                    ^ words[index - 2].rotate_right(19)
+                    ^ (words[index - 2] >> 10);
+                words[index] = words[index - 16]
+                    .wrapping_add(s0)
+                    .wrapping_add(words[index - 7])
+                    .wrapping_add(s1);
+            }
+            let mut a = state[0];
+            let mut b = state[1];
+            let mut c = state[2];
+            let mut d = state[3];
+            let mut e = state[4];
+            let mut f = state[5];
+            let mut g = state[6];
+            let mut h = state[7];
+            for index in 0..64 {
+                let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+                let choose = (e & f) ^ ((!e) & g);
+                let temp1 = h
+                    .wrapping_add(s1)
+                    .wrapping_add(choose)
+                    .wrapping_add(K[index])
+                    .wrapping_add(words[index]);
+                let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+                let majority = (a & b) ^ (a & c) ^ (b & c);
+                let temp2 = s0.wrapping_add(majority);
+                h = g;
+                g = f;
+                f = e;
+                e = d.wrapping_add(temp1);
+                d = c;
+                c = b;
+                b = a;
+                a = temp1.wrapping_add(temp2);
+            }
+            state[0] = state[0].wrapping_add(a);
+            state[1] = state[1].wrapping_add(b);
+            state[2] = state[2].wrapping_add(c);
+            state[3] = state[3].wrapping_add(d);
+            state[4] = state[4].wrapping_add(e);
+            state[5] = state[5].wrapping_add(f);
+            state[6] = state[6].wrapping_add(g);
+            state[7] = state[7].wrapping_add(h);
+        }
+        state.iter().map(|word| format!("{word:08x}")).collect()
     }
 }
