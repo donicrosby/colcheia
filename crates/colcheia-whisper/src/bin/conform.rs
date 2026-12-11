@@ -64,6 +64,18 @@ const SHORT_WAVEFORM_SAMPLES: usize = 96_000;
 /// samples `[160 f − 200, 160 f + 200)`; 160 × 601 − 200 = 95960 still holds
 /// sample 95999 and 160 × 602 − 200 = 96120 does not.
 const PADDING_FIRST_FRAME: usize = 602;
+/// The frontend rule's ratio line: the candidate's P50 is at most this times
+/// the baseline's P50. Derived from the measured spread of the committed
+/// clips (2026-12-11): 1.811 on the thirty-second waveform, 2.298 on the
+/// window fixture's content frames, 2.36 on the quietest class of value
+/// (`openspec/changes/vad-chunked-long-form-transcription/specs/conformance-harness/spec.md`,
+/// "The frontend tolerance rule compares whole frontends").
+const FRONTEND_RATIO_LIMIT: f64 = 2.5;
+/// The frontend rule's absolute line: the candidate's P50 is at most this.
+/// It sits 9.0 times above the largest P50 a float32 frontend measured on
+/// content frames and 3.4 times below the window fixture's float16 mel P50,
+/// so it refuses a half-precision frontend and admits the float32 one.
+const FRONTEND_CANDIDATE_LIMIT: f64 = 1e-5;
 /// The detector's device rule: the port's per-frame probabilities differ from
 /// its oracle's by at most 1e-4 in absolute value, with no NaN or Inf
 /// (`openspec/changes/vad-chunked-long-form-transcription/specs/voice-activity-detection/spec.md`,
@@ -470,6 +482,22 @@ fn loader_check() -> Result<bool, String> {
     Ok(check_all_keys)
 }
 
+/// The frontend conformance rule, one line for the `frontend` and
+/// `frontend_short` sub-tests: the candidate's P50 is at most
+/// [`FRONTEND_RATIO_LIMIT`] times the baseline's P50 and at most
+/// [`FRONTEND_CANDIDATE_LIMIT`], with no NaN or Inf in the output checked by
+/// the caller.
+///
+/// Serves `openspec/specs/conformance-harness/spec.md`, "The frontend
+/// tolerance rule compares whole frontends". The line is derived from the
+/// measured spread of the two committed clips (2026-12-11) in
+/// `crates/colcheia-whisper/results/conformance.md`, "Frontend rule
+/// re-derived (2026-12-11)".
+fn frontend_rule(candidate_p50: f64, baseline_p50: f64) -> bool {
+    candidate_p50 <= FRONTEND_RATIO_LIMIT * baseline_p50
+        && candidate_p50 <= FRONTEND_CANDIDATE_LIMIT
+}
+
 /// §6.2 — the f32 log-mel frontend against the torch fp64 reference.
 fn frontend(run_id: &str) -> Result<bool, String> {
     let device = Device::rocm(0);
@@ -512,7 +540,7 @@ fn frontend(run_id: &str) -> Result<bool, String> {
     );
     let candidate_p = percentiles(&candidate_rfe);
     let baseline_p = percentiles(&baseline_rfe);
-    let pass = candidate_p[0] <= 2.0 * baseline_p[0] && nan == 0 && inf == 0;
+    let pass = frontend_rule(candidate_p[0], baseline_p[0]) && nan == 0 && inf == 0;
 
     let dir = results_dir("frontend", run_id)?;
     write_npy_f32(
@@ -528,6 +556,8 @@ fn frontend(run_id: &str) -> Result<bool, String> {
         .nested("candidate", &percentile_json(&candidate_p))
         .nested("baseline", &percentile_json(&baseline_p))
         .num("ratio", candidate_p[0] / baseline_p[0])
+        .num("ratio_limit", FRONTEND_RATIO_LIMIT)
+        .num("candidate_p50_limit", FRONTEND_CANDIDATE_LIMIT)
         .int("nan", nan)
         .int("inf", inf)
         .flag("pass", pass);
@@ -1386,15 +1416,15 @@ fn within_cache_identity_bound(left: &[f32], right: &[f32]) -> (bool, f64) {
 mod tests {
     use super::{
         beam_verdict, cache_identity_verdict, detector_input_summary, detector_verdict,
-        first_difference, first_value_difference, load_reference, padding_max_abs_difference,
-        parse_arguments, parse_beam_width, parse_cache_identity_args, provenance_path,
-        repeat_encoder_rows, repeat_token_rows, restored_first_difference,
+        first_difference, first_value_difference, frontend_rule, load_reference,
+        padding_max_abs_difference, parse_arguments, parse_beam_width, parse_cache_identity_args,
+        provenance_path, repeat_encoder_rows, repeat_token_rows, restored_first_difference,
         segment_first_difference, summary_json, two_decimals, waveform_samples,
         within_cache_identity_bound, write_npy_f32, CacheIdentityArm, ConformMode, DetectorGolden,
         DetectorVerdict, Npy, ParsedArguments, RestoredSegmentReference, RestoredWindowsReference,
         SegmentRecord, SpeechChunk, TimestampedSegmentsReference, TimestampedWindowsReference,
-        TranscribedSegment, WindowSummary, DETECTOR_DEVICE_RULE, PADDING_FIRST_FRAME,
-        SHORT_WAVEFORM_SAMPLES, USAGE,
+        TranscribedSegment, WindowSummary, DETECTOR_DEVICE_RULE, FRONTEND_CANDIDATE_LIMIT,
+        FRONTEND_RATIO_LIMIT, PADDING_FIRST_FRAME, SHORT_WAVEFORM_SAMPLES, USAGE,
     };
     use burn::tensor::{Device, Int, Tensor, TensorData};
     use std::fs;
@@ -2404,6 +2434,45 @@ mod tests {
         assert!(!nonfinite.pass);
         assert!(nonfinite.failures.contains(&"NaN"));
     }
+
+    /// The two measured pairs pass: the thirty-second waveform's P50 against
+    /// its baseline, and the six-second window fixture's whole-mel P50 against
+    /// its baseline.
+    #[test]
+    fn the_frontend_rule_admits_both_measured_clips() {
+        assert!(
+            frontend_rule(7.160292e-08, 3.953915e-08),
+            "the thirty-second waveform's measured pair passes"
+        );
+        assert!(
+            frontend_rule(1.969525e-07, 9.558065e-08),
+            "the window fixture's measured pair passes"
+        );
+    }
+
+    /// A candidate under the absolute cap but over the ratio line is refused
+    /// by the ratio alone.
+    #[test]
+    fn the_frontend_rule_refuses_by_the_ratio_alone() {
+        let candidate_p50 = 1.969525e-07;
+        let baseline_p50 = 7.0e-08;
+        assert!(candidate_p50 <= FRONTEND_CANDIDATE_LIMIT);
+        assert!(candidate_p50 > FRONTEND_RATIO_LIMIT * baseline_p50);
+        assert!(!frontend_rule(candidate_p50, baseline_p50));
+    }
+
+    /// A candidate inside the ratio line but over the absolute cap is refused
+    /// by the cap alone, and the window fixture's float16 mel is refused.
+    #[test]
+    fn the_frontend_rule_refuses_by_the_cap_alone() {
+        let baseline_p50 = 6.0e-06;
+        let candidate_p50 = 1.2e-05;
+        assert!(candidate_p50 <= FRONTEND_RATIO_LIMIT * baseline_p50);
+        assert!(candidate_p50 > FRONTEND_CANDIDATE_LIMIT);
+        assert!(!frontend_rule(candidate_p50, baseline_p50));
+
+        assert!(!frontend_rule(3.433400e-05, 9.558065e-08));
+    }
 }
 
 /// The first differing position between two token sequences, or the shorter
@@ -2842,7 +2911,8 @@ fn decoder_timestamped(run_id: &str) -> Result<bool, String> {
 }
 
 /// The short-fixture frontend comparison: the whole log-mel including the
-/// padding region, under the frontend's 2× P50 rule against the fp64
+/// padding region, under the frontend rule (the candidate's P50 at most 2.5×
+/// the baseline's and at most 1e-5, no NaN or Inf) against the fp64
 /// reference, with the padding region's maximum absolute difference reported.
 fn frontend_short(run_id: &str) -> Result<bool, String> {
     let device = Device::rocm(0);
@@ -2892,7 +2962,7 @@ fn frontend_short(run_id: &str) -> Result<bool, String> {
         shapes.frontend_cols,
         PADDING_FIRST_FRAME,
     );
-    let pass = candidate_p[0] <= 2.0 * baseline_p[0] && nan == 0 && inf == 0;
+    let pass = frontend_rule(candidate_p[0], baseline_p[0]) && nan == 0 && inf == 0;
 
     let dir = results_dir("frontend-short", run_id)?;
     write_npy_f32(
@@ -2907,6 +2977,8 @@ fn frontend_short(run_id: &str) -> Result<bool, String> {
         .nested("candidate", &percentile_json(&candidate_p))
         .nested("baseline", &percentile_json(&baseline_p))
         .num("ratio", candidate_p[0] / baseline_p[0])
+        .num("ratio_limit", FRONTEND_RATIO_LIMIT)
+        .num("candidate_p50_limit", FRONTEND_CANDIDATE_LIMIT)
         .num("padding_max_abs_diff", padding_max)
         .int("padding_first_frame", PADDING_FIRST_FRAME)
         .int("frames", shapes.frontend_cols)
