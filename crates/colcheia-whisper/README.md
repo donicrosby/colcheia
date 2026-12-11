@@ -223,11 +223,14 @@ golden-directory variable selects and the files the variable names:
 - `detector` takes `VOICE_ACTIVITY_GOLDEN_DIR` (the detector crate's golden
   directory) and either or both of `VOICE_ACTIVITY_RELEASE_WEIGHTS` and
   `VOICE_ACTIVITY_BASELINE_WEIGHTS`; each file runs against its own oracle
-  dumps. The summary names the weights file by its sha256, never by a path,
-  and each input's probabilities and verdict are written under `<input>/`
-  (`probabilities.npy`, `summary.json`). The pass is both chunk lists equal
-  (the windowing machine at the library's defaults), the maximum absolute
-  difference at most 1e-4 and no NaN or Inf.
+  dumps. The device is configured for the checkpoint before the detector is
+  constructed, as every long-form path does, and the summary's
+  `device_default_float_dtype` names the dtype the run used. The summary
+  names the weights file by its sha256, never by a path, and each input's
+  probabilities and verdict are written under `<input>/` (`probabilities.npy`,
+  `summary.json`). The pass is both chunk lists equal (the windowing machine
+  at the library's defaults), the maximum absolute difference at most 1e-4 and
+  no NaN or Inf.
 
 ## Pre-tuning the autotuner
 

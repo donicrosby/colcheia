@@ -26,12 +26,12 @@ use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
 use colcheia_speech_windowing::{speech_chunks, BoundaryOptions, SpeechChunk};
 use colcheia_voice_activity::{DetectorConfig, VoiceActivityDetector, WeightsFile};
 use colcheia_whisper::{
-    beam_decode, build_timestamped_segments, decode_transcript, greedy_decode,
-    greedy_decode_timestamped, guard_config_provenance, load_decoder, load_decoder_report,
-    load_encoder, load_encoder_report, sha256_hex, transcribe_long_form_windows, KVCache,
-    LongFormOptions, LongFormPieces, TimestampedSegment, TranscribedSegment,
-    WhisperCheckpointConfig, WhisperDecoder, WhisperFrontend, WhisperGenerationConfig,
-    WhisperModelConfig, WhisperPreprocessorConfig, WhisperTokenizer,
+    beam_decode, build_timestamped_segments, decode_transcript, device_configured_for_checkpoint,
+    greedy_decode, greedy_decode_timestamped, guard_config_provenance, load_decoder,
+    load_decoder_report, load_encoder, load_encoder_report, sha256_hex,
+    transcribe_long_form_windows, KVCache, LongFormOptions, LongFormPieces, TimestampedSegment,
+    TranscribedSegment, WhisperCheckpointConfig, WhisperDecoder, WhisperFrontend,
+    WhisperGenerationConfig, WhisperModelConfig, WhisperPreprocessorConfig, WhisperTokenizer,
 };
 use serde::Deserialize;
 
@@ -1415,8 +1415,8 @@ fn within_cache_identity_bound(left: &[f32], right: &[f32]) -> (bool, f64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        beam_verdict, cache_identity_verdict, detector_input_summary, detector_verdict,
-        first_difference, first_value_difference, frontend_rule, load_reference,
+        beam_verdict, cache_identity_verdict, detector_device_summary, detector_input_summary,
+        detector_verdict, first_difference, first_value_difference, frontend_rule, load_reference,
         padding_max_abs_difference, parse_arguments, parse_beam_width, parse_cache_identity_args,
         provenance_path, repeat_encoder_rows, repeat_token_rows, restored_first_difference,
         segment_first_difference, summary_json, two_decimals, waveform_samples,
@@ -1426,7 +1426,7 @@ mod tests {
         TranscribedSegment, WindowSummary, DETECTOR_DEVICE_RULE, FRONTEND_CANDIDATE_LIMIT,
         FRONTEND_RATIO_LIMIT, PADDING_FIRST_FRAME, SHORT_WAVEFORM_SAMPLES, USAGE,
     };
-    use burn::tensor::{Device, Int, Tensor, TensorData};
+    use burn::tensor::{Device, FloatDType, Int, Tensor, TensorData};
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -1610,6 +1610,25 @@ mod tests {
         assert_eq!(
             summary["chunk_cut"],
             serde_json::json!([[100, 200], [300, 400]])
+        );
+    }
+
+    #[test]
+    fn the_detector_summary_names_the_device_s_default_float_dtype() {
+        let f16 = detector_device_summary(Some(FloatDType::F16)).render();
+        assert!(
+            f16.contains("\"device_default_float_dtype\":\"F16\""),
+            "the builder names the F16 default: {f16}"
+        );
+        let f32 = detector_device_summary(Some(FloatDType::F32)).render();
+        assert!(
+            f32.contains("\"device_default_float_dtype\":\"F32\""),
+            "the builder names the F32 default: {f32}"
+        );
+        let unset = detector_device_summary(None).render();
+        assert!(
+            unset.contains("\"device_default_float_dtype\":\"not set\""),
+            "the builder names a settings value with no dtype: {unset}"
         );
     }
 
@@ -3299,7 +3318,13 @@ fn detector(run_id: &str) -> Result<bool, String> {
         );
     }
 
-    let device = Device::rocm(0);
+    let device =
+        device_configured_for_checkpoint(&Device::rocm(0)).map_err(|error| error.to_string())?;
+    // At burn's pin `DeviceSettings::float_dtype` is a resolved `FloatDType`
+    // (`crates/burn-std/src/device_settings.rs`, `DeviceSettings`), so a
+    // device's settings always name the dtype it uses; the summary builder
+    // still renders `not set` for a settings value that names none.
+    let device_default_float_dtype = Some(device.settings().float_dtype);
     let mut all_pass = true;
     for (weights_path, file) in requested {
         let (label, oracle) = match file {
@@ -3348,6 +3373,7 @@ fn detector(run_id: &str) -> Result<bool, String> {
             .string("subcommand", "detector")
             .string("run_id", run_id)
             .string("device", "rocm:0")
+            .merge(detector_device_summary(device_default_float_dtype))
             .string("weights_file", label)
             .string("weights_sha256", &weights_sha256)
             .num("rule", f64::from(DETECTOR_DEVICE_RULE))
@@ -3800,6 +3826,17 @@ fn chunk_list_json(chunks: &[SpeechChunk]) -> String {
         .map(|chunk| [chunk.start, chunk.end])
         .collect();
     serde_json::to_string(&pairs).expect("a chunk list of integers serializes")
+}
+
+/// The device configuration a detector run measured, as the summary's
+/// `device_default_float_dtype` field: the dtype's own name, or `not set` when
+/// the settings name none.
+fn detector_device_summary(dtype: Option<FloatDType>) -> Json {
+    let name = match dtype {
+        Some(dtype) => format!("{dtype:?}"),
+        None => "not set".to_owned(),
+    };
+    Json::new().string("device_default_float_dtype", &name)
 }
 
 /// The detector sub-test's per-input summary document.
@@ -4416,6 +4453,12 @@ impl Json {
 
     fn push(mut self, key: &str, value: String) -> Self {
         self.fields.push((key.to_owned(), value));
+        self
+    }
+
+    /// Append another object's fields after this one's.
+    fn merge(mut self, other: Json) -> Self {
+        self.fields.extend(other.fields);
         self
     }
 
