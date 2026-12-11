@@ -248,15 +248,23 @@ crate's committed fixture) and a constructed silence-and-tone waveform
 region the speech clip barely visits. Every new fixture's bytes are measured
 when generated, never named before.
 
-The numeric rule: the port's per-frame probabilities on the processor path
-differ from the oracle's by at most 1e-5 in absolute value, with no NaN or
-Inf. The observed cross-export rounding of the tag's own two routes,
-9.54e-07 (2026-12-10), is context for the line's headroom, not the line
-itself; the port's actual difference is recorded at the first golden run,
-never backfilled. A failure returns to this design with its numbers; the
-tolerance is never widened in code to make a test pass. The baseline file's
-framing is settled by this golden (2.2) and recorded in the golden's
-provenance with the candidate it matched.
+The numeric rule: the rule of record is the voice-activity delta's, for the
+processor path and the device run alike — each file's per-frame
+probabilities differ from that file's own oracle dump by at most 1e-4 in
+absolute value, with no NaN or Inf. The line is derived beside measured
+figures: fourteen times the largest difference measured on the processor
+path (7.25e-6, the release file's constructed input) and half the nearest
+any committed fixture's probability comes to either threshold (2.016e-4),
+the derivation the delta's scenario carries. The host golden tests hold a
+tighter 1e-5 bound of their own on the processor path, and the differences
+recorded in the golden-run note above (2.2) sit well below it. The device
+run's own difference from the oracle dump is recorded at the run, never
+backfilled; the device-versus-processor difference is stated as the sum of
+the two measured figures per input, never measured directly. A failure
+returns to this design with its numbers; the tolerance is never widened in
+code to make a test pass. The baseline file's framing is settled by this
+golden (2.2) and recorded in the golden's provenance with the candidate it
+matched.
 
 The streaming discipline the port must reproduce (VERIFIED —
 `utils_vad.py:103-162` at the tag for the wrapper discipline;
