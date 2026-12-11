@@ -366,6 +366,14 @@ impl WhisperGenerationConfig {
 pub struct WhisperPreprocessorConfig {
     /// The STFT size the checkpoint's feature extractor uses.
     pub n_fft: u32,
+    /// The sample window the feature extractor pads each waveform to.
+    ///
+    /// The reference derives it once as `chunk_length × sampling_rate`
+    /// (`models/whisper/feature_extraction_whisper.py:94` at transformers
+    /// 4.57.3 in the pinned reference image) and writes it into every record
+    /// it saves, so a record without the key is refused when the record is
+    /// parsed rather than assumed.
+    pub n_samples: u32,
 }
 
 impl WhisperPreprocessorConfig {
