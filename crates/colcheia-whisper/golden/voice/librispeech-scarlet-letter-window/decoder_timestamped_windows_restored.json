@@ -1,0 +1,26 @@
+{
+  "fixture": "librispeech-scarlet-letter-window",
+  "sampling_rate": 16000,
+  "library": {
+    "name": "faster_whisper",
+    "version": "1.2.1",
+    "pin": "tag v1.2.1, commit 65882eee9f5cdbeeb2d877f1131d48cf241b327d",
+    "sources": {
+      "vad.py": "37a9c774aefdd3162d936b896c8dcf5571b2ed938d65bffecfd631770049a18d",
+      "transcribe.py": "5d5ffb00018561d3d529b2c72e1d9f5fff055bea725f3cccc7c6c67f5cc8ffe4"
+    }
+  },
+  "rounding": "two decimals, the library's get_original_time",
+  "windows": [
+    {
+      "index": 0,
+      "segments": [
+        {
+          "start": 0.0,
+          "end": 6.0,
+          "text": " and embroidered to his order, and which were to be worn on some great occasion of state, for the"
+        }
+      ]
+    }
+  ]
+}
