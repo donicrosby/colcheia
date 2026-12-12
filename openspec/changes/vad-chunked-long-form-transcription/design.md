@@ -701,19 +701,21 @@ than thirty seconds is fed the waveform-padded frontend (section 5).
 
 The composition is proven on the host with stubbed detector and decoder
 (fixed probabilities and ids, asserting the windows fed and the restored
-times). On the device it is not yet proven. The third device run of
-2026-12-11, on the binary carrying the frontend's dtype fix, says where it
-stops now: the frontend's mixed-dtype matmul is gone — its mel filterbank and
-Hann window are built F32 whatever the device's default float dtype, and the
-projection runs — and the entry point stops at the encoder's first LayerNorm,
-whose F16 parameters meet the frontend's F32 log-mel because the composition
-passes `log_mel_f32`'s output straight to `encoder.forward` instead of the
-frontend's F16 `forward`; the run exits 101 with no window decoded (the
-conformance record's "Long-form conformance after the frontend dtype fix
-(2026-12-11)" section, "Long-form entry point conformance" subsection; the
-earlier stop is the same record's "Timestamped decode conformance, second run
-(2026-12-11)" section). The windows' token identity, segment texts and restored
-recording-time segments are not measured: no window was decoded. The end-to-end disagreement between VAD-boundary
+times). On the device the fourth run of 2026-12-12, on the binary carrying the
+encoder-boundary fix, MEASURED the entry point itself: the composition now
+hands the encoder the window's log-mel in F16, and on all three voice fixtures
+the entry point decodes its window. Two fixtures clear the oracle — the human
+clip and the window cut return token-for-token equal ids, equal segment texts
+and equal restored times against their per-window references — and the
+synthesized passage does not: it decodes 87 ids against the reference's 88
+with the first difference at index 18 (a timestamp token, 50636 against
+50613), and its segment texts and restored times differ from there, so the
+token-identity device proof is not cleared. The stop of the third run
+(2026-12-11) is in the same record's "Long-form conformance after the frontend
+dtype fix (2026-12-11)" section, and the earlier mixed-dtype stop in its
+"Timestamped decode conformance, second run (2026-12-11)" section; the fourth
+run's figures are in its "Long-form conformance after the encoder-boundary fix
+(2026-12-12)" section, "Long-form entry point conformance" subsection. The end-to-end disagreement between VAD-boundary
 times and timestamp-token times (the two granularities, 32 ms frames versus
 20 ms tokens) is not measured; this change keeps the timestamp tokens as the
 segment times and the VAD boundaries only as the window cuts, so the
@@ -817,10 +819,12 @@ synthesized passage and the window cut) are committed by the windowing goldens
 task, and each set's `decoder_timestamped_windows.json` records, per window,
 the cut's chunk bounds, the reference's ids, stop reason and paired segments;
 each of the three fixtures has one window recorded. The engine's own
-window-level decodes are not measured: the entry point stopped at its first
-window's forward (section 6; the conformance record's "Long-form conformance
-after the frontend dtype fix (2026-12-11)" section, "Long-form entry point
-conformance" subsection).
+window-level decodes are MEASURED on the device 2026-12-12: the entry point
+decodes each fixture's one window, token for token equal to the reference on
+the human clip and the window cut, and different on the synthesized passage
+(87 ids against 88, first difference at index 18; the conformance record's
+"Long-form conformance after the encoder-boundary fix (2026-12-12)" section,
+"Long-form entry point conformance" subsection).
 
 Discarded alternatives:
 - The whole-fixture reference as the long-form oracle: the input and
@@ -932,16 +936,18 @@ golden against the installed detector); the port's own numerics (the same
 goldens — nothing is built by this change); the other two voice fixtures'
 chunk lists and window counts (the windowing goldens task commits them). Not
 measured: the detector's device cost, the long-form path's speed, the new
-fixtures' bytes, the timestamped decode of the golden mel, the engine's
-window-level timestamped decodes of the three voice fixtures (the entry point
-stopped at its first window's forward on the encoder's LayerNorm, section 6,
-after the frontend's mixed-dtype matmul was removed by the dtype fix), and
+fixtures' bytes, the timestamped decode of the golden mel, and
 the end-to-end VAD-versus-timestamp timing disagreement. Measured on the device
 2026-12-11: the timestamped decodes of all three voice sets, token for token
 against their references with no segment difference, the detector's per-frame
 probabilities on both weights files on an F16-configured device, and the
 frontend rule on both of its sub-tests (conformance record, "Timestamped decode
-conformance, second run (2026-12-11)"). Measured
+conformance, second run (2026-12-11)"). Measured on the device 2026-12-12: the
+engine's window-level timestamped decodes of the three voice fixtures — token
+for token equal to their per-window references on the human clip and the
+window cut, and different on the synthesized passage (87 ids against 88, first
+difference at index 18) (conformance record, "Long-form conformance after the
+encoder-boundary fix (2026-12-12)"). Measured
 2026-12-11 from the two runs' arrays: the frontend rule's line — the
 thirty-second waveform's P50 7.160292e-08 against 3.953915e-08 (ratio 1.811),
 the six-second window fixture's whole log-mel 1.969525e-07 against
