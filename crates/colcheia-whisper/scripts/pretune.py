@@ -11,7 +11,7 @@ per cache before a measurement run; a warm cache is then the normal case.
 session per committed voice fixture, from that fixture's waveform and the
 host's detector weights, sending the batchless ``{\"operation\":\"warmup\"}``
 and waiting for ``{\"event\":\"warmed\",\"calls\":10}``. The long-form loop's
-warm-up takes no batch (``src/bin/rtf.rs``, the loop's ``warmup`` arm).
+warm-up takes no batch (``src/bin/rtf.rs:1526-1532``, the loop's ``warmup`` arm).
 
 It records the wall time, the log size and line count, the compilation count
 (the ``[END_KERNEL_COMPILATION]`` markers), the cache directory size, the peak

@@ -254,14 +254,14 @@ autotune-on build in `long-form-serve` once per committed voice fixture, with
 the fixture's waveform and the detector weights mounted, sends the batchless
 `{"operation":"warmup"}` and waits for the long-form
 `{"event":"warmed","calls":10}` reply (that reply names no batch; a batched
-reply is refused; `src/bin/rtf.rs`, the loop's `warmup` arm). A fixture's
-waveform is its committed `waveform_f32.npy` where it has one, and otherwise
-comes from the baseline image's own reader over the committed audio, which
-runs without a device. The bounds are the batch drive's — 5400 s wall cap,
-10 GiB RSS abort, 6 GiB GTT-delta abort, 40 GiB host floor, 12 GiB cgroup —
-and each fixture's record carries the cache size before and after, the
-kernels compiled, the peaks and where the log stopped. No measurement is
-taken.
+reply is refused; `src/bin/rtf.rs:1526-1532`, the loop's `warmup` arm). A
+fixture's waveform is its committed `waveform_f32.npy` where it has one, and
+otherwise comes from the baseline image's own reader over the committed
+audio, which runs without a device. The bounds are the batch drive's —
+5400 s wall cap, 10 GiB RSS abort, 6 GiB GTT-delta abort, 40 GiB host floor,
+12 GiB cgroup — and each fixture's record carries the cache size before and
+after, the kernels compiled, the peaks and where the log stopped. No
+measurement is taken.
 
 ```sh
 WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
