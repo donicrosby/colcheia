@@ -366,7 +366,8 @@ pub struct TranscribedWindow {
 /// point supplies the real pieces — the detector scores the recording, the
 /// frontend and the encoder turn each window into encoder hidden states, and
 /// the timestamped greedy loop decodes them with
-/// [`greedy_decode_timestamped_with_length`] at the given length bound — and
+/// [`greedy_decode_timestamped_with_timing_observer`](crate::decoder::greedy_decode_timestamped_with_timing_observer)
+/// at the given length bound — and
 /// returns the segments flattened in recording order.
 ///
 /// The options default to the library's except the maximum-speech cut: it is
