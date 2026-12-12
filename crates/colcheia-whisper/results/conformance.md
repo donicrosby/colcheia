@@ -2113,13 +2113,16 @@ suppression lists and timestamp rules and raw. The synthesized passage's
 capture holds 87 lines. At index 18 both arms chose a timestamp token (at or
 above `timestamp_begin` 50365): the engine 50636 at 10.484375 and the
 reference's 50613 at 10.265625 after the rules — a gap of **0.21875**, the
-same gap raw (50636 at 10.484375, 50613 at 10.265625), with the reference
-token ranked **4th** of the vocabulary after suppression (6th raw). At the
-next differing step (19) the reference token is suppressed outright by the
-non-decreasing-timestamp rule (50636 was already chosen), and at the step
-after that (28) it lies below the eighth-highest logit (8.0390625 after
-suppression); the capture keeps eight, so its exact rank beyond eighth is not
-measured. With both ids timestamp tokens at index 18 and the gap at most 1.0,
+same gap raw, with the reference token ranked **4th** of the vocabulary after
+suppression (6th raw). The same pair repeats at index 19, where the engine's
+50636 sits at 22.421875 raw and the reference's 50613 is neither in the raw
+top eight (eighth 12.2578125) nor a candidate after the rules — the
+non-decreasing-timestamp rule suppresses it once 50636 is chosen — so its gap
+and rank are not measured with an eight-deep capture. At index 28 the
+candidate is 50745 at 9.015625 against the reference's 50704, which is absent
+from both top eights (processed eighth 8.0390625, raw eighth 8.1171875); its
+exact gap and rank beyond eighth are not measured, as is the reference's
+50741 at index 29. With both ids timestamp tokens at index 18 and the gap at most 1.0,
 the divergence is the near-tie the rule judges; the amended scenario and its
 dated note are in the long-form-transcription delta, and the design's 6.1
 carries the same measurement and grounds: 1.00 s lies above the largest shift
