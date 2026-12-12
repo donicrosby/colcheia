@@ -30,7 +30,7 @@ with start, end and text.
 #### Scenario: The device run on the committed voice fixtures
 - **WHEN** the entry point runs on each committed voice fixture's audio in the documented device invocation after every piece's golden passes
 - **THEN** for each window the windowing goldens commit for that fixture: the window's chunk list equals the reference's, exactly; the window's words equal the reference's — the two decoded texts with the characters `, . ? ! ; :` removed and whitespace collapsed are equal, timestamp tokens and punctuation not compared; the window yields as many segments as the reference's window; and every segment's start and end, window-relative, is within 1.00 s of the reference's paired segment's — a fixture yielding more than one window compared window by window, its returned segments concatenated in recording order for the summary; recorded in the conformance record, whose per-window entry also reports the strict facts (ids equal, the first difference, texts equal, the restored difference)
-- Proved by: the device conformance record's long-form section against the set's `decoder_timestamped_windows.json` and `decoder_timestamped_windows_restored.json` (planned; not built)
+- Proved by: the device conformance record's long-form section against the set's `decoder_timestamped_windows.json` and `decoder_timestamped_windows_restored.json` (record: crates/colcheia-whisper/results/conformance.md, "Long-form conformance under the amended boundary rule (2026-12-12)")
 
 Measurement note (2026-12-12). The token-for-token demand was replaced by
 the boundary rule above after the device measurement of the synthesized

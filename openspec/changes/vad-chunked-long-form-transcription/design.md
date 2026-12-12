@@ -709,8 +709,14 @@ clip and the window cut return token-for-token equal ids, equal segment texts
 and equal restored times against their per-window references — and the
 synthesized passage does not: it decodes 87 ids against the reference's 88
 with the first difference at index 18 (a timestamp token, 50636 against
-50613), and its segment texts and restored times differ from there, so the
-token-identity device proof is not cleared. The stop of the third run
+50613), and its segment texts and restored times differ from there. The
+amended device scenario (6.1) judges that divergence by the boundary rule,
+and MEASURED on the rebuilt binary 2026-12-12 all three long-form runs pass
+it: the human clip and the window cut are exact on every strict fact, and the
+synthesized passage's 87-against-88 divergence stands beside equal words, an
+equal segment count and a largest window-relative bound difference of 0.82 s
+(record: `crates/colcheia-whisper/results/conformance.md`, "Long-form
+conformance under the amended boundary rule (2026-12-12)"). The stop of the third run
 (2026-12-11) is in the same record's "Long-form conformance after the frontend
 dtype fix (2026-12-11)" section, and the earlier mixed-dtype stop in its
 "Timestamped decode conformance, second run (2026-12-11)" section; the fourth
@@ -847,7 +853,14 @@ near-tie produced on the committed fixtures (0.82 s) and below what a
 systematic drift produces — a clock or silence-map error moves every
 boundary the same way. The rule lives beside the device comparison
 (`window_comparison` in the conformance binary), with the measured fixture
-as a constant and four mutations that must fail it.
+as a constant and four mutations that must fail it. MEASURED 2026-12-12 on
+the rebuilt binary: all three long-form runs pass the amended rule — the
+human clip and the window cut exact on every strict fact, and the synthesized
+passage's 87-against-88 divergence reported beside equal words, five segments
+to five, and a largest window-relative bound difference of 0.82 s — with the
+step capture's logits the measurement above cites (record:
+`crates/colcheia-whisper/results/conformance.md`, "Long-form conformance
+under the amended boundary rule (2026-12-12)").
 
 Discarded alternatives:
 - The whole-fixture reference as the long-form oracle: the input and
@@ -970,7 +983,12 @@ engine's window-level timestamped decodes of the three voice fixtures — token
 for token equal to their per-window references on the human clip and the
 window cut, and different on the synthesized passage (87 ids against 88, first
 difference at index 18) (conformance record, "Long-form conformance after the
-encoder-boundary fix (2026-12-12)"). Measured
+encoder-boundary fix (2026-12-12)"). Measured on the device 2026-12-12 under
+the amended boundary rule: all three long-form runs pass it — the human clip
+and the window cut exact on every strict fact, the synthesized passage's
+87-against-88 divergence reported beside equal words, an equal segment count
+and every window-relative bound inside 1.00 s (conformance record, "Long-form
+conformance under the amended boundary rule (2026-12-12)"). Measured
 2026-12-11 from the two runs' arrays: the frontend rule's line — the
 thirty-second waveform's P50 7.160292e-08 against 3.953915e-08 (ratio 1.811),
 the six-second window fixture's whole log-mel 1.969525e-07 against

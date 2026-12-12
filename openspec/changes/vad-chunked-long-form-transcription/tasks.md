@@ -243,7 +243,7 @@ fixture's bytes are measured when generated, never named before.
 
 ## Device conformance — DEVICE; waits for the witnessed window
 
-- [ ] Run the device conformance: the detector's device proof against both
+- [x] Run the device conformance: the detector's device proof against both
   oracle dumps, `decoder-timestamped` against each of the three voice fixture
   sets, `frontend-short` on the window set, and the long-form entry point on
   each voice fixture's audio. This task touches the device: its first run of
