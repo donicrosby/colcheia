@@ -4,6 +4,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 CRATE = Path(__file__).resolve().parents[2]
 SCRIPTS = CRATE / "scripts"
@@ -55,6 +56,13 @@ STUB_MID_OPERATION = (
     "sys.stderr.write('stub defect mid operation\\n')\n"
     "sys.stderr.flush()\n"
     "sys.exit(3)\n"
+)
+
+STUB_HANG_AFTER_COMMAND = (
+    "import sys, time\n"
+    "print('{\"event\": \"ready\"}', flush=True)\n"
+    "sys.stdin.readline()\n"
+    "time.sleep(10)\n"
 )
 
 
@@ -165,6 +173,37 @@ class ServiceFailureTests(unittest.TestCase):
         self.assertIn("stub defect mid operation", message)
         self.assertNotIn("timed out", message)
         self.assertNotIn("within the deadline", message)
+
+    def test_a_watchdog_kill_names_its_reason_and_still_reports_the_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.use_raw_directory(directory)
+            self.use_stub_sysfs(directory)
+            holder = {}
+            killed = []
+
+            def stop(name):
+                killed.append(name)
+                holder["service"].process.terminate()
+
+            service = runner.Service(
+                "stub-watchdog",
+                process_command=[sys.executable, "-c", STUB_HANG_AFTER_COMMAND],
+                container_pid_read=lambda: 7,
+                kill_command=stop,
+            )
+            holder["service"] = service
+            try:
+                with patch.object(runner, "container_rss", return_value=99 * 1024**3):
+                    with self.assertRaises(RuntimeError) as caught:
+                        service.call("measure", 1, (1 * 1024**3, 1 * 1024**3))
+            finally:
+                service.close()
+
+        message = str(caught.exception)
+        self.assertIn("stopped by the memory watchdog", message)
+        self.assertIn("rss=", message)
+        self.assertIn("the measure operation", message)
+        self.assertEqual(killed, ["stub-watchdog"])
 
 
 if __name__ == "__main__":
