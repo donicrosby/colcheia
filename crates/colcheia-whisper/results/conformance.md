@@ -2226,13 +2226,15 @@ bytes over 2^30).
 | `control-2b-restored-small` | 15.17 → 15.17 | 0.34 → 0.34 | 92.47 → 92.26 | 1.50 | 1.93 |
 | `control-3-detector-frame` | 15.17 → 15.17 | 0.34 → 0.34 | 92.50 → 92.49 | 0.28 | 0.15 |
 
-Across the session's 29 before/after snapshots, box-wide GTT used held at
+Across the session's 31 before/after snapshots (one pair for each of the
+fifteen device runs, plus the re-check before `timestamped-human`), box-wide
+GTT used held at
 16 293 969 920 bytes (15.17 GiB) and VRAM used at 364 187 648 bytes
-(0.34 GiB); `gpu_busy_percent` ranged 0–3 (recorded, never gated); host
+(0.34 GiB); `gpu_busy_percent` ranged 0–4 (recorded, never gated); host
 `MemAvailable` ranged 98 902 269 952 to 99 935 744 000 bytes (92.11–93.07
 GiB). Sampled CPU of the accelerator's other users by role over the kept
 snapshots: local model server 0.12–1.70 %, image-generation server
-0.41–0.59 %, model-server host 0.00–6.01 %, transcription server 0.08–0.15 %,
+0.41–0.60 %, model-server host 0.00–6.01 %, transcription server 0.08–0.15 %,
 batch whisper server 0.10–0.34 %. One gate reading before the timestamped
 group — the first snapshot of `timestamped-human` — saw the transcription
 server at 13.66 %, so that run waited one 60-second quiet-predicate interval,
