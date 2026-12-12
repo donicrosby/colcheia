@@ -2733,6 +2733,39 @@ mod tests {
         );
     }
 
+    /// The long-form breakdown's wire line: a breakdown whose stage values all
+    /// differ, so a field read from the wrong stage fails. It is a wire
+    /// sample, not a measurement: the instrumented total carries five
+    /// repetitions, and each stage's five coincide on its one value.
+    fn committed_breakdown() -> LongFormBreakdown {
+        let medians = [
+            0.004, 0.512, 0.001, 0.002, 0.061, 0.398, 0.702, 0.001, 0.214, 0.403, 0.286, 0.002,
+            0.001,
+        ];
+        LongFormBreakdown {
+            instrumented: true,
+            windows: 1,
+            instrumented_total: Statistic::from_values(vec![1.7, 1.704, 1.709, 1.712, 1.716]),
+            stages: medians
+                .iter()
+                .map(|median| Statistic::from_values(vec![*median; 5]))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn long_form_breakdown_pins_its_committed_wire_line() {
+        let breakdown = committed_breakdown();
+        let serialized = format!("{}\n", breakdown.json());
+        assert_eq!(
+            serialized,
+            std::str::from_utf8(include_bytes!(
+                "../../scripts/tests/candidate_long_form_breakdown_sample.json"
+            ))
+            .expect("the committed sample is UTF-8")
+        );
+    }
+
     #[test]
     fn long_form_sample_refuses_a_non_finite_segment_time() {
         let sample = LongFormSample {
