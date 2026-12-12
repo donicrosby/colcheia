@@ -240,6 +240,19 @@ def long_form_fixtures():
     return sorted(golden_voice.FIXTURES)
 
 
+def select_long_form_fixtures(requested=None):
+    """Return requested committed fixtures in order, or all fixtures by default."""
+    available = long_form_fixtures()
+    if not requested:
+        return available
+    unknown = [fixture for fixture in requested if fixture not in available]
+    if unknown:
+        raise ValueError(
+            f"unknown voice fixture {unknown[0]!r}; committed fixtures: {', '.join(available)}"
+        )
+    return list(requested)
+
+
 def prepare_long_form_waveform(fixture, out, output_path=None):
     """The fixture's committed waveform, or the baseline reader's decode of it."""
     fixture_directory = rtf_measurement.resolve_fixture_directory(CRATE, fixture)
@@ -476,12 +489,21 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--line", choices=["encoder", "long-form"], default="encoder",
                         help="which line's shapes to warm")
+    parser.add_argument("--fixture", action="append", dest="fixtures",
+                        help="long-form fixture to warm; may be repeated")
     args = parser.parse_args(argv)
+    if args.fixtures and args.line != "long-form":
+        parser.error("--fixture is only supported with --line long-form")
+    if args.line == "long-form":
+        try:
+            fixtures = select_long_form_fixtures(args.fixtures)
+        except ValueError as error:
+            parser.error(str(error))
     if mem_available() < HOST_FLOOR:
         raise SystemExit(f"host floor not met: {mem_available()} < {HOST_FLOOR}")
     if args.line == "long-form":
         outcomes = {}
-        for fixture in long_form_fixtures():
+        for fixture in fixtures:
             outcomes[fixture] = warm_long_form(fixture)
             if outcomes[fixture] != "completed":
                 print(f"long-form {fixture} did not complete ({outcomes[fixture]}); "
