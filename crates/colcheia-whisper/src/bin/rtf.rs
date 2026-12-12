@@ -17,15 +17,17 @@ use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use colcheia_voice_activity::VoiceActivityDetector;
 use colcheia_whisper::attention_direct::{decline_count, ATTENTION_PATH};
+use colcheia_whisper::decoder::TimestampedDecodeEvent;
 use colcheia_whisper::layernorm_direct::{
     decline_count as layernorm_decline_count, LAYERNORM_PATH,
 };
 use colcheia_whisper::{
     beam_decode, decode_transcript, greedy_decode_observed, greedy_decode_with_length,
-    load_decoder, load_encoder, sha256_hex, transcribe_long_form_windows, EncoderBlockStage,
-    EncoderStage, EncoderTimingEvent, LongFormOptions, LongFormPieces, TranscribedSegment,
-    TranscribedWindow, WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperFrontend,
-    WhisperModelConfig, WhisperPreprocessorConfig,
+    load_decoder, load_encoder, sha256_hex, transcribe_long_form_windows,
+    transcribe_long_form_windows_observed, EncoderBlockStage, EncoderStage, EncoderTimingEvent,
+    LongFormOptions, LongFormPieces, LongFormTimingEvent, TranscribedSegment, TranscribedWindow,
+    WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperFrontend, WhisperModelConfig,
+    WhisperPreprocessorConfig,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
@@ -704,6 +706,23 @@ impl Statistic {
             number_list(&self.samples),
         )
     }
+
+    /// This statistic with its median's share of `total` added: the fraction
+    /// of the instrumented total's median the value is.
+    fn json_with_share(&self, total: f64) -> String {
+        let share = if total > 0.0 {
+            self.median / total
+        } else {
+            0.0
+        };
+        format!(
+            "{{\"min\":{},\"median\":{},\"share\":{},\"repetitions\":[{}]}}",
+            self.min,
+            self.median,
+            share,
+            number_list(&self.samples),
+        )
+    }
 }
 
 fn number_list(values: &[f64]) -> String {
@@ -1171,8 +1190,9 @@ impl DecodeDiagnostic {
     fn json(&self) -> String {
         // serde_json serializes a non-finite float as null rather than
         // failing, so a gap or logit the observer never produces as NaN
-        // would otherwise ride the line as a null the runner reads as a
-        // number. Refuse the line and emit the error event instead.
+        // would otherwise ride the line as a null and, the runner copying
+        // each step into its record unread, into the record. Refuse the
+        // line and emit the error event instead.
         let finite = self.leading.iter().all(|step| {
             step.candidates.iter().all(|(_, logit)| logit.is_finite())
                 && step.top_two_gap.is_none_or(|gap| gap.is_finite())
@@ -1440,6 +1460,60 @@ impl LongFormSample {
     }
 }
 
+/// One `breakdown` reply on the long-form line: the composition's stages, each
+/// with its minimum, median and share of the instrumented total, and the
+/// instrumented total itself.
+///
+/// A stage's span is summed over every occurrence in one pass — the per-window
+/// stages over the windows, the decode's own boundaries over the windows and
+/// steps they bracket — so `windows` names the count the sums cover. A share is
+/// the stage's median over the instrumented total's median, as a fraction.
+struct LongFormBreakdown {
+    instrumented: bool,
+    windows: usize,
+    instrumented_total: Statistic,
+    stages: Vec<Statistic>,
+}
+
+/// The breakdown's stages, in reply order: the per-call stages, each window's
+/// stages summed over the pass, and the timestamped decode's own boundaries
+/// after the decode span they sit in.
+const LONG_FORM_STAGES: [&str; 13] = [
+    "call_setup",
+    "detector",
+    "windowing",
+    "window_audio",
+    "frontend",
+    "encoder",
+    "decode",
+    "decode_cache",
+    "decode_prefix",
+    "decode_step_device",
+    "decode_step_host",
+    "segments",
+    "silence_map",
+];
+
+impl LongFormBreakdown {
+    fn json(&self) -> String {
+        let total = self.instrumented_total.median;
+        let stages = LONG_FORM_STAGES
+            .iter()
+            .zip(&self.stages)
+            .map(|(name, statistic)| {
+                format!("{}:{}", json_string(name), statistic.json_with_share(total))
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{{\"event\":\"breakdown\",\"data\":{{\"instrumented\":{},\"windows\":{},\"instrumented_total\":{},\"stages\":{{{stages}}}}}}}",
+            self.instrumented,
+            self.windows,
+            self.instrumented_total.json(),
+        )
+    }
+}
+
 /// The long-form line's ready record: the engine's userspace, the two input
 /// files' hashes and the options the run carries.
 struct LongFormReady {
@@ -1480,6 +1554,8 @@ impl LongFormReady {
 /// One measured long-form composition, as the serve loop sees it.
 trait LongFormComposition {
     fn measure(&mut self) -> Result<LongFormSample, String>;
+    /// Run the breakdown's instrumented pass over the same composition.
+    fn breakdown(&mut self) -> Result<LongFormBreakdown, String>;
 }
 
 /// The long-form line's command loop: the decode line's protocol with the
@@ -1532,6 +1608,10 @@ where
             }
             "measure" => {
                 writeln!(out, "{}", composition.measure()?.json())
+                    .map_err(|error| format!("write reply: {error}"))?;
+            }
+            "breakdown" => {
+                writeln!(out, "{}", composition.breakdown()?.json())
                     .map_err(|error| format!("write reply: {error}"))?;
             }
             other => return Err(format!("unsupported operation {other}")),
@@ -1656,6 +1736,320 @@ impl LongFormComposition for LongFormRunner {
             max_length,
         ))
     }
+
+    fn breakdown(&mut self) -> Result<LongFormBreakdown, String> {
+        time_long_form_breakdown(self)
+    }
+}
+
+/// One repetition's observed long-form boundaries, walked in order.
+struct LongFormEventCursor<'a> {
+    events: &'a [(Instant, LongFormTimingEvent)],
+    position: usize,
+}
+
+impl LongFormEventCursor<'_> {
+    /// Consume the next event, requiring it to match `expected`.
+    fn take(
+        &mut self,
+        name: &str,
+        expected: impl Fn(&LongFormTimingEvent) -> bool,
+    ) -> Result<Instant, String> {
+        let Some((at, event)) = self.events.get(self.position) else {
+            return Err(format!("the timing observer stopped before {name}"));
+        };
+        if !expected(event) {
+            return Err(format!(
+                "the timing observer reported {event:?} where {name} belongs"
+            ));
+        }
+        self.position += 1;
+        Ok(*at)
+    }
+
+    /// Consume a `…Start`/`…Complete` pair and return the span between them.
+    fn span(
+        &mut self,
+        name: &str,
+        start: impl Fn(&LongFormTimingEvent) -> bool,
+        complete: impl Fn(&LongFormTimingEvent) -> bool,
+    ) -> Result<f64, String> {
+        let start_at = self.take(&format!("{name}'s start"), start)?;
+        let complete_at = self.take(&format!("{name}'s complete"), complete)?;
+        Ok(complete_at.duration_since(start_at).as_secs_f64())
+    }
+
+    /// Consume a window's start event and return its index.
+    fn take_window_start(&mut self) -> Result<usize, String> {
+        let Some((_, event)) = self.events.get(self.position) else {
+            return Err("the timing observer stopped before a window's start".to_owned());
+        };
+        let LongFormTimingEvent::WindowStart { index } = *event else {
+            return Err(format!(
+                "the timing observer reported {event:?} where a window's start belongs"
+            ));
+        };
+        self.position += 1;
+        Ok(index)
+    }
+}
+
+/// Whether `event` is a decode-loop boundary that `check` accepts.
+fn is_decode_event(
+    event: &LongFormTimingEvent,
+    check: impl Fn(&TimestampedDecodeEvent) -> bool,
+) -> bool {
+    matches!(event, LongFormTimingEvent::Decode(inner) if check(inner))
+}
+
+/// Split one repetition's observed boundaries into [`LONG_FORM_STAGES`]' spans
+/// and the number of windows they cover.
+///
+/// The sequence is the composition's contract: the per-call setup, the
+/// detector, the windowing, then per window the audio cut and upload, the
+/// frontend, the encoder, the decode — whose cache, prefix prefill and each
+/// step's device and host spans sit inside it — the segment pairing and the
+/// silence map. A boundary out of place, missing or repeated is an error, so a
+/// short observation is never summarized as a measurement.
+fn long_form_stage_spans(
+    events: &[(Instant, LongFormTimingEvent)],
+) -> Result<(usize, Vec<f64>), String> {
+    use LongFormTimingEvent::{
+        CallSetupComplete, CallSetupStart, DecodeComplete, DecodeStart, DetectorComplete,
+        DetectorStart, EncoderComplete, EncoderStart, FrontendComplete, FrontendStart,
+        SegmentsComplete, SegmentsStart, SilenceMapComplete, SilenceMapStart, WindowAudioComplete,
+        WindowAudioStart, WindowComplete, WindowingComplete, WindowingStart,
+    };
+
+    let mut cursor = LongFormEventCursor {
+        events,
+        position: 0,
+    };
+    let mut stages = vec![0.0; LONG_FORM_STAGES.len()];
+    stages[0] = cursor.span(
+        "the call setup",
+        |event| matches!(event, CallSetupStart),
+        |event| matches!(event, CallSetupComplete),
+    )?;
+    stages[1] = cursor.span(
+        "the detector",
+        |event| matches!(event, DetectorStart),
+        |event| matches!(event, DetectorComplete),
+    )?;
+    stages[2] = cursor.span(
+        "the windowing",
+        |event| matches!(event, WindowingStart),
+        |event| matches!(event, WindowingComplete),
+    )?;
+
+    let mut windows = 0usize;
+    let mut last_index = None;
+    while cursor.position < events.len() {
+        let index = cursor.take_window_start()?;
+        if let Some(previous) = last_index {
+            if index <= previous {
+                return Err(format!(
+                    "the timing observer reported window {index} after window {previous}"
+                ));
+            }
+        }
+        last_index = Some(index);
+        stages[3] += cursor.span(
+            "the window audio",
+            |event| matches!(event, WindowAudioStart),
+            |event| matches!(event, WindowAudioComplete),
+        )?;
+        stages[4] += cursor.span(
+            "the frontend",
+            |event| matches!(event, FrontendStart),
+            |event| matches!(event, FrontendComplete),
+        )?;
+        stages[5] += cursor.span(
+            "the encoder",
+            |event| matches!(event, EncoderStart),
+            |event| matches!(event, EncoderComplete),
+        )?;
+
+        let decode_start =
+            cursor.take("the decode's start", |event| matches!(event, DecodeStart))?;
+        let cache_start = cursor.take("the cache's start", |event| {
+            is_decode_event(event, |inner| {
+                matches!(inner, TimestampedDecodeEvent::CacheStart)
+            })
+        })?;
+        let cache_ready = cursor.take("the cache's ready boundary", |event| {
+            is_decode_event(event, |inner| {
+                matches!(inner, TimestampedDecodeEvent::CacheReady)
+            })
+        })?;
+        stages[7] += cache_ready.duration_since(cache_start).as_secs_f64();
+        cursor.take("the loop's start", |event| {
+            is_decode_event(event, |inner| {
+                matches!(inner, TimestampedDecodeEvent::LoopStart)
+            })
+        })?;
+        let prefix_start = cursor.take("the prefix prefill's start", |event| {
+            is_decode_event(event, |inner| {
+                matches!(inner, TimestampedDecodeEvent::PrefixStart)
+            })
+        })?;
+        let prefix_complete = cursor.take("the prefix prefill's complete", |event| {
+            is_decode_event(event, |inner| {
+                matches!(inner, TimestampedDecodeEvent::PrefixComplete)
+            })
+        })?;
+        stages[8] += prefix_complete.duration_since(prefix_start).as_secs_f64();
+
+        let mut step = 0usize;
+        while matches!(
+            events.get(cursor.position),
+            Some((
+                _,
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepDeviceStart { .. })
+            ))
+        ) {
+            let device_start = cursor.take("a step's device start", |event| {
+                is_decode_event(event, |inner| {
+                    matches!(inner, TimestampedDecodeEvent::StepDeviceStart { step: started } if *started == step)
+                })
+            })?;
+            let device_complete = cursor.take("a step's device complete", |event| {
+                is_decode_event(event, |inner| {
+                    matches!(inner, TimestampedDecodeEvent::StepDeviceComplete { step: completed } if *completed == step)
+                })
+            })?;
+            stages[9] += device_complete.duration_since(device_start).as_secs_f64();
+            let host_start = cursor.take("a step's host start", |event| {
+                is_decode_event(event, |inner| {
+                    matches!(inner, TimestampedDecodeEvent::StepHostStart { step: started } if *started == step)
+                })
+            })?;
+            let host_complete = cursor.take("a step's host complete", |event| {
+                is_decode_event(event, |inner| {
+                    matches!(inner, TimestampedDecodeEvent::StepHostComplete { step: completed } if *completed == step)
+                })
+            })?;
+            stages[10] += host_complete.duration_since(host_start).as_secs_f64();
+            step += 1;
+        }
+        if step == 0 {
+            return Err("the decode emitted no step boundary".to_owned());
+        }
+        cursor.take("the loop's complete boundary", |event| {
+            is_decode_event(event, |inner| {
+                matches!(inner, TimestampedDecodeEvent::LoopComplete)
+            })
+        })?;
+        let decode_complete = cursor.take("the decode's complete", |event| {
+            matches!(event, DecodeComplete)
+        })?;
+        stages[6] += decode_complete.duration_since(decode_start).as_secs_f64();
+
+        stages[11] += cursor.span(
+            "the segment pairing",
+            |event| matches!(event, SegmentsStart),
+            |event| matches!(event, SegmentsComplete),
+        )?;
+        stages[12] += cursor.span(
+            "the silence map",
+            |event| matches!(event, SilenceMapStart),
+            |event| matches!(event, SilenceMapComplete),
+        )?;
+        cursor.take(
+            "the window's complete",
+            |event| matches!(event, WindowComplete { index: completed } if *completed == index),
+        )?;
+        windows += 1;
+    }
+    Ok((windows, stages))
+}
+
+/// Time the long-form composition's stages in the instrumented pass.
+///
+/// Mirrors the encoder's breakdown: ten instrumented warm-ups, five
+/// repetitions, a `client.sync()` before the timestamp of every boundary so
+/// each stage's device work is attributed to its own stage, each stage's
+/// minimum and median with its share of the instrumented total, and the total
+/// marked `instrumented: true`.
+fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreakdown, String> {
+    let options = LongFormOptions::default();
+    let client = &runner.client;
+    for _ in 0..WARMUPS {
+        let _ = transcribe_long_form_windows_observed(
+            &mut runner.detector,
+            &runner.encoder,
+            &runner.decoder,
+            &runner.frontend,
+            &runner.record,
+            &runner.samples,
+            options,
+            |_| {},
+        )
+        .map_err(|error| error.to_string())?;
+        sync(client)?;
+    }
+
+    let mut total_samples = Vec::with_capacity(REPETITIONS);
+    let mut stage_samples = Vec::with_capacity(REPETITIONS);
+    let mut window_count = None;
+    for _ in 0..REPETITIONS {
+        sync(client)?;
+        let mut events = Vec::new();
+        let mut sync_error = None;
+        let transcribed = transcribe_long_form_windows_observed(
+            &mut runner.detector,
+            &runner.encoder,
+            &runner.decoder,
+            &runner.frontend,
+            &runner.record,
+            &runner.samples,
+            options,
+            |event| {
+                if let Err(error) = sync(client) {
+                    sync_error = Some(error);
+                }
+                events.push((Instant::now(), event));
+            },
+        )
+        .map_err(|error| error.to_string())?;
+        sync(client)?;
+        if let Some(error) = sync_error {
+            return Err(error);
+        }
+        let instrumented_total = events
+            .first()
+            .zip(events.last())
+            .map(|(start, end)| end.0.duration_since(start.0).as_secs_f64())
+            .ok_or_else(|| "timing observer emitted no events".to_owned())?;
+        let (windows, stages) = long_form_stage_spans(&events)?;
+        if windows != transcribed.len() {
+            return Err(format!(
+                "the timing observer reported {windows} windows, the composition returned {}",
+                transcribed.len()
+            ));
+        }
+        match window_count {
+            None => window_count = Some(windows),
+            Some(expected) if expected == windows => {}
+            Some(expected) => {
+                return Err(format!(
+                    "a repetition reported {windows} windows where the first reported {expected}"
+                ));
+            }
+        }
+        total_samples.push(instrumented_total);
+        stage_samples.push(stages);
+    }
+    let stages = summarize_columns(&stage_samples)?;
+    if stages.len() != LONG_FORM_STAGES.len() {
+        return Err("the timing observer emitted an unexpected stage count".to_owned());
+    }
+    Ok(LongFormBreakdown {
+        instrumented: true,
+        windows: window_count.unwrap_or(0),
+        instrumented_total: Statistic::from_values(total_samples),
+        stages,
+    })
 }
 
 /// The stdin-driven long-form line the guarded runner interleaves with the
@@ -1875,9 +2269,9 @@ mod tests {
             serialized.as_bytes(),
             include_bytes!("../../scripts/tests/candidate_diagnostic.json")
         );
-        // A step whose gap is not a finite number makes serde refuse the
-        // value; the serializer then emits the error event, never a
-        // truncated line.
+        // A step whose gap is not a finite number is refused before
+        // serialization — the serializer would write a null for it — and
+        // the result is the error event, never a line carrying a null.
         let broken = DecodeDiagnostic {
             token_ids: vec![10, 11],
             leading: vec![DiagnosticStep {
@@ -2368,6 +2762,10 @@ mod tests {
             self.calls += 1;
             Ok(self.sample.clone())
         }
+
+        fn breakdown(&mut self) -> Result<LongFormBreakdown, String> {
+            Ok(stand_in_breakdown())
+        }
     }
 
     fn stand_in_composition() -> StandInComposition {
@@ -2384,6 +2782,22 @@ mod tests {
                     text: "a".to_owned(),
                 }],
             },
+        }
+    }
+
+    /// A stand-in breakdown with distinct stage values, so a field read from
+    /// the wrong stage cannot pass: stage `n`'s median is `0.5 + n`.
+    fn stand_in_breakdown() -> LongFormBreakdown {
+        let stages = LONG_FORM_STAGES
+            .iter()
+            .enumerate()
+            .map(|(position, _)| Statistic::from_values(vec![0.5 + position as f64]))
+            .collect();
+        LongFormBreakdown {
+            instrumented: true,
+            windows: 1,
+            instrumented_total: Statistic::from_values(vec![4.0]),
+            stages,
         }
     }
 
@@ -2424,6 +2838,171 @@ mod tests {
         .expect_err("an unknown operation is refused");
         assert!(error.contains("unsupported operation diagnostic"));
         assert_eq!(composition.calls, 0);
+    }
+
+    #[test]
+    fn long_form_serve_loop_answers_breakdown() {
+        let mut composition = stand_in_composition();
+        let mut commands =
+            std::io::Cursor::new("{\"operation\":\"breakdown\"}\n{\"operation\":\"stop\"}\n");
+        let mut out = Vec::new();
+        long_form_serve_loop(
+            "{\"event\":\"ready\"}",
+            &mut composition,
+            &mut commands,
+            &mut out,
+        )
+        .expect("the loop runs");
+        let text = String::from_utf8(out).expect("the loop writes UTF-8");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "{\"event\":\"ready\"}");
+        assert_eq!(lines[1], stand_in_breakdown().json());
+        assert_eq!(lines[2], "{\"event\":\"stopped\"}");
+        assert_eq!(composition.calls, 0, "a breakdown is not a measure");
+    }
+
+    #[test]
+    fn long_form_breakdown_reports_each_stage_with_min_median_and_share() {
+        let breakdown = stand_in_breakdown();
+        let json: serde_json::Value =
+            serde_json::from_str(&breakdown.json()).expect("the breakdown is JSON");
+        assert_eq!(json["event"], "breakdown");
+        assert_eq!(json["data"]["instrumented"], serde_json::json!(true));
+        assert_eq!(json["data"]["windows"], serde_json::json!(1));
+        assert_eq!(
+            json["data"]["instrumented_total"]["min"].as_f64(),
+            Some(4.0)
+        );
+        assert_eq!(
+            json["data"]["instrumented_total"]["median"].as_f64(),
+            Some(4.0)
+        );
+        for (position, name) in LONG_FORM_STAGES.iter().enumerate() {
+            let stage = &json["data"]["stages"][*name];
+            let median = 0.5 + position as f64;
+            assert_eq!(stage["min"].as_f64(), Some(median), "{name}'s minimum");
+            assert_eq!(stage["median"].as_f64(), Some(median), "{name}'s median");
+            assert_eq!(
+                stage["share"].as_f64(),
+                Some(median / 4.0),
+                "{name}'s share"
+            );
+        }
+    }
+
+    /// One boundary sequence with known spans: a one-window composition whose
+    /// decode emits two steps, in the order the observed entry points emit.
+    fn long_form_event_script() -> Vec<(Instant, LongFormTimingEvent)> {
+        let base = Instant::now();
+        let at = |millis: u64| base + std::time::Duration::from_millis(millis);
+        vec![
+            (at(0), LongFormTimingEvent::CallSetupStart),
+            (at(10), LongFormTimingEvent::CallSetupComplete),
+            (at(10), LongFormTimingEvent::DetectorStart),
+            (at(20), LongFormTimingEvent::DetectorComplete),
+            (at(20), LongFormTimingEvent::WindowingStart),
+            (at(30), LongFormTimingEvent::WindowingComplete),
+            (at(30), LongFormTimingEvent::WindowStart { index: 0 }),
+            (at(31), LongFormTimingEvent::WindowAudioStart),
+            (at(40), LongFormTimingEvent::WindowAudioComplete),
+            (at(40), LongFormTimingEvent::FrontendStart),
+            (at(60), LongFormTimingEvent::FrontendComplete),
+            (at(60), LongFormTimingEvent::EncoderStart),
+            (at(160), LongFormTimingEvent::EncoderComplete),
+            (at(160), LongFormTimingEvent::DecodeStart),
+            (
+                at(162),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::CacheStart),
+            ),
+            (
+                at(164),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::CacheReady),
+            ),
+            (
+                at(164),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::LoopStart),
+            ),
+            (
+                at(165),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::PrefixStart),
+            ),
+            (
+                at(180),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::PrefixComplete),
+            ),
+            (
+                at(180),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepDeviceStart { step: 0 }),
+            ),
+            (
+                at(220),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepDeviceComplete { step: 0 }),
+            ),
+            (
+                at(222),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepHostStart { step: 0 }),
+            ),
+            (
+                at(225),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepHostComplete { step: 0 }),
+            ),
+            (
+                at(225),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepDeviceStart { step: 1 }),
+            ),
+            (
+                at(245),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepDeviceComplete { step: 1 }),
+            ),
+            (
+                at(246),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepHostStart { step: 1 }),
+            ),
+            (
+                at(248),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepHostComplete { step: 1 }),
+            ),
+            (
+                at(248),
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::LoopComplete),
+            ),
+            (at(250), LongFormTimingEvent::DecodeComplete),
+            (at(250), LongFormTimingEvent::SegmentsStart),
+            (at(255), LongFormTimingEvent::SegmentsComplete),
+            (at(255), LongFormTimingEvent::SilenceMapStart),
+            (at(260), LongFormTimingEvent::SilenceMapComplete),
+            (at(260), LongFormTimingEvent::WindowComplete { index: 0 }),
+        ]
+    }
+
+    #[test]
+    fn long_form_breakdown_splits_the_composition_into_stage_spans() {
+        let events = long_form_event_script();
+        let (windows, stages) = long_form_stage_spans(&events).expect("the sequence parses");
+        assert_eq!(windows, 1);
+        let expected = [
+            0.010, 0.010, 0.010, 0.009, 0.020, 0.100, 0.090, 0.002, 0.015, 0.060, 0.005, 0.005,
+            0.005,
+        ];
+        assert_eq!(stages.len(), expected.len());
+        for (stage, expected) in stages.iter().zip(expected) {
+            assert!(
+                (stage - expected).abs() < 1e-9,
+                "expected {expected}, got {stage}"
+            );
+        }
+    }
+
+    #[test]
+    fn long_form_stage_spans_refuse_a_dropped_boundary() {
+        let mut events = long_form_event_script();
+        let position = events
+            .iter()
+            .position(|(_, event)| *event == LongFormTimingEvent::FrontendComplete)
+            .expect("the script carries the boundary");
+        events.remove(position);
+        let error = long_form_stage_spans(&events).expect_err("a dropped boundary is refused");
+        assert!(error.contains("frontend"), "unexpected error: {error}");
     }
 
     #[test]
