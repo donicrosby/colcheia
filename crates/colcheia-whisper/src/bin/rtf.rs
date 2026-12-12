@@ -2267,6 +2267,7 @@ mod tests {
             chunks: Vec::new(),
             audio_samples: 0,
             ids,
+            window_segments: segments.clone(),
             segments,
         }
     }

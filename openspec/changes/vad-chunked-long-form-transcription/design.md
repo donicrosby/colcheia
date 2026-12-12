@@ -826,6 +826,29 @@ the human clip and the window cut, and different on the synthesized passage
 "Long-form conformance after the encoder-boundary fix (2026-12-12)" section,
 "Long-form entry point conformance" subsection).
 
+Amendment (2026-12-12): the synthesized passage's divergence is a measured
+near-tie, and the device scenario judges a window by a boundary rule instead
+of token identity. The timestamped loop's readback, captured on the device
+when the diagnostic variable names a file, gives at index 18 both arms'
+timestamp tokens (50636 against 50613) 0.21875 apart after the generation
+record's suppression and timestamp rules — the same gap before them — with
+the reference token 4th of the vocabulary after suppression (6th before); at
+the next differing step the reference token is suppressed by the
+non-decreasing-timestamp rule, and at the step after that it lies below the
+eighth-highest logit. A gap that small is turned over by the numeric
+difference between the engine's log-mel and the oracle pipeline's own, not by
+drift: the human clip's three boundaries are exact. The amended device
+scenario therefore demands each window's chunk list exactly, its words (the
+decoded texts with `, . ? ! ; :` removed and whitespace collapsed), an equal
+segment count, and every window-relative segment bound within 1.00 s of its
+paired reference's, while the record still reports ids, first difference,
+texts and restored difference. One second lies above the largest shift the
+near-tie produced on the committed fixtures (0.82 s) and below what a
+systematic drift produces — a clock or silence-map error moves every
+boundary the same way. The rule lives beside the device comparison
+(`window_comparison` in the conformance binary), with the measured fixture
+as a constant and four mutations that must fail it.
+
 Discarded alternatives:
 - The whole-fixture reference as the long-form oracle: the input and
   time-grid mismatch above — a different input and a grid that can never

@@ -278,6 +278,9 @@ pub struct TranscribedWindow {
     /// The decode's ids after the forced prefix, the end token included when
     /// emitted.
     pub ids: Vec<u32>,
+    /// The window's segments at their window-relative times, before the
+    /// silence map: the timeline the per-window conformance oracle carries.
+    pub window_segments: Vec<TranscribedSegment>,
     /// The window's segments with their times restored to recording time.
     pub segments: Vec<TranscribedSegment>,
 }
@@ -484,22 +487,29 @@ where
         if generated.last() == Some(&config.generation.eos_token_id) {
             generated.pop();
         }
-        let window_segments = build_timestamped_segments(
+        let window_segments: Vec<TranscribedSegment> = build_timestamped_segments(
             &generated,
             timestamp_begin,
             TIME_PRECISION,
             WINDOW_TIMESTAMP_UNITS,
             &tokenizer,
         )
-        .map_err(LongFormError::Decode)?;
+        .map_err(LongFormError::Decode)?
+        .iter()
+        .map(|segment| TranscribedSegment {
+            start: segment.start,
+            end: segment.end,
+            text: segment.text.clone(),
+        })
+        .collect();
 
         let map = SilenceMap::new(cut, SAMPLING_RATE);
         let segments = window_segments
-            .into_iter()
+            .iter()
             .map(|segment| TranscribedSegment {
                 start: map.original_time(segment.start, None, false),
                 end: map.original_time(segment.end, None, true),
-                text: segment.text,
+                text: segment.text.clone(),
             })
             .collect();
         windows.push(TranscribedWindow {
@@ -507,6 +517,7 @@ where
             chunks: cut.clone(),
             audio_samples: count,
             ids,
+            window_segments,
             segments,
         });
     }
@@ -686,6 +697,67 @@ mod tests {
                     text: " 't".to_owned(),
                 },
             ]
+        );
+    }
+
+    /// The window detail keeps the decode's window-relative segments beside
+    /// the restored ones: on the two-chunk recording the decode's 2.0 is
+    /// restored to 3.25 by the 1.248 s of silence before its second chunk.
+    ///
+    /// Arithmetic as [`composition_on_stubbed_pieces`]: window-relative
+    /// 0.0-2.0 and 2.0-4.0; the silence before the second chunk is
+    /// 27392 − 7424 = 19968 samples = 1.248 s.
+    #[test]
+    fn the_window_keeps_its_window_relative_segments_beside_the_restored_ones() {
+        let config = config();
+        let frontend = frontend();
+        let samples = two_chunk_recording();
+        let windows = transcribe_long_form_with_windows(
+            &samples,
+            &config,
+            &frontend,
+            LongFormOptions::default(),
+            |samples| Ok(two_chunk_probabilities(samples)),
+            |_mel, prefix, _max_length| {
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+        )
+        .expect("the composition runs");
+
+        assert_eq!(windows.len(), 1, "one window");
+        assert_eq!(
+            windows[0].window_segments,
+            vec![
+                TranscribedSegment {
+                    start: 0.0,
+                    end: 2.0,
+                    text: "Hello world".to_owned(),
+                },
+                TranscribedSegment {
+                    start: 2.0,
+                    end: 4.0,
+                    text: " 't".to_owned(),
+                },
+            ],
+            "the window-relative times are the decode's, before the silence map"
+        );
+        assert_eq!(
+            windows[0].segments,
+            vec![
+                TranscribedSegment {
+                    start: 0.0,
+                    end: 3.25,
+                    text: "Hello world".to_owned(),
+                },
+                TranscribedSegment {
+                    start: 3.25,
+                    end: 5.25,
+                    text: " 't".to_owned(),
+                },
+            ],
+            "the restored times carry the second chunk's silence"
         );
     }
 
