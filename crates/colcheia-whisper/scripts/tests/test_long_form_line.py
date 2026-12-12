@@ -30,6 +30,10 @@ BASELINE_PATH = SCRIPTS / "rtf_baseline.py"
 CANDIDATE_READY_PATH = SCRIPTS / "tests" / "candidate_long_form_ready.json"
 CANDIDATE_SAMPLE_PATH = SCRIPTS / "tests" / "candidate_long_form_sample.json"
 
+# The samples `numpy.load` hands the transcription when the stub loads the
+# waveform file; a stand-in no path can be mistaken for.
+SAMPLES = object()
+
 
 def waveform_npy(values):
     """A `.npy` v1 file with a `(1, N)` little-endian f32 array."""
@@ -58,7 +62,7 @@ def load_baseline_with_fake_library():
     torch.version = types.SimpleNamespace(hip="7.16.26385")
     torch.cuda = types.SimpleNamespace(is_available=lambda: False, synchronize=lambda: None)
     numpy = types.ModuleType("numpy")
-    numpy.load = lambda *args, **kwargs: None
+    numpy.load = lambda *args, **kwargs: types.SimpleNamespace(reshape=lambda shape: SAMPLES)
     tokenizer_module = types.ModuleType("faster_whisper.tokenizer")
     tokenizer_module.Tokenizer = object
     modules = {
@@ -80,6 +84,10 @@ class FakeLongFormModel:
         self.calls = []
 
     def transcribe(self, audio, **kwargs):
+        # The installed library hands a path to an audio demuxer and takes a
+        # samples array as-is; a path here is the defect this stand-in refuses.
+        if isinstance(audio, str):
+            raise TypeError("the waveform must reach transcribe as samples, not a path")
         self.calls.append((audio, kwargs))
         return iter(self.segments), types.SimpleNamespace(language="en")
 
@@ -96,14 +104,14 @@ class BaselineLongFormArmTests(unittest.TestCase):
             self.baseline.serve_long_form(model, Path(waveform), "snapshot-revision")
         return emitted
 
-    def test_the_arguments_are_language_en_vad_filter_and_no_vad_parameters(self):
+    def test_the_calls_hand_the_library_samples_from_the_waveform_file(self):
         model = FakeLongFormModel([types.SimpleNamespace(start=0.1, end=0.2, text="hello")])
 
         self.drive(model, [{"operation": "measure", "batch": 1}, {"operation": "stop"}])
 
         self.assertEqual(len(model.calls), 1)
         audio, kwargs = model.calls[0]
-        self.assertEqual(audio, "waveform.npy")
+        self.assertIs(audio, SAMPLES)
         self.assertEqual(kwargs, {"language": "en", "vad_filter": True})
 
     def test_warmup_runs_ten_transcriptions_and_reports_them(self):
