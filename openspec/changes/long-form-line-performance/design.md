@@ -198,8 +198,7 @@ measured with the pre-tune's own record of where it stopped. The autotune-off
 line is the measured one regardless (the standing decoder-line rule, "The
 decoder line runs autotune off and records its memory peaks", is the model). The
 pre-tune is a bounded, reviewed-code run under the lane's device discipline; it
-is not a driver-level run, throwaway code on the hot path, or graph capture, so
-it does not wait for a per-run ask beyond the discipline's own.
+is not a driver-level run, throwaway code on the hot path, or graph capture.
 
 ## 4. The fix-stage rule and the amendment point
 
@@ -274,9 +273,7 @@ conditional item.
   loader-path HIP read inside its container, the baseline's CTranslate2 /
   faster-whisper / torch / HIP versions; the two arms comparable only because
   they share one kernel driver and one GPU.
-- A run is announced as it starts. Device runs on this lane are clear without a
-  per-run ask; a run whose fault can take the host down — a driver-level run,
-  throwaway code on the hot path, graph capture or replay — is asked for first.
+- A run is announced as it starts. A run whose fault can take the host down — a driver-level run, throwaway code on the hot path, graph capture or replay — is asked for first.
   A run repeated after a failure is a new run with its own ask. A device fault
   stops the lane for the word.
 - A device fault: read-only evidence (the kernel log, sysfs reads that do not
