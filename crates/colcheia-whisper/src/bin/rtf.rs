@@ -1171,8 +1171,9 @@ impl DecodeDiagnostic {
     fn json(&self) -> String {
         // serde_json serializes a non-finite float as null rather than
         // failing, so a gap or logit the observer never produces as NaN
-        // would otherwise ride the line as a null the runner reads as a
-        // number. Refuse the line and emit the error event instead.
+        // would otherwise ride the line as a null and, the runner copying
+        // each step into its record unread, into the record. Refuse the
+        // line and emit the error event instead.
         let finite = self.leading.iter().all(|step| {
             step.candidates.iter().all(|(_, logit)| logit.is_finite())
                 && step.top_two_gap.is_none_or(|gap| gap.is_finite())
@@ -1875,9 +1876,9 @@ mod tests {
             serialized.as_bytes(),
             include_bytes!("../../scripts/tests/candidate_diagnostic.json")
         );
-        // A step whose gap is not a finite number makes serde refuse the
-        // value; the serializer then emits the error event, never a
-        // truncated line.
+        // A step whose gap is not a finite number is refused before
+        // serialization — the serializer would write a null for it — and
+        // the result is the error event, never a line carrying a null.
         let broken = DecodeDiagnostic {
             token_ids: vec![10, 11],
             leading: vec![DiagnosticStep {
