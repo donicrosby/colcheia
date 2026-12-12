@@ -11,7 +11,7 @@ here: they enter by the amendment (item 5).
 
 ## 1. The breakdown instrument, the runner's operation and the contract pins — host
 
-- [ ] Build the additive observer seam in the composition
+- [x] Build the additive observer seam in the composition
   (`crates/colcheia-whisper/src/long_form.rs`) and the timestamped loop
   (`crates/colcheia-whisper/src/decoder/generate.rs`): the production entry
   points keep their signatures and pass a no-op observer; new observed entry
