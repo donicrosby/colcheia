@@ -477,12 +477,12 @@ pub fn transcribe_long_form_windows(
 /// window's audio cut and upload, its frontend, its encoder, its decode, its
 /// segment pairing and its silence map; the timestamped loop forwards its own
 /// boundaries as [`LongFormTimingEvent::Decode`]. The encoder forward and the
-/// decode loop sit in this entry point's decode closure, between
+/// decode loop sit in this entry point's decode closure: the first between
 /// [`LongFormTimingEvent::EncoderStart`] and
-/// [`LongFormTimingEvent::EncoderComplete`] and between
+/// [`LongFormTimingEvent::EncoderComplete`], the second between
 /// [`LongFormTimingEvent::DecodeStart`] and
-/// [`LongFormTimingEvent::DecodeComplete`], which is how an observer tells
-/// them apart.
+/// [`LongFormTimingEvent::DecodeComplete`]. That is how an observer tells them
+/// apart.
 ///
 /// # Errors
 ///
