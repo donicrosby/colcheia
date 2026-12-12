@@ -221,6 +221,44 @@ pub fn greedy_decode_timestamped_with_length(
     config: &WhisperCheckpointConfig,
     max_length: usize,
 ) -> Result<Vec<u32>, String> {
+    greedy_decode_timestamped_with_timing_observer(
+        decoder,
+        encoder_hidden_states,
+        config,
+        max_length,
+        |_| {},
+    )
+}
+
+/// Generate timestamped tokens and report cache, prefix, and per-step boundaries.
+///
+/// This is [`greedy_decode_timestamped_with_length`]'s one body with an
+/// observer installed; the production entry point passes a no-op observer here,
+/// so the instrumented and uninstrumented paths run the same loop.
+///
+/// The step device-work events bracket the decoder forward, logits projection,
+/// and the blocking logits readback (`Tensor::try_to_vec_as`, VERIFIED —
+/// `crates/burn-tensor/src/tensor/api/base.rs:2241` at burn
+/// `b4c723732f2819c5952df1a54b9f587b6a3e477a`), which is the step's one
+/// device synchronization boundary. Step host-work events bracket token
+/// selection after the readback. The cache's construction and the prefix
+/// prefill are their own spans before the first step.
+///
+/// # Errors
+///
+/// As [`greedy_decode_timestamped_with_length`].
+pub fn greedy_decode_timestamped_with_timing_observer<F>(
+    decoder: &WhisperDecoder,
+    encoder_hidden_states: Tensor<3>,
+    config: &WhisperCheckpointConfig,
+    max_length: usize,
+    observe: F,
+) -> Result<Vec<u32>, String>
+where
+    F: FnMut(TimestampedDecodeEvent),
+{
+    use std::cell::RefCell;
+
     let prefix = config
         .generation
         .timestamped_prefix()
@@ -235,10 +273,14 @@ pub fn greedy_decode_timestamped_with_length(
     }
 
     let device = encoder_hidden_states.device();
+    let observer = RefCell::new(observe);
+    observe_timestamped_event(&observer, TimestampedDecodeEvent::CacheStart);
     let mut cache = KVCache::new(1, &device, &config.model);
+    observe_timestamped_event(&observer, TimestampedDecodeEvent::CacheReady);
     let mut prefix_prefilled = false;
     let mut capture = LogitMarginCapture::from_env()?;
-    greedy_decode_timestamped_captured(
+    observe_timestamped_event(&observer, TimestampedDecodeEvent::LoopStart);
+    let result = greedy_decode_timestamped_captured_observed(
         &prefix,
         max_length,
         config.generation.eos_token_id,
@@ -247,8 +289,10 @@ pub fn greedy_decode_timestamped_with_length(
         timestamp_begin,
         config.generation.max_initial_timestamp_index,
         capture.as_mut(),
-        |input_token| {
+        &observer,
+        |_step, input_token| {
             if !prefix_prefilled {
+                observe_timestamped_event(&observer, TimestampedDecodeEvent::PrefixStart);
                 for token in prefix.iter().take(prefix.len() - 1) {
                     decoder
                         .forward(
@@ -260,6 +304,7 @@ pub fn greedy_decode_timestamped_with_length(
                     cache.advance().map_err(|error| error.to_string())?;
                 }
                 prefix_prefilled = true;
+                observe_timestamped_event(&observer, TimestampedDecodeEvent::PrefixComplete);
             }
             let hidden = decoder
                 .forward(
@@ -270,12 +315,49 @@ pub fn greedy_decode_timestamped_with_length(
                 .map_err(|error| error.to_string())?;
             cache.advance().map_err(|error| error.to_string())?;
             let logits = decoder.logits(hidden);
-            // This blocking readback is the one device synchronization boundary for the step.
+            // This blocking readback is the one device synchronization boundary
+            // for the step (`Tensor::try_to_vec_as`, VERIFIED — burn
+            // `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
+            // `crates/burn-tensor/src/tensor/api/base.rs:2241`).
             logits
                 .try_to_vec_as::<f32>()
                 .map_err(|error| format!("logits readback: {error}"))
         },
-    )
+    );
+    observe_timestamped_event(&observer, TimestampedDecodeEvent::LoopComplete);
+    result
+}
+
+/// One timing boundary in the timestamped greedy decode loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimestampedDecodeEvent {
+    /// KV-cache allocation begins.
+    CacheStart,
+    /// KV-cache allocation is complete.
+    CacheReady,
+    /// The timestamped prefix begins filling the cache.
+    PrefixStart,
+    /// The timestamped prefix has filled the cache.
+    PrefixComplete,
+    /// The generated-token loop begins after cache setup.
+    LoopStart,
+    /// The generated-token loop has ended.
+    LoopComplete,
+    /// One generated step's decoder work and logits readback begin.
+    StepDeviceStart { step: usize },
+    /// One generated step's decoder work and logits readback are complete.
+    StepDeviceComplete { step: usize },
+    /// One generated step's host-side selection begins after readback.
+    StepHostStart { step: usize },
+    /// One generated step's host-side selection is complete.
+    StepHostComplete { step: usize },
+}
+
+fn observe_timestamped_event<F>(observer: &std::cell::RefCell<F>, event: TimestampedDecodeEvent)
+where
+    F: FnMut(TimestampedDecodeEvent),
+{
+    (observer.borrow_mut())(event);
 }
 
 /// How many leading logits the margin capture keeps per step.
@@ -420,7 +502,10 @@ where
 /// With `capture` set, each step appends one line before the chosen id is
 /// pushed: the step index counted after the prefix, the chosen id and the two
 /// top-eight lists. With it unset, the loop copies nothing beyond what the
-/// step already reads back.
+/// step already reads back. This seam installs no observer: it is the
+/// uninstrumented loop body, and `greedy_decode_timestamped_captured_observed`
+/// is the same body with one.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn greedy_decode_timestamped_captured<F>(
     forced_prefix: &[u32],
@@ -430,11 +515,54 @@ fn greedy_decode_timestamped_captured<F>(
     begin_suppress_tokens: &[u32],
     timestamp_begin: u32,
     max_initial_timestamp_index: Option<u32>,
-    mut capture: Option<&mut LogitMarginCapture>,
+    capture: Option<&mut LogitMarginCapture>,
     mut score_next: F,
 ) -> Result<Vec<u32>, String>
 where
     F: FnMut(u32) -> Result<Vec<f32>, String>,
+{
+    let observer = std::cell::RefCell::new(|_: TimestampedDecodeEvent| {});
+    greedy_decode_timestamped_captured_observed(
+        forced_prefix,
+        max_length,
+        eos_token,
+        suppress_tokens,
+        begin_suppress_tokens,
+        timestamp_begin,
+        max_initial_timestamp_index,
+        capture,
+        &observer,
+        |_step, input_token| score_next(input_token),
+    )
+}
+
+/// The timestamped greedy loop's one body, with a boundary observer installed.
+///
+/// `greedy_decode_timestamped_captured` is this body with a no-op observer;
+/// the observed decode entry passes the real one. The loop brackets the scored
+/// closure with the step's device events: the closure is the step's device
+/// work (the incremental forward, the logits projection and the blocking
+/// readback that synchronizes the step), and the span the loop opens after it
+/// is the step's host work (the two top-logit lists the capture may take, the
+/// suppression lists, the timestamp rules and the argmax). Both spans close on
+/// the error path too, so a failed step leaves the observer with a balanced
+/// sequence.
+#[allow(clippy::too_many_arguments)]
+fn greedy_decode_timestamped_captured_observed<F, O>(
+    forced_prefix: &[u32],
+    max_length: usize,
+    eos_token: u32,
+    suppress_tokens: &[u32],
+    begin_suppress_tokens: &[u32],
+    timestamp_begin: u32,
+    max_initial_timestamp_index: Option<u32>,
+    mut capture: Option<&mut LogitMarginCapture>,
+    observer: &std::cell::RefCell<O>,
+    mut score_next: F,
+) -> Result<Vec<u32>, String>
+where
+    F: FnMut(usize, u32) -> Result<Vec<f32>, String>,
+    O: FnMut(TimestampedDecodeEvent),
 {
     if forced_prefix.is_empty() {
         return Err("forced decoder prefix must not be empty".to_owned());
@@ -446,13 +574,20 @@ where
             .last()
             .ok_or("forced decoder prefix must not be empty")?;
         let step = tokens.len() - forced_prefix.len();
-        let mut logits = score_next(input_token)?;
+        observe_timestamped_event(observer, TimestampedDecodeEvent::StepDeviceStart { step });
+        let scores = score_next(step, input_token);
+        observe_timestamped_event(
+            observer,
+            TimestampedDecodeEvent::StepDeviceComplete { step },
+        );
+        let mut logits = scores?;
         if logits.len() <= timestamp_begin as usize {
             return Err(format!(
                 "the read-back logits hold {} entries, but the timestamp range starts at {timestamp_begin}",
                 logits.len()
             ));
         }
+        observe_timestamped_event(observer, TimestampedDecodeEvent::StepHostStart { step });
         let raw_top = capture
             .as_ref()
             .map(|_| top_logits(&logits, LOGIT_MARGIN_DEPTH));
@@ -470,16 +605,21 @@ where
             eos_token,
             max_initial_timestamp_index,
         );
-        let next_token = argmax_suppressed(&logits, &[], &[])?;
-        if let Some(capture) = capture.as_deref_mut() {
-            let processed = top_logits(&logits, LOGIT_MARGIN_DEPTH);
-            capture.append(
-                step,
-                next_token,
-                &processed,
-                raw_top.as_deref().unwrap_or(&[]),
-            )?;
-        }
+        let selected: Result<u32, String> = (|| {
+            let next_token = argmax_suppressed(&logits, &[], &[])?;
+            if let Some(capture) = capture.as_deref_mut() {
+                let processed = top_logits(&logits, LOGIT_MARGIN_DEPTH);
+                capture.append(
+                    step,
+                    next_token,
+                    &processed,
+                    raw_top.as_deref().unwrap_or(&[]),
+                )?;
+            }
+            Ok(next_token)
+        })();
+        observe_timestamped_event(observer, TimestampedDecodeEvent::StepHostComplete { step });
+        let next_token = selected?;
         tokens.push(next_token);
         if next_token == eos_token {
             break;
@@ -1111,8 +1251,9 @@ mod tests {
 
     use super::{
         beam_candidates, beam_decode, beam_decode_with, build_timestamped_segments,
-        greedy_decode_timestamped_captured, greedy_decode_timestamped_with, greedy_decode_with,
-        greedy_decode_with_length, leading_candidates, suppression_mask, LogitMarginCapture,
+        greedy_decode_timestamped_captured, greedy_decode_timestamped_captured_observed,
+        greedy_decode_timestamped_with, greedy_decode_with, greedy_decode_with_length,
+        leading_candidates, suppression_mask, LogitMarginCapture, TimestampedDecodeEvent,
     };
     use crate::config::{WhisperCheckpointConfig, WhisperGenerationConfig};
     use crate::decoder::whisper_tokenizer;
@@ -2438,5 +2579,51 @@ mod tests {
             error.contains("100") && error.contains("50365"),
             "the error names the id and timestamp_begin: {error}"
         );
+    }
+
+    /// The loop's observer reports each step's device work and then its host
+    /// work, once per generated step and in the loop's own step index.
+    ///
+    /// This drives the pure loop body with a stub score: no tensor and no
+    /// device, so the assertion is the sequence alone. The device span brackets
+    /// the scored closure — the incremental forward, the logits projection and
+    /// the blocking readback that is production's only per-step device
+    /// synchronization; the host span brackets the selection after it. A
+    /// dropped or reordered emission changes the vector this compares whole.
+    #[test]
+    fn timestamped_loop_reports_each_steps_device_and_host_boundaries_in_order() {
+        use std::cell::RefCell;
+
+        // A stub readback over an eight-entry vocabulary whose timestamp range
+        // starts at 4: token 4 carries the mass, so the loop selects one id a
+        // step and stops at the length bound rather than the end token.
+        let mut logits = vec![0.0_f32; 8];
+        logits[4] = 9.0;
+        let events = RefCell::new(Vec::new());
+        let observer = |event| events.borrow_mut().push(event);
+
+        let tokens = greedy_decode_timestamped_captured_observed(
+            &[1, 2, 3],
+            6,
+            7,
+            &[],
+            &[],
+            4,
+            None,
+            None,
+            &RefCell::new(observer),
+            |_step, _token| Ok(logits.clone()),
+        )
+        .expect("the stub loop decodes");
+
+        assert_eq!(tokens.len(), 6, "three steps past the three-token prefix");
+        let mut expected = Vec::new();
+        for step in 0..3 {
+            expected.push(TimestampedDecodeEvent::StepDeviceStart { step });
+            expected.push(TimestampedDecodeEvent::StepDeviceComplete { step });
+            expected.push(TimestampedDecodeEvent::StepHostStart { step });
+            expected.push(TimestampedDecodeEvent::StepHostComplete { step });
+        }
+        assert_eq!(*events.borrow(), expected);
     }
 }
