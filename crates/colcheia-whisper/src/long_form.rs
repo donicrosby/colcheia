@@ -1563,4 +1563,264 @@ mod tests {
             );
         }
     }
+
+    /// The instrumented composition's boundaries, as one ordered sequence: the
+    /// per-call setup, the detector, the windowing machine, and per window its
+    /// audio cut, its frontend, its encoder, its decode — the cache, the prefix
+    /// prefill and every generated step's device and host work — and its
+    /// segment pairing and silence map.
+    ///
+    /// The detector is a zero-parameter network: `VoiceActivityNetwork::new`
+    /// rebuilds every float parameter from zero data
+    /// (`crates/colcheia-voice-activity/src/network.rs`, `with_f32_parameters`),
+    /// so its sigmoid over a zero projection is `sigmoid(0)` and every frame
+    /// scores 0.5, at the boundary machine's 0.5 threshold. The encoder, the
+    /// decoder and the frontend are then built from the committed records with
+    /// the checkpoint's weights left out: their widths are shrunk to the
+    /// smallest shapes the stages accept, and the vocabulary, the mel bins and
+    /// the position tables stay the checkpoint's because the tokenizer checks
+    /// `vocab_size`, the embedded filterbank checks `num_mel_bins`, and the
+    /// decode's id range is the checkpoint's.
+    ///
+    /// A 560000-sample recording of that constant speech is the constructed run
+    /// [`a_run_with_no_frame_below_the_threshold_cuts_at_the_current_frame`]
+    /// pins: no frame sits below the negative threshold, the maximum-speech cut
+    /// has no tracked silence to end at and cuts at the current frame, and the
+    /// collector keeps the two chunks in two windows. The decode's bound is the
+    /// three-token prefix plus three steps and the end token is suppressed at
+    /// every step, so each window's loop runs exactly three steps and the whole
+    /// expected sequence is a constant. The assertion compares that ordered
+    /// vector with what the composition reported, so an emission dropped or
+    /// reordered at any boundary fails it.
+    ///
+    /// The body runs in a child process of this test: the device's default
+    /// float dtype locks process-wide at its first tensor or its first
+    /// `configure` (burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
+    /// `crates/burn-tensor/src/device.rs`, `configure`), the composition
+    /// configures the device for the checkpoint's F16 before the decoder is
+    /// built, and the lib test binary's other tests create tensors on that same
+    /// device first; the child is the process in which this test is the
+    /// device's first user.
+    #[test]
+    fn the_instrumented_path_pins_its_boundaries() {
+        use colcheia_voice_activity::{FramingConfig, VoiceActivityNetwork, WeightsFile};
+
+        /// Set in the child process, where the device holds no tensors yet.
+        const CHILD_VARIABLE: &str = "INSTRUMENTED_BOUNDARIES_CHILD";
+        /// The generated steps each window's decode runs past the prefix.
+        const STEPS: usize = 3;
+
+        if std::env::var_os(CHILD_VARIABLE).is_none() {
+            let output = std::process::Command::new(
+                std::env::current_exe().expect("the test binary's own path"),
+            )
+            .args([
+                "--exact",
+                "long_form::tests::the_instrumented_path_pins_its_boundaries",
+                "--nocapture",
+            ])
+            .env(CHILD_VARIABLE, "1")
+            .output()
+            .expect("spawn the child test process");
+            assert!(
+                output.status.success(),
+                "the boundary sequence failed in the child process: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "the child process ran this one test: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        }
+
+        // One block and the smallest widths the attention splits accept (two
+        // heads over a width of four); everything the tokenizer, the embedded
+        // filterbank and the decode's ids are read from stays the committed
+        // record's.
+        let mut model = config().model;
+        model.d_model = 4;
+        model.encoder_ffn_dim = 8;
+        model.decoder_ffn_dim = 8;
+        model.encoder_attention_heads = 2;
+        model.decoder_attention_heads = 2;
+        model.encoder_layers = 1;
+        model.decoder_layers = 1;
+
+        // The end token joins the every-step suppression list, so the loop
+        // stops at the length bound rather than at the model's own draw.
+        let mut generation = config().generation;
+        generation.suppress_tokens.push(generation.eos_token_id);
+        let record = WhisperCheckpointConfig {
+            model: model.clone(),
+            generation,
+        };
+
+        let device = Device::flex();
+        let device = device_configured_for_checkpoint(&device)
+            .expect("a device with no tensors yet is configured for the checkpoint");
+
+        // The stubbed detector: its zero-parameter network is the piece built
+        // without weights, and every frame's probability is its zero logit's.
+        let mut detector = VoiceActivityDetector::new(
+            VoiceActivityNetwork::new(&device, FramingConfig::release()),
+            WeightsFile::ReleaseSafetensors,
+            device.clone(),
+        );
+        let encoder = WhisperEncoder::new(&device, &model);
+        let decoder = WhisperDecoder::new(&device, &model).expect("the record builds the decoder");
+        let preprocessor = WhisperPreprocessorConfig::from_json_str(COMMITTED_PREPROCESSOR_JSON)
+            .expect("the committed preprocessor record parses");
+        let frontend = WhisperFrontend::new(&device, &model, &preprocessor)
+            .expect("the committed filterbank serves the record's mel bins");
+
+        let samples = vec![0.0_f32; 560_000];
+        let probabilities = detector
+            .score_recording(&samples)
+            .expect("the stub detector scores the recording");
+        assert_eq!(
+            probabilities.len(),
+            frame_count(samples.len()),
+            "the detector scores one probability per padded frame"
+        );
+        assert!(
+            probabilities.iter().all(|&probability| probability == 0.5),
+            "the zero-parameter network scores sigmoid(0) on every frame"
+        );
+
+        let prefix = record
+            .generation
+            .timestamped_prefix()
+            .expect("the committed record resolves the timestamped prefix");
+        let events = std::cell::RefCell::new(Vec::new());
+        let windows = transcribe_long_form_windows_observed(
+            &mut detector,
+            &encoder,
+            &decoder,
+            &frontend,
+            &record,
+            &samples,
+            LongFormOptions {
+                decode_length: Some(prefix.len() + STEPS),
+                ..LongFormOptions::default()
+            },
+            |event| events.borrow_mut().push(event),
+        )
+        .expect("the instrumented composition runs on the host");
+
+        assert_eq!(
+            windows
+                .iter()
+                .map(|window| (window.index, window.audio_samples))
+                .collect::<Vec<_>>(),
+            vec![(0, 467_200), (1, 92_800)],
+            "the current-frame cut leaves the two windows the sequence repeats over"
+        );
+        for window in &windows {
+            assert_eq!(
+                window.ids.len(),
+                STEPS,
+                "the suppressed end token holds window {} at the length bound",
+                window.index
+            );
+        }
+
+        /// The ordered boundaries one window's stages report.
+        fn window_boundaries(index: usize, steps: usize) -> Vec<LongFormTimingEvent> {
+            use TimestampedDecodeEvent::{
+                CacheReady, CacheStart, LoopComplete, LoopStart, PrefixComplete, PrefixStart,
+                StepDeviceComplete, StepDeviceStart, StepHostComplete, StepHostStart,
+            };
+            let mut boundaries = vec![
+                LongFormTimingEvent::WindowStart { index },
+                LongFormTimingEvent::WindowAudioStart,
+                LongFormTimingEvent::WindowAudioComplete,
+                LongFormTimingEvent::FrontendStart,
+                LongFormTimingEvent::FrontendComplete,
+                LongFormTimingEvent::EncoderStart,
+                LongFormTimingEvent::EncoderComplete,
+                LongFormTimingEvent::DecodeStart,
+                LongFormTimingEvent::Decode(CacheStart),
+                LongFormTimingEvent::Decode(CacheReady),
+                LongFormTimingEvent::Decode(LoopStart),
+            ];
+            for step in 0..steps {
+                boundaries.push(LongFormTimingEvent::Decode(StepDeviceStart { step }));
+                if step == 0 {
+                    boundaries.push(LongFormTimingEvent::Decode(PrefixStart));
+                    boundaries.push(LongFormTimingEvent::Decode(PrefixComplete));
+                }
+                boundaries.push(LongFormTimingEvent::Decode(StepDeviceComplete { step }));
+                boundaries.push(LongFormTimingEvent::Decode(StepHostStart { step }));
+                boundaries.push(LongFormTimingEvent::Decode(StepHostComplete { step }));
+            }
+            boundaries.push(LongFormTimingEvent::Decode(LoopComplete));
+            boundaries.push(LongFormTimingEvent::DecodeComplete);
+            boundaries.push(LongFormTimingEvent::SegmentsStart);
+            boundaries.push(LongFormTimingEvent::SegmentsComplete);
+            boundaries.push(LongFormTimingEvent::SilenceMapStart);
+            boundaries.push(LongFormTimingEvent::SilenceMapComplete);
+            boundaries.push(LongFormTimingEvent::WindowComplete { index });
+            boundaries
+        }
+
+        let reported = events.into_inner();
+        let count = |wanted: fn(&LongFormTimingEvent) -> bool| {
+            reported.iter().filter(|event| wanted(event)).count()
+        };
+        assert_eq!(
+            count(|event| matches!(event, LongFormTimingEvent::EncoderStart)),
+            windows.len(),
+            "one encoder forward per window"
+        );
+        assert_eq!(
+            count(|event| matches!(
+                event,
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::CacheStart)
+            )),
+            windows.len(),
+            "one cache allocation per window's decode"
+        );
+        assert_eq!(
+            count(|event| matches!(
+                event,
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::PrefixStart)
+            )),
+            windows.len(),
+            "one prefix prefill per window's decode"
+        );
+        assert_eq!(
+            count(|event| matches!(
+                event,
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepDeviceStart { .. })
+            )),
+            windows.len() * STEPS,
+            "one device span per generated step"
+        );
+        assert_eq!(
+            count(|event| matches!(
+                event,
+                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepHostStart { .. })
+            )),
+            windows.len() * STEPS,
+            "one host span per generated step"
+        );
+
+        let mut expected = vec![
+            LongFormTimingEvent::CallSetupStart,
+            LongFormTimingEvent::CallSetupComplete,
+            LongFormTimingEvent::DetectorStart,
+            LongFormTimingEvent::DetectorComplete,
+            LongFormTimingEvent::WindowingStart,
+            LongFormTimingEvent::WindowingComplete,
+        ];
+        for window in &windows {
+            expected.extend(window_boundaries(window.index, STEPS));
+        }
+        assert_eq!(
+            reported, expected,
+            "the composition reports every boundary exactly at its place in the sequence"
+        );
+    }
 }
