@@ -249,27 +249,36 @@ roughly two to sixteen minutes each in-process, and a 90-minute attempt
 compiled 37 of them without the tune reaching a decision. The measurement
 record carries the full cost table (`results/rtf.md`, "Pre-tune (autotune on)").
 
-The same script then warms the long-form line: once every batch session has
-completed, it starts the autotune-on build in `long-form-serve` once per
-committed voice fixture, with the fixture's waveform and the detector weights
-mounted, sends the batchless `{"operation":"warmup"}` and waits for the
-long-form `{"event":"warmed","calls":10}` reply (that reply names no batch; a
-batched reply is refused). A fixture's waveform is its committed
-`waveform_f32.npy` where it has one, and otherwise comes from the baseline
-image's own reader over the committed audio, which runs without a device. The
-bounds are the batch drive's — 5400 s wall cap, 10 GiB RSS abort, 6 GiB
-GTT-delta abort, 40 GiB host floor, 12 GiB cgroup — and each fixture's record
-carries the cache size before and after, the kernels compiled, the peaks and
-where the log stopped. No measurement is taken.
+`--line long-form` warms the long-form line instead: it starts the
+autotune-on build in `long-form-serve` once per committed voice fixture, with
+the fixture's waveform and the detector weights mounted, sends the batchless
+`{"operation":"warmup"}` and waits for the long-form
+`{"event":"warmed","calls":10}` reply (that reply names no batch; a batched
+reply is refused; `src/bin/rtf.rs`, the loop's `warmup` arm). A fixture's
+waveform is its committed `waveform_f32.npy` where it has one, and otherwise
+comes from the baseline image's own reader over the committed audio, which
+runs without a device. The bounds are the batch drive's — 5400 s wall cap,
+10 GiB RSS abort, 6 GiB GTT-delta abort, 40 GiB host floor, 12 GiB cgroup —
+and each fixture's record carries the cache size before and after, the
+kernels compiled, the peaks and where the log stopped. No measurement is
+taken.
 
 ```sh
 WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
 WHISPER_CACHE_HOST=<persistent cache dir> \
 WHISPER_TARGET_HOST=<cargo target dir with release/whisper-rtf> \
 WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
-WHISPER_DETECTOR_WEIGHTS_HOST=<detector weights file> \
 WHISPER_PRETUNE_BATCHES=1,16 \
 python3 scripts/pretune.py
+```
+
+```sh
+WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
+WHISPER_CACHE_HOST=<persistent cache dir> \
+WHISPER_TARGET_HOST=<cargo target dir with the autotune-on release/whisper-rtf> \
+WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
+WHISPER_DETECTOR_WEIGHTS_HOST=<detector weights file> \
+python3 scripts/pretune.py --line long-form
 ```
 
 ## Encoder-line RTF

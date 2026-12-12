@@ -1,9 +1,11 @@
 import contextlib
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -356,6 +358,169 @@ class LoaderConstantTests(unittest.TestCase):
     def test_pretune_container_command_carries_the_constant(self):
         probe = self.load_script("pretune_command_probe", "pretune.py")
         self.assert_carries_constant(probe.container_command("probe", Path("/out")))
+
+    def test_encoder_warmup_still_sends_its_batch_and_waits_for_its_reply(self):
+        probe = self.load_script("pretune_encoder_warmup_probe", "pretune.py")
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, b'{"event":"ready"}\n{"event":"warmed","batch":1,"calls":10}\n')
+        os.close(write_fd)
+        record = {"events": []}
+        with os.fdopen(read_fd) as stdout:
+            process = types.SimpleNamespace(
+                stdin=io.StringIO(), stdout=stdout, poll=lambda: None,
+            )
+            outcome = probe.drive_encoder_warmup(
+                process, 1, record, time.monotonic() + 10, lambda: None
+            )
+
+        self.assertEqual(outcome, "completed")
+        self.assertEqual(json.loads(process.stdin.getvalue()), {"operation": "warmup", "batch": 1})
+        self.assertTrue(any(event["event"] == "warmup_requested" for event in record["events"]))
+
+    def test_long_form_command_mounts_its_inputs_and_starts_the_service(self):
+        probe = self.load_script("pretune_long_form_command_probe", "pretune.py")
+        command = probe.long_form_container_command(
+            "fixture", Path("/out"), Path("/waveform.npy"), Path("/detector.onnx")
+        )
+
+        self.assertEqual(command[command.index("--network") + 1], "none")
+        self.assertIn("/dev/kfd", command)
+        self.assertIn("/dev/dri", command)
+        self.assertIn("/waveform.npy:/waveform.npy:ro", command)
+        self.assertIn("/detector.onnx:/detector.onnx:ro", command)
+        self.assertIn("WHISPER_LONG_FORM_WAVEFORM=/waveform.npy", command)
+        self.assertIn("VOICE_ACTIVITY_BASELINE_WEIGHTS=/detector.onnx", command)
+        self.assertEqual(command[command.index("--memory") + 1], probe.CGROUP)
+        self.assertIn(f"{probe.BINARY} long-form-serve", command[-1])
+
+    def test_long_form_warmup_uses_the_batchless_wire_reply(self):
+        probe = self.load_script("pretune_long_form_protocol_probe", "pretune.py")
+        request = json.loads(probe.long_form_warmup_request())
+
+        self.assertEqual(request, {"operation": "warmup"})
+        self.assertTrue(probe.long_form_warmed_reply('{"event":"warmed","calls":10}'))
+        self.assertFalse(probe.long_form_warmed_reply('{"event":"warmed","calls":10,"batch":1}'))
+        self.assertFalse(probe.long_form_warmed_reply('{"event":"warmed","calls":9}'))
+
+    def test_long_form_fixture_list_covers_every_committed_fixture(self):
+        probe = self.load_script("pretune_long_form_fixtures_probe", "pretune.py")
+
+        self.assertEqual(probe.long_form_fixtures(), sorted(probe.golden_voice.FIXTURES))
+
+    def test_long_form_waveform_uses_committed_bytes_or_the_baseline_reader(self):
+        probe = self.load_script("pretune_long_form_waveform_probe", "pretune.py")
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory, "fixture")
+            fixture.mkdir()
+            committed = fixture / "waveform_f32.npy"
+            committed.write_bytes(b"committed waveform")
+            with patch.object(probe.rtf_measurement, "resolve_fixture_directory", return_value=fixture), \
+                    patch.object(probe.rtf_measurement, "decode_fixture_waveform") as decode:
+                self.assertEqual(probe.prepare_long_form_waveform("fixture", Path(directory)), committed)
+            decode.assert_not_called()
+
+            fixture = Path(directory, "derived")
+            fixture.mkdir()
+            audio = fixture / "clip.flac"
+            audio.write_bytes(b"audio")
+            output = Path(directory, "derived-waveform.npy")
+            with patch.object(probe.rtf_measurement, "resolve_fixture_directory", return_value=fixture), \
+                    patch.object(probe.rtf_measurement, "fixture_audio", return_value=audio), \
+                    patch.object(probe.rtf_measurement, "decode_fixture_waveform") as decode:
+                result = probe.prepare_long_form_waveform("derived", Path(directory), output)
+            self.assertEqual(result, output)
+            decode.assert_called_once_with(fixture, audio, output)
+
+    def test_long_form_warmup_writer_sends_the_expected_request_and_waits_for_the_reply(self):
+        probe = self.load_script("pretune_long_form_warmup_probe", "pretune.py")
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, b'{"event":"ready"}\n{"event":"warmed","calls":10}\n')
+        os.close(write_fd)
+        record = {"events": []}
+        monitor_started = []
+        with os.fdopen(read_fd) as stdout:
+            process = types.SimpleNamespace(
+                stdin=io.StringIO(), stdout=stdout, poll=lambda: None,
+            )
+            outcome = probe.drive_long_form_warmup(
+                process, record, time.monotonic() + 10, lambda: monitor_started.append(True)
+            )
+
+        self.assertEqual(outcome, "completed")
+        self.assertEqual(json.loads(process.stdin.getvalue()), {"operation": "warmup"})
+        self.assertEqual(monitor_started, [True])
+        self.assertTrue(any(event["event"] == "warmed" for event in record["events"]))
+
+    def test_a_long_form_session_records_the_bounds_cache_and_log_stop(self):
+        probe = self.load_script("pretune_long_form_session_probe", "pretune.py")
+        read_fd, write_fd = os.pipe()
+        os.write(write_fd, b'{"event":"ready"}\n{"event":"warmed","calls":10}\n')
+        os.close(write_fd)
+        process = types.SimpleNamespace(
+            stdin=io.StringIO(), stdout=os.fdopen(read_fd), poll=lambda: None,
+            wait=lambda timeout=None: 0,
+        )
+        fixture = "librispeech-scarlet-letter-window"
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "long-form" / fixture
+
+            def start(command, **kwargs):
+                (out / "cubecl-autotune.log").write_text(
+                    "[END_KERNEL_COMPILATION] one\n[END_KERNEL_COMPILATION] two\nlast line\n"
+                )
+                return process
+
+            with patch.object(probe, "RAW", Path(directory)), \
+                    patch.object(probe, "prepare_long_form_waveform", return_value=Path("/waveform.npy")), \
+                    patch.object(probe, "detector_weights_path", return_value=Path("/detector.onnx")), \
+                    patch.object(probe, "mem_available", return_value=probe.HOST_FLOOR), \
+                    patch.object(probe, "cache_bytes", side_effect=[100, 200]), \
+                    patch.object(probe, "snapshot", return_value={"container_rss_bytes": 12}), \
+                    patch.object(probe, "integer", return_value=7), \
+                    patch.object(probe.subprocess, "Popen", side_effect=start), \
+                    patch.object(probe.subprocess, "run",
+                                 return_value=subprocess.CompletedProcess([], 0)):
+                outcome = probe.warm_long_form(fixture)
+                process.stdout.close()
+
+            record = json.loads((out / "pretune.json").read_text())
+
+        self.assertEqual(outcome, "completed")
+        self.assertEqual(record["line"], "long-form")
+        self.assertEqual(record["fixture"], fixture)
+        self.assertEqual(record["waveform"], "/waveform.npy")
+        self.assertEqual(record["detector_weights"], "/detector.onnx")
+        self.assertEqual(record["cache_bytes_before"], 100)
+        self.assertEqual(record["cache_bytes_after"], 200)
+        self.assertEqual(record["hard_cap_seconds"], probe.CAP_SECONDS)
+        self.assertEqual(record["rss_limit_bytes"], probe.RSS_LIMIT)
+        self.assertEqual(record["gtt_limit_bytes"], probe.GTT_LIMIT)
+        self.assertEqual(record["host_floor_bytes"], probe.HOST_FLOOR)
+        self.assertEqual(record["cgroup"], probe.CGROUP)
+        self.assertEqual(record["kernels_compiled"], 2)
+        self.assertTrue(record["tuner_log_last_entry"].endswith("last line"))
+        self.assertEqual([event["event"] for event in record["events"]],
+                         ["warmup_requested", "warmed"])
+
+    def test_the_long_form_drive_warms_one_session_per_committed_fixture(self):
+        probe = self.load_script("pretune_long_form_drive_probe", "pretune.py")
+        with patch.object(probe, "mem_available", return_value=probe.HOST_FLOOR), \
+                patch.object(probe, "long_form_fixtures", return_value=["a", "b"]), \
+                patch.object(probe, "warm_long_form", side_effect=["completed", "completed"]) as warm:
+            status = probe.main(["--line", "long-form"])
+
+        self.assertEqual(status, 0)
+        self.assertEqual([call.args[0] for call in warm.call_args_list], ["a", "b"])
+
+    def test_the_long_form_drive_stops_at_the_first_incomplete_fixture(self):
+        probe = self.load_script("pretune_long_form_stop_probe", "pretune.py")
+        with patch.object(probe, "mem_available", return_value=probe.HOST_FLOOR), \
+                patch.object(probe, "long_form_fixtures", return_value=["a", "b", "c"]), \
+                patch.object(probe, "warm_long_form", side_effect=["completed", "wall_cap_abort"]) as warm:
+            status = probe.main(["--line", "long-form"])
+
+        self.assertEqual(status, 2)
+        self.assertEqual([call.args[0] for call in warm.call_args_list], ["a", "b"])
 
     def test_autotune_characterization_command_carries_the_constant(self):
         probe = self.load_script("autotune_command_probe", "autotune_characterization.py")
