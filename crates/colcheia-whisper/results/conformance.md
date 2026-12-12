@@ -2286,3 +2286,15 @@ restarted or reconfigured.
   probe, no hang met the 300-second no-progress signature, and no device fault
   or fault signature appeared. One run waited one quiet-predicate interval
   (`timestamped-human`) and then ran; no canary or retry was needed.
+
+## The rule's peak difference in dB (2026-12-12)
+
+Completes "The rule, and what it is derived from" in the "Frontend rule
+re-derived (2026-12-11)" section above; its figures stand unchanged. The two
+peaks read 1.168948 for the six-second passage and 1.472989
+for the thirty-second waveform, and their difference in dB follows from the
+scale: one unit of the normalized log-mel scale is 4 log10-units of mel power
+— the scale is `(log10(mel power) + 4) / 4` over the squared magnitudes (the
+power steps in `make_golden.py` and `frontend.rs`) — so a unit is 40 dB, and
+40 × (1.472989 − 1.168948) = 40 × 0.304041 = 12.2 dB: the six-second passage
+is 12 dB lower at the peak.
