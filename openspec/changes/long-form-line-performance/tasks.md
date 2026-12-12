@@ -61,7 +61,7 @@ here: they enter by the amendment (item 5).
 
 ## 2. The pre-tune tool's long-form drive — host
 
-- [ ] Add the long-form drive to `crates/colcheia-whisper/scripts/pretune.py`: it
+- [x] Add the long-form drive to `crates/colcheia-whisper/scripts/pretune.py`: it
   starts the autotune-on `whisper-rtf` in `long-form-serve` mode with the
   fixture's waveform and detector weights mounted, sends
   `{"operation":"warmup"}` (no batch), and waits for the long-form warmed reply,

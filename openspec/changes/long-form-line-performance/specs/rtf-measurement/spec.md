@@ -60,7 +60,7 @@ with the pre-tune's own record of where it stopped.
 #### Scenario: The pre-tune drives the long-form warm-up under its bounds
 - **WHEN** the pre-tune runs the long-form line
 - **THEN** it drives the long-form service's warm-up under the wall cap, the RSS abort, the GTT-delta abort and the host floor, recording cache size before and after, kernels compiled, peaks and where the log stopped
-- Proved by: the long-form drive in `crates/colcheia-whisper/scripts/pretune.py` (planned; not built)
+- Proved by: the long-form drive in `crates/colcheia-whisper/scripts/pretune.py` (`--line long-form`) and its host tests (`test_the_long_form_drive_warms_one_session_per_committed_fixture`, `test_a_long_form_session_records_the_bounds_cache_and_log_stop`)
 
 #### Scenario: Both pre-tune outcomes are written
 - **WHEN** a fixture's pre-tune completes
