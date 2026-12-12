@@ -538,15 +538,21 @@ class LoaderConstantTests(unittest.TestCase):
 
     def test_fixture_selection_preserves_requested_order(self):
         probe = self.load_script("pretune_fixture_selection_order_probe", "pretune.py")
-        fixtures = ["kokoro-pride-and-prejudice", "librispeech-scarlet-letter"]
+        fixtures = ["librispeech-scarlet-letter", "kokoro-pride-and-prejudice"]
 
         self.assertEqual(probe.select_long_form_fixtures(fixtures), fixtures)
 
     def test_fixture_selection_names_unknown_fixtures_and_committed_sets(self):
         probe = self.load_script("pretune_fixture_selection_unknown_probe", "pretune.py")
 
-        with self.assertRaisesRegex(ValueError, "unknown voice fixture 'missing'.*committed fixtures"):
+        with self.assertRaises(ValueError) as raised:
             probe.select_long_form_fixtures(["missing"])
+
+        message = str(raised.exception)
+        self.assertIn("unknown voice fixture 'missing'", message)
+        self.assertIn("committed fixtures", message)
+        for fixture in sorted(probe.golden_voice.FIXTURES):
+            self.assertIn(fixture, message)
 
     def test_long_form_drive_warms_only_a_named_fixture(self):
         probe = self.load_script("pretune_named_fixture_drive_probe", "pretune.py")
@@ -560,7 +566,7 @@ class LoaderConstantTests(unittest.TestCase):
 
     def test_long_form_drive_warms_repeated_fixtures_in_requested_order(self):
         probe = self.load_script("pretune_repeated_fixture_drive_probe", "pretune.py")
-        fixtures = ["kokoro-pride-and-prejudice", "librispeech-scarlet-letter"]
+        fixtures = ["librispeech-scarlet-letter", "kokoro-pride-and-prejudice"]
         args = ["--line", "long-form"]
         for fixture in fixtures:
             args.extend(["--fixture", fixture])
