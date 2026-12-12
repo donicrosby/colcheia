@@ -49,7 +49,7 @@ context: |
 
   Tooling
   - The OpenSpec CLI is not installed; run it pinned where node exists:
-    npx -y @fission-ai/openspec@2.2.0 <command>
+    npx -y @fission-ai/openspec@2.3.0 <command>
   - scripts/openspec-validate.sh is the one spec gate; it prints openspec: OK
     or fails. uvx --from pre-commit pre-commit run --all-files runs every
     commit-time check in .pre-commit-config.yaml.
