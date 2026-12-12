@@ -1346,3 +1346,223 @@ conformance from its own build of the same engine commit, with the identity,
 the text agreement and the stop reasons unchanged; its candidate total median
 0.418756 s and baseline end-to-end median 0.506703 s sit beside the figures
 above and replace none of them.
+
+## Long-form line on the voice fixtures (2026-12-12)
+
+The long-form line of the long-form-transcription change, run on the three
+committed voice fixtures under the measurement spec: ten warm-up calls per
+arm, five interleaved timed repetitions, the quiet-window predicate, the
+co-tenant snapshots and the runner's memory watchdog. One session per
+fixture, batch 1, autotune off; the engine at commit
+`30a501286637874dfbf74321ec6a72c08576bcd7` (its Rust sources; the runner and
+baseline scripts are the tip's `25e29202f150b93c721d574a68acbb2e76953f45`,
+script-only changes over that commit), the release `whisper-rtf` binary
+sha256 `73134b4c230cdd213e1955a532644adcdfdb8f77e5a884048406b3c7a40859c3`.
+Candidate image
+`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697`,
+its loader-path HIP `7.13.99004` (the image's torch runs on HIP
+`7.13.26183`, a build the engine does not load); the baseline is CTranslate2
+4.8.2 (faster-whisper 1.2.1, torch 2.14.0+rocm10.1.0, HIP `7.16.26385`) in
+`ghcr.io/donicrosby/speakeasy:rocm@sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e`.
+The two arms ran in different containers on one kernel driver and one GPU
+(`gfx1151`). The checkpoint is the turbo snapshot
+`0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf`, `model.safetensors` sha256
+`542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1`; the
+candidate's detector weights are the baseline file
+`silero_vad_v6.onnx`, sha256
+`4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2`. The
+candidate's option set is the library's except the maximum-speech cut:
+threshold 0.5, minimum silence 2000 ms, speech pad 400 ms, no minimum speech
+length, window maximum thirty seconds, decode length the checkpoint's 448.
+Each session's waveform is the fixture's committed audio decoded once by the
+baseline image's own reader into a `(1, N)` little-endian f32 array, mounted
+read-only to both arms and asserted by the candidate against the reference's
+recorded input sha256 (human clip `385b7e86…c8b40c1`, synthesized passage
+`3fbc1d5d…300f133`); the window fixture's committed `waveform_f32.npy`
+matched byte for byte (payload sha256 `4973c701…487a40`).
+
+Which memory watcher ran inside the timed bracket: the runner's `docker
+stats` fallback — the container's host PID is not visible in the worker
+sandbox's `/proc` (verified during a session: the inspected state PID does
+not resolve here), so the watchdog read the container's cgroup memory once a
+second. Every call here finished inside one sample interval, so each
+repetition's `watchdog_peak` cells read zero; an absolute factor under the
+fallback is compared only with figures taken under the same watcher. Each
+service ran under a 12 GiB cgroup with no swap.
+
+### librispeech-scarlet-letter
+
+The human fixture (LibriSpeech clip `1221-135767-0000`, 24.85 s, 397 600
+samples). Run id `run-1797042355-185852`.
+
+**Times.**
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---:|---:|---:|---:|
+| candidate | 0.813344064, 0.810328647, 0.808595935, 0.809279935, 0.802185719 | 0.802186 | 0.809280 | 0.032281 | 0.032567 |
+| baseline | 0.600410614, 0.596485446, 0.603857299, 0.597332088, 0.596051095 | 0.596051 | 0.597332 | 0.023986 | 0.024038 |
+
+The candidate generated 87 ids on every repetition (stop `eos`) in one
+window; the baseline returned 2 segments on every repetition. Its reply
+carries no token count: not measured, never estimated. The candidate's total
+is 1.3548× the baseline's at the median and 1.3458× at the minima — above the
+1.0 line, so the long-form path is 35.5 % slower than the standard on this
+fixture by real-time factor; recorded as that number and as a finding for
+performance work, never a failure of this record and never a reason to re-run.
+
+**Segment texts.** Candidate sha256
+`1db3065dc8bbc58e713d80187f35d285bf75624372c40728c24e52090886492f`, baseline
+sha256 `1db3065dc8bbc58e713d80187f35d285bf75624372c40728c24e52090886492f` —
+equal on this fixture:
+
+- `(0.21, 11.27)` " hester prynne went one day to the mansion of governor
+  bellingham with a pair of gloves which she had fringed and embroidered to
+  his order and which were to be worn on some great occasion of state"
+- `(11.27, 24.85)` " for though the chances of a popular election had caused
+  this former ruler to descend a step or two from the highest rank he still
+  held an honourable and influential place among the colonial magistracy"
+
+The decoders differ — the engine's timestamped greedy loop against
+CTranslate2's search — and no identity is claimed; here the texts happen to
+agree exactly.
+
+### kokoro-pride-and-prejudice
+
+The synthesized fixture (21.54 s, 344 677 samples). Run id
+`run-1797042933-238361`.
+
+**Times.**
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---:|---:|---:|---:|
+| candidate | 0.762565352, 0.766842510, 0.771890101, 0.755871667, 0.756839531 | 0.755872 | 0.762565 | 0.035088 | 0.035398 |
+| baseline | 0.657243150, 0.659633753, 0.661363388, 0.656661388, 0.659510707 | 0.656661 | 0.659511 | 0.030482 | 0.030615 |
+
+The candidate generated 87 ids on every repetition (stop `eos`) in one
+window; the baseline returned 5 segments on every repetition, its token count
+not measured. The candidate's total is 1.1563× the baseline's at the median
+and 1.1511× at the minima — 15.6 % slower by real-time factor, recorded as
+the number and a finding for performance work.
+
+**Segment texts.** Candidate sha256
+`119a7afe4129d4a0b0c183448bfbe9998a5feba79e61112c97935d7c73f8aeb1`, baseline
+sha256 `ff66585a97770777b1e5e59265962ba0064e4587bca34767ab6c15d254ee7b1e`.
+
+Candidate:
+
+- `(0.0, 5.42)` " It is a truth universally acknowledged, that a single man
+  in possession of a good fortune"
+- `(5.42, 7.6)` " must be in want of a wife."
+- `(7.6, 11.9)` " However little known the feelings or views of such a man
+  may be on his first entering"
+- `(11.9, 17.06)` " a neighborhood, this truth is so well fixed in the minds
+  of the surrounding families that"
+- `(17.06, 21.22)` " he is considered as the rightful property of some one or
+  other of their daughters."
+
+Baseline:
+
+- `(0.0, 4.96)` " it is a truth universally acknowledged, that a single man
+  in possession of a good fortune"
+- `(4.96, 10.3)` " must be in want of a wife. However little known the
+  feelings or views of such a man"
+- `(10.3, 15.36)` " may be on his first entering a neighborhood, this truth
+  is so well fixed in the minds of"
+- `(15.36, 20.38)` " the surrounding families that he is considered as the
+  rightful property of some one or other"
+- `(20.38, 21.04)` " of their daughters."
+
+The segment boundaries differ throughout — the engine's timestamp-token grid
+against the library's own — and no identity is claimed.
+
+### librispeech-scarlet-letter-window
+
+The window cut (6.0 s, 96 000 samples). Run id `run-1797043077-263410`.
+
+**Times.**
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---:|---:|---:|---:|
+| candidate | 0.351073718, 0.354310142, 0.355199789, 0.357920146, 0.355809469 | 0.351074 | 0.355200 | 0.058512 | 0.059200 |
+| baseline | 0.344034585, 0.347160590, 0.342936489, 0.343127432, 0.343210231 | 0.342936 | 0.343210 | 0.057156 | 0.057202 |
+
+The candidate generated 25 ids on every repetition (stop `eos`) in one
+window; the baseline returned 1 segment on every repetition, its token count
+not measured. The candidate's total is 1.0349× the baseline's at the median
+and 1.0237× at the minima — 3.5 % slower by real-time factor, the smallest of
+the three and still above the line.
+
+**Segment texts.** Candidate sha256
+`4195703107a10d410f9ebeaffed446a93dcab5a405c584e0b60f5dbfb085863d`, baseline
+sha256 `dac1c07c33044dbd2eddf679c11565eaf2402b6734ba37d250e7a1eb55daac25`.
+
+- candidate `(0.0, 6.0)`: " and embroidered to his order, and which were to
+  be worn on some great occasion of state, for the"
+- baseline `(0.0, 4.9)`: " and embroidered to his order, and which were to be
+  worn on some great occasion of state."
+
+The engine's decode carries the next words ("for the") and the full window;
+the baseline's stops earlier. No identity is claimed.
+
+### The quiet window and the co-tenants
+
+Every one of the thirty snapshots the runner took beside the repetitions
+reads the quiet predicate true, with no co-tenant CPU violation. Read from
+the sessions' own snapshots: the human session held box-wide GTT at
+20 593 037 312 bytes (19.18 GiB) and VRAM at 368 353 280 bytes, the other two
+at 18 454 355 968 bytes (17.19 GiB) and 353 185 792–353 193 984 bytes; host
+`MemAvailable` ranged 91 351 109 632 to 93 187 190 784 bytes (85.08–86.79
+GiB); the GPU clock held 2 894–2 900 MHz and the host load average
+1.13–2.56; `gpu_busy_percent` read 100 in every snapshot (a resident HIP
+context holds it there; recorded, never gated). No live container was
+stopped, restarted or reconfigured.
+
+The first attempt at the synthesized passage (run id
+`run-1797042579-219365`) did not complete: its candidate service was stopped
+by the runner's memory watchdog during the second measurement, the shipped
+report naming only `exited with code 137 after 38.9s` because the watchdog's
+reason was not printed on that path; that session's raw record is kept whole
+with the evidence. The fixture was run once more as a new session — the
+`run-1797042933-238361` above — after the runner was made to name the
+watchdog's reason when it stops a call, and that session completed all five
+repetitions.
+
+**Peaks.** The watchdog's per-repetition peak cells read zero on every
+session: with the `docker stats` fallback sampling once a second and every
+timed call finishing in under a second, no sample landed inside a call, so a
+process peak at finer granularity than one second is not measured here. No
+completed session stepped its 12 GiB cgroup and none was aborted by the
+watchdog.
+
+### Not measured (long-form line)
+
+- The baseline's generated-token counts: its reply carries segment records
+  only, written as not measured, never estimated.
+- Process RSS and GTT peaks at a finer granularity than the watchdog's
+  one-second sample: every call finished inside one sample.
+- The first synthesized-passage attempt's stop reason beyond the exit code:
+  the runner then in use reported the exit only; its raw record stands.
+- The candidate's encoder time and decoder time separately inside the
+  long-form composition — the line times the whole call — and the detector's
+  device cost inside it.
+- The autotune-on long-form line: the build is autotune off, as every
+  conformance number is.
+
+### Deviations (long-form line)
+
+- The baseline arm's waveform read passed the runner's `(1, N)` `.npy` path to
+  faster-whisper's `transcribe`, which decodes a path through an audio
+  demuxer and refused the raw array file at the first warm-up; the arm now
+  loads the samples and hands them to the call (commit `e0e703a`), with the
+  host stand-in refusing a path. The refusal is recorded in the evidence as
+  the first session's raw record.
+- The runner now names the memory watchdog's reason when it stops a call
+  (commit `25e2920`); the first synthesized-passage attempt predates it.
+- The first synthesized-passage session stopped in its second repetition and
+  the fixture was run once more as a new session; the record's figures come
+  from one whole session per fixture.
+- The memory watcher inside the bracket is the `docker stats` fallback (the
+  host PID is not visible in the sandbox), so these absolute factors are
+  comparable only with figures taken under the same watcher.
+- The baseline image is pinned by tag in the runner's setup record; the tag
+  resolves to the digest named above, read before the sessions.
