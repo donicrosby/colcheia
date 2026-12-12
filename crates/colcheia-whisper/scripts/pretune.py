@@ -30,6 +30,10 @@ Environment (the measured RTF runner's variables, plus the two caps):
 - ``WHISPER_GPU_GID``           host group that owns ``/dev/kfd`` and ``/dev/dri``
 - ``WHISPER_IMAGE``             candidate image (default: the pinned ROCm image)
 - ``WHISPER_GPU_SYSFS``         amdgpu sysfs directory (default ``card1/device``)
+- ``WHISPER_DETECTOR_WEIGHTS_HOST``
+                                host detector weights file, mounted at
+                                ``/detector.onnx`` and read through
+                                ``VOICE_ACTIVITY_BASELINE_WEIGHTS``
 - ``WHISPER_PRETUNE_BATCHES``   comma-separated batches to warm up (default ``1,16``)
 - ``WHISPER_PRETUNE_CGROUP``    cgroup memory limit, no swap (default ``12g``)
 - ``WHISPER_PRETUNE_CAP_SECONDS`` wall cap per batch (default ``5400``)
