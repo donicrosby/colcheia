@@ -674,7 +674,12 @@ one — its loudest value 1.168948 against the thirty-second waveform's
 against 6.9 % above 0.5 and 58.2 % between −0.5 and 0 on the six-second
 clip's content frames — and both implementations are further from exact on
 it: the standard's P50 moves from 3.953915e-08 to 4.828388e-07 (12.2 times)
-and the engine's from 7.160292e-08 to 1.109577e-06 (15.5 times). The rule
+and the engine's from 7.160292e-08 to 1.109577e-06 (15.5 times). One unit
+of the normalized log-mel scale is 4 log10-units of mel power — the scale is
+`(log10(mel power) + 4) / 4` over the squared magnitudes (the power steps in
+`scripts/make_golden.py` and `src/frontend.rs`) — so a unit is 40 dB, and
+the peaks' 0.304041-unit gap is 40 × (1.472989 − 1.168948) = 12.2 dB: the
+six-second passage is 12 dB lower at the peak. The rule
 therefore reads: the candidate's P50 at most 2.5× the baseline's — above the
 largest ratio the arrays show, 2.36 — and at most 1e-5, 9.0 times the largest
 P50 a float32 frontend measured on content frames and 3.4 times below the

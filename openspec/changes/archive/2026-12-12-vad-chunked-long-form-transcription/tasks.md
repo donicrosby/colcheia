@@ -271,7 +271,7 @@ fixture's bytes are measured when generated, never named before.
 
 ## Close-out — host
 
-- [ ] Sweep the proof markers, validate, run the commit-time checks and
+- [x] Sweep the proof markers, validate, run the commit-time checks and
   archive. Every preceding task clears its own markers; this task verifies
   none remains, runs the store gate and the commit-time checks, archives the
   change through the CLI (`npx -y @fission-ai/openspec@2.2.0 archive
