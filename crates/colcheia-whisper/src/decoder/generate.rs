@@ -185,10 +185,17 @@ where
 /// positions, the prefix included, and returns the whole sequence, the prefix
 /// included, as [`greedy_decode`] does.
 ///
+/// That loop is the reference's timestamped greedy path. When the environment
+/// variable `CONFORM_LOGIT_MARGINS` names a file, each step appends one JSON
+/// line of its logit margins to it (the chosen id and the eight highest ids
+/// before and after the suppression and timestamp rules); unset, nothing is
+/// written and the ids are unchanged.
+///
 /// # Errors
 ///
 /// As [`greedy_decode`], plus an error when the record carries no
-/// `no_timestamps_token_id` (the timestamp range has no start).
+/// `no_timestamps_token_id` (the timestamp range has no start), and the
+/// capture's open or write failure when the diagnostic variable is set.
 pub fn greedy_decode_timestamped(
     decoder: &WhisperDecoder,
     encoder_hidden_states: Tensor<3>,
@@ -230,7 +237,8 @@ pub fn greedy_decode_timestamped_with_length(
     let device = encoder_hidden_states.device();
     let mut cache = KVCache::new(1, &device, &config.model);
     let mut prefix_prefilled = false;
-    greedy_decode_timestamped_with(
+    let mut capture = LogitMarginCapture::from_env()?;
+    greedy_decode_timestamped_captured(
         &prefix,
         max_length,
         config.generation.eos_token_id,
@@ -238,6 +246,7 @@ pub fn greedy_decode_timestamped_with_length(
         &config.generation.begin_suppress_tokens,
         timestamp_begin,
         config.generation.max_initial_timestamp_index,
+        capture.as_mut(),
         |input_token| {
             if !prefix_prefilled {
                 for token in prefix.iter().take(prefix.len() - 1) {
@@ -269,12 +278,116 @@ pub fn greedy_decode_timestamped_with_length(
     )
 }
 
+/// How many leading logits the margin capture keeps per step.
+const LOGIT_MARGIN_DEPTH: usize = 8;
+
+/// An inert, opt-in capture of one step's logits for boundary diagnostics.
+///
+/// When the environment variable `CONFORM_LOGIT_MARGINS` names a file, each
+/// timestamped decode appends one JSON line per generated step: the step index
+/// counted after the prefix, the chosen id, and the eight highest ids with
+/// their logits, both as argmax sees them (after the suppression lists and the
+/// timestamp rules) and as they were read back. Unset, no line is written and
+/// the loop's ids and allocations are unchanged.
+struct LogitMarginCapture {
+    file: std::fs::File,
+}
+
+impl LogitMarginCapture {
+    /// Open the capture at `path`, appending to whatever the file holds.
+    fn open(path: &std::path::Path) -> Result<Self, String> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|error| {
+                format!("open the logit-margin capture {}: {error}", path.display())
+            })?;
+        Ok(Self { file })
+    }
+
+    /// Open the capture when `CONFORM_LOGIT_MARGINS` names a file.
+    fn from_env() -> Result<Option<Self>, String> {
+        let Some(path) = std::env::var_os("CONFORM_LOGIT_MARGINS") else {
+            return Ok(None);
+        };
+        Self::open(std::path::Path::new(&path)).map(Some)
+    }
+
+    /// Append one step's line. Nothing is buffered: the line reaches the file
+    /// before the next step runs, so a stopped decode leaves its lines behind.
+    fn append(
+        &mut self,
+        step: usize,
+        chosen: u32,
+        processed: &[(u32, f32)],
+        raw: &[(u32, f32)],
+    ) -> Result<(), String> {
+        use std::fmt::Write as _;
+        use std::io::Write as _;
+
+        let mut line = String::with_capacity(48 + 24 * (processed.len() + raw.len()));
+        write!(
+            line,
+            "{{\"step\":{step},\"chosen\":{chosen},\"processed\":["
+        )
+        .map_err(|error| error.to_string())?;
+        append_entries(&mut line, processed)?;
+        line.push_str("],\"raw\":[");
+        append_entries(&mut line, raw)?;
+        line.push_str("]}");
+        writeln!(self.file, "{line}")
+            .map_err(|error| format!("write the logit-margin capture: {error}"))
+    }
+}
+
+/// Append `{"id":…,"logit":…}` entries, comma separated.
+fn append_entries(line: &mut String, entries: &[(u32, f32)]) -> Result<(), String> {
+    use std::fmt::Write as _;
+
+    for (position, (id, logit)) in entries.iter().enumerate() {
+        if position > 0 {
+            line.push(',');
+        }
+        write!(line, "{{\"id\":{id},\"logit\":{logit}}}").map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// The `count` highest finite logits with their token ids, ties to the lower
+/// id, in the order [`leading_candidates`] uses.
+fn top_logits(logits: &[f32], count: usize) -> Vec<(u32, f32)> {
+    let mut leading: Vec<(u32, f32)> = Vec::with_capacity(count);
+    for (index, &value) in logits.iter().enumerate() {
+        let Ok(token) = u32::try_from(index) else {
+            break;
+        };
+        if !value.is_finite() {
+            continue;
+        }
+        let position = leading
+            .iter()
+            .position(|&(best_token, best_value)| {
+                value > best_value || (value == best_value && token < best_token)
+            })
+            .unwrap_or(leading.len());
+        if position < count {
+            leading.insert(position, (token, value));
+            leading.truncate(count);
+        }
+    }
+    leading
+}
+
 /// Drive the timestamped loop over a step-scoring seam.
 ///
 /// `score_next` returns the step's read-back logits — exactly one call per
 /// generated position — and the suppression lists and the six rules run on
 /// that same tensor. Ties select the lower token id, as [`argmax_suppressed`]
-/// does for the production loop.
+/// does for the production loop. This seam installs no capture: the
+/// diagnostic is the environment-driven entry points' alone, and the seam
+/// itself exists for this module's tests.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn greedy_decode_timestamped_with<F>(
     forced_prefix: &[u32],
@@ -284,6 +397,40 @@ fn greedy_decode_timestamped_with<F>(
     begin_suppress_tokens: &[u32],
     timestamp_begin: u32,
     max_initial_timestamp_index: Option<u32>,
+    score_next: F,
+) -> Result<Vec<u32>, String>
+where
+    F: FnMut(u32) -> Result<Vec<f32>, String>,
+{
+    greedy_decode_timestamped_captured(
+        forced_prefix,
+        max_length,
+        eos_token,
+        suppress_tokens,
+        begin_suppress_tokens,
+        timestamp_begin,
+        max_initial_timestamp_index,
+        None,
+        score_next,
+    )
+}
+
+/// [`greedy_decode_timestamped_with`] with an optional step capture.
+///
+/// With `capture` set, each step appends one line before the chosen id is
+/// pushed: the step index counted after the prefix, the chosen id and the two
+/// top-eight lists. With it unset, the loop copies nothing beyond what the
+/// step already reads back.
+#[allow(clippy::too_many_arguments)]
+fn greedy_decode_timestamped_captured<F>(
+    forced_prefix: &[u32],
+    max_length: usize,
+    eos_token: u32,
+    suppress_tokens: &[u32],
+    begin_suppress_tokens: &[u32],
+    timestamp_begin: u32,
+    max_initial_timestamp_index: Option<u32>,
+    mut capture: Option<&mut LogitMarginCapture>,
     mut score_next: F,
 ) -> Result<Vec<u32>, String>
 where
@@ -298,6 +445,7 @@ where
         let input_token = *tokens
             .last()
             .ok_or("forced decoder prefix must not be empty")?;
+        let step = tokens.len() - forced_prefix.len();
         let mut logits = score_next(input_token)?;
         if logits.len() <= timestamp_begin as usize {
             return Err(format!(
@@ -305,6 +453,9 @@ where
                 logits.len()
             ));
         }
+        let raw_top = capture
+            .as_ref()
+            .map(|_| top_logits(&logits, LOGIT_MARGIN_DEPTH));
         let first_position = tokens.len() == forced_prefix.len();
         apply_suppression_lists(
             &mut logits,
@@ -320,6 +471,15 @@ where
             max_initial_timestamp_index,
         );
         let next_token = argmax_suppressed(&logits, &[], &[])?;
+        if let Some(capture) = capture.as_deref_mut() {
+            let processed = top_logits(&logits, LOGIT_MARGIN_DEPTH);
+            capture.append(
+                step,
+                next_token,
+                &processed,
+                raw_top.as_deref().unwrap_or(&[]),
+            )?;
+        }
         tokens.push(next_token);
         if next_token == eos_token {
             break;
@@ -951,8 +1111,8 @@ mod tests {
 
     use super::{
         beam_candidates, beam_decode, beam_decode_with, build_timestamped_segments,
-        greedy_decode_timestamped_with, greedy_decode_with, greedy_decode_with_length,
-        leading_candidates, suppression_mask,
+        greedy_decode_timestamped_captured, greedy_decode_timestamped_with, greedy_decode_with,
+        greedy_decode_with_length, leading_candidates, suppression_mask, LogitMarginCapture,
     };
     use crate::config::{WhisperCheckpointConfig, WhisperGenerationConfig};
     use crate::decoder::whisper_tokenizer;
@@ -1691,6 +1851,103 @@ mod tests {
             &[50_365, 1_000],
             "the first timestamp, then text enforced by the pair rule"
         );
+    }
+
+    /// The logit-margin capture is inert unless it is installed: an unset
+    /// variable opens no file, the loop with no capture returns the ids it
+    /// always returns and writes nothing, and an installed capture appends one
+    /// JSON line per step with the chosen id and both top-eight lists without
+    /// moving a single id.
+    #[test]
+    fn the_logit_margin_capture_is_inert_unless_set() {
+        std::env::remove_var("CONFORM_LOGIT_MARGINS");
+        assert!(
+            LogitMarginCapture::from_env()
+                .expect("an unset capture reads no file")
+                .is_none(),
+            "no capture is opened while the variable is unset"
+        );
+
+        // Three post-prefix steps on a twenty-token vocabulary whose timestamp
+        // range starts at ten: 15 first; then the text id 4, enforced by the
+        // pair rule; then 17, because rule 3 suppresses 10..=15 and 17 is the
+        // nearest finite timestamp above them.
+        let prefix = [1_u32, 2, 3];
+        let step_logits = |call: usize| -> Vec<f32> {
+            let mut scores = vec![-5.0_f32; 20];
+            match call {
+                0 => {
+                    scores[15] = 5.0;
+                    scores[14] = 4.6;
+                }
+                1 => {
+                    scores[4] = 6.0;
+                    scores[5] = 5.99;
+                }
+                _ => {
+                    scores[17] = 7.0;
+                    scores[18] = 0.5;
+                }
+            }
+            scores
+        };
+        let run = |capture: Option<&mut LogitMarginCapture>| {
+            let mut call = 0usize;
+            greedy_decode_timestamped_captured(&prefix, 6, 2, &[], &[], 10, None, capture, |_| {
+                let scores = step_logits(call);
+                call += 1;
+                Ok(scores)
+            })
+            .expect("the timestamped loop runs")
+        };
+
+        let uncaptured = run(None);
+        assert_eq!(uncaptured, vec![1, 2, 3, 15, 4, 17]);
+
+        let path = std::env::temp_dir().join(format!(
+            "colcheia-logit-margins-{}-{}.jsonl",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("the clock reads")
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut capture = Some(LogitMarginCapture::open(&path).expect("the capture opens"));
+        let captured = run(capture.as_mut());
+        assert_eq!(captured, uncaptured, "the capture does not move ids");
+
+        let text = std::fs::read_to_string(&path).expect("the capture file exists");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "one line per generated step");
+        let first: serde_json::Value = serde_json::from_str(lines[0]).expect("a JSON line");
+        assert_eq!(first["step"], 0);
+        assert_eq!(first["chosen"], 15);
+        assert_eq!(first["processed"][0]["id"], 15);
+        assert_eq!(first["processed"][0]["logit"], 5.0);
+        assert_eq!(first["raw"][0]["id"], 15);
+        assert_eq!(
+            first["processed"].as_array().expect("an array").len(),
+            super::LOGIT_MARGIN_DEPTH
+        );
+        assert_eq!(
+            first["raw"].as_array().expect("an array").len(),
+            super::LOGIT_MARGIN_DEPTH
+        );
+        let third: serde_json::Value = serde_json::from_str(lines[2]).expect("a JSON line");
+        assert_eq!(third["step"], 2);
+        assert_eq!(third["chosen"], 17);
+        let _ = std::fs::remove_file(&path);
+
+        // The variable path opens the file it names.
+        std::env::set_var("CONFORM_LOGIT_MARGINS", &path);
+        let from_env = LogitMarginCapture::from_env()
+            .expect("the named capture opens")
+            .expect("the variable installs a capture");
+        drop(from_env);
+        std::env::remove_var("CONFORM_LOGIT_MARGINS");
+        assert!(path.exists(), "the named file is created");
+        let _ = std::fs::remove_file(&path);
     }
 
     /// The first generated position is a timestamp at most

@@ -278,6 +278,9 @@ pub struct TranscribedWindow {
     /// The decode's ids after the forced prefix, the end token included when
     /// emitted.
     pub ids: Vec<u32>,
+    /// The window's segments at their window-relative times, before the
+    /// silence map: the timeline the per-window conformance oracle carries.
+    pub window_segments: Vec<TranscribedSegment>,
     /// The window's segments with their times restored to recording time.
     pub segments: Vec<TranscribedSegment>,
 }
@@ -371,8 +374,9 @@ pub fn transcribe_long_form_windows(
 ///
 /// `score_recording` receives the whole recording and returns one speech
 /// probability per padded frame; `decode_window` receives a window's log-mel
-/// `(1, 128, 3000)`, the three-token timestamped prefix and the decode's total
-/// length bound, and returns the window's decoded ids, the prefix included.
+/// `(1, 128, 3000)` in F16 — the dtype the encoder's contract states — the
+/// three-token timestamped prefix and the decode's total length bound, and
+/// returns the window's decoded ids, the prefix included.
 /// The host tests drive this composition with stubbed pieces; the real entry
 /// point ([`transcribe_long_form`]) supplies the detector and the
 /// encoder-plus-timestamped-loop decode.
@@ -465,8 +469,12 @@ where
             TensorData::new(audio, [1, count]),
             (&device, burn::tensor::DType::F32),
         );
+        // The encoder's contract is an F16 log-mel, and its stem narrows each
+        // convolution to the input dtype, so an F32 mel would meet the F16
+        // parameters at the first LayerNorm; `forward` is `log_mel_f32` plus
+        // that boundary cast, whatever the device's default float dtype is.
         let mel = frontend
-            .log_mel_f32(window)
+            .forward(window)
             .map_err(|error| LongFormError::Frontend(error.to_string()))?;
         let ids = decode_window(&mel, &prefix, max_length)?;
         let decoded = ids.strip_prefix(prefix.as_slice()).ok_or_else(|| {
@@ -479,22 +487,29 @@ where
         if generated.last() == Some(&config.generation.eos_token_id) {
             generated.pop();
         }
-        let window_segments = build_timestamped_segments(
+        let window_segments: Vec<TranscribedSegment> = build_timestamped_segments(
             &generated,
             timestamp_begin,
             TIME_PRECISION,
             WINDOW_TIMESTAMP_UNITS,
             &tokenizer,
         )
-        .map_err(LongFormError::Decode)?;
+        .map_err(LongFormError::Decode)?
+        .iter()
+        .map(|segment| TranscribedSegment {
+            start: segment.start,
+            end: segment.end,
+            text: segment.text.clone(),
+        })
+        .collect();
 
         let map = SilenceMap::new(cut, SAMPLING_RATE);
         let segments = window_segments
-            .into_iter()
+            .iter()
             .map(|segment| TranscribedSegment {
                 start: map.original_time(segment.start, None, false),
                 end: map.original_time(segment.end, None, true),
-                text: segment.text,
+                text: segment.text.clone(),
             })
             .collect();
         windows.push(TranscribedWindow {
@@ -502,6 +517,7 @@ where
             chunks: cut.clone(),
             audio_samples: count,
             ids,
+            window_segments,
             segments,
         });
     }
@@ -598,7 +614,8 @@ mod tests {
         max_length: usize,
     }
 
-    /// Read a mel tensor back as f32 values.
+    /// Read a mel tensor back as f32 values; an F16 mel reads as its values
+    /// widened, the readback converting the dtype.
     fn mel_values(mel: &Tensor<3>) -> Vec<f32> {
         mel.clone()
             .into_data()
@@ -612,11 +629,7 @@ mod tests {
             TensorData::new(audio, [1, count]),
             (&Device::flex(), burn::tensor::DType::F32),
         );
-        mel_values(
-            &frontend
-                .log_mel_f32(tensor)
-                .expect("the expected window runs"),
-        )
+        mel_values(&frontend.forward(tensor).expect("the expected window runs"))
     }
 
     /// The composition on stubbed pieces: one window built from both chunks,
@@ -684,6 +697,105 @@ mod tests {
                     text: " 't".to_owned(),
                 },
             ]
+        );
+    }
+
+    /// The window detail keeps the decode's window-relative segments beside
+    /// the restored ones: on the two-chunk recording the decode's 2.0 is
+    /// restored to 3.25 by the 1.248 s of silence before its second chunk.
+    ///
+    /// Arithmetic as [`composition_on_stubbed_pieces`]: window-relative
+    /// 0.0-2.0 and 2.0-4.0; the silence before the second chunk is
+    /// 27392 − 7424 = 19968 samples = 1.248 s.
+    #[test]
+    fn the_window_keeps_its_window_relative_segments_beside_the_restored_ones() {
+        let config = config();
+        let frontend = frontend();
+        let samples = two_chunk_recording();
+        let windows = transcribe_long_form_with_windows(
+            &samples,
+            &config,
+            &frontend,
+            LongFormOptions::default(),
+            |samples| Ok(two_chunk_probabilities(samples)),
+            |_mel, prefix, _max_length| {
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+        )
+        .expect("the composition runs");
+
+        assert_eq!(windows.len(), 1, "one window");
+        assert_eq!(
+            windows[0].window_segments,
+            vec![
+                TranscribedSegment {
+                    start: 0.0,
+                    end: 2.0,
+                    text: "Hello world".to_owned(),
+                },
+                TranscribedSegment {
+                    start: 2.0,
+                    end: 4.0,
+                    text: " 't".to_owned(),
+                },
+            ],
+            "the window-relative times are the decode's, before the silence map"
+        );
+        assert_eq!(
+            windows[0].segments,
+            vec![
+                TranscribedSegment {
+                    start: 0.0,
+                    end: 3.25,
+                    text: "Hello world".to_owned(),
+                },
+                TranscribedSegment {
+                    start: 3.25,
+                    end: 5.25,
+                    text: " 't".to_owned(),
+                },
+            ],
+            "the restored times carry the second chunk's silence"
+        );
+    }
+
+    /// The composition hands the encoder the log-mel at the dtype the
+    /// encoder's contract states: `decode_window` receives an F16 tensor, the
+    /// boundary the frontend's own `forward` applies, whatever the device's
+    /// default float dtype is.
+    ///
+    /// The encoder accepts an F16 log-mel (the whisper-encoder spec's
+    /// requirement) and narrows each stem convolution to its input dtype, so
+    /// an F32 mel would stay F32 into the block loop and meet the encoder's
+    /// F16 parameters at the first LayerNorm it reaches.
+    #[test]
+    fn the_window_reaches_the_encoder_in_the_dtype_its_contract_states() {
+        let config = config();
+        let frontend = frontend();
+        let samples = two_chunk_recording();
+        let mut dtypes: Vec<burn::tensor::DType> = Vec::new();
+
+        transcribe_long_form_with(
+            &samples,
+            &config,
+            &frontend,
+            LongFormOptions::default(),
+            |samples| Ok(two_chunk_probabilities(samples)),
+            |mel, prefix, _max_length| {
+                dtypes.push(mel.dtype());
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+        )
+        .expect("the composition runs");
+
+        assert_eq!(
+            dtypes,
+            vec![burn::tensor::DType::F16],
+            "the composition hands each window's mel to the decode at the encoder contract's F16"
         );
     }
 

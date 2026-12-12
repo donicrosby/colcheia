@@ -243,8 +243,15 @@ def serve_long_form(model, waveform, revision):
 
 
 def transcribe_long_form(model, waveform):
-    """One library call: the chunked transcription, materialized inside the clock."""
-    segments, _info = model.transcribe(str(waveform), language="en", vad_filter=True)
+    """One library call: the chunked transcription, materialized inside the clock.
+
+    The runner writes the fixture's waveform as a `(1, N)` little-endian f32
+    `.npy` and mounts it at `WHISPER_LONG_FORM_WAVEFORM`; the library takes a
+    path through an audio demuxer, which a raw array file is not, so the file
+    is loaded here and the samples handed to the call.
+    """
+    audio = np.load(str(waveform)).reshape(-1)
+    segments, _info = model.transcribe(audio, language="en", vad_filter=True)
     return list(segments)
 
 

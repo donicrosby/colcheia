@@ -144,7 +144,7 @@ equal length and exact equality.
   generated and reference lengths, the first differing position, the stop
   reason and the segment comparison
 - Proved by: the decoder-timestamped sub-test in `src/bin/conform.rs` and the
-  device conformance record's timestamped section (planned; not built)
+  device conformance record's timestamped section (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")
 
 #### Scenario: The synthetic set keeps every existing sub-test
 - **WHEN** the timestamped sub-test is added
@@ -171,4 +171,4 @@ SHALL report the padding region's maximum absolute difference.
   NaN or Inf), and reports the padding region's maximum absolute difference
   beside the whole-mel percentiles
 - Proved by: the frontend-short sub-test in `src/bin/conform.rs` and the
-  device conformance record's short-frontend section (planned; not built)
+  device conformance record's short-frontend section (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")

@@ -866,6 +866,13 @@ class Service:
             monitor_stop.set()
             monitor.join(timeout=2)
         if line is None:
+            if monitor_error:
+                # A watchdog kill ends the process before its reply; the
+                # reason it killed must reach the reader, not only the exit.
+                raise RuntimeError(
+                    f"{self.name} was stopped by the memory watchdog during the "
+                    f"{operation} operation: {monitor_error[0]}"
+                )
             raise RuntimeError(self._compose_error(f"during the {operation} operation", cause, started))
         if monitor_error:
             raise RuntimeError("memory watchdog: " + monitor_error[0])

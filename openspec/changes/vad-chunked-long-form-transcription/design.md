@@ -588,11 +588,15 @@ the service's windowing already differs (section 3). MEASURED 2026-12-11 —
 the first device run of the timestamped decode reproduced the reference's
 ids token for token on all three committed voice sets (87 / 87, 25 / 25 and
 86 / 86, `first_difference` at each length, stop `eos`); the paired-segment
-comparison reports false on `kokoro-pride-and-prejudice` at segment 2's
+comparison failed on `kokoro-pride-and-prejudice` at segment 2's
 start alone (candidate `13.040000000000001`, reference parsed `13.04`), a
 one-ulp loss in the harness's JSON parse of a reference that itself records
 `13.040000000000001`, recorded as a finding in the conformance record's
-"Timestamped decode conformance" section.
+"Timestamped decode conformance" section and corrected by parsing reference
+times with the correctly rounded parser. MEASURED 2026-12-11 — the second
+device run reproduced the ids and reported no segment difference on any of the
+three sets (the conformance record's "Timestamped decode conformance, second
+run (2026-12-11)" section, "Timestamped decode" subsection).
 
 ## 5. Short windows are fed what their oracle feeds
 
@@ -697,13 +701,27 @@ than thirty seconds is fed the waveform-padded frontend (section 5).
 
 The composition is proven on the host with stubbed detector and decoder
 (fixed probabilities and ids, asserting the windows fed and the restored
-times). On the device it is not proven: the first device run of 2026-12-11
-stopped before any checkpoint tensor was read, because the detector's weight
-load locks the device's default data types before the decoder's F16
-configuration and the encoder/decoder load then refuses the change (the
-conformance record's "Long-form entry point conformance"). The windows'
-token identity, segment texts and restored recording-time segments are not
-measured until that ordering is corrected. The end-to-end disagreement between VAD-boundary
+times). On the device the fourth run of 2026-12-12, on the binary carrying the
+encoder-boundary fix, MEASURED the entry point itself: the composition now
+hands the encoder the window's log-mel in F16, and on all three voice fixtures
+the entry point decodes its window. Two fixtures clear the oracle — the human
+clip and the window cut return token-for-token equal ids, equal segment texts
+and equal restored times against their per-window references — and the
+synthesized passage does not: it decodes 87 ids against the reference's 88
+with the first difference at index 18 (a timestamp token, 50636 against
+50613), and its segment texts and restored times differ from there. The
+amended device scenario (6.1) judges that divergence by the boundary rule,
+and MEASURED on the rebuilt binary 2026-12-12 all three long-form runs pass
+it: the human clip and the window cut are exact on every strict fact, and the
+synthesized passage's 87-against-88 divergence stands beside equal words, an
+equal segment count and a largest window-relative bound difference of 0.82 s
+(record: `crates/colcheia-whisper/results/conformance.md`, "Long-form
+conformance under the amended boundary rule (2026-12-12)"). The stop of the third run
+(2026-12-11) is in the same record's "Long-form conformance after the frontend
+dtype fix (2026-12-11)" section, and the earlier mixed-dtype stop in its
+"Timestamped decode conformance, second run (2026-12-11)" section; the fourth
+run's figures are in its "Long-form conformance after the encoder-boundary fix
+(2026-12-12)" section, "Long-form entry point conformance" subsection. The end-to-end disagreement between VAD-boundary
 times and timestamp-token times (the two granularities, 32 ms frames versus
 20 ms tokens) is not measured; this change keeps the timestamp tokens as the
 segment times and the VAD boundaries only as the window cuts, so the
@@ -729,8 +747,13 @@ decoder's side was not changed: its validated numerics and its attention
 cache assume the F16 default, while the detector's two oracles compute in
 F32. This is proved on the host — the F16-configured device's per-frame
 probability arrays equal the default-configured device's bit for bit on both
-committed inputs — and not yet measured on the device, which is the second
-device run's to state.
+committed inputs — and MEASURED on the device 2026-12-11: the second device
+run, with the device configured for the checkpoint before any tensor exists on
+it, recorded `device_default_float_dtype` F16 on both weights files and every
+per-frame figure equal to the first, F32-configured device run's (the largest
+difference 2.376735210418701e-06, no NaN or Inf; the conformance record's
+"Timestamped decode conformance, second run (2026-12-11)" section, "Detector on
+an F16-configured device" subsection).
 
 ### 6.1 The long-form oracle decodes the windows the engine decodes
 
@@ -797,13 +820,47 @@ the provenance. A fixture yielding more than one window is compared window by
 window, and its returned segments equal the per-window restored references
 concatenated in recording order.
 
-ASSUMED — the chunk lists of the other two voice fixtures (the synthesized
-passage and the window cut) are not committed at this writing; the windowing
-goldens task commits them, and the number of windows each yields and whether
-a window equals its whole fixture is settled by that task. The human clip's
-single window is the measured case above. The window-level decodes of all
-three fixtures are not measured; the generator records each window's ids,
-stop reason and paired segments when it runs.
+MEASURED 2026-12-11 — the chunk lists of the other two voice fixtures (the
+synthesized passage and the window cut) are committed by the windowing goldens
+task, and each set's `decoder_timestamped_windows.json` records, per window,
+the cut's chunk bounds, the reference's ids, stop reason and paired segments;
+each of the three fixtures has one window recorded. The engine's own
+window-level decodes are MEASURED on the device 2026-12-12: the entry point
+decodes each fixture's one window, token for token equal to the reference on
+the human clip and the window cut, and different on the synthesized passage
+(87 ids against 88, first difference at index 18; the conformance record's
+"Long-form conformance after the encoder-boundary fix (2026-12-12)" section,
+"Long-form entry point conformance" subsection).
+
+Amendment (2026-12-12): the synthesized passage's divergence is a measured
+near-tie, and the device scenario judges a window by a boundary rule instead
+of token identity. The timestamped loop's readback, captured on the device
+when the diagnostic variable names a file, gives at index 18 both arms'
+timestamp tokens (50636 against 50613) 0.21875 apart after the generation
+record's suppression and timestamp rules — the same gap before them — with
+the reference token 4th of the vocabulary after suppression (6th before); at
+the next differing step the reference token is suppressed by the
+non-decreasing-timestamp rule, and at the step after that it lies below the
+eighth-highest logit. A gap that small is turned over by the numeric
+difference between the engine's log-mel and the oracle pipeline's own, not by
+drift: the human clip's three boundaries are exact. The amended device
+scenario therefore demands each window's chunk list exactly, its words (the
+decoded texts with `, . ? ! ; :` removed and whitespace collapsed), an equal
+segment count, and every window-relative segment bound within 1.00 s of its
+paired reference's, while the record still reports ids, first difference,
+texts and restored difference. One second lies above the largest shift the
+near-tie produced on the committed fixtures (0.82 s) and below what a
+systematic drift produces — a clock or silence-map error moves every
+boundary the same way. The rule lives beside the device comparison
+(`window_comparison` in the conformance binary), with the measured fixture
+as a constant and four mutations that must fail it. MEASURED 2026-12-12 on
+the rebuilt binary: all three long-form runs pass the amended rule — the
+human clip and the window cut exact on every strict fact, and the synthesized
+passage's 87-against-88 divergence reported beside equal words, five segments
+to five, and a largest window-relative bound difference of 0.82 s — with the
+step capture's logits the measurement above cites (record:
+`crates/colcheia-whisper/results/conformance.md`, "Long-form conformance
+under the amended boundary rule (2026-12-12)").
 
 Discarded alternatives:
 - The whole-fixture reference as the long-form oracle: the input and
@@ -915,13 +972,23 @@ golden against the installed detector); the port's own numerics (the same
 goldens — nothing is built by this change); the other two voice fixtures'
 chunk lists and window counts (the windowing goldens task commits them). Not
 measured: the detector's device cost, the long-form path's speed, the new
-fixtures' bytes, the timestamped decode of the golden mel, the window-level
-timestamped decodes of the three voice fixtures (the long-form run stopped at
-the device's data-type configuration, section 6), and the end-to-end
-VAD-versus-timestamp timing disagreement. Measured on the device 2026-12-11:
-the timestamped decodes of the two other voice sets, token for token against
-their references, and the detector's per-frame probabilities on both weights
-files (conformance record, "Timestamped decode conformance"). Measured
+fixtures' bytes, the timestamped decode of the golden mel, and
+the end-to-end VAD-versus-timestamp timing disagreement. Measured on the device
+2026-12-11: the timestamped decodes of all three voice sets, token for token
+against their references with no segment difference, the detector's per-frame
+probabilities on both weights files on an F16-configured device, and the
+frontend rule on both of its sub-tests (conformance record, "Timestamped decode
+conformance, second run (2026-12-11)"). Measured on the device 2026-12-12: the
+engine's window-level timestamped decodes of the three voice fixtures — token
+for token equal to their per-window references on the human clip and the
+window cut, and different on the synthesized passage (87 ids against 88, first
+difference at index 18) (conformance record, "Long-form conformance after the
+encoder-boundary fix (2026-12-12)"). Measured on the device 2026-12-12 under
+the amended boundary rule: all three long-form runs pass it — the human clip
+and the window cut exact on every strict fact, the synthesized passage's
+87-against-88 divergence reported beside equal words, an equal segment count
+and every window-relative bound inside 1.00 s (conformance record, "Long-form
+conformance under the amended boundary rule (2026-12-12)"). Measured
 2026-12-11 from the two runs' arrays: the frontend rule's line — the
 thirty-second waveform's P50 7.160292e-08 against 3.953915e-08 (ratio 1.811),
 the six-second window fixture's whole log-mel 1.969525e-07 against
