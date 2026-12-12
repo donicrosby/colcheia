@@ -386,3 +386,10 @@ docker run --rm --network none --memory 8g --memory-swap 8g \
 under the documented cgroup and watchdog with `CUBECL_DEBUG_LOG` set, and
 records where the tuner was when its wall cap fired. Both scripts are
 development tooling and are not part of the crate's shipped dependency set.
+
+The scripts' host suite runs by discovery and needs `numpy` for one module,
+`test_frontend_rule_derivation.py`, which this image's `python3` does not
+carry; run it as
+`uvx --with numpy python -m unittest discover -s crates/colcheia-whisper/scripts/tests`
+(124 tests at this revision). The plain interpreter's error at that module's
+import is the missing dependency, not a failing test.
