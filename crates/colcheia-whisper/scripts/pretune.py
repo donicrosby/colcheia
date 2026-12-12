@@ -441,12 +441,10 @@ def warm_long_form(fixture):
     """One long-form session for one committed fixture, under the same bounds."""
     out = RAW / "long-form" / fixture
     out.mkdir(parents=True, exist_ok=True)
-    waveform = prepare_long_form_waveform(fixture, out)
     detector = detector_weights_path()
-    name = f"colcheia-rtf-pretune-long-form-{fixture}"
     record = session_record({
         "line": "long-form", "fixture": fixture,
-        "waveform": str(waveform), "detector_weights": str(detector),
+        "detector_weights": str(detector),
     })
     available = mem_available()
     record["host_mem_available_at_start"] = available
@@ -458,6 +456,9 @@ def warm_long_form(fixture):
         print(f"long-form {fixture}: host floor not met ({available} < {HOST_FLOOR}); "
               f"summary: {summary_path}")
         return "host_floor_not_met"
+    waveform = prepare_long_form_waveform(fixture, out)
+    record["waveform"] = str(waveform)
+    name = f"colcheia-rtf-pretune-long-form-{fixture}"
     return run_session(
         f"long-form {fixture}", record, name, out,
         long_form_container_command(name, out, waveform, detector),
