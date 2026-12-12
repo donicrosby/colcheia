@@ -50,8 +50,8 @@ restored times, and its transcript with sha256.
   sets' waveform and frontend log-mel stay derived and asserted, not
   committed; the committed frontend mel the decode arms read is
   `mel_input_f16.npy`
-- Proved by: the voice path in `scripts/make_golden.py`; the byte derivation
-  in the design (extension planned; not built)
+- Proved by: the voice path in `scripts/make_golden.py`; the byte derivation in the
+  design
 
 #### Scenario: The window set discriminates beam search from greedy
 - **WHEN** the window set `golden/voice/librispeech-scarlet-letter-window/` is
@@ -74,7 +74,6 @@ restored times, and its transcript with sha256.
   width 2
 - Proved by: `golden/voice/librispeech-scarlet-letter-window/` and
   `golden/PROVENANCE.json`; the numpy comparison of the committed arrays
-  (extension planned; not built)
 
 ## REMOVED Requirements
 
