@@ -32,12 +32,12 @@ instrument SHALL be a seam that does nothing when it is not installed.
 #### Scenario: The boundaries are the composition's own
 - **WHEN** the instrumented pass runs
 - **THEN** it spans the per-call setup, the detector, the windowing, and per window the cut and upload, the frontend, the encoder, the timestamped decode (the cache, the prefix prefill, each step's forward with its readback, and the host's suppression, timestamp rules and argmax), the segment pairing and text, and the silence map; the encoder and the decode loop are told apart inside the one closure
-- Proved by: the instrumented composition (`crates/colcheia-whisper/src/long_form.rs`) and the host boundary test (planned; not built)
+- Proved by: the instrumented composition (`crates/colcheia-whisper/src/long_form.rs`) and the host boundary test `long_form::tests::the_instrumented_path_pins_its_boundaries`
 
 #### Scenario: The boundary count and order are pinned on the host
 - **WHEN** the host boundary test runs the instrumented composition with stubbed pieces
 - **THEN** it pins every boundary's count and order, and an unexpected count is an error; a mutation that drops a boundary event fails the test
-- Proved by: the host boundary test (planned; not built)
+- Proved by: the host boundary test `long_form::tests::the_instrumented_path_pins_its_boundaries`, whose expected sequence covers every boundary and fails when one step span's emission is dropped
 
 #### Scenario: The uninstrumented reply is byte-identical
 - **WHEN** the instrument lands
@@ -60,7 +60,7 @@ with the pre-tune's own record of where it stopped.
 #### Scenario: The pre-tune drives the long-form warm-up under its bounds
 - **WHEN** the pre-tune runs the long-form line
 - **THEN** it drives the long-form service's warm-up under the wall cap, the RSS abort, the GTT-delta abort and the host floor, recording cache size before and after, kernels compiled, peaks and where the log stopped
-- Proved by: the long-form drive in `crates/colcheia-whisper/scripts/pretune.py` (planned; not built)
+- Proved by: the long-form drive in `crates/colcheia-whisper/scripts/pretune.py` (`--line long-form`) and its host tests (`test_the_long_form_drive_warms_one_session_per_committed_fixture`, `test_a_long_form_session_records_the_bounds_cache_and_log_stop`)
 
 #### Scenario: Both pre-tune outcomes are written
 - **WHEN** a fixture's pre-tune completes

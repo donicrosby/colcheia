@@ -249,6 +249,20 @@ roughly two to sixteen minutes each in-process, and a 90-minute attempt
 compiled 37 of them without the tune reaching a decision. The measurement
 record carries the full cost table (`results/rtf.md`, "Pre-tune (autotune on)").
 
+`--line long-form` warms the long-form line instead: it starts the
+autotune-on build in `long-form-serve` once per committed voice fixture, with
+the fixture's waveform and the detector weights mounted, sends the batchless
+`{"operation":"warmup"}` and waits for the long-form
+`{"event":"warmed","calls":10}` reply (that reply names no batch; a batched
+reply is refused; the long-form serve loop's `warmup` arm). A
+fixture's waveform is its committed `waveform_f32.npy` where it has one, and
+otherwise comes from the baseline image's own reader over the committed
+audio, which runs without a device. The bounds are the batch drive's —
+5400 s wall cap, 10 GiB RSS abort, 6 GiB GTT-delta abort, 40 GiB host floor,
+12 GiB cgroup — and each fixture's record carries the cache size before and
+after, the kernels compiled, the peaks and where the log stopped. No
+measurement is taken.
+
 ```sh
 WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
 WHISPER_CACHE_HOST=<persistent cache dir> \
@@ -256,6 +270,15 @@ WHISPER_TARGET_HOST=<cargo target dir with release/whisper-rtf> \
 WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
 WHISPER_PRETUNE_BATCHES=1,16 \
 python3 scripts/pretune.py
+```
+
+```sh
+WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
+WHISPER_CACHE_HOST=<persistent cache dir> \
+WHISPER_TARGET_HOST=<cargo target dir with the autotune-on release/whisper-rtf> \
+WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
+WHISPER_DETECTOR_WEIGHTS_HOST=<detector weights file> \
+python3 scripts/pretune.py --line long-form
 ```
 
 ## Encoder-line RTF
@@ -363,3 +386,10 @@ docker run --rm --network none --memory 8g --memory-swap 8g \
 under the documented cgroup and watchdog with `CUBECL_DEBUG_LOG` set, and
 records where the tuner was when its wall cap fired. Both scripts are
 development tooling and are not part of the crate's shipped dependency set.
+
+The scripts' host suite runs by discovery and needs `numpy` for one module,
+`test_frontend_rule_derivation.py`, which this image's `python3` does not
+carry; run it as
+`uvx --with numpy python -m unittest discover -s crates/colcheia-whisper/scripts/tests`
+(124 tests at this revision). The plain interpreter's error at that module's
+import is the missing dependency, not a failing test.

@@ -11,7 +11,7 @@ here: they enter by the amendment (item 5).
 
 ## 1. The breakdown instrument, the runner's operation and the contract pins — host
 
-- [ ] Build the additive observer seam in the composition
+- [x] Build the additive observer seam in the composition
   (`crates/colcheia-whisper/src/long_form.rs`) and the timestamped loop
   (`crates/colcheia-whisper/src/decoder/generate.rs`): the production entry
   points keep their signatures and pass a no-op observer; new observed entry
@@ -61,7 +61,7 @@ here: they enter by the amendment (item 5).
 
 ## 2. The pre-tune tool's long-form drive — host
 
-- [ ] Add the long-form drive to `crates/colcheia-whisper/scripts/pretune.py`: it
+- [x] Add the long-form drive to `crates/colcheia-whisper/scripts/pretune.py`: it
   starts the autotune-on `whisper-rtf` in `long-form-serve` mode with the
   fixture's waveform and detector weights mounted, sends
   `{"operation":"warmup"}` (no batch), and waits for the long-form warmed reply,

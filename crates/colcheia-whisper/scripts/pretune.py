@@ -7,6 +7,12 @@ throwaway container with the persistent CubeCL cache mounted and the CubeCL
 debug log on, and drives the harness's warm-up path at each batch. Run it once
 per cache before a measurement run; a warm cache is then the normal case.
 
+``--line long-form`` drives the long-form line instead: one ``long-form-serve``
+session per committed voice fixture, from that fixture's waveform and the
+host's detector weights, sending the batchless ``{\"operation\":\"warmup\"}``
+and waiting for ``{\"event\":\"warmed\",\"calls\":10}``. The long-form loop's
+warm-up takes no batch (the long-form serve loop's ``warmup`` arm).
+
 It records the wall time, the log size and line count, the compilation count
 (the ``[END_KERNEL_COMPILATION]`` markers), the cache directory size, the peak
 container RSS and GTT delta, and the co-tenant snapshot. A 10 GiB RSS watchdog,
@@ -24,6 +30,10 @@ Environment (the measured RTF runner's variables, plus the two caps):
 - ``WHISPER_GPU_GID``           host group that owns ``/dev/kfd`` and ``/dev/dri``
 - ``WHISPER_IMAGE``             candidate image (default: the pinned ROCm image)
 - ``WHISPER_GPU_SYSFS``         amdgpu sysfs directory (default ``card1/device``)
+- ``WHISPER_DETECTOR_WEIGHTS_HOST``
+                                host detector weights file, mounted at
+                                ``/detector.onnx`` and read through
+                                ``VOICE_ACTIVITY_BASELINE_WEIGHTS``
 - ``WHISPER_PRETUNE_BATCHES``   comma-separated batches to warm up (default ``1,16``)
 - ``WHISPER_PRETUNE_CGROUP``    cgroup memory limit, no swap (default ``12g``)
 - ``WHISPER_PRETUNE_CAP_SECONDS`` wall cap per batch (default ``5400``)
@@ -34,6 +44,7 @@ The runner writes its evidence under ``crates/colcheia-whisper/results/raw/``
 (ignored); the raw CubeCL debug log is kept beside the JSON summary.
 """
 
+import argparse
 import json
 import os
 import re
@@ -44,6 +55,8 @@ import threading
 import time
 from pathlib import Path
 
+import golden_voice
+import run_rtf_measurement as rtf_measurement
 from rocm_userspace import ROCM_CORE_LIB
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -68,6 +81,8 @@ RSS_LIMIT = 10 * 1024**3
 HOST_FLOOR = 40 * 1024**3
 GPU_TENANTS = ["comfyui", "lemonade-server", "speakeasy", "insanely-fast-whisper-rocm"]
 SAMPLE_SECONDS = 15.0
+READY_SECONDS = 600
+POLL_SECONDS = 1.0
 RAW.mkdir(parents=True, exist_ok=True)
 
 
@@ -171,35 +186,114 @@ def container_command(name, out):
     ]
 
 
+def long_form_container_command(name, out, waveform, detector_weights):
+    """The autotune-on service in its long-form mode, inputs mounted read-only."""
+    return [
+        "docker", "run", "--rm", "-i", "--name", name,
+        "--network", "none",
+        "--device", "/dev/kfd", "--device", "/dev/dri",
+        "--group-add", "video", "--group-add", GPU_GROUP,
+        "--memory", CGROUP, "--memory-swap", CGROUP,
+        "--workdir", "/repo/crates/colcheia-whisper",
+        "-v", f"{CHECKPOINT}:/checkpoint:ro",
+        "-v", f"{ROOT}:/repo:ro",
+        "-v", f"{CACHE}:/cache",
+        "-v", f"{TARGET}:/target:ro",
+        "-v", f"{out}:/out",
+        "-v", f"{waveform}:/waveform.npy:ro",
+        "-v", f"{detector_weights}:/detector.onnx:ro",
+        "-e", "WHISPER_CHECKPOINT=/checkpoint",
+        "-e", "WHISPER_LONG_FORM_WAVEFORM=/waveform.npy",
+        "-e", "VOICE_ACTIVITY_BASELINE_WEIGHTS=/detector.onnx",
+        "-e", "XDG_CACHE_HOME=/cache",
+        "-e", f"LD_LIBRARY_PATH={ROCM_CORE_LIB}",
+        "-e", "CUBECL_DEBUG_LOG=/out/cubecl-autotune.log",
+        IMAGE, "sh", "-c",
+        f"mkdir -p /cache/cubecl && exec timeout -s KILL {CAP_SECONDS + 120} {BINARY} long-form-serve",
+    ]
+
+
+def detector_weights_path():
+    """The host's detector weights, mounted at the service's variable."""
+    value = os.environ.get("WHISPER_DETECTOR_WEIGHTS_HOST")
+    if not value:
+        raise RuntimeError("set WHISPER_DETECTOR_WEIGHTS_HOST before a long-form pre-tune")
+    return Path(value).resolve()
+
+
+def long_form_warmup_request():
+    return json.dumps({"operation": "warmup"})
+
+
+def long_form_warmed_reply(line):
+    try:
+        reply = json.loads(line)
+    except json.JSONDecodeError:
+        return False
+    if reply.get("event") != "warmed" or reply.get("calls") != 10:
+        return False
+    return "batch" not in reply
+
+
+def long_form_fixtures():
+    """Every committed voice fixture, each warmed in its own session."""
+    return sorted(golden_voice.FIXTURES)
+
+
+def prepare_long_form_waveform(fixture, out, output_path=None):
+    """The fixture's committed waveform, or the baseline reader's decode of it."""
+    fixture_directory = rtf_measurement.resolve_fixture_directory(CRATE, fixture)
+    committed = fixture_directory / golden_voice.WAVEFORM_FILE
+    if committed.is_file():
+        return committed
+    audio = rtf_measurement.fixture_audio(fixture_directory)
+    waveform = Path(output_path or out / "waveform.npy")
+    rtf_measurement.decode_fixture_waveform(fixture_directory, audio, waveform)
+    return waveform
+
+
 def cache_bytes():
     return int(subprocess.run(["du", "-sb", str(CACHE)], text=True, capture_output=True).stdout.split()[0] or 0)
 
 
-def warm_batch(batch):
-    out = RAW / f"batch-{batch}"
+def session_record(identity):
+    """The fields every pre-tune session records, before its container starts."""
+    return {
+        **identity,
+        "image": IMAGE, "binary": BINARY, "cgroup": CGROUP,
+        "hard_cap_seconds": CAP_SECONDS, "rss_limit_bytes": RSS_LIMIT,
+        "gtt_limit_bytes": GTT_LIMIT, "host_floor_bytes": HOST_FLOOR,
+        "cache_bytes_before": cache_bytes(), "samples": [], "events": [],
+        "started_unix": time.time(),
+    }
+
+
+def run_session(label, record, name, out, command, drive):
+    """Run one pre-tune session under the tool's bounds and write its record.
+
+    ``drive`` gets the process, the record, the wall deadline and a callback
+    that starts the monitor; it returns the outcome. The monitor samples the
+    co-tenants, the container RSS and the GTT delta and enforces both
+    watchdogs; the finalizer kills the container, joins the monitor and
+    records the peaks, the cache's growth and where the log stopped.
+    """
+    out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    name = f"colcheia-rtf-pretune-b{batch}"
     log_path = out / "cubecl-autotune.log"
     if log_path.exists():
         log_path.unlink()
     summary_path = out / "pretune.json"
-    record = {
-        "batch": batch, "image": IMAGE, "binary": BINARY, "cgroup": CGROUP,
-        "hard_cap_seconds": CAP_SECONDS, "rss_limit_bytes": RSS_LIMIT,
-        "gtt_limit_bytes": GTT_LIMIT,
-        "cache_bytes_before": cache_bytes(), "samples": [], "events": [],
-        "gpu_at_start": snapshot(name, excluded={name}),
-        "started_unix": time.time(),
-    }
+    record["gpu_at_start"] = snapshot(name, excluded={name})
     summary_path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
     subprocess.run(["docker", "rm", "-f", name], capture_output=True, text=True)
-    process = subprocess.Popen(container_command(name, out), stdin=subprocess.PIPE,
+    process = subprocess.Popen(command, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     deadline = time.monotonic() + CAP_SECONDS
     baseline_gtt = integer(GPU_SYSFS / "mem_info_gtt_used")
     peaks = {"rss_bytes": 0, "gtt_delta_bytes": 0}
     watchdog_abort = {"reason": None}
     stop = threading.Event()
+    monitor_thread = None
 
     def monitor():
         while not stop.wait(SAMPLE_SECONDS):
@@ -225,40 +319,14 @@ def warm_batch(batch):
                 subprocess.run(["docker", "kill", name], capture_output=True, text=True)
                 return
 
+    def start_monitor():
+        nonlocal monitor_thread
+        monitor_thread = threading.Thread(target=monitor, daemon=True)
+        monitor_thread.start()
+
     outcome = "no_ready"
-    monitor_thread = None
     try:
-        ready_deadline = time.monotonic() + 600
-        while time.monotonic() < ready_deadline:
-            line = process.stdout.readline()
-            if not line:
-                break
-            if '"event":"ready"' in line or '"event": "ready"' in line:
-                record["ready_line"] = line.strip()
-                outcome = "unknown"
-                break
-        if outcome == "unknown":
-            monitor_thread = threading.Thread(target=monitor, daemon=True)
-            monitor_thread.start()
-            process.stdin.write(json.dumps({"operation": "warmup", "batch": batch}) + "\n")
-            process.stdin.flush()
-            record["events"].append({"event": "warmup_requested", "batch": batch,
-                                     "t_seconds": round(CAP_SECONDS - (deadline - time.monotonic()), 1)})
-            while time.monotonic() < deadline:
-                ready, _, _ = select.select([process.stdout], [], [], 1.0)
-                if ready:
-                    line = process.stdout.readline()
-                    if not line:
-                        break
-                    if f'"event":"warmed","batch":{batch}' in line or \
-                       f'"event": "warmed", "batch": {batch}' in line:
-                        outcome = "completed"
-                        break
-                if process.poll() is not None:
-                    outcome = "process_exited"
-                    break
-            else:
-                outcome = "wall_cap_abort"
+        outcome = drive(process, record, deadline, start_monitor)
     finally:
         subprocess.run(["docker", "kill", name], capture_output=True, text=True)
         try:
@@ -283,7 +351,7 @@ def warm_batch(batch):
             record["tuner_log_last_entry"] = "\n".join(lines[-3:])
             record["tuner_log_tail"] = lines[-30:]
         summary_path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
-        print(f"batch {batch}: {outcome} in {record['elapsed_seconds']}s; "
+        print(f"{label}: {outcome} in {record['elapsed_seconds']}s; "
               f"kernels compiled: {record.get('kernels_compiled')}; "
               f"cache: {record['cache_bytes_before']} -> {record['cache_bytes_after']} bytes; "
               f"peaks rss={peaks['rss_bytes']} gtt_delta={peaks['gtt_delta_bytes']}")
@@ -291,9 +359,136 @@ def warm_batch(batch):
     return outcome
 
 
-def main():
+def drive_encoder_warmup(process, batch, record, deadline, start_monitor):
+    """The encoder line's warm-up: ready, the batch's request, then its reply."""
+    outcome = "no_ready"
+    ready_deadline = time.monotonic() + READY_SECONDS
+    while time.monotonic() < ready_deadline:
+        line = process.stdout.readline()
+        if not line:
+            break
+        if '"event":"ready"' in line or '"event": "ready"' in line:
+            record["ready_line"] = line.strip()
+            outcome = "unknown"
+            break
+    if outcome != "unknown":
+        return outcome
+    start_monitor()
+    process.stdin.write(json.dumps({"operation": "warmup", "batch": batch}) + "\n")
+    process.stdin.flush()
+    record["events"].append({"event": "warmup_requested", "batch": batch,
+                             "t_seconds": round(CAP_SECONDS - (deadline - time.monotonic()), 1)})
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([process.stdout], [], [], POLL_SECONDS)
+        if ready:
+            line = process.stdout.readline()
+            if not line:
+                break
+            if f'"event":"warmed","batch":{batch}' in line or \
+               f'"event": "warmed", "batch": {batch}' in line:
+                return "completed"
+        if process.poll() is not None:
+            return "process_exited"
+    else:
+        return "wall_cap_abort"
+    return outcome
+
+
+def drive_long_form_warmup(process, record, deadline, start_monitor):
+    """The long-form line's warm-up: ready, the batchless request, its reply."""
+    outcome = "no_ready"
+    ready_deadline = time.monotonic() + READY_SECONDS
+    while time.monotonic() < ready_deadline:
+        line = process.stdout.readline()
+        if not line:
+            break
+        if '"event":"ready"' in line or '"event": "ready"' in line:
+            record["ready_line"] = line.strip()
+            outcome = "unknown"
+            break
+    if outcome != "unknown":
+        return outcome
+    start_monitor()
+    process.stdin.write(long_form_warmup_request() + "\n")
+    process.stdin.flush()
+    record["events"].append({"event": "warmup_requested",
+                             "t_seconds": round(CAP_SECONDS - (deadline - time.monotonic()), 1)})
+    while time.monotonic() < deadline:
+        ready, _, _ = select.select([process.stdout], [], [], POLL_SECONDS)
+        if ready:
+            line = process.stdout.readline()
+            if not line:
+                break
+            if long_form_warmed_reply(line):
+                record["events"].append({"event": "warmed", "calls": 10})
+                return "completed"
+        if process.poll() is not None:
+            return "process_exited"
+    else:
+        return "wall_cap_abort"
+    return outcome
+
+
+def warm_batch(batch):
+    out = RAW / f"batch-{batch}"
+    name = f"colcheia-rtf-pretune-b{batch}"
+    record = session_record({"batch": batch})
+    return run_session(
+        f"batch {batch}", record, name, out, container_command(name, out),
+        lambda process, session, deadline, start_monitor: drive_encoder_warmup(
+            process, batch, session, deadline, start_monitor
+        ),
+    )
+
+
+def warm_long_form(fixture):
+    """One long-form session for one committed fixture, under the same bounds."""
+    out = RAW / "long-form" / fixture
+    out.mkdir(parents=True, exist_ok=True)
+    detector = detector_weights_path()
+    record = session_record({
+        "line": "long-form", "fixture": fixture,
+        "detector_weights": str(detector),
+    })
+    available = mem_available()
+    record["host_mem_available_at_start"] = available
+    if available < HOST_FLOOR:
+        record.update({"outcome": "host_floor_not_met", "ended_unix": time.time(),
+                       "cache_bytes_after": cache_bytes()})
+        summary_path = out / "pretune.json"
+        summary_path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
+        print(f"long-form {fixture}: host floor not met ({available} < {HOST_FLOOR}); "
+              f"summary: {summary_path}")
+        return "host_floor_not_met"
+    waveform = prepare_long_form_waveform(fixture, out)
+    record["waveform"] = str(waveform)
+    name = f"colcheia-rtf-pretune-long-form-{fixture}"
+    return run_session(
+        f"long-form {fixture}", record, name, out,
+        long_form_container_command(name, out, waveform, detector),
+        lambda process, session, deadline, start_monitor: drive_long_form_warmup(
+            process, session, deadline, start_monitor
+        ),
+    )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--line", choices=["encoder", "long-form"], default="encoder",
+                        help="which line's shapes to warm")
+    args = parser.parse_args(argv)
     if mem_available() < HOST_FLOOR:
         raise SystemExit(f"host floor not met: {mem_available()} < {HOST_FLOOR}")
+    if args.line == "long-form":
+        outcomes = {}
+        for fixture in long_form_fixtures():
+            outcomes[fixture] = warm_long_form(fixture)
+            if outcomes[fixture] != "completed":
+                print(f"long-form {fixture} did not complete ({outcomes[fixture]}); "
+                      f"stopping the pre-tune")
+                break
+        print(json.dumps({"line": "long-form", "outcomes": outcomes}, sort_keys=True))
+        return 0 if all(value == "completed" for value in outcomes.values()) else 2
     outcomes = {}
     for batch in BATCHES:
         outcomes[batch] = warm_batch(batch)
