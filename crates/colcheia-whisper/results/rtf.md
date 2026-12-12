@@ -1566,3 +1566,18 @@ watchdog.
   comparable only with figures taken under the same watcher.
 - The baseline image is pinned by tag in the runner's setup record; the tag
   resolves to the digest named above, read before the sessions.
+
+## The first long-form attempt's stop (2026-12-12)
+
+Corrects, by addition, the sentence in "Long-form line on the voice fixtures
+(2026-12-12)" that says the first attempt's candidate service was stopped by
+the runner's memory watchdog. The cause of the stop is not recorded. The
+session log holds one line — the service's exit with code 137 during the
+second measured call — and the runner then in use printed that same line for
+any death inside a call: for the runner's own watchdog, armed at 10 GiB of
+RSS and 6 GiB of GTT growth with its first sample one second into a call, and
+for a kill from outside the runner alike. The watchdog was armed and is the
+runner's own kill path inside a call, but its reason was not captured and no
+reading of it survives — every watchdog cell of both sessions reads zero.
+Nothing the section cites rests on the cause: its figures come from the
+completed session. No figure changes and no earlier line is edited.
