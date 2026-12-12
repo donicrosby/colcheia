@@ -254,8 +254,9 @@ autotune-on build in `long-form-serve` once per committed voice fixture, with
 the fixture's waveform and the detector weights mounted, sends the batchless
 `{"operation":"warmup"}` and waits for the long-form
 `{"event":"warmed","calls":10}` reply (that reply names no batch; a batched
-reply is refused; the long-form serve loop's `warmup` arm). A
-fixture's waveform is its committed `waveform_f32.npy` where it has one, and
+reply is refused; the long-form serve loop's `warmup` arm). A repeated
+`--fixture NAME` warms only the named committed fixtures, in the order given.
+A fixture's waveform is its committed `waveform_f32.npy` where it has one, and
 otherwise comes from the baseline image's own reader over the committed
 audio, which runs without a device. The bounds are the batch drive's —
 5400 s wall cap, 10 GiB RSS abort, 6 GiB GTT-delta abort, 40 GiB host floor,
