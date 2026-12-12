@@ -490,7 +490,8 @@ def main(argv=None):
     parser.add_argument("--line", choices=["encoder", "long-form"], default="encoder",
                         help="which line's shapes to warm")
     parser.add_argument("--fixture", action="append", dest="fixtures",
-                        help="long-form fixture to warm; may be repeated")
+                        help="long-form fixture to warm; may be repeated; "
+                             "with none given, every committed fixture is warmed")
     args = parser.parse_args(argv)
     if args.fixtures and args.line != "long-form":
         parser.error("--fixture is only supported with --line long-form")
