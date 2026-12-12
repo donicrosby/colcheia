@@ -54,6 +54,7 @@ and hop 160, a 480 000-sample input produces 3001 frames before the drop and
   (`crates/colcheia-whisper/src/frontend.rs`)
 
 ### Requirement: Log-mel floor, dynamic range and normalization follow the reference
+
 The frontend SHALL clamp the mel at `1e-10`, take the natural log, reduce the
 maximum over the whole natural-log tensor, scale by `1 / LN_10`, clamp at
 `max / LN_10 − 8.0`, and normalize with `(x + 4.0) / 4.0` into `[0, 1]`. The
@@ -66,7 +67,8 @@ about 1e-45.
   reference with the fp32 extractor as the baseline
 - **THEN** P50, P95, P99 and P100 read 7.1603e-8, 1.9474e-7, 1.0841e-6 and
   1.3887e-6 against the baseline's 3.9539e-8, 1.2334e-7, 3.2565e-7 and
-  3.7797e-7, and the P50 ratio 1.811 passes the 2× line
+  3.7797e-7, and the P50 ratio 1.811 passes the derived line (2.5×, and a P50
+  under 1e-5)
 - Proved by: `crates/colcheia-whisper/results/conformance.md`, "Frontend"
 
 ### Requirement: The window and filterbank are embedded constants
@@ -91,3 +93,30 @@ window's length against the committed `n_fft` (400) at construction.
 - **WHEN** the config carries a preprocessor `n_fft` of 512
 - **THEN** the frontend construction returns an error naming the embedded window length and the configured value
 - Proved by: unit test `n_fft_not_400_is_refused` (host backend, synthetic config)
+
+### Requirement: The frontend pads audio shorter than the configured sample window with zeros
+
+The frontend SHALL zero-pad audio shorter than the preprocessor record's
+n_samples on the right before the STFT, producing the whole log-mel
+including the padding region, and SHALL reject audio longer than n_samples;
+the padding region's log-mel SHALL be the reference's silence floor, which
+tracks the content maximum.
+
+#### Scenario: A six-second waveform yields the whole log-mel
+- **WHEN** a 96 000-sample waveform runs through the frontend with the committed preprocessor record (n_samples 480 000)
+- **THEN** the output is (1, 128, 3000) and its padding region is the constant silence floor the reference's extractor produces for that content, not zero
+- Proved by: a host test on a constructed short waveform and the frontend-short conformance sub-test on the window fixture (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")
+
+#### Scenario: The thirty-second path is unchanged
+- **WHEN** the committed 480 000-sample waveform runs through the padded frontend
+- **THEN** the output is byte-identical to the unpadded pipeline's output on the same input
+- Proved by: the host test `the_thirty_second_path_is_byte_identical_to_the_unpadded_pipeline`
+  in `crates/colcheia-whisper/src/frontend.rs`, pinning both output digests
+  measured at the base commit in two runs of the pinned image.
+
+#### Scenario: Audio longer than the sample window is refused
+- **WHEN** a waveform longer than the preprocessor record's n_samples is fed to the frontend
+- **THEN** an error naming the bound is returned before any STFT runs
+- Proved by: the host test `audio_longer_than_the_sample_window_is_refused` in
+  `crates/colcheia-whisper/src/frontend.rs`, on an over-long constructed
+  waveform.
