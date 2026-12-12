@@ -29,6 +29,9 @@ runner = load_module("run_rtf_measurement", SCRIPTS / "run_rtf_measurement.py")
 BASELINE_PATH = SCRIPTS / "rtf_baseline.py"
 CANDIDATE_READY_PATH = SCRIPTS / "tests" / "candidate_long_form_ready.json"
 CANDIDATE_SAMPLE_PATH = SCRIPTS / "tests" / "candidate_long_form_sample.json"
+CANDIDATE_BREAKDOWN_SAMPLE_PATH = (
+    SCRIPTS / "tests" / "candidate_long_form_breakdown_sample.json"
+)
 
 # The samples `numpy.load` hands the transcription when the stub loads the
 # waveform file; a stand-in no path can be mistaken for.
@@ -239,6 +242,32 @@ class LongFormRunnerTests(unittest.TestCase):
         )
         self.assertEqual(ready["options"]["boundary"]["max_speech_duration_s"], 30)
 
+    def test_the_committed_breakdown_sample_satisfies_the_lines_owed_keys(self):
+        sample = json.loads(
+            CANDIDATE_BREAKDOWN_SAMPLE_PATH.read_text(encoding="utf-8")
+        )
+        runner.require_owed_keys(
+            sample, runner.OWED_CANDIDATE_LONG_FORM_BREAKDOWN_KEYS,
+            "candidate breakdown",
+        )
+        self.assertEqual(sample["event"], "breakdown")
+        data = sample["data"]
+        self.assertIs(data["instrumented"], True)
+        self.assertEqual(data["windows"], 1)
+        total = data["instrumented_total"]["median"]
+        self.assertEqual(len(data["instrumented_total"]["repetitions"]), 5)
+        stages = data["stages"]
+        self.assertEqual(
+            list(stages),
+            ["call_setup", "detector", "windowing", "window_audio", "frontend",
+             "encoder", "decode", "decode_cache", "decode_prefix",
+             "decode_step_device", "decode_step_host", "segments", "silence_map"],
+        )
+        for name, stage in stages.items():
+            self.assertLessEqual(stage["min"], stage["median"], name)
+            self.assertAlmostEqual(stage["share"], stage["median"] / total, msg=name)
+            self.assertEqual(len(stage["repetitions"]), 5, name)
+
     def test_the_lines_owed_key_sets_are_pinned(self):
         self.assertEqual(
             set(runner.OWED_CANDIDATE_LONG_FORM_READY_KEYS),
@@ -248,6 +277,10 @@ class LongFormRunnerTests(unittest.TestCase):
         self.assertEqual(
             set(runner.OWED_CANDIDATE_LONG_FORM_SAMPLE_KEYS),
             {"event", "elapsed_seconds", "windows", "generated", "stop", "segments"},
+        )
+        self.assertEqual(
+            set(runner.OWED_CANDIDATE_LONG_FORM_BREAKDOWN_KEYS),
+            {"event", "data"},
         )
         self.assertEqual(
             set(runner.OWED_BASELINE_READY_LONG_FORM_KEYS),
@@ -286,6 +319,9 @@ class LongFormRunnerTests(unittest.TestCase):
         committed = waveform_npy([0.0] * 32000)
         candidate_ready = json.loads(CANDIDATE_READY_PATH.read_text(encoding="utf-8"))
         candidate_sample = json.loads(CANDIDATE_SAMPLE_PATH.read_text(encoding="utf-8"))
+        candidate_breakdown = json.loads(
+            CANDIDATE_BREAKDOWN_SAMPLE_PATH.read_text(encoding="utf-8")
+        )
         baseline_ready = {
             "event": "ready", "line": "long-form", "language": "en", "vad_filter": True,
             "vad_parameters": None, "ctranslate2": "4.8.2", "faster_whisper": "1.2.1",
@@ -314,6 +350,8 @@ class LongFormRunnerTests(unittest.TestCase):
                 self.calls.append(operation)
                 if operation == "warmup":
                     return {"event": "warmed", "calls": 10}
+                if operation == "breakdown":
+                    return candidate_breakdown
                 sample = dict(candidate_sample if self.candidate else baseline_sample)
                 sample["elapsed_seconds"] = self.times[self.measured]
                 self.measured += 1
@@ -345,11 +383,16 @@ class LongFormRunnerTests(unittest.TestCase):
                 runner.main_long_form("librispeech-scarlet-letter-window")
 
         candidate, baseline = services
-        self.assertEqual(candidate.calls, ["warmup"] + ["measure"] * 5 + ["close"])
+        self.assertEqual(candidate.calls, ["warmup"] + ["measure"] * 5 + ["breakdown", "close"])
         self.assertEqual(baseline.calls, ["warmup"] + ["measure"] * 5 + ["close"])
         self.assertEqual([record["arm"] for record in records
                           if record.get("kind") == "timing"],
                          ["candidate", "baseline"] * 5)
+        breakdown_records = [record for record in records
+                             if record.get("kind") == "breakdown"]
+        self.assertEqual(len(breakdown_records), 1)
+        self.assertEqual(breakdown_records[0]["line"], "long-form")
+        self.assertEqual(breakdown_records[0]["data"], candidate_breakdown["data"])
         setup = records[0]
         self.assertEqual(setup["kind"], "measurement_setup")
         self.assertEqual(setup["warmups"], 10)
@@ -372,6 +415,7 @@ class LongFormRunnerTests(unittest.TestCase):
         self.assertEqual(summary["baseline"]["rtf_median"], 0.35)
         self.assertAlmostEqual(summary["ratio_candidate_over_baseline"], 3.0 / 0.7)
         self.assertEqual(summary["ratio_by_minima"], 2.0)
+        self.assertEqual(summary["breakdown"], candidate_breakdown["data"])
         expected_text_hash = runner.segment_text_sha256(candidate_sample["segments"])
         self.assertEqual(summary["candidate"]["segment_text_sha256"], [expected_text_hash] * 5)
         self.assertEqual(

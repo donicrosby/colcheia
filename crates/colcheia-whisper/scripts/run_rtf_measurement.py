@@ -200,8 +200,9 @@ OWED_BASELINE_DECODE_MEASURE_KEYS = (
 )
 OWED_BASELINE_NOT_MEASURED_KEYS = ("event",)
 
-# The long-form line's replies: the candidate service's ready record and
-# measure sample, and the baseline's ready record and measure sample.
+# The long-form line's replies: the candidate service's ready record,
+# measure sample and breakdown, and the baseline's ready record and measure
+# sample.
 OWED_CANDIDATE_LONG_FORM_READY_KEYS = (
     "event", "device", "userspace", "detector_weights_sha256", "waveform_sha256",
     "options",
@@ -209,6 +210,10 @@ OWED_CANDIDATE_LONG_FORM_READY_KEYS = (
 OWED_CANDIDATE_LONG_FORM_SAMPLE_KEYS = (
     "event", "elapsed_seconds", "windows", "generated", "stop", "segments",
 )
+# The breakdown reply is recorded whole for the record to read: the runner
+# keys nothing inside its data block, so the two fields it takes are pinned
+# and the block's own shape is the writer's contract test's.
+OWED_CANDIDATE_LONG_FORM_BREAKDOWN_KEYS = ("event", "data")
 OWED_BASELINE_READY_LONG_FORM_KEYS = (
     "event", "line", "language", "vad_filter", "vad_parameters",
     "ctranslate2", "faster_whisper", "torch", "hip", "model_snapshot",
@@ -1280,6 +1285,21 @@ def main_long_form(fixture):
             })
             baseline_times.append(b["elapsed_seconds"])
 
+        # The breakdown is its own instrumented pass over the same
+        # composition, recorded beside the uninstrumented timings: the
+        # service runs ten instrumented warm-ups and five repetitions and
+        # syncs at every boundary, so each stage's device time is its own
+        # (`crates/colcheia-whisper/src/bin/rtf.rs`, the long-form serve
+        # loop's `breakdown` operation).
+        candidate_snapshot = snapshot("candidate_breakdown", 1, 1, excluded={CANDIDATE_NAME})
+        breakdown = candidate.call("breakdown", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        require_owed_keys(breakdown, OWED_CANDIDATE_LONG_FORM_BREAKDOWN_KEYS,
+                          "candidate breakdown")
+        append_jsonl({
+            "kind": "breakdown", "line": "long-form", "batch": 1,
+            "data": breakdown["data"], "snapshot": candidate_snapshot,
+        })
+
         baseline_versions = {key: baseline.metadata.get(key)
                              for key in ("ctranslate2", "faster_whisper", "torch", "hip")}
         baseline.close()
@@ -1309,6 +1329,7 @@ def main_long_form(fixture):
             },
             "ratio_candidate_over_baseline": median(candidate_times) / median(baseline_times),
             "ratio_by_minima": min(candidate_times) / min(baseline_times),
+            "breakdown": breakdown["data"],
         }
         (RAW / "long-form-timing-summary.json").write_text(
             json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
