@@ -54,8 +54,8 @@ use colcheia_voice_activity::{
 
 use crate::config::{WhisperCheckpointConfig, WhisperPreprocessorConfig};
 use crate::decoder::{
-    build_timestamped_segments, greedy_decode_timestamped_with_length, WhisperDecoder,
-    WhisperTokenizer,
+    build_timestamped_segments, greedy_decode_timestamped_with_timing_observer,
+    TimestampedDecodeEvent, WhisperDecoder, WhisperTokenizer,
 };
 use crate::encoder::WhisperEncoder;
 use crate::frontend::{FrontendError, WhisperFrontend};
@@ -117,6 +117,81 @@ impl Default for LongFormOptions {
             decode_length: None,
         }
     }
+}
+
+/// One boundary in the long-form composition, reported to an installed
+/// observer.
+///
+/// Each stage opens with its `Start` variant before the work is queued and
+/// closes with the matching `…Complete` when it has returned, so an observer
+/// that synchronizes the device at every event can attribute the interval
+/// between one stage's complete event and the next stage's start to the host.
+/// The composition's stages are the per-call setup, the detector, the
+/// windowing machine, each window's audio cut and upload, its frontend, its
+/// encoder, its decode, its segment pairing and its silence map; the
+/// timestamped loop's own boundaries arrive through
+/// [`LongFormTimingEvent::Decode`]. The encoder and the loop are told apart by
+/// [`LongFormTimingEvent::EncoderStart`] and
+/// [`LongFormTimingEvent::EncoderComplete`] against
+/// [`LongFormTimingEvent::DecodeStart`] and
+/// [`LongFormTimingEvent::DecodeComplete`] inside the observed decode closure.
+///
+/// A stage whose work returns an error ends the composition: no measurement
+/// is taken from a failed pass, and the breakdown's expected boundary count
+/// refuses a short sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LongFormTimingEvent {
+    /// The per-call setup begins: the timestamped prefix, the timestamp range,
+    /// the length bound and its check, and the tokenizer build.
+    CallSetupStart,
+    /// The per-call setup is complete.
+    CallSetupComplete,
+    /// The detector scores the recording.
+    DetectorStart,
+    /// The detector's scoring is complete.
+    DetectorComplete,
+    /// The windowing machine cuts speech chunks and joins window cuts.
+    WindowingStart,
+    /// The windowing machine is complete.
+    WindowingComplete,
+    /// One window's stages begin.
+    WindowStart { index: usize },
+    /// One window's audio cut and its upload begin.
+    WindowAudioStart,
+    /// One window's audio cut and its upload are complete.
+    WindowAudioComplete,
+    /// The frontend's log-mel forward begins.
+    FrontendStart,
+    /// The frontend's log-mel forward is complete.
+    FrontendComplete,
+    /// The encoder forward begins, inside the observed decode closure.
+    EncoderStart,
+    /// The encoder forward is complete.
+    EncoderComplete,
+    /// The timestamped decode loop begins, after the encoder.
+    DecodeStart,
+    /// The timestamped decode loop is complete.
+    DecodeComplete,
+    /// The segment builder's timestamp pairing and text begin.
+    SegmentsStart,
+    /// The segment builder is complete.
+    SegmentsComplete,
+    /// The silence map's construction and time restoration begin.
+    SilenceMapStart,
+    /// The silence map's construction and time restoration are complete.
+    SilenceMapComplete,
+    /// One window's stages are complete.
+    WindowComplete { index: usize },
+    /// One boundary inside the timestamped decode loop.
+    Decode(TimestampedDecodeEvent),
+}
+
+/// Report one long-form boundary to the installed observer.
+fn observe_long_form_event<O>(observer: &std::cell::RefCell<O>, event: LongFormTimingEvent)
+where
+    O: FnMut(LongFormTimingEvent),
+{
+    (observer.borrow_mut())(event);
 }
 
 /// The four pieces the long-form path composes, constructed on one device.
@@ -324,6 +399,34 @@ pub fn transcribe_long_form(
     )?))
 }
 
+/// Transcribe a recording into its recording-time segments and report the
+/// composition's boundaries to an observer.
+///
+/// [`transcribe_long_form`] with an observer installed: the two run the same
+/// composition ([`transcribe_long_form_windows_observed`]) and
+/// this one flattens the windows' segments as [`transcribe_long_form`] does.
+///
+/// # Errors
+///
+/// The errors of [`LongFormError`], as its variants name.
+pub fn transcribe_long_form_observed<O>(
+    detector: &mut VoiceActivityDetector,
+    encoder: &WhisperEncoder,
+    decoder: &WhisperDecoder,
+    frontend: &WhisperFrontend,
+    config: &WhisperCheckpointConfig,
+    samples: &[f32],
+    options: LongFormOptions,
+    observe: O,
+) -> Result<Vec<TranscribedSegment>, LongFormError>
+where
+    O: FnMut(LongFormTimingEvent),
+{
+    Ok(flatten_windows(transcribe_long_form_windows_observed(
+        detector, encoder, decoder, frontend, config, samples, options, observe,
+    )?))
+}
+
 /// Transcribe a recording of any length into its windows' detail.
 ///
 /// This is the one composition: the detector scores the recording
@@ -351,7 +454,54 @@ pub fn transcribe_long_form_windows(
     samples: &[f32],
     options: LongFormOptions,
 ) -> Result<Vec<TranscribedWindow>, LongFormError> {
-    transcribe_long_form_with_windows(
+    transcribe_long_form_windows_observed(
+        detector,
+        encoder,
+        decoder,
+        frontend,
+        config,
+        samples,
+        options,
+        |_| {},
+    )
+}
+
+/// Transcribe a recording into its windows' detail and report the
+/// composition's boundaries to an observer.
+///
+/// This is [`transcribe_long_form_windows`]'s one body with an observer
+/// installed: the production entry point keeps its signature and passes a
+/// no-op observer here, so the instrumented and uninstrumented paths run the
+/// same composition and the same decode closure and cannot drift apart. The
+/// events name the per-call setup, the detector, the windowing machine, each
+/// window's audio cut and upload, its frontend, its encoder, its decode, its
+/// segment pairing and its silence map; the timestamped loop forwards its own
+/// boundaries as [`LongFormTimingEvent::Decode`]. The encoder forward and the
+/// decode loop sit in this entry point's decode closure, between
+/// [`LongFormTimingEvent::EncoderStart`] and
+/// [`LongFormTimingEvent::EncoderComplete`] and between
+/// [`LongFormTimingEvent::DecodeStart`] and
+/// [`LongFormTimingEvent::DecodeComplete`], which is how an observer tells
+/// them apart.
+///
+/// # Errors
+///
+/// The errors of [`LongFormError`], as its variants name.
+pub fn transcribe_long_form_windows_observed<O>(
+    detector: &mut VoiceActivityDetector,
+    encoder: &WhisperEncoder,
+    decoder: &WhisperDecoder,
+    frontend: &WhisperFrontend,
+    config: &WhisperCheckpointConfig,
+    samples: &[f32],
+    options: LongFormOptions,
+    observe: O,
+) -> Result<Vec<TranscribedWindow>, LongFormError>
+where
+    O: FnMut(LongFormTimingEvent),
+{
+    let observer = std::cell::RefCell::new(observe);
+    transcribe_long_form_composed(
         samples,
         config,
         frontend,
@@ -362,10 +512,22 @@ pub fn transcribe_long_form_windows(
                 .map_err(|error| LongFormError::Detector(error.to_string()))
         },
         |mel, _prefix, max_length| {
+            observe_long_form_event(&observer, LongFormTimingEvent::EncoderStart);
             let hidden = encoder.forward(mel.clone());
-            greedy_decode_timestamped_with_length(decoder, hidden, config, max_length)
-                .map_err(LongFormError::Decode)
+            observe_long_form_event(&observer, LongFormTimingEvent::EncoderComplete);
+            observe_long_form_event(&observer, LongFormTimingEvent::DecodeStart);
+            let ids = greedy_decode_timestamped_with_timing_observer(
+                decoder,
+                hidden,
+                config,
+                max_length,
+                |event| observe_long_form_event(&observer, LongFormTimingEvent::Decode(event)),
+            )
+            .map_err(LongFormError::Decode);
+            observe_long_form_event(&observer, LongFormTimingEvent::DecodeComplete);
+            ids
         },
+        &observer,
     )
 }
 
@@ -409,22 +571,58 @@ where
 /// Transcribe a recording through the entry point's composition, returning
 /// each window's detail as [`transcribe_long_form_windows`] does.
 ///
+/// This is the shared body with a no-op observer; the production and observed
+/// entry points both delegate here, so the composition exists once.
+///
 /// # Errors
 ///
 /// The errors of [`LongFormError`], as its variants name.
-#[allow(clippy::too_many_arguments)]
 pub fn transcribe_long_form_with_windows<Score, Decode>(
+    samples: &[f32],
+    config: &WhisperCheckpointConfig,
+    frontend: &WhisperFrontend,
+    options: LongFormOptions,
+    score_recording: Score,
+    decode_window: Decode,
+) -> Result<Vec<TranscribedWindow>, LongFormError>
+where
+    Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
+    Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
+{
+    let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
+    transcribe_long_form_composed(
+        samples,
+        config,
+        frontend,
+        options,
+        score_recording,
+        decode_window,
+        &observer,
+    )
+}
+
+/// The composition's one body, with an observer installed.
+///
+/// The stages report themselves through `observer`: the per-call setup, the
+/// detector's scoring, the windowing machine, each window's audio cut and
+/// upload, its frontend, its decode (which carries the encoder and the
+/// timestamped loop inside it), its segment pairing and its silence map.
+#[allow(clippy::too_many_arguments)]
+fn transcribe_long_form_composed<Score, Decode, O>(
     samples: &[f32],
     config: &WhisperCheckpointConfig,
     frontend: &WhisperFrontend,
     options: LongFormOptions,
     mut score_recording: Score,
     mut decode_window: Decode,
+    observer: &std::cell::RefCell<O>,
 ) -> Result<Vec<TranscribedWindow>, LongFormError>
 where
     Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
     Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
+    O: FnMut(LongFormTimingEvent),
 {
+    observe_long_form_event(observer, LongFormTimingEvent::CallSetupStart);
     let prefix = config
         .generation
         .timestamped_prefix()
@@ -443,8 +641,12 @@ where
         });
     }
     let tokenizer = WhisperTokenizer::from_config(&config.model).map_err(LongFormError::Decode)?;
+    observe_long_form_event(observer, LongFormTimingEvent::CallSetupComplete);
 
+    observe_long_form_event(observer, LongFormTimingEvent::DetectorStart);
     let probabilities = score_recording(samples)?;
+    observe_long_form_event(observer, LongFormTimingEvent::DetectorComplete);
+    observe_long_form_event(observer, LongFormTimingEvent::WindowingStart);
     let chunks = speech_chunks(
         &probabilities,
         samples.len(),
@@ -452,6 +654,7 @@ where
         &options.boundary,
     );
     let cuts = collect_window_cuts(&chunks, SAMPLING_RATE, options.max_window_seconds);
+    observe_long_form_event(observer, LongFormTimingEvent::WindowingComplete);
 
     let device: Device = frontend.mel_filters.device();
     let mut windows: Vec<TranscribedWindow> = Vec::new();
@@ -463,12 +666,16 @@ where
             // empty chunk list.
             continue;
         }
+        observe_long_form_event(observer, LongFormTimingEvent::WindowStart { index });
+        observe_long_form_event(observer, LongFormTimingEvent::WindowAudioStart);
         let audio = concatenate(samples, cut);
         let count = audio.len();
         let window = Tensor::<2>::from_data(
             TensorData::new(audio, [1, count]),
             (&device, burn::tensor::DType::F32),
         );
+        observe_long_form_event(observer, LongFormTimingEvent::WindowAudioComplete);
+        observe_long_form_event(observer, LongFormTimingEvent::FrontendStart);
         // The encoder's contract is an F16 log-mel, and its stem narrows each
         // convolution to the input dtype, so an F32 mel would meet the F16
         // parameters at the first LayerNorm; `forward` is `log_mel_f32` plus
@@ -476,6 +683,7 @@ where
         let mel = frontend
             .forward(window)
             .map_err(|error| LongFormError::Frontend(error.to_string()))?;
+        observe_long_form_event(observer, LongFormTimingEvent::FrontendComplete);
         let ids = decode_window(&mel, &prefix, max_length)?;
         let decoded = ids.strip_prefix(prefix.as_slice()).ok_or_else(|| {
             LongFormError::Decode(
@@ -487,6 +695,7 @@ where
         if generated.last() == Some(&config.generation.eos_token_id) {
             generated.pop();
         }
+        observe_long_form_event(observer, LongFormTimingEvent::SegmentsStart);
         let window_segments: Vec<TranscribedSegment> = build_timestamped_segments(
             &generated,
             timestamp_begin,
@@ -502,7 +711,9 @@ where
             text: segment.text.clone(),
         })
         .collect();
+        observe_long_form_event(observer, LongFormTimingEvent::SegmentsComplete);
 
+        observe_long_form_event(observer, LongFormTimingEvent::SilenceMapStart);
         let map = SilenceMap::new(cut, SAMPLING_RATE);
         let segments = window_segments
             .iter()
@@ -512,6 +723,7 @@ where
                 text: segment.text.clone(),
             })
             .collect();
+        observe_long_form_event(observer, LongFormTimingEvent::SilenceMapComplete);
         windows.push(TranscribedWindow {
             index,
             chunks: cut.clone(),
@@ -520,6 +732,7 @@ where
             window_segments,
             segments,
         });
+        observe_long_form_event(observer, LongFormTimingEvent::WindowComplete { index });
     }
     Ok(windows)
 }
