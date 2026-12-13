@@ -77,7 +77,7 @@ here: they enter by the amendment (item 5).
 
 ## 3. The device measurement — DEVICE
 
-- [ ] DEVICE. Waits for items 1 and 2 to land and for the device to be free (one
+- [x] DEVICE. Waits for items 1 and 2 to land and for the device to be free (one
   container on the GPU at a time), under the design's device discipline: the
   harness's protocol, the probe inside the container, the co-tenant snapshot
   before every repetition, the quiet window, both images by digest and both
