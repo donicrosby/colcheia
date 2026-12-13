@@ -267,6 +267,63 @@ class WatchdogRuleTests(unittest.TestCase):
         self.assertEqual(summary["returncode"], 0)
         self.assertIsNone(summary["abort_reason"])
 
+    def test_probe_aborts_when_host_memory_use_exceeds_the_limit(self):
+        over_limit_memory = {
+            "total_bytes": 128 * GIB,
+            "available_bytes": int(128 * GIB * 0.05),
+            "used_fraction": 0.95,
+        }
+        spawned = []
+        real_popen = subprocess.Popen
+
+        def recording_popen(*args, **kwargs):
+            process = real_popen(*args, **kwargs)
+            spawned.append(process)
+            return process
+
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "probe.jsonl"
+            with patch.object(probe, "read_system_memory", return_value=over_limit_memory), \
+                    patch.object(probe, "read_int", return_value=None), \
+                    patch.object(
+                        probe,
+                        "process_snapshot",
+                        return_value={
+                            "tree_rss_bytes": 2 * GIB,
+                            "compiler_process_count": 0,
+                            "compiler_rss_bytes": 0,
+                            "compiler_processes": [],
+                        },
+                    ), \
+                    patch.object(probe, "SAMPLE_INTERVAL_SECONDS", 0.01), \
+                    patch.object(probe.subprocess, "Popen", side_effect=recording_popen):
+                with self.assertRaises(SystemExit) as raised:
+                    probe.main([
+                        "whisper-memory-probe.py",
+                        str(output),
+                        "--",
+                        sys.executable,
+                        "-c",
+                        "import time; time.sleep(10)",
+                    ])
+            records = [json.loads(line) for line in output.read_text().splitlines()]
+
+        self.assertEqual(raised.exception.code, 124)
+        self.assertEqual(len(spawned), 1)
+        self.assertEqual(spawned[0].returncode, -subprocess.signal.SIGTERM)
+        if spawned[0].stdout is not None:
+            spawned[0].stdout.close()
+        sample = next(record for record in records if record["kind"] == "sample")
+        self.assertEqual(sample["system_mem_used_fraction"], 0.95)
+        self.assertEqual(sample["peak_system_mem_used_fraction"], 0.95)
+        abort = next(record for record in records if record["kind"] == "watchdog_abort")
+        self.assertIn("0.95", abort["reason"])
+        self.assertIn("0.90", abort["reason"])
+        summary = next(record for record in records if record["kind"] == "summary")
+        self.assertEqual(summary["returncode"], 124)
+        self.assertEqual(summary["abort_reason"], abort["reason"])
+        self.assertEqual(summary["peak_system_mem_used_fraction"], 0.95)
+
     def test_probe_kills_child_when_meminfo_fails_after_startup(self):
         initial_memory = {
             "total_bytes": 128 * GIB,

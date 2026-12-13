@@ -554,6 +554,99 @@ class LoaderConstantTests(unittest.TestCase):
         self.assertEqual(len(record["samples"]), 1)
         self.assertEqual(len(killed), 2)
 
+    def test_pretune_session_stops_when_host_memory_use_exceeds_the_limit(self):
+        probe = self.load_script("pretune_session_fraction_trip_probe", "pretune.py")
+        sample = {
+            "container_rss_bytes": 2 * 1024**3,
+            "system_mem_used_fraction": 0.95,
+        }
+        killed = []
+        kill_issued = threading.Event()
+        process = types.SimpleNamespace(
+            wait=lambda timeout=None: 0,
+            kill=lambda: None,
+        )
+
+        def record_run(command, **kwargs):
+            killed.append(command)
+            if command[:2] == ["docker", "kill"]:
+                kill_issued.set()
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            with patch.object(probe, "cache_bytes", side_effect=[100, 200]):
+                record = probe.session_record({"test": True})
+            record["started_unix"] = time.time()
+
+            def drive(_process, _record, _deadline, start_monitor):
+                start_monitor()
+                kill_issued.wait(timeout=2)
+                return "completed"
+
+            with patch.object(probe, "snapshot", return_value={}), \
+                    patch.object(probe, "RAW", out), \
+                    patch.object(probe, "memory_sample", return_value=sample), \
+                    patch.object(probe, "integer", return_value=0), \
+                    patch.object(probe, "cache_bytes", side_effect=[100, 200]), \
+                    patch.object(probe, "SAMPLE_SECONDS", 0.01), \
+                    patch.object(probe.subprocess, "Popen", return_value=process), \
+                    patch.object(probe.subprocess, "run", side_effect=record_run):
+                outcome = probe.run_session("test", record, "stub", out, ["stub"], drive)
+
+        reason = f"system_mem_used_fraction=0.950000 exceeds {probe.MAX_SYSTEM_MEM_USED:.2f}"
+        self.assertEqual(outcome, reason)
+        self.assertEqual(record["watchdog_abort"], reason)
+        self.assertEqual(record["watchdog_peaks"]["system_mem_used_fraction"], 0.95)
+        self.assertEqual(record["watchdog_peaks"]["rss_bytes"], 2 * 1024**3)
+        self.assertEqual(len(record["samples"]), 1)
+        self.assertTrue(any(command[:2] == ["docker", "kill"] for command in killed))
+
+    def test_pretune_session_stops_when_the_host_memory_sample_raises(self):
+        probe = self.load_script("pretune_session_sample_failure_probe", "pretune.py")
+        failure = RuntimeError(
+            "host memory usage sample failed: cannot read host memory information: "
+            "missing MemAvailable"
+        )
+        killed = []
+        kill_issued = threading.Event()
+        process = types.SimpleNamespace(
+            wait=lambda timeout=None: 0,
+            kill=lambda: None,
+        )
+
+        def record_run(command, **kwargs):
+            killed.append(command)
+            if command[:2] == ["docker", "kill"]:
+                kill_issued.set()
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            with patch.object(probe, "cache_bytes", side_effect=[100, 200]):
+                record = probe.session_record({"test": True})
+            record["started_unix"] = time.time()
+
+            def drive(_process, _record, _deadline, start_monitor):
+                start_monitor()
+                kill_issued.wait(timeout=2)
+                return "completed"
+
+            with patch.object(probe, "snapshot", return_value={}), \
+                    patch.object(probe, "RAW", out), \
+                    patch.object(probe, "memory_sample", side_effect=failure), \
+                    patch.object(probe, "integer", return_value=0), \
+                    patch.object(probe, "cache_bytes", side_effect=[100, 200]), \
+                    patch.object(probe, "SAMPLE_SECONDS", 0.01), \
+                    patch.object(probe.subprocess, "Popen", return_value=process), \
+                    patch.object(probe.subprocess, "run", side_effect=record_run):
+                outcome = probe.run_session("test", record, "stub", out, ["stub"], drive)
+
+        self.assertEqual(outcome, str(failure))
+        self.assertEqual(record["watchdog_abort"], str(failure))
+        self.assertEqual(record["samples"], [])
+        self.assertTrue(any(command[:2] == ["docker", "kill"] for command in killed))
+
     def test_pretune_environment_limit_rejects_invalid_values(self):
         for index, value in enumerate(("bad", "", "-0.1", "1.1", "nan")):
             module_name = f"pretune_invalid_limit_{index}"
