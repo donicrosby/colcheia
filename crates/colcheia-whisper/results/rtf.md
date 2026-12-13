@@ -2148,10 +2148,13 @@ binaries built with `cargo build --locked --release -p colcheia-whisper
 --no-default-features --bin whisper-rtf`, the autotune-off build the measurement
 spec requires; the fixed build's feature read-back is `[fft,hip,persistence,std]`
 with autotune absent. The guard's two `whisper-conform` binaries are
-`ec957352…ace8bf` (base sources `9e4dcd5`, whose diff from `f0a3ad4` over
-`crates`, `Cargo.toml` and `Cargo.lock` is the record alone) and
-`3862ce05…2aa485` (fixed sources `6175f47`, the fixed `whisper-rtf` build's
-source).
+`ec95735248b3739b45bc03c014d8a8d822df035fc494401a271ff61dd7ace8bf` (base
+sources `9e4dcd589ad8915c14db82849a31a21cdd63f670`, whose diff from
+`f0a3ad485d93264b8c7e8852bbee2c194906d3f8` over `crates`, `Cargo.toml` and
+`Cargo.lock` is the record alone) and
+`3862ce052889e90568d48b19fc5dcba893b0df93a3634855207d4c1ddb2aa485` (fixed
+sources `6175f4762b7347437177500ad6c6509d37c47ce1`, the fixed `whisper-rtf`
+build's source).
 
 The candidate image is
 `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697`,
