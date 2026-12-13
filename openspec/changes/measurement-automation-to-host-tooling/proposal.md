@@ -31,7 +31,8 @@ keeps the peaks the records carry.
   module under `crates/colcheia-whisper/scripts/tests/` leaves with the scripts it
   loads — by import or by path — and stays otherwise. At this change's base the
   rule names `test_build_facts.py`, `test_host_restoration.py`,
-  `test_long_form_line.py`, `test_quiet_window_gate.py`, `test_run_raw_file.py`,
+  `test_long_form_line.py`, `test_memory_probe_watchdog.py`,
+  `test_quiet_window_gate.py`, `test_run_raw_file.py`,
   `test_service_failure.py` and, in `test_decode_identity.py`, the tests that call
   the runner or load the baseline service; the tests of the shared voice-text rule
   and of the committed candidate samples stay (named in the design). A module
@@ -81,7 +82,7 @@ None.
 
 ## Impact
 
-- Files moved (unchanged bytes): the six scripts and the six host test modules
+- Files moved (unchanged bytes): the six scripts and the seven host test modules
   above. Each moved file's sha256 in the repository before the move and in the
   destination after is recorded in the destination README's provenance table,
   beside its name and byte count. Files edited: `crates/colcheia-whisper/README.md`,

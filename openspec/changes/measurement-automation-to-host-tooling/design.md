@@ -7,7 +7,7 @@ in `openspec/config.yaml`; this design settles where the measurement automation
 lives, what a measurement session mounts once it leaves, which proof lines change
 and from what source, which requirements leave the store, and the order against
 the long-form performance change. Every inventory fact below was read in this
-repository at its main head (`63aa56c`) and is marked VERIFIED; the claim that
+repository at its main head (`93c0b8a`) and is marked VERIFIED; the claim that
 the moved automation still measures is ASSUMED until the proof session runs.
 
 ## Goals / Non-Goals
@@ -28,12 +28,13 @@ the moved automation still measures is ASSUMED until the proof session runs.
 - No new capability; the four capabilities touched keep their requirements except
   the three that state the host's memory guard.
 
-## Facts (VERIFIED, read at main `63aa56c`)
+## Facts (VERIFIED, read at main `93c0b8a`)
 
 - The six scripts and the machine-specific line that marks each:
-  `run_rtf_measurement.py` pins its container image by digest (line 25);
+  `run_rtf_measurement.py` pins its container image by digest (line 26);
   `pretune.py` documents the host group that owns `/dev/kfd` (line 30);
-  `whisper_memory_probe.py` names the live model server's resident GTT (line 22);
+  `whisper_memory_probe.py` defaults its GTT and VRAM counters to one host's card
+  path (lines 34–35);
   `rtf_baseline.py` is started by the runner inside the baseline container;
   `ready_probe.py` runs inside the baseline image against a models volume mounted
   by the README's container command; `rocm_userspace.py` reads the candidate
@@ -43,8 +44,14 @@ the moved automation still measures is ASSUMED until the proof session runs.
   9, performance-gate 3), pre-tune 1 (the requirement body), ready probe 1,
   memory probe 1 (conformance-harness body), userspace reader 0.
   `test_service_failure.py` is named by one rtf-measurement proof line.
-- The host suite collects 140 tests and passes; the README's stated count is 130.
-  The README task re-derives it.
+- The host suite collects 169 tests and passes, and the README states 169. The
+  README task re-derives the count after the split, which removes tests from the
+  suite.
+- The memory guard in the runner, the pre-tune driver and the probe is one rule:
+  a run stops only when the host's memory in use exceeds nine tenths of the
+  system's (or the fraction cannot be read), and every other reading is recorded
+  — the RSS and GTT-delta peaks and `system_mem_used_fraction`. No RSS or
+  GTT-delta budget aborts a run.
 - `import_helpers.py` is imported by the staying test modules
   (`test_frontend_rule_derivation.py`, `test_golden_voice.py`) as well as the
   leaving ones, so it stays. The committed samples (`candidate_*.json`,
@@ -135,17 +142,19 @@ The records keep the peaks they recorded (`watchdog_peak`,
   peaks, the external probe named by role and home, the budget figures gone;
 - the conformance harness's guarded-runs scenario keeps the peaks it recorded;
 - the long-form line's autotune-off condition keeps the cgroup and records its
-  peaks instead of demanding the runner's watchdogs.
+  peaks instead of demanding the runner's watchdogs;
+- the bounded pre-tune keeps its wall cap and what it records: its RSS and
+  GTT-delta aborts and its host floor are the host's guard, so they leave the
+  requirement, and the long-form warm-up scenario's citation of them leaves too.
 
 A scenario that aborts at a budget leaves with its requirement. Scenario titles
 are carried verbatim — a MODIFIED block matches them exactly — so a title that
 names a budget reads as the record's own description of the runs it states.
 
-What stays: the bounded pre-tune's own session bounds (its wall cap, its memory
-abort and its host floor) belong to the requirement that the autotune-on line is
-timed only after a bounded pre-tune, and the pre-tune record states where each
-session stopped. The measured records under `results/` are not edited, so a
-recorded abort or budget figure stays where it was measured.
+What stays: the pre-tune's wall cap belongs to the requirement that the
+autotune-on line is timed only after a bounded pre-tune, and the pre-tune record
+states where each session stopped. The measured records under `results/` are not
+edited, so a recorded abort or budget figure stays where it was measured.
 
 ### Which proof lines change, and the scope rule
 
@@ -219,7 +228,7 @@ first, reads the folded store, and only then archives for real.
 ### The split of test_decode_identity.py
 
 The module loads the shared voice-text helper, the runner and the baseline
-service, and holds 36 tests at main `63aa56c`. A test leaves when its body calls
+service, and holds 42 tests at main `93c0b8a`. A test leaves when its body calls
 the runner or loads the baseline service; a test that only reads a committed
 sample or calls the shared voice-text rule stays. Seven tests stay — they test
 the shared voice-text rule and the committed candidate samples without loading
@@ -231,16 +240,16 @@ the runner or baseline:
 `test_candidate_encoder_sample_feeds_the_encoder_line_reads`,
 `test_candidate_breakdown_reply_feeds_the_breakdown_read`,
 `test_candidate_and_baseline_text_agreement_share_normalization`.
-The other twenty-nine load the runner or the baseline service and leave with the
-automation: all of `DecodeSampleTests`, `TokenIdentityTests` except the one above,
-`FixtureAndProtocolTests`, `BaselineServeReplyTests`, the
-`CandidateSampleReaderTests` diagnostic test, and
-`CoverageRuleTests.test_decode_word_agreement_is_the_shared_function`. The staying
-module drops the runner and baseline imports, the baseline loader and the fakes
-only the leaving tests use, and adjusts its teardown to the modules it still
-loads. The task ends with the module's justification: it tests the shared
-voice-text rule and the committed samples a person regenerates and runs on their
-own system.
+The other thirty-five call the runner or load the baseline service and leave with
+the automation: all of `DecodeSampleTests`, `TokenIdentityTests` except the one
+above, `FixtureAndProtocolTests` (including its six memory-guard tests),
+`BaselineServeReplyTests`, the `CandidateSampleReaderTests` diagnostic test, and
+`CoverageRuleTests.test_decode_word_agreement_is_the_shared_function`. The task
+names all thirty-five. The staying module drops the runner and baseline imports,
+the baseline loader and the fakes only the leaving tests use, and adjusts its
+teardown to the modules it still loads. The task ends with the module's
+justification: it tests the shared voice-text rule and the committed samples a
+person regenerates and runs on their own system.
 
 ### The host-test inventory is a rule, its list evidence at the base
 
@@ -253,14 +262,15 @@ grep -lE 'run_rtf_measurement|rtf_baseline|pretune|ready_probe|whisper_memory_pr
   crates/colcheia-whisper/scripts/tests/test_*.py
 ```
 
-At main `63aa56c` it names six whole modules — `test_build_facts.py`,
-`test_host_restoration.py`, `test_long_form_line.py`, `test_quiet_window_gate.py`,
-`test_run_raw_file.py`, `test_service_failure.py` — and part of a seventh,
+At main `93c0b8a` it names seven whole modules — `test_build_facts.py`,
+`test_host_restoration.py`, `test_long_form_line.py`,
+`test_memory_probe_watchdog.py`, `test_quiet_window_gate.py`,
+`test_run_raw_file.py`, `test_service_failure.py` — and part of an eighth,
 `test_decode_identity.py`, whose split is above. `test_frontend_rule_derivation.py`
 and `test_golden_voice.py` name none of the six and stay, as does
 `import_helpers.py`, which both staying modules import. A module added later is
 covered by the rule, not by this list: one that loads the memory probe leaves
-with it.
+with it, as `test_memory_probe_watchdog.py` does.
 
 Every staying script under `crates/colcheia-whisper/scripts/` was read for imports
 of the leaving six — the golden, fixture and constant generators, the derivation

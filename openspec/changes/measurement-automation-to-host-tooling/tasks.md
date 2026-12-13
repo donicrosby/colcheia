@@ -30,9 +30,10 @@ written into this repository. No item adds a script to the repository.
   directory leaves with the scripts it loads — by import or by path — and stays
   otherwise. Derive the list at your base with
   `grep -lE 'run_rtf_measurement|rtf_baseline|pretune|ready_probe|whisper_memory_probe|rocm_userspace' crates/colcheia-whisper/scripts/tests/test_*.py`;
-  at main `63aa56c` it names `test_build_facts.py`, `test_host_restoration.py`,
-  `test_long_form_line.py`, `test_quiet_window_gate.py`, `test_run_raw_file.py`,
-  `test_service_failure.py` and part of `test_decode_identity.py` (item 2.1). A
+  at main `93c0b8a` it names `test_build_facts.py`, `test_host_restoration.py`,
+  `test_long_form_line.py`, `test_memory_probe_watchdog.py`,
+  `test_quiet_window_gate.py`, `test_run_raw_file.py`, `test_service_failure.py`
+  and part of `test_decode_identity.py` (item 2.1). A
   module added after that base is covered by the rule, not by this list. Record
   each moved module in the destination README's provenance table as item 1.1 does.
   Gate: for each whole module the command names, the `scripts/measure/`
@@ -44,12 +45,12 @@ written into this repository. No item adds a script to the repository.
 ## 2. The staying decode-identity module is split
 
 - [ ] 2.1 Edit `crates/colcheia-whisper/scripts/tests/test_decode_identity.py`:
-  remove the twenty-nine tests that call the runner or load the baseline service
+  remove the thirty-five tests that call the runner or load the baseline service
   and the helpers only they use (the baseline loader, the fakes, the owed-key
   assertion), keep the seven tests named in the design (the shared voice-text
   rule and the committed candidate samples), drop the runner and baseline imports
-  and adjust the module teardown to the modules it still loads. The twenty-nine,
-  by name at main `63aa56c`:
+  and adjust the module teardown to the modules it still loads. The thirty-five,
+  by name at main `93c0b8a`:
   `CoverageRuleTests.test_decode_word_agreement_is_the_shared_function`;
   `DecodeSampleTests.test_candidate_reply_file_produces_timing_sample`,
   `test_candidate_last_token_id_tracks_ids_with_eos_without_eos_and_empty`,
@@ -74,7 +75,13 @@ written into this repository. No item adds a script to the repository.
   `test_baseline_ready_refuses_converted_suppression_drift`,
   `test_first_difference_diagnostic_uses_candidate_leading_pairs`,
   `test_diagnostic_calls_are_distinct_and_follow_timed_samples`,
-  `test_runner_import_creates_nothing_and_reads_no_measurement_environment`;
+  `test_runner_import_creates_nothing_and_reads_no_measurement_environment`,
+  `test_runner_memory_watchdog_records_large_gtt_without_aborting`,
+  `test_runner_memory_watchdog_aborts_over_host_limit`,
+  `test_runner_system_memory_fraction_uses_memtotal_less_memavailable`,
+  `test_runner_system_memory_read_fails_closed`,
+  `test_invalid_runner_memory_fractions_abort`,
+  `test_runner_limit_is_fixed_and_ignores_old_limit_environment`;
   `BaselineServeReplyTests.test_encoder_measure_and_not_measured_reach_the_runners_reads`,
   `test_decode_measure_reaches_the_runners_reads`,
   `test_owed_key_assertion_fails_on_a_dropped_field`,
@@ -82,7 +89,7 @@ written into this repository. No item adds a script to the repository.
   The module keeps its justification: it tests the shared voice-text rule and the
   committed samples a person regenerates and runs on their own system. Gate:
   `uvx --with numpy python -m unittest discover -s crates/colcheia-whisper/scripts/tests`
-  passes; the seven named tests are present and the twenty-nine are gone;
+  passes; the seven named tests are present and the thirty-five are gone;
   `grep -nE 'run_rtf_measurement|rtf_baseline' crates/colcheia-whisper/scripts/tests/test_decode_identity.py`
   prints nothing.
 
@@ -94,7 +101,8 @@ written into this repository. No item adds a script to the repository.
   ready-probe paragraph and command, and the smoke-test command's memory-probe
   line. Keep what a person runs on their own system (the binaries, the build
   commands, the generators). Re-derive the host-suite count from the discovery
-  run at the tip (the base reads 130 while the suite collects 140). Gate:
+  run at the tip: the base states 169 and collects 169, and the split removes
+  tests from the suite. Gate:
   `grep -nE 'run_rtf_measurement|rtf_baseline|pretune\.py|ready_probe|whisper_memory_probe|rocm_userspace' crates/colcheia-whisper/README.md`
   prints no repository path of a leaving script (the automation is named by role
   and home); the README's stated host-suite count equals the discovery run's
@@ -136,8 +144,8 @@ written into this repository. No item adds a script to the repository.
   rehearse this change's archive on a scratch export of main with that change
   archived first and read the folded store — the three removed requirements gone,
   no repository path of the automation in any proof line, and every watchdog and
-  budget hit either the pre-tune's own session bound or a measured record's
-  statement — then archive this change through the CLI (the release
+  budget hit a recorded field name, a scenario title carried verbatim or a
+  measured record's own statement — then archive this change through the CLI (the release
   `scripts/openspec-validate.sh` pins) and re-run the store gate on the archived
   store. Gate: `bash scripts/openspec-validate.sh`
   prints `openspec: OK`; `uvx --from pre-commit pre-commit run --all-files`
