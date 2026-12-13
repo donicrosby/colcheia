@@ -755,7 +755,7 @@ where
             timestamp_begin,
             TIME_PRECISION,
             WINDOW_TIMESTAMP_UNITS,
-            &tokenizer,
+            tokenizer,
         )
         .map_err(LongFormError::Decode)?
         .iter()
