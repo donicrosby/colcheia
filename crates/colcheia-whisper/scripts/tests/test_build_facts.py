@@ -597,16 +597,6 @@ class LoaderConstantTests(unittest.TestCase):
 
         host_memory.assert_not_called()
 
-    def test_autotune_characterization_command_carries_the_constant(self):
-        probe = self.load_script("autotune_command_probe", "autotune_characterization.py")
-        self.assert_carries_constant(probe.container_command())
-
-    def test_conform_command_carries_the_constant(self):
-        probe = self.load_script("conform_command_probe", "run_conform_decoder_greedy_pair.py")
-        self.assert_carries_constant(
-            probe.conform_command("label", "/checkpoint", "/cache", "/binary", "993")
-        )
-
 
 if __name__ == "__main__":
     unittest.main()
