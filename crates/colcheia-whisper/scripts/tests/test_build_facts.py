@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -494,6 +495,64 @@ class LoaderConstantTests(unittest.TestCase):
              patch.object(probe, "system_mem_used_fraction", side_effect=RuntimeError("missing MemAvailable")):
             with self.assertRaisesRegex(RuntimeError, "host memory usage sample failed"):
                 probe.memory_sample("stub", excluded={"stub"})
+
+    def test_pretune_session_aborts_only_on_the_host_memory_fraction(self):
+        probe = self.load_script("pretune_session_watchdog_probe", "pretune.py")
+        sample = {
+            "container_rss_bytes": 99 * 1024**3,
+            "system_mem_used_fraction": 0.5,
+        }
+        checked = threading.Event()
+        killed = []
+        original_watchdog_reason = probe.watchdog_reason
+        process = types.SimpleNamespace(
+            wait=lambda timeout=None: 0,
+            kill=lambda: None,
+        )
+
+        def checked_reason(value):
+            result = original_watchdog_reason(value)
+            checked.set()
+            return result
+
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            with patch.object(probe, "cache_bytes", side_effect=[100, 200]):
+                record = probe.session_record({"test": True})
+            original_memory_sample = probe.memory_sample
+            record["started_unix"] = time.time()
+
+            def checked_sample(*args, **kwargs):
+                return_value = original_memory_sample(*args, **kwargs)
+                checked.set()
+                return {**sample, **return_value}
+
+            def drive(_process, _record, _deadline, start_monitor):
+                start_monitor()
+                self.assertTrue(checked.wait(timeout=2))
+                return "completed"
+
+            with patch.object(probe, "snapshot", return_value={}), \
+                    patch.object(probe, "RAW", out), \
+                    patch.object(probe, "memory_sample", side_effect=checked_sample), \
+                    patch.object(probe, "watchdog_reason", side_effect=checked_reason), \
+                    patch.object(probe, "integer", side_effect=[0, 12 * 1024**3]), \
+                    patch.object(probe, "cache_bytes", side_effect=[100, 200]), \
+                    patch.object(probe, "SAMPLE_SECONDS", 0.01), \
+                    patch.object(probe.subprocess, "Popen", return_value=process), \
+                    patch.object(probe.subprocess, "run", side_effect=lambda command, **kwargs: (
+                        killed.append(command) or subprocess.CompletedProcess(command, 0)
+                    )):
+                outcome = probe.run_session(
+                    "test", record, "stub", out, ["stub"], drive
+                )
+
+        self.assertEqual(outcome, "completed")
+        self.assertIsNone(record["watchdog_abort"])
+        self.assertEqual(record["watchdog_peaks"]["rss_bytes"], 99 * 1024**3)
+        self.assertEqual(record["watchdog_peaks"]["gtt_delta_bytes"], 12 * 1024**3)
+        self.assertEqual(len(record["samples"]), 1)
+        self.assertEqual(len(killed), 2)
 
     def test_pretune_environment_limit_rejects_invalid_values(self):
         for index, value in enumerate(("bad", "", "-0.1", "1.1", "nan")):
