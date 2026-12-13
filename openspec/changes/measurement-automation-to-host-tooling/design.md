@@ -5,9 +5,9 @@
 See proposal.md — Why. The rule for scripts is in the repository's rule file and
 in `openspec/config.yaml`; this design settles where the measurement automation
 lives, what a measurement session mounts once it leaves, which proof lines change
-and from what source, and the order against the long-form performance change.
-Every inventory fact below was read in this repository at its main head
-(`6a09f77`) when this change was authored, and is marked VERIFIED; the claim that
+and from what source, which requirements leave the store, and the order against
+the long-form performance change. Every inventory fact below was read in this
+repository at its main head (`63aa56c`) and is marked VERIFIED; the claim that
 the moved automation still measures is ASSUMED until the proof session runs.
 
 ## Goals / Non-Goals
@@ -16,16 +16,19 @@ the moved automation still measures is ASSUMED until the proof session runs.
 - Move the machine-written measurement automation out of the repository without
   changing a byte of it, and keep it runnable on the measurement host.
 - Correct every spec proof line that names a leaving file so it names the
-  automation by what it is and where it lives, changing nothing else.
+  automation by what it is and where it lives.
+- Leave the measurement host's own operational guard with its tooling: the store
+  keeps the peaks the records carry, not the watchdog's budgets or aborts.
 - Keep the repository's documents true: a person running the crate on their own
   system still finds the generators, the binaries and the host tests they run.
 
 **Non-Goals:**
 - No behaviour change to the automation, the engine, the protocol or the records.
 - No edit to the long-form performance change's documents.
-- No new capability; the four capabilities touched keep their requirements.
+- No new capability; the four capabilities touched keep their requirements except
+  the three that state the host's memory guard.
 
-## Facts (VERIFIED, read at main `6a09f77`)
+## Facts (VERIFIED, read at main `63aa56c`)
 
 - The six scripts and the machine-specific line that marks each:
   `run_rtf_measurement.py` pins its container image by digest (line 25);
@@ -96,18 +99,53 @@ authored; the device window is cleared before it starts and the run is announced
 ASSUMED until that session runs — the move is byte-identical, so the session is
 expected to reproduce the runner's record shape, and the task is the proof.
 
+### The memory watchdog is the host's guard, not the store's requirement
+
+A memory watchdog trips only when the memory in use on the measurement host
+exceeds nine tenths of the system's, and everything else it reads it records.
+That is the host's own operational guard, so it is not a requirement of the
+engine's repository: the rule lives where the tooling lives. Three requirements
+leave the store, each with its reason and migration:
+
+- `rtf-measurement`: "Every candidate call runs under a memory watchdog" and
+  "Watchdog budgets are set per batch";
+- `conformance-harness`: "The probe aborts a run that breaches its budgets".
+
+The records keep the peaks they recorded (`watchdog_peak`,
+`system_mem_used_fraction`). What survives is the record, not the abort:
+
+- the per-call peak record rides "Raw evidence is kept apart from the measured
+  record" as a scenario of its own, reworded to record only;
+- "Every repetition records a co-tenant snapshot" keeps its snapshot scenario,
+  the per-rep GTT delta now a record rather than a watchdog reading;
+- "The decoder line runs autotune off and records its memory peaks" keeps its
+  peaks, the external probe named by role and home, the budget figures gone;
+- the conformance harness's guarded-runs scenario keeps the peaks it recorded;
+- the long-form line's autotune-off condition keeps the cgroup and records its
+  peaks instead of demanding the runner's watchdogs.
+
+A scenario that aborts at a budget leaves with its requirement. Scenario titles
+are carried verbatim — a MODIFIED block matches them exactly — so a title that
+names a budget reads as the record's own description of the runs it states.
+
+What stays: the bounded pre-tune's own session bounds (its wall cap, its memory
+abort and its host floor) belong to the requirement that the autotune-on line is
+timed only after a bounded pre-tune, and the pre-tune record states where each
+session stopped. The measured records under `results/` are not edited, so a
+recorded abort or budget figure stays where it was measured.
+
 ### Which proof lines change, and the scope rule
 
 A requirement is carried in this change's delta when a proof line names a leaving
-file. Discovery is `git grep -n -F '<name>' main -- openspec/specs` for each file
-in the inventory (the six scripts and the leaving host test modules). Each such
-proof line is rewritten to name the automation by role and its home in the
-measurement host's own tooling, keeping the function and test names that are the
-proof; nothing else in the requirement changes — the header, the SHALL body
-(except the two bodies that name a file directly), every scenario title and every
-WHEN/THEN bullet are carried verbatim. The delta was generated by targeted
-replacement on the source blocks and checked: 65 scenarios, zero WHEN/THEN or
-title changes, only the intended proof lines and two body phrases differ.
+file, or when its text demands the memory watchdog the host owns. Discovery is
+`git grep -n -F '<name>' main -- openspec/specs` for each file in the inventory
+(the six scripts and the leaving host test modules), and
+`git grep -n -i -E 'watchdog|budget' main -- openspec/specs` for the guard. Each
+proof line that names a leaving file is rewritten to name the automation by role
+and its home in the measurement host's own tooling, keeping the function and test
+names that are the proof. Every scenario title is carried verbatim, and every
+WHEN/THEN bullet is carried verbatim except the watchdog rewordings named above;
+a SHALL body changes only where it names a file directly or demands the watchdog.
 
 One requirement beyond the filename grep is carried: "Every reply field the runner
 reads is pinned by a contract test". Its reader proof names the host tests under
@@ -117,22 +155,23 @@ they are corrected in the same delta. Requirements whose proofs name the
 automation only by role, with no repository location, are left untouched because
 they remain true wherever the automation lives: "The decoder line is assessed
 against twice the baseline" (the runner's `decision_rule` field), "The harness's
-host tests restore what they replace" (the restoration and import host tests),
-"The record's build facts are read from the run, not typed" (the grep gate), and
-"The probe aborts a run that breaches its budgets" (the probe).
+host tests restore what they replace" (the restoration and import host tests) and
+"The record's build facts are read from the run, not typed" (the grep gate).
 
-The two requirement bodies that name a file directly are reworded to name the
+The requirement bodies that name a file directly are reworded to name the
 automation by role and home: the pre-tune requirement ("The bounded pre-tune
 driver", its home stated in the first scenario's proof to keep the body within
-the 500-character limit) and the conformance device-run requirement ("the
-external memory probe in the measurement host's own tooling").
+the 500-character limit), the conformance device-run requirement ("the external
+memory probe in the measurement host's own tooling") and the decoder line's
+memory-peak requirement (the same probe, the same home).
 
 ### The order against the long-form performance change
 
 `long-form-line-performance` is active at this change's base and is not archived.
-It MODIFIES two requirements this change also touches and ADDS three whose proofs
-name the automation. This change's MODIFIED blocks for those five are written
-from the text that change's delta gives the requirement, not from the store:
+It MODIFIES two requirements this change also touches and ADDS six, three of
+whose proofs name the automation. This change's MODIFIED blocks for those five
+are written from the text that change's delta gives the requirement, not from the
+store:
 
 - from its MODIFIED blocks: "The measurement waits for a quiet window" (the
   agent-sandbox tenant, three scenarios) and "A changed service script is probed
@@ -143,7 +182,20 @@ from the text that change's delta gives the requirement, not from the store:
   path's speed is judged by its same-session ratio to the standard"
   (long-form-transcription).
 
-The other twenty-five blocks are written from the store. This change archives
+The watchdog rewording applies to the long-form autotune block too: its cgroup
+condition records the peaks instead of demanding the runner's watchdogs. The
+pre-tune outcomes proof is the one that change has since pointed at the recorded
+breakdown, and this change carries it as it now stands.
+
+Its other three added requirements are not carried: "The long-form breakdown is a
+separate instrumented pass at the composition's boundaries" proves itself by the
+engine's source, a host boundary test and a committed sample that stays, and "A
+change to the long-form path is measured beside the build it changes with the
+standard in one session" and "A long-form speed record states what remains to
+parity and lists what lies beyond the stock levers" prove themselves by records
+no file of the inventory is named in.
+
+The other twenty-six blocks are written from the store. This change archives
 after `long-form-line-performance`: its added requirements must be in the store
 for this change's MODIFIED blocks of them to apply. At this base those blocks
 carry the expected `ℹ [INFO] … not found` line (the headers arrive with that
@@ -186,9 +238,12 @@ tooling. This addition to the explicit list is recorded as a deviation.
 ## Risks / Trade-offs
 
 - [A proof line still names a repository path of the automation after the move] →
-  the delta is generated by targeted replacement and swept: no
-  `crates/colcheia-whisper/scripts/` path remains in any proof line; the close-out
-  re-sweeps the folded store.
+  the delta is swept: no `crates/colcheia-whisper/scripts/` path remains in any
+  proof line; the close-out re-sweeps the folded store.
+- [A surviving requirement still demands the watchdog the store no longer
+  requires] → the store is swept for watchdog and budget wording; every hit is
+  carried by a delta block of this change or is a measured record's own statement,
+  and the close-out repeats the sweep on the folded store.
 - [The moved automation fails to measure because a path it reads was a repository
   path] → the session mounts the repository read-only for committed inputs and
   the tooling for the automation; the proof session reproduces the runner's record
@@ -202,5 +257,6 @@ tooling. This addition to the explicit list is recorded as a deviation.
 
 ## Open Questions
 
-None that change the specs, the approach or the task breakdown. The destination's
-literal path is machine-local and carried outside this repository by design.
+None that change the specs, the approach or the task breakdown. The destination is
+the colcheia skill's own `scripts/measure/` directory; its literal path on the
+machine is carried by that skill and never written into this repository.
