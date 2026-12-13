@@ -5,6 +5,7 @@ import argparse
 import collections
 import hashlib
 import json
+import math
 import os
 import re
 import select
@@ -36,10 +37,7 @@ RAW = CRATE / "results" / "raw" / "rtf-host"
 GPU_TENANTS = ["comfyui", "lemonade-server", "speakeasy", "insanely-fast-whisper-rocm"]
 CANDIDATE_NAME = f"colcheia-rtf-candidate-{os.getpid()}"
 BASELINE_NAME = f"colcheia-rtf-baseline-{os.getpid()}"
-MAX_RSS_BATCH1 = 10 * 1024**3
-MAX_GTT_BATCH1 = 6 * 1024**3
-MAX_GTT_BATCH16 = 32 * 1024**3
-MAX_RSS_BATCH16 = 34 * 1024**3
+MAX_SYSTEM_MEM_USED = 0.90
 SAMPLE_SECONDS = 1.0
 SAMPLE_RATE = 16000
 WARMUPS = 10
@@ -391,14 +389,14 @@ def first_difference_diagnostic(candidate_diagnostic, baseline_diagnostic, ident
     return {"first_difference": difference, "neighborhood": neighborhood}
 
 
-def run_first_difference_diagnostic(candidate, baseline, identity, batch=1, memory_budget=None):
+def run_first_difference_diagnostic(candidate, baseline, identity, batch=1):
     """Request diagnostic operations only after timed calls have completed."""
     differences = [item for item in identity if item["first_difference"] is not None]
     if not differences:
         return {"first_difference": None, "neighborhood": []}
     first = differences[0]
-    candidate_diagnostic = candidate.call("diagnostic", batch, memory_budget)
-    baseline_diagnostic = baseline.call("diagnostic", batch, memory_budget)
+    candidate_diagnostic = candidate.call("diagnostic", batch)
+    baseline_diagnostic = baseline.call("diagnostic", batch)
     return first_difference_diagnostic(candidate_diagnostic, baseline_diagnostic, first)
 
 
@@ -471,6 +469,43 @@ def read_candidate_userspace(container_name):
 
 def integer(path):
     return int(Path(path).read_text().strip())
+
+
+def system_memory(path=Path("/proc/meminfo")):
+    values = {}
+    try:
+        for line in Path(path).read_text().splitlines():
+            name, separator, value = line.partition(":")
+            if name in {"MemTotal", "MemAvailable"}:
+                if not separator or not value.split():
+                    raise ValueError(f"invalid {name} value in host memory information")
+                values[name] = int(value.split()[0]) * 1024
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"cannot read host memory information: {error}") from error
+    try:
+        total = values["MemTotal"]
+        available = values["MemAvailable"]
+    except KeyError as error:
+        raise RuntimeError(f"missing {error.args[0]} in host memory information") from error
+    if total <= 0 or available < 0 or available > total:
+        raise ValueError("invalid host memory values")
+    return total, available
+
+
+def system_mem_used_fraction(path=Path("/proc/meminfo")):
+    total, available = system_memory(path)
+    return (total - available) / total
+
+
+def memory_watchdog_reason(used_fraction):
+    if used_fraction is not None and (math.isnan(used_fraction) or not 0.0 <= used_fraction <= 1.0):
+        return f"invalid system_mem_used_fraction={used_fraction!r}"
+    if used_fraction is not None and used_fraction > MAX_SYSTEM_MEM_USED:
+        return (
+            f"system_mem_used_fraction={used_fraction:.6f} "
+            f"exceeds {MAX_SYSTEM_MEM_USED:.2f}"
+        )
+    return None
 
 
 def gpu_clock():
@@ -596,11 +631,8 @@ def _snapshot_once(arm, batch, repetition, excluded=()):
     busy = integer(GPU_SYSFS / "gpu_busy_percent")
     clock = gpu_clock()
     load = os.getloadavg()
-    mem_available = next(
-        int(line.split()[1]) * 1024
-        for line in Path("/proc/meminfo").read_text().splitlines()
-        if line.startswith("MemAvailable:")
-    )
+    total_memory, mem_available = system_memory()
+    mem_used_fraction = (total_memory - mem_available) / total_memory
     cpu_violations = {
         name: data["cpu_percent"]
         for name, data in stats.items()
@@ -627,6 +659,7 @@ def _snapshot_once(arm, batch, repetition, excluded=()):
         "gpu_clock": clock,
         "host_load_average": load,
         "host_mem_available_bytes": mem_available,
+        "system_mem_used_fraction": mem_used_fraction,
         "docker_stats": stats,
         "gpu_quiet": gpu_quiet,
         "host_quiet": host_quiet,
@@ -873,7 +906,7 @@ class Service:
             what = f"reported no line within the deadline; the process is still running after {elapsed:.1f}s {operation}"
         return f"{self.name} {what}; stderr tail (last {len(tail)} lines): {tail}"
 
-    def call(self, operation, batch, memory_budget=None):
+    def call(self, operation, batch):
         if self.process.poll() is not None:
             raise RuntimeError(f"{self.name} exited before {operation}; stderr={self.stderr_tail()}")
         assert self.process.stdin is not None
@@ -882,16 +915,13 @@ class Service:
         baseline_gtt = integer(GPU_SYSFS / "mem_info_gtt_used")
         monitor_stop = threading.Event()
         monitor_error = []
-        peaks = {"rss_bytes": 0, "gtt_delta_bytes": 0}
-        monitor = None
-        if memory_budget:
-            rss_limit, gtt_limit = memory_budget
-            monitor = threading.Thread(
-                target=self._watch_memory,
-                args=(monitor_stop, baseline_gtt, rss_limit, gtt_limit, peaks, monitor_error),
-                daemon=True,
-            )
-            monitor.start()
+        peaks = {"rss_bytes": 0, "gtt_delta_bytes": 0, "system_mem_used_fraction": None}
+        monitor = threading.Thread(
+            target=self._watch_memory,
+            args=(monitor_stop, baseline_gtt, peaks, monitor_error),
+            daemon=True,
+        )
+        monitor.start()
         deadline = self.autotune_deadline if operation == "autotune" else self.call_deadline
         started = time.monotonic()
         line, cause = self._readline(time.monotonic() + deadline)
@@ -902,36 +932,46 @@ class Service:
             if monitor_error:
                 # A watchdog kill ends the process before its reply; the
                 # reason it killed must reach the reader, not only the exit.
-                raise RuntimeError(
-                    f"{self.name} was stopped by the memory watchdog during the "
-                    f"{operation} operation: {monitor_error[0]}"
-                )
+                raise RuntimeError("memory watchdog: " + monitor_error[0])
             raise RuntimeError(self._compose_error(f"during the {operation} operation", cause, started))
         if monitor_error:
             raise RuntimeError("memory watchdog: " + monitor_error[0])
         result = json.loads(line)
         if result.get("event") in {"error", "not_measured"}:
             append_jsonl({"kind": "service_event", "container": self.name, **result})
-        if memory_budget:
-            result["watchdog_peak"] = peaks
+        result["watchdog_peak"] = peaks
         return result
 
-    def _watch_memory(self, stop, baseline_gtt, rss_limit, gtt_limit, peaks, errors):
+    def _watch_memory(self, stop, baseline_gtt, peaks, errors):
         while not stop.wait(SAMPLE_SECONDS):
             try:
                 rss = container_rss(self.name, self.container_pid)
+            except (OSError, StopIteration, ValueError):
+                rss = None
+            try:
                 gtt = integer(GPU_SYSFS / "mem_info_gtt_used")
                 delta = max(gtt - baseline_gtt, 0)
-                if rss is not None:
-                    peaks["rss_bytes"] = max(peaks["rss_bytes"], rss)
+            except (OSError, StopIteration, ValueError):
+                delta = None
+            if rss is not None:
+                peaks["rss_bytes"] = max(peaks["rss_bytes"], rss)
+            if delta is not None:
                 peaks["gtt_delta_bytes"] = max(peaks["gtt_delta_bytes"], delta)
-                if (rss is not None and rss > rss_limit) or delta > gtt_limit:
-                    errors.append(
-                        f"rss={rss} (limit {rss_limit}) or GTT delta={delta} (limit {gtt_limit})"
-                    )
+            try:
+                used_fraction = system_mem_used_fraction()
+                peaks["system_mem_used_fraction"] = (
+                    used_fraction
+                    if peaks["system_mem_used_fraction"] is None
+                    else max(peaks["system_mem_used_fraction"], used_fraction)
+                )
+                reason = memory_watchdog_reason(used_fraction)
+                if reason:
+                    errors.append(reason)
                     self.kill_command(self.name)
                     return
-            except (OSError, StopIteration, ValueError):
+            except (OSError, StopIteration, ValueError, KeyError, RuntimeError) as error:
+                errors.append(f"host memory usage could not be read: {error}")
+                self.kill_command(self.name)
                 return
 
     def close(self):
@@ -1010,18 +1050,18 @@ def main_encoder():
         candidate_userspace = read_candidate_userspace(CANDIDATE_NAME)
         baseline = Service(BASELINE_NAME, IMAGE_BASELINE, "12g", False)
         require_baseline_input_contract(baseline.metadata)
-        candidate.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        candidate.call("warmup", 1)
         baseline.call("warmup", 1)
         raw_results = {"run_id": run_id, "batches": {}}
         excluded_repetitions = []
         for repetition in range(1, 6):
             candidate_snapshot = snapshot("candidate", 1, repetition, excluded={CANDIDATE_NAME})
-            c = candidate.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            c = candidate.call("measure", 1)
             declines = c.get("decline_count", 0)
             layernorm_declines = c.get("layernorm_decline_count", 0)
             append_jsonl({"kind": "timing", "arm": "candidate", "batch": 1, "repetition": repetition, "elapsed_seconds": c["elapsed_seconds"], "decline_count": declines, "layernorm_decline_count": layernorm_declines, "watchdog_peak": c.get("watchdog_peak"), "snapshot": candidate_snapshot})
             baseline_snapshot = snapshot("baseline", 1, repetition, excluded={BASELINE_NAME})
-            b = baseline.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            b = baseline.call("measure", 1)
             append_jsonl({"kind": "timing", "arm": "baseline", "batch": 1, "repetition": repetition, "elapsed_seconds": b["elapsed_seconds"], "watchdog_peak": b.get("watchdog_peak"), "snapshot": baseline_snapshot})
             # The routine's figures come only from zero-decline repetitions; a
             # repetition with a decline is recorded with its count and excluded.
@@ -1032,7 +1072,7 @@ def main_encoder():
             raw_results.setdefault("baseline_batch1", []).append(b["elapsed_seconds"])
 
         candidate_snapshot = snapshot("candidate_breakdown", 1, 1, excluded={CANDIDATE_NAME})
-        breakdown = candidate.call("breakdown", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        breakdown = candidate.call("breakdown", 1)
         raw_results["breakdown_batch1"] = breakdown["data"]
         append_jsonl({"kind": "breakdown", "batch": 1, "data": breakdown["data"], "snapshot": candidate_snapshot})
 
@@ -1045,11 +1085,11 @@ def main_encoder():
         baseline = None
         candidate.close()
         candidate = Service(CANDIDATE_NAME, IMAGE_CANDIDATE, "36g", True)
-        candidate.call("warmup", 16, (MAX_RSS_BATCH16, MAX_GTT_BATCH16))
+        candidate.call("warmup", 16)
         candidate_times = []
         for repetition in range(1, 6):
             row = snapshot("candidate", 16, repetition, excluded={CANDIDATE_NAME})
-            result = candidate.call("measure", 16, (MAX_RSS_BATCH16, MAX_GTT_BATCH16))
+            result = candidate.call("measure", 16)
             declines = result.get("decline_count", 0)
             layernorm_declines = result.get("layernorm_decline_count", 0)
             if declines or layernorm_declines:
@@ -1059,7 +1099,7 @@ def main_encoder():
             append_jsonl({"kind": "timing", "arm": "candidate", "batch": 16, "repetition": repetition, "elapsed_seconds": result["elapsed_seconds"], "decline_count": declines, "layernorm_decline_count": layernorm_declines, "watchdog_peak": result.get("watchdog_peak"), "snapshot": row})
         raw_results["candidate_batch16"] = candidate_times
         row = snapshot("candidate_breakdown", 16, 1, excluded={CANDIDATE_NAME})
-        breakdown = candidate.call("breakdown", 16, (MAX_RSS_BATCH16, MAX_GTT_BATCH16))
+        breakdown = candidate.call("breakdown", 16)
         raw_results["breakdown_batch16"] = breakdown["data"]
         append_jsonl({"kind": "breakdown", "batch": 16, "data": breakdown["data"], "snapshot": row})
 
@@ -1115,8 +1155,8 @@ def main_decode(line, fixture=None):
             raise RuntimeError(f"baseline decode contract mismatch: {baseline.metadata}")
         require_suppression_parity(baseline.metadata, reference)
         bound = baseline.metadata["effective_generated_bound"]
-        candidate.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
-        baseline.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        candidate.call("warmup", 1)
+        baseline.call("warmup", 1)
 
         candidate_totals, candidate_encoder, candidate_decoder = [], [], []
         baseline_totals = []
@@ -1124,7 +1164,7 @@ def main_decode(line, fixture=None):
         excluded_repetitions = []
         for repetition in range(1, 6):
             candidate_snapshot = snapshot("candidate", 1, repetition, excluded={CANDIDATE_NAME})
-            c = candidate.call("decode", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            c = candidate.call("decode", 1)
             declines = c.get("decline_count", 0)
             layernorm_declines = c.get("layernorm_decline_count", 0)
             candidate_sample = candidate_decode_sample(c, bound)
@@ -1144,7 +1184,7 @@ def main_decode(line, fixture=None):
                 candidate_decoder.append(c["decoder_seconds"])
 
             baseline_snapshot = snapshot("baseline", 1, repetition, excluded={BASELINE_NAME})
-            b = baseline.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            b = baseline.call("measure", 1)
             baseline_ids = assert_baseline_layout(b["token_ids"], reference["forced_prefix"])
             baseline_summary = summarize_baseline_bound(b["generated"], baseline.metadata)
             baseline_sample = baseline_decode_sample(
@@ -1165,11 +1205,11 @@ def main_decode(line, fixture=None):
                           "baseline": baseline_sample, "result": identity})
 
         launch_snapshot = snapshot("candidate_launchcount", 1, 1, excluded={CANDIDATE_NAME})
-        launch = candidate.call("launchcount", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        launch = candidate.call("launchcount", 1)
         append_jsonl({"kind": "launch_count", "data": launch, "snapshot": launch_snapshot})
 
         diagnostic = run_first_difference_diagnostic(
-            candidate, baseline, identities, 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1)
+            candidate, baseline, identities, 1
         )
         append_jsonl({"kind": "first_difference_diagnostic", **diagnostic})
 
@@ -1277,8 +1317,8 @@ def main_long_form(fixture):
                           "baseline ready")
         if baseline.metadata.get("line") != "long-form":
             raise RuntimeError(f"baseline long-form contract mismatch: {baseline.metadata}")
-        candidate_warmup = candidate.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
-        baseline_warmup = baseline.call("warmup", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        candidate_warmup = candidate.call("warmup", 1)
+        baseline_warmup = baseline.call("warmup", 1)
         for arm, warmed in (("candidate", candidate_warmup), ("baseline", baseline_warmup)):
             if warmed.get("calls") != WARMUPS:
                 raise RuntimeError(f"{arm} warmed {warmed.get('calls')} calls, not {WARMUPS}")
@@ -1287,7 +1327,7 @@ def main_long_form(fixture):
         candidate_hashes, baseline_hashes = [], []
         for repetition in range(1, REPETITIONS + 1):
             candidate_snapshot = snapshot("candidate", 1, repetition, excluded={CANDIDATE_NAME})
-            c = candidate.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            c = candidate.call("measure", 1)
             require_owed_keys(c, OWED_CANDIDATE_LONG_FORM_SAMPLE_KEYS, "candidate measure")
             candidate_text_sha256 = segment_text_sha256(c["segments"])
             candidate_hashes.append(candidate_text_sha256)
@@ -1301,7 +1341,7 @@ def main_long_form(fixture):
             candidate_times.append(c["elapsed_seconds"])
 
             baseline_snapshot = snapshot("baseline", 1, repetition, excluded={BASELINE_NAME})
-            b = baseline.call("measure", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+            b = baseline.call("measure", 1)
             require_owed_keys(b, OWED_BASELINE_LONG_FORM_MEASURE_KEYS, "baseline measure")
             baseline_text_sha256 = segment_text_sha256(b["segments"])
             baseline_hashes.append(baseline_text_sha256)
@@ -1320,7 +1360,7 @@ def main_long_form(fixture):
         # (`crates/colcheia-whisper/src/bin/rtf.rs`, the long-form serve
         # loop's `breakdown` operation).
         candidate_snapshot = snapshot("candidate_breakdown", 1, 1, excluded={CANDIDATE_NAME})
-        breakdown = candidate.call("breakdown", 1, (MAX_RSS_BATCH1, MAX_GTT_BATCH1))
+        breakdown = candidate.call("breakdown", 1)
         require_owed_keys(breakdown, OWED_CANDIDATE_LONG_FORM_BREAKDOWN_KEYS,
                           "candidate breakdown")
         append_jsonl({
