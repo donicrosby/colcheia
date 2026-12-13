@@ -364,7 +364,6 @@ def run_session(label, record, name, out, command, drive):
             delta = max(integer(GPU_SYSFS / "mem_info_gtt_used") - baseline_gtt, 0)
             peaks["rss_bytes"] = max(peaks["rss_bytes"], sample["container_rss_bytes"] or 0)
             peaks["gtt_delta_bytes"] = max(peaks["gtt_delta_bytes"], delta)
-            used_fraction = sample["system_mem_used_fraction"]
             peaks["system_mem_used_fraction"] = (
                 used_fraction
                 if peaks["system_mem_used_fraction"] is None
