@@ -155,7 +155,7 @@ re-measure.
 
 ## The detector scores the whole recording in one upload — host and DEVICE
 
-- [ ] Fix the detector's per-frame device round trip, the breakdown's largest
+- [x] Fix the detector's per-frame device round trip, the breakdown's largest
   share (0.434606 s and 0.4813 of the human clip, 0.381433 s and 0.4506 of the
   passage, 0.108359 s and 0.2773 of the window cut; its bound is under 1.0 on
   every fixture — the design's amendment). Files:
