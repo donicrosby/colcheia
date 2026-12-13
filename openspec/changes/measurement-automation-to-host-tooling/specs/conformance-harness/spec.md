@@ -11,8 +11,20 @@ under `/tmp`, never committed.
 
 #### Scenario: The guarded runs stayed inside their budgets
 - **WHEN** the golden, frontend and property runs executed with the 12 GiB
-  limit and the 3 GiB / 6 GiB budgets
+  limit
 - **THEN** they peaked at 1.70–1.79 GB RSS and 1.56–1.80 GB GTT delta and
   completed; the frontend at 0.46 GB / 0.29 GB
 - Proved by: the run table in `crates/colcheia-whisper/results/conformance.md`,
   "Memory and run evidence"
+
+## REMOVED Requirements
+
+### Requirement: The probe aborts a run that breaches its budgets
+
+**Reason and migration**: the probe's RSS, GTT-delta and host-memory budgets are
+the measurement host's own operational guard, not a requirement of the engine's
+repository: it trips only when the memory in use on that host exceeds nine
+tenths of the system's, and everything else it reads it records. The rule lives
+where the tooling lives. The records keep the peaks they recorded
+(`watchdog_peak`, `system_mem_used_fraction`), and the abort points the recorded
+runs reached stay in the measured record.
