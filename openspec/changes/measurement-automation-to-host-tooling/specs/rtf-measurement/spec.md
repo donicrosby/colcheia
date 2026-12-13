@@ -516,7 +516,7 @@ with the pre-tune's own record of where it stopped.
 #### Scenario: Both pre-tune outcomes are written
 - **WHEN** a fixture's pre-tune completes
 - **THEN** its autotune-on line is timed; and when a fixture's pre-tune does not complete, its autotune-on line is listed as not measured with the pre-tune's stop record
-- Proved by: the pre-tune record and the timing record (planned; not built)
+- Proved by: the pre-tune record and the timing record (record: `crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice fixtures (2026-12-13)")
 
 #### Scenario: The autotune-off build is the measured one
 - **WHEN** the long-form line is timed
