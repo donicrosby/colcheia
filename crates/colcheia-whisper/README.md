@@ -357,10 +357,11 @@ WHISPER_RTF_BINARY=/target/release/whisper-rtf \
 python3 scripts/run_rtf_measurement.py
 ```
 
-The pre-tune and RTF runner watchdogs abort only when the host's memory in
-use exceeds 90 percent of the system's; RSS, GTT delta and the host-memory
-fraction are recorded in `watchdog_peak` across every batch-1 and batch-16
-call, including warm-ups and breakdowns.
+The runner records RSS and GTT delta in its per-call `watchdog_peak`, while
+its host-memory fraction appears in the same record. Each pre-tune session
+records RSS, GTT delta and the host-memory fraction in `watchdog_peaks`. Both
+watchdogs abort only when host memory use exceeds 90 percent of the system's,
+including during warm-ups and breakdowns.
 
 Before a device session whose baseline service script changed, the CPU-only
 ready probe exercises the script's ready path against the real library — no
