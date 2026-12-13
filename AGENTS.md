@@ -41,6 +41,20 @@
   model's crate keeps only what is specific to that model.
 - A shared crate or utility names no model and depends on no model's crate.
 
+## Scripts
+
+- A script is committed only when a person would run it on their own system to
+  build, test or regenerate part of the repository. A script written to drive
+  one machine stays out: a machine's paths and accounts, container names and
+  image references, device nodes, container orchestration, memory floors and
+  device neighbours belong to that machine, and such a script lives with that
+  machine's own tooling.
+- A change that adds or edits a script justifies each one in its commit body:
+  who runs it, on which system, and what in the repository needs it. A script
+  without that justification, or one that reads as written for one machine,
+  is returned to its author, and lands only once it is justified, changed or
+  removed.
+
 ## Benchmarks
 
 - Benchmarks run on the local Strix Halo inside a ROCm container, started through
