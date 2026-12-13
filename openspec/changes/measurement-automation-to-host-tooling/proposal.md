@@ -18,7 +18,8 @@ name it by what it is and where it lives.
 ## What Changes
 
 - The six measurement scripts under `crates/colcheia-whisper/scripts/` move to
-  the measurement host's own tooling, outside every repository, byte for byte:
+  the colcheia skill's own `scripts/measure/` directory, outside every repository,
+  byte for byte:
   the interleaved measurement runner (`run_rtf_measurement.py`), the CTranslate2
   baseline service script (`rtf_baseline.py`), the bounded pre-tune driver
   (`pretune.py`), the CPU-only ready probe (`ready_probe.py`), the
@@ -36,7 +37,14 @@ name it by what it is and where it lives.
   the two commit-time scripts.
 - The spec store's proof lines that name a leaving file are corrected, by
   MODIFIED blocks, to name the automation by role and its home in the
-  measurement host's own tooling; nothing else in those requirements changes.
+  measurement host's own tooling.
+- The memory-watchdog requirements leave the store by REMOVED blocks, each with
+  its reason and migration: a watchdog is the measurement host's own operational
+  guard — it trips only when the memory in use on that host exceeds nine tenths of
+  the system's, and everything else it reads it records — so the rule lives where
+  the tooling lives. The records keep the peaks they recorded; a scenario that
+  records a peak stays, reworded to record only, and a scenario that aborts at a
+  budget leaves with its requirement.
 - The crate README, the two device-test comments and the host-tests README are
   updated to name the automation by role and home and to mount the tooling; the
   measured records under `results/` are not edited — they say what ran.
@@ -52,12 +60,16 @@ None.
 - `rtf-measurement`: proof lines naming the runner, the baseline service script,
   the pre-tune driver, the ready probe and the service-failure host test now name
   the automation by role and home; the pre-tune requirement's body names the
-  driver by role. Includes blocks written from the long-form performance
-  change's delta (see Impact for the order).
+  driver by role. The two memory-watchdog requirements are removed, and the
+  per-call peak record, the co-tenant snapshot's GTT delta, the decoder line's
+  peaks and the long-form line's cgroup condition are reworded to record only.
+  Includes blocks written from the long-form performance change's delta (see
+  Impact for the order).
 - `performance-gate`: proof lines naming the runner and the baseline service
   script now name the automation by role and home.
 - `conformance-harness`: the device-run requirement's body names the external
-  memory probe by role and home.
+  memory probe by role and home, its guarded-runs scenario keeps the peaks it
+  recorded, and the probe's budget-abort requirement is removed.
 - `long-form-transcription`: the speed requirement's proof line naming the
   runner's factor computation now names the automation by role and home (written
   from the long-form performance change's delta).
@@ -65,7 +77,9 @@ None.
 ## Impact
 
 - Files moved (unchanged bytes): the six scripts and the six host test modules
-  above. Files edited: `crates/colcheia-whisper/README.md`,
+  above. Each moved file's sha256 in the repository before the move and in the
+  destination after is recorded in the destination README's provenance table,
+  beside its name and byte count. Files edited: `crates/colcheia-whisper/README.md`,
   `crates/colcheia-whisper/tests/attention_counts_memo.rs` and
   `tests/layernorm_direct.rs` (comment-only), `scripts/tests/README.md`, and
   `scripts/tests/test_decode_identity.py` (the split). No engine code, no
@@ -85,14 +99,14 @@ None.
 ## Non-goals
 
 - No change to what the automation measures or how: the move is byte-identical
-  and the protocol (warm-ups, repetitions, interleave, watchdogs, quiet window,
-  decision rules) stands.
+  and the protocol (warm-ups, repetitions, interleave, quiet window, decision
+  rules) stands. The measurement host's memory guard is unchanged by the move;
+  its rule lives with its tooling, not in this repository's requirements.
 - No engine code change, no numeric change, no new fixture, no edit to a measured
   record under `results/`.
 - No new measurement beyond the one proof session that shows the moved
-  automation still measures; that session is a task, run by nobody while this
-  change is authored.
+  automation still measures; that session is a task of this change.
 - No edit to the long-form performance change's documents, and no archive of this
   change before that change archives.
-- No script written for one machine is committed; the automation lives with the
-  measurement host's own tooling.
+- No script written for one machine is committed; the automation lives in the
+  colcheia skill's own `scripts/measure/` directory.

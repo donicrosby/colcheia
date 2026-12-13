@@ -51,8 +51,9 @@ the moved automation still measures is ASSUMED until the proof session runs.
   `baseline_ready_*.json`) and `coverage_vectors.json` stay: they are committed
   fixtures and evidence, and the automation reads them from the mounted
   repository.
-- The destination directory already holds two one-time measurement scripts and a
-  README; it is the measurement host's own tooling, outside every repository.
+- The destination, the colcheia skill's `scripts/measure/` directory, already holds
+  two one-time measurement scripts and a README whose provenance table carries
+  each one's name, byte count and sha256; it is outside every repository.
 - OpenSpec CLI 2.3.0 (the release `scripts/openspec-validate.sh` pins): a MODIFIED
   block whose header is not yet in the store exits 0 and prints only an
   `ℹ [INFO] … Archive would refuse this delta … not found` line, which the gate
@@ -62,10 +63,22 @@ the moved automation still measures is ASSUMED until the proof session runs.
 
 ### Where the automation lives, and what a session mounts
 
-The automation lives in the measurement host's own measurement-tooling
-directory, outside every repository. Its literal path is machine-local and never
-enters this repository; it is carried by the instructions that drive the move on
-the machine. The destination already holds the two one-time scripts.
+The automation lives in the colcheia skill's own `scripts/measure/` directory,
+outside every repository. A person would not run these scripts on their own
+system to build, test or regenerate part of the repository: they drive one
+measurement host, so they live beside that host's own knowledge. The skill's
+scripts directory is one copy, reached through a link wherever the skill is
+loaded, so a script run from it is the same bytes everywhere and a record cites
+its sha256 as it always has. The directory already holds two one-time measurement
+scripts (`autotune_characterization.py`, `run_conform_decoder_greedy_pair.py`)
+beside a README whose provenance table carries each script's name, byte count and
+sha256 as it left the repository. The directory's literal path on the machine is
+the skill's own and never enters this repository.
+
+What proves a moved file is the same file: its sha256 in the repository before the
+move equals its sha256 in `scripts/measure/` after, and the pair is recorded in
+that README's provenance table beside the file's name and byte count. The move
+adds one row per file; the rows already there are not touched.
 
 Today the runner mounts the repository into its containers and starts the
 baseline service script and the ready probe from repository paths. After the

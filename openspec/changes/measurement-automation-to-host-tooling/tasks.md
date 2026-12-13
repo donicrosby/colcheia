@@ -4,22 +4,26 @@ Each item is one independently verifiable concern, ending in a `Gate:` that is a
 host command failing on the base today and passing once the item is done (run it
 at your tip with `HEAD` in the base's place), or the text a record must carry for
 a device item — a device run is never itself a gate. The destination of every
-move is the measurement host's own measurement-tooling directory, outside every
-repository; its literal path is machine-local, carried by the instructions that
-drive the move on the machine, never written into this repository. No item adds a
-script to the repository.
+move is the colcheia skill's own `scripts/measure/` directory, outside every
+repository; its literal path on the machine is the skill's own and is never
+written into this repository. No item adds a script to the repository.
 
 ## 1. The measurement automation leaves the repository
 
-- [ ] 1.1 Move the six measurement scripts to the destination byte for byte and
-  remove them from `crates/colcheia-whisper/scripts/`:
+- [ ] 1.1 Move the six measurement scripts to the colcheia skill's
+  `scripts/measure/` directory byte for byte and remove them from
+  `crates/colcheia-whisper/scripts/`:
   `run_rtf_measurement.py`, `rtf_baseline.py`, `pretune.py`, `ready_probe.py`,
   `rocm_userspace.py`, `whisper_memory_probe.py`. Copy each file, prove the bytes
   are the same, then remove it from the tree; change nothing of its content.
-  Gate: for each file, `sha256sum` of the destination copy equals
+  Record each file in that directory's README provenance table — its name, its
+  byte count and its sha256, taken in the repository before the move and in
+  `scripts/measure/` after.
+  Gate: for each file, `sha256sum` of the `scripts/measure/` copy equals
   `git show <base>:crates/colcheia-whisper/scripts/<name> | sha256sum`;
   `git cat-file -e HEAD:crates/colcheia-whisper/scripts/<name>` exits nonzero;
-  the file exists at the destination.
+  the file exists in `scripts/measure/` and its README row carries that sha256
+  and byte count.
 - [ ] 1.2 Move the six host test modules that exist only to test the automation
   to the destination byte for byte and remove them from
   `crates/colcheia-whisper/scripts/tests/`: `test_build_facts.py`,
