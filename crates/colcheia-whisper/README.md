@@ -171,9 +171,8 @@ The default (autotune-on) build of the same sub-test does not complete in
 Substitute any sub-test name for `golden` in the same invocation. Run each
 device sub-test alone on the GPU, with a co-tenant snapshot before and after
 (`docker stats --no-stream` plus `mem_info_vram_used`, `mem_info_gtt_used`
-and `gpu_busy_percent` under `/sys/class/drm/card*/device`): the GTT limit
-is measured against the whole box, so a co-tenant's own GTT swing can abort
-a run that is nowhere near the budget.
+and `gpu_busy_percent` under `/sys/class/drm/card*/device`): the GTT delta is
+recorded, but it does not trip the host-memory watchdog.
 
 ### The long-form sub-tests
 
