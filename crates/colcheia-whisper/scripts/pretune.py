@@ -329,9 +329,10 @@ def run_session(label, record, name, out, command, drive):
 
     ``drive`` gets the process, the record, the wall deadline and a callback
     that starts the monitor; it returns the outcome. The monitor samples the
-    co-tenants, the container RSS and the GTT delta and enforces both
-    watchdogs; the finalizer kills the container, joins the monitor and
-    records the peaks, the cache's growth and where the log stopped.
+    co-tenants, the container RSS and the GTT delta, enforcing the host-memory
+    watchdog; the other memory figures are recorded only. The finalizer kills
+    the container, joins the monitor and records the peaks, the cache's growth
+    and where the log stopped.
     """
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
