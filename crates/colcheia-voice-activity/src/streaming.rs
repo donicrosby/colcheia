@@ -131,8 +131,6 @@ impl VoiceActivityDetector {
     /// samples followed by its new samples; the first row's context is zeros,
     /// and a partial last frame is zero-padded to a whole frame. The rows are
     /// returned flattened, `frame_samples()` per row.
-    // A later seam's body calls this; until then only the framing test does.
-    #[allow(dead_code)]
     fn framed_recording(&self, samples: &[f32]) -> Vec<f32> {
         let context_samples = self.framing.context_samples();
         let new_samples = self.framing.new_samples();
@@ -196,28 +194,52 @@ impl VoiceActivityDetector {
 
     /// Score a whole recording from zero state, one frame at a time.
     ///
-    /// A partial last frame is zero-padded to a whole frame. An empty
-    /// recording scores no frame and returns an empty vector.
+    /// The recording is framed on the host as one input and uploaded once; the
+    /// network steps once per frame on the device with the recurrent state
+    /// carried there, and the probabilities are read back once. A partial last
+    /// frame is zero-padded to a whole frame. An empty recording scores no
+    /// frame and returns an empty vector.
     ///
     /// # Errors
     ///
     /// As [`score_frame`](Self::score_frame).
     pub fn score_recording(&mut self, samples: &[f32]) -> Result<Vec<f32>, DetectorError> {
         self.reset();
-        let new_samples = self.framing.new_samples();
-        let mut probabilities = Vec::with_capacity(samples.len().div_ceil(new_samples));
-        let mut offset = 0;
-        while offset + new_samples <= samples.len() {
-            probabilities.push(self.score_frame(&samples[offset..offset + new_samples])?);
-            offset += new_samples;
+        let framed = self.framed_recording(samples);
+        if framed.is_empty() {
+            return Ok(Vec::new());
         }
-        let remainder = samples.len() - offset;
-        if remainder > 0 {
-            let mut last_frame = vec![0.0; new_samples];
-            last_frame[..remainder].copy_from_slice(&samples[offset..]);
-            probabilities.push(self.score_frame(&last_frame)?);
+        let frame_samples = self.framing.frame_samples();
+        let frames = framed.len() / frame_samples;
+        let trailing_context = framed[framed.len() - self.framing.context_samples()..].to_vec();
+        let input = Tensor::<2>::from_data(
+            TensorData::new(framed, [frames, frame_samples]),
+            (&self.device, DType::F32),
+        );
+
+        // The rows are parallel streams under one state, while a recording is
+        // a sequence under carried state: each frame is one row's forward, and
+        // the state stays on the device between them.
+        let mut state = None;
+        let mut probabilities = Vec::with_capacity(frames);
+        for index in 0..frames {
+            let (probability, next_state) = self
+                .network
+                .forward(input.clone().narrow(0, index, 1), state.take());
+            probabilities.push(probability);
+            state = Some(next_state);
         }
-        Ok(probabilities)
+        let values = Tensor::cat(probabilities, 1)
+            .reshape([frames])
+            .into_data()
+            .try_to_vec::<f32>()
+            .map_err(|error| DetectorError::Tensor {
+                message: error.to_string(),
+            })?;
+
+        self.context.copy_from_slice(&trailing_context);
+        self.state = state;
+        Ok(values)
     }
 }
 
@@ -477,6 +499,58 @@ mod tests {
             .score_recording(&vec![0.0; frame + 1])
             .expect("score one frame and a one-sample tail");
         assert_eq!(two.len(), 2);
+    }
+
+    /// The probabilities `score_frame` returns, frame by frame, for the same
+    /// samples: whole frames and the zero-padded tail.
+    fn frame_by_frame_probabilities(
+        detector: &mut VoiceActivityDetector,
+        samples: &[f32],
+    ) -> Vec<f32> {
+        let new_samples = detector.framing().new_samples();
+        let mut probabilities = Vec::new();
+        for frame in samples.chunks_exact(new_samples) {
+            probabilities.push(
+                detector
+                    .score_frame(frame)
+                    .expect("score a constructed frame"),
+            );
+        }
+        let remainder = samples.len() % new_samples;
+        if remainder > 0 {
+            let mut last_frame = vec![0.0; new_samples];
+            last_frame[..remainder].copy_from_slice(&samples[samples.len() - remainder..]);
+            probabilities.push(
+                detector
+                    .score_frame(&last_frame)
+                    .expect("score the zero-padded tail"),
+            );
+        }
+        probabilities
+    }
+
+    #[test]
+    fn the_whole_recording_scores_as_frame_by_frame() {
+        let (mut whole, _device) = release_detector();
+        let (mut frame_by_frame, _device) = release_detector();
+        let framing = whole.framing();
+        let samples = constructed_waveform(framing.new_samples() * 4 + 137, 41);
+
+        let probabilities = whole
+            .score_recording(&samples)
+            .expect("score the whole recording");
+        let expected = frame_by_frame_probabilities(&mut frame_by_frame, &samples);
+
+        assert_eq!(probabilities.len(), expected.len());
+        for (index, (probability, expected_probability)) in
+            probabilities.iter().zip(&expected).enumerate()
+        {
+            assert_eq!(
+                probability.to_bits(),
+                expected_probability.to_bits(),
+                "frame {index}: the whole-recording call returns what the frame-by-frame call returns"
+            );
+        }
     }
 
     #[test]
