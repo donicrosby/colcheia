@@ -24,19 +24,15 @@ belong to the committed golden fixture, so the guard names both hashes and exits
 before any sub-test runs a forward. The field is the generator's `config_sha256`
 (`scripts/make_golden.py` records it beside `model_revision`).
 
-The smoke-test container has a 6 GiB memory limit and no swap allowance. Its
-watchdog aborts at the 3 GiB process-tree RSS budget or 6 GiB of GTT growth
-(whichever is reached first); the host must have at least 40 GiB
-`MemAvailable` before and during the run. The full-length conformance results
+The smoke-test container has a 6 GiB memory limit and no swap allowance. The
+probe aborts the run when the host's memory in use exceeds 90 percent of the
+system's; the process tree's resident memory, the GTT delta and VRAM are
+recorded and never trip it. The full-length conformance results
 record a 1.79 GB process-tree RSS / 1.72 GB GTT-delta peak under a 12 GiB
 cgroup limit; with the stem as an F32 unfold + GEMM (spec §4.2) the same
 sub-test peaks at 1.70 GB RSS / 1.80 GB GTT delta.
-The 40 GiB `MemAvailable` floor is a separate host-availability guard, not a
-measure of either cgroup use or GTT growth, and it is the probe's default for
-both builds. The autotune-on forward measured 7.0 GB process-tree RSS / 1.5 GB
-GTT delta under its 12 GiB cgroup, so the host's exposure is the cgroup; a
-higher floor is unmeetable in the box's steady state, where the live model
-server holds tens of GiB of GTT resident. The GTT bound is sampled against
+The autotune-on forward measured 7.0 GB process-tree RSS / 1.5 GB GTT delta
+under its 12 GiB cgroup. The GTT and VRAM counters are read from
 `/sys/class/drm` inside the container. The attention call launches the fused
 routine directly on every build; a call the routines decline runs burn's
 attention (the fallback) for that call and is counted, and the conformance and
@@ -52,8 +48,9 @@ directory.
 The autotuner is the observed memory and time cost: the autotune-on full-length
 forward did not complete within 43 minutes, while the same full-length
 forward with autotuning disabled completed at 1.79 GB RSS and 1.72 GB GTT
-delta under a 12 GiB cgroup. The 40 GiB `MemAvailable` floor is rechecked by
-the watchdog throughout the run.
+delta under a 12 GiB cgroup. The probe aborts the run when the host's memory
+in use exceeds 90 percent of the system's; the process tree's resident memory,
+the GTT delta and VRAM are recorded and never trip it.
 
 Both commands run with autotuning disabled (`--no-default-features`). The
 new ignored device test, `device_fused_layernorm_matches_composed`, lives in
@@ -97,8 +94,7 @@ docker run --rm \
   -e XDG_CACHE_HOME=/cache \
   -e LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib \
   -e WHISPER_CHECKPOINT=/checkpoint \
-  -e WHISPER_PROBE_MAX_RSS_BYTES=3221225472 \
-  -e WHISPER_PROBE_MAX_GTT_DELTA_BYTES=6442450944 \
+  -e WHISPER_PROBE_MAX_SYSTEM_MEM_USED=0.90 \
   -v "${WHISPER_CHECKPOINT}:/checkpoint:ro" \
   -v "${XDG_CACHE_HOME_HOST}:/cache" \
   -v "${WHISPER_REPO}:/repo:ro" \
