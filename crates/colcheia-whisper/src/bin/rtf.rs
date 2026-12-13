@@ -1809,8 +1809,15 @@ fn is_decode_event(
 /// detector, the windowing, then per window the audio cut and upload, the
 /// frontend, the encoder, the decode — whose cache, prefix prefill and each
 /// step's device and host spans sit inside it — the segment pairing and the
-/// silence map. A boundary out of place, missing or repeated is an error, so a
-/// short observation is never summarized as a measurement.
+/// silence map. The composition nests the prefix prefill inside the first
+/// step's device span: a step reads its device start, the prefill's start and
+/// complete at the first step only, its device complete, then its host start
+/// and complete. `decode_prefix` takes the prefill's own span and
+/// `decode_step_device` takes each step's device span with the nested prefill
+/// removed, so the prefill's seconds are counted once; every other stage reads
+/// its own boundary pair, and no second of a window is counted twice. A
+/// boundary out of place, missing or repeated is an error, so a short
+/// observation is never summarized as a measurement.
 fn long_form_stage_spans(
     events: &[(Instant, LongFormTimingEvent)],
 ) -> Result<(usize, Vec<f64>), String> {
@@ -1888,17 +1895,6 @@ fn long_form_stage_spans(
                 matches!(inner, TimestampedDecodeEvent::LoopStart)
             })
         })?;
-        let prefix_start = cursor.take("the prefix prefill's start", |event| {
-            is_decode_event(event, |inner| {
-                matches!(inner, TimestampedDecodeEvent::PrefixStart)
-            })
-        })?;
-        let prefix_complete = cursor.take("the prefix prefill's complete", |event| {
-            is_decode_event(event, |inner| {
-                matches!(inner, TimestampedDecodeEvent::PrefixComplete)
-            })
-        })?;
-        stages[8] += prefix_complete.duration_since(prefix_start).as_secs_f64();
 
         let mut step = 0usize;
         while matches!(
@@ -1913,12 +1909,29 @@ fn long_form_stage_spans(
                     matches!(inner, TimestampedDecodeEvent::StepDeviceStart { step: started } if *started == step)
                 })
             })?;
+            // The composition nests the prefix prefill inside the first step's
+            // device span; its own span is taken out of that step's span below.
+            let mut prefill = 0.0;
+            if step == 0 {
+                let prefix_start = cursor.take("the prefix prefill's start", |event| {
+                    is_decode_event(event, |inner| {
+                        matches!(inner, TimestampedDecodeEvent::PrefixStart)
+                    })
+                })?;
+                let prefix_complete = cursor.take("the prefix prefill's complete", |event| {
+                    is_decode_event(event, |inner| {
+                        matches!(inner, TimestampedDecodeEvent::PrefixComplete)
+                    })
+                })?;
+                prefill = prefix_complete.duration_since(prefix_start).as_secs_f64();
+                stages[8] += prefill;
+            }
             let device_complete = cursor.take("a step's device complete", |event| {
                 is_decode_event(event, |inner| {
                     matches!(inner, TimestampedDecodeEvent::StepDeviceComplete { step: completed } if *completed == step)
                 })
             })?;
-            stages[9] += device_complete.duration_since(device_start).as_secs_f64();
+            stages[9] += device_complete.duration_since(device_start).as_secs_f64() - prefill;
             let host_start = cursor.take("a step's host start", |event| {
                 is_decode_event(event, |inner| {
                     matches!(inner, TimestampedDecodeEvent::StepHostStart { step: started } if *started == step)
@@ -2924,88 +2937,67 @@ mod tests {
     }
 
     /// One boundary sequence with known spans: a one-window composition whose
-    /// decode emits two steps, in the order the observed entry points emit.
+    /// decode emits two steps. The order is the composition's own description,
+    /// so a boundary its entry points stop emitting fails this test too; the
+    /// instants are the test's own, one gap per boundary.
     fn long_form_event_script() -> Vec<(Instant, LongFormTimingEvent)> {
+        /// The time this test gives `event`, from the boundary before it.
+        fn gap(event: &LongFormTimingEvent) -> u64 {
+            use TimestampedDecodeEvent::{
+                CacheReady, CacheStart, LoopComplete, LoopStart, PrefixComplete, PrefixStart,
+                StepDeviceComplete, StepDeviceStart, StepHostComplete, StepHostStart,
+            };
+            match *event {
+                LongFormTimingEvent::WindowStart { .. } => 0,
+                LongFormTimingEvent::WindowAudioStart => 1,
+                LongFormTimingEvent::WindowAudioComplete => 9,
+                LongFormTimingEvent::FrontendStart => 0,
+                LongFormTimingEvent::FrontendComplete => 20,
+                LongFormTimingEvent::EncoderStart => 0,
+                LongFormTimingEvent::EncoderComplete => 100,
+                LongFormTimingEvent::DecodeStart => 0,
+                LongFormTimingEvent::Decode(CacheStart) => 2,
+                LongFormTimingEvent::Decode(CacheReady) => 2,
+                LongFormTimingEvent::Decode(LoopStart) => 0,
+                LongFormTimingEvent::Decode(StepDeviceStart { step: 0 }) => 1,
+                LongFormTimingEvent::Decode(PrefixStart) => 0,
+                LongFormTimingEvent::Decode(PrefixComplete) => 15,
+                LongFormTimingEvent::Decode(StepDeviceComplete { step: 0 }) => 25,
+                LongFormTimingEvent::Decode(StepHostStart { step: 0 }) => 2,
+                LongFormTimingEvent::Decode(StepHostComplete { step: 0 }) => 3,
+                LongFormTimingEvent::Decode(StepDeviceStart { step: 1 }) => 0,
+                LongFormTimingEvent::Decode(StepDeviceComplete { step: 1 }) => 20,
+                LongFormTimingEvent::Decode(StepHostStart { step: 1 }) => 1,
+                LongFormTimingEvent::Decode(StepHostComplete { step: 1 }) => 2,
+                LongFormTimingEvent::Decode(LoopComplete) => 0,
+                LongFormTimingEvent::DecodeComplete => 2,
+                LongFormTimingEvent::SegmentsStart => 0,
+                LongFormTimingEvent::SegmentsComplete => 5,
+                LongFormTimingEvent::SilenceMapStart => 0,
+                LongFormTimingEvent::SilenceMapComplete => 5,
+                LongFormTimingEvent::WindowComplete { .. } => 0,
+                other => {
+                    panic!("the description carries a boundary with no gap: {other:?}")
+                }
+            }
+        }
+
         let base = Instant::now();
         let at = |millis: u64| base + std::time::Duration::from_millis(millis);
-        vec![
+        let mut script = vec![
             (at(0), LongFormTimingEvent::CallSetupStart),
             (at(10), LongFormTimingEvent::CallSetupComplete),
             (at(10), LongFormTimingEvent::DetectorStart),
             (at(20), LongFormTimingEvent::DetectorComplete),
             (at(20), LongFormTimingEvent::WindowingStart),
             (at(30), LongFormTimingEvent::WindowingComplete),
-            (at(30), LongFormTimingEvent::WindowStart { index: 0 }),
-            (at(31), LongFormTimingEvent::WindowAudioStart),
-            (at(40), LongFormTimingEvent::WindowAudioComplete),
-            (at(40), LongFormTimingEvent::FrontendStart),
-            (at(60), LongFormTimingEvent::FrontendComplete),
-            (at(60), LongFormTimingEvent::EncoderStart),
-            (at(160), LongFormTimingEvent::EncoderComplete),
-            (at(160), LongFormTimingEvent::DecodeStart),
-            (
-                at(162),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::CacheStart),
-            ),
-            (
-                at(164),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::CacheReady),
-            ),
-            (
-                at(164),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::LoopStart),
-            ),
-            (
-                at(165),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::PrefixStart),
-            ),
-            (
-                at(180),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::PrefixComplete),
-            ),
-            (
-                at(180),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepDeviceStart { step: 0 }),
-            ),
-            (
-                at(220),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepDeviceComplete { step: 0 }),
-            ),
-            (
-                at(222),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepHostStart { step: 0 }),
-            ),
-            (
-                at(225),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepHostComplete { step: 0 }),
-            ),
-            (
-                at(225),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepDeviceStart { step: 1 }),
-            ),
-            (
-                at(245),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepDeviceComplete { step: 1 }),
-            ),
-            (
-                at(246),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepHostStart { step: 1 }),
-            ),
-            (
-                at(248),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::StepHostComplete { step: 1 }),
-            ),
-            (
-                at(248),
-                LongFormTimingEvent::Decode(TimestampedDecodeEvent::LoopComplete),
-            ),
-            (at(250), LongFormTimingEvent::DecodeComplete),
-            (at(250), LongFormTimingEvent::SegmentsStart),
-            (at(255), LongFormTimingEvent::SegmentsComplete),
-            (at(255), LongFormTimingEvent::SilenceMapStart),
-            (at(260), LongFormTimingEvent::SilenceMapComplete),
-            (at(260), LongFormTimingEvent::WindowComplete { index: 0 }),
-        ]
+        ];
+        let mut millis = 30;
+        for event in LongFormTimingEvent::window_boundaries(0, 2) {
+            millis += gap(&event);
+            script.push((at(millis), event));
+        }
+        script
     }
 
     #[test]
@@ -3014,7 +3006,7 @@ mod tests {
         let (windows, stages) = long_form_stage_spans(&events).expect("the sequence parses");
         assert_eq!(windows, 1);
         let expected = [
-            0.010, 0.010, 0.010, 0.009, 0.020, 0.100, 0.090, 0.002, 0.015, 0.060, 0.005, 0.005,
+            0.010, 0.010, 0.010, 0.009, 0.020, 0.100, 0.075, 0.002, 0.015, 0.045, 0.005, 0.005,
             0.005,
         ];
         assert_eq!(stages.len(), expected.len());
@@ -3036,6 +3028,83 @@ mod tests {
         events.remove(position);
         let error = long_form_stage_spans(&events).expect_err("a dropped boundary is refused");
         assert!(error.contains("frontend"), "unexpected error: {error}");
+    }
+
+    /// The prefix prefill's seconds land in `decode_prefix` alone: the nested
+    /// span is taken out of the first step's device span, and moving the
+    /// prefill's start moves no other stage.
+    #[test]
+    fn long_form_stage_spans_count_the_nested_prefill_once() {
+        let prefix_stage = LONG_FORM_STAGES
+            .iter()
+            .position(|name| *name == "decode_prefix")
+            .expect("the stages name the prefix prefill");
+        let device_stage = LONG_FORM_STAGES
+            .iter()
+            .position(|name| *name == "decode_step_device")
+            .expect("the stages name the step's device span");
+
+        let events = long_form_event_script();
+        let (_, stages) = long_form_stage_spans(&events).expect("the composition's order parses");
+        let at = |wanted: LongFormTimingEvent| {
+            events
+                .iter()
+                .find(|(_, event)| *event == wanted)
+                .map(|(at, _)| *at)
+                .unwrap_or_else(|| panic!("the script carries {wanted:?}"))
+        };
+        let mut device_span = 0.0;
+        for step in 0..2 {
+            let start = at(LongFormTimingEvent::Decode(
+                TimestampedDecodeEvent::StepDeviceStart { step },
+            ));
+            let complete = at(LongFormTimingEvent::Decode(
+                TimestampedDecodeEvent::StepDeviceComplete { step },
+            ));
+            device_span += complete.duration_since(start).as_secs_f64();
+        }
+        assert!(
+            (stages[prefix_stage] + stages[device_stage] - device_span).abs() < 1e-12,
+            "the prefill and the step device spans sum to the two device spans: {} + {} against {device_span}",
+            stages[prefix_stage],
+            stages[device_stage],
+        );
+
+        // Collapse the prefill onto its complete boundary. The device spans
+        // keep their instants, so every stage but the two measured above must
+        // keep its value.
+        let prefix_complete = at(LongFormTimingEvent::Decode(
+            TimestampedDecodeEvent::PrefixComplete,
+        ));
+        let mut without_prefill = events.clone();
+        for (instant, event) in &mut without_prefill {
+            if *event == LongFormTimingEvent::Decode(TimestampedDecodeEvent::PrefixStart) {
+                *instant = prefix_complete;
+            }
+        }
+        let (_, collapsed) = long_form_stage_spans(&without_prefill)
+            .expect("the composition's order parses with a zero-length prefill");
+        for (position, (before, after)) in stages.iter().zip(&collapsed).enumerate() {
+            if position == prefix_stage || position == device_stage {
+                continue;
+            }
+            assert!(
+                (*before - *after).abs() < 1e-12,
+                "stage {} moved: {before} against {after}",
+                LONG_FORM_STAGES[position],
+            );
+        }
+        assert!(
+            collapsed[prefix_stage].abs() < 1e-12,
+            "a zero-length prefill spans nothing: {}",
+            collapsed[prefix_stage],
+        );
+        assert!(
+            (collapsed[device_stage] - (stages[prefix_stage] + stages[device_stage])).abs() < 1e-12,
+            "the prefill's seconds return to the step's device span: {} against {}",
+            collapsed[device_stage],
+            stages[prefix_stage] + stages[device_stage],
+        );
     }
 
     #[test]

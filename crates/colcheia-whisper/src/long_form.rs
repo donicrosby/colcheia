@@ -186,6 +186,58 @@ pub enum LongFormTimingEvent {
     Decode(TimestampedDecodeEvent),
 }
 
+impl LongFormTimingEvent {
+    /// The boundaries one window's stages report, in the order the composition
+    /// emits them, for a decode of `steps` generated steps.
+    ///
+    /// The decode's prefix prefill is nested inside the first step's device
+    /// span: the loop's start, the first step's device start, the prefill's
+    /// start and complete, then the first step's device complete and its host
+    /// start and complete. Every later step carries its device and host spans
+    /// without a prefill. This is the per-window sequence
+    /// [`transcribe_long_form_windows_observed`] emits, and the breakdown's
+    /// stage parser tests its boundaries against this one description rather
+    /// than restating them.
+    pub fn window_boundaries(index: usize, steps: usize) -> Vec<Self> {
+        use TimestampedDecodeEvent::{
+            CacheReady, CacheStart, LoopComplete, LoopStart, PrefixComplete, PrefixStart,
+            StepDeviceComplete, StepDeviceStart, StepHostComplete, StepHostStart,
+        };
+
+        let mut boundaries = vec![
+            Self::WindowStart { index },
+            Self::WindowAudioStart,
+            Self::WindowAudioComplete,
+            Self::FrontendStart,
+            Self::FrontendComplete,
+            Self::EncoderStart,
+            Self::EncoderComplete,
+            Self::DecodeStart,
+            Self::Decode(CacheStart),
+            Self::Decode(CacheReady),
+            Self::Decode(LoopStart),
+        ];
+        for step in 0..steps {
+            boundaries.push(Self::Decode(StepDeviceStart { step }));
+            if step == 0 {
+                boundaries.push(Self::Decode(PrefixStart));
+                boundaries.push(Self::Decode(PrefixComplete));
+            }
+            boundaries.push(Self::Decode(StepDeviceComplete { step }));
+            boundaries.push(Self::Decode(StepHostStart { step }));
+            boundaries.push(Self::Decode(StepHostComplete { step }));
+        }
+        boundaries.push(Self::Decode(LoopComplete));
+        boundaries.push(Self::DecodeComplete);
+        boundaries.push(Self::SegmentsStart);
+        boundaries.push(Self::SegmentsComplete);
+        boundaries.push(Self::SilenceMapStart);
+        boundaries.push(Self::SilenceMapComplete);
+        boundaries.push(Self::WindowComplete { index });
+        boundaries
+    }
+}
+
 /// Report one long-form boundary to the installed observer.
 fn observe_long_form_event<O>(observer: &std::cell::RefCell<O>, event: LongFormTimingEvent)
 where
@@ -1726,45 +1778,6 @@ mod tests {
             );
         }
 
-        /// The ordered boundaries one window's stages report.
-        fn window_boundaries(index: usize, steps: usize) -> Vec<LongFormTimingEvent> {
-            use TimestampedDecodeEvent::{
-                CacheReady, CacheStart, LoopComplete, LoopStart, PrefixComplete, PrefixStart,
-                StepDeviceComplete, StepDeviceStart, StepHostComplete, StepHostStart,
-            };
-            let mut boundaries = vec![
-                LongFormTimingEvent::WindowStart { index },
-                LongFormTimingEvent::WindowAudioStart,
-                LongFormTimingEvent::WindowAudioComplete,
-                LongFormTimingEvent::FrontendStart,
-                LongFormTimingEvent::FrontendComplete,
-                LongFormTimingEvent::EncoderStart,
-                LongFormTimingEvent::EncoderComplete,
-                LongFormTimingEvent::DecodeStart,
-                LongFormTimingEvent::Decode(CacheStart),
-                LongFormTimingEvent::Decode(CacheReady),
-                LongFormTimingEvent::Decode(LoopStart),
-            ];
-            for step in 0..steps {
-                boundaries.push(LongFormTimingEvent::Decode(StepDeviceStart { step }));
-                if step == 0 {
-                    boundaries.push(LongFormTimingEvent::Decode(PrefixStart));
-                    boundaries.push(LongFormTimingEvent::Decode(PrefixComplete));
-                }
-                boundaries.push(LongFormTimingEvent::Decode(StepDeviceComplete { step }));
-                boundaries.push(LongFormTimingEvent::Decode(StepHostStart { step }));
-                boundaries.push(LongFormTimingEvent::Decode(StepHostComplete { step }));
-            }
-            boundaries.push(LongFormTimingEvent::Decode(LoopComplete));
-            boundaries.push(LongFormTimingEvent::DecodeComplete);
-            boundaries.push(LongFormTimingEvent::SegmentsStart);
-            boundaries.push(LongFormTimingEvent::SegmentsComplete);
-            boundaries.push(LongFormTimingEvent::SilenceMapStart);
-            boundaries.push(LongFormTimingEvent::SilenceMapComplete);
-            boundaries.push(LongFormTimingEvent::WindowComplete { index });
-            boundaries
-        }
-
         let reported = events.into_inner();
         let count = |wanted: fn(&LongFormTimingEvent) -> bool| {
             reported.iter().filter(|event| wanted(event)).count()
@@ -1816,7 +1829,7 @@ mod tests {
             LongFormTimingEvent::WindowingComplete,
         ];
         for window in &windows {
-            expected.extend(window_boundaries(window.index, STEPS));
+            expected.extend(LongFormTimingEvent::window_boundaries(window.index, STEPS));
         }
         assert_eq!(
             reported, expected,
