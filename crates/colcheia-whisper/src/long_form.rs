@@ -462,6 +462,10 @@ pub fn transcribe_long_form(
 /// # Errors
 ///
 /// The errors of [`LongFormError`], as its variants name.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the observer is additive to the existing composition arguments"
+)]
 pub fn transcribe_long_form_observed<O>(
     detector: &mut VoiceActivityDetector,
     encoder: &WhisperEncoder,
@@ -540,6 +544,10 @@ pub fn transcribe_long_form_windows(
 /// # Errors
 ///
 /// The errors of [`LongFormError`], as its variants name.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the observer is additive to the existing composition arguments"
+)]
 pub fn transcribe_long_form_windows_observed<O>(
     detector: &mut VoiceActivityDetector,
     encoder: &WhisperEncoder,
@@ -693,7 +701,8 @@ where
             prefix: prefix.len(),
         });
     }
-    let tokenizer = WhisperTokenizer::from_config(&config.model).map_err(LongFormError::Decode)?;
+    let tokenizer =
+        WhisperTokenizer::from_config_shared(&config.model).map_err(LongFormError::Decode)?;
     observe_long_form_event(observer, LongFormTimingEvent::CallSetupComplete);
 
     observe_long_form_event(observer, LongFormTimingEvent::DetectorStart);
@@ -754,7 +763,7 @@ where
             timestamp_begin,
             TIME_PRECISION,
             WINDOW_TIMESTAMP_UNITS,
-            &tokenizer,
+            tokenizer,
         )
         .map_err(LongFormError::Decode)?
         .iter()

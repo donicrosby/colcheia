@@ -1,6 +1,7 @@
 //! Token-ID to text decoding for the committed Whisper tokenizer.
 
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 use crate::config::WhisperModelConfig;
 
@@ -107,6 +108,29 @@ impl WhisperTokenizer {
     /// differs from `config.vocab_size`.
     pub fn from_config(config: &WhisperModelConfig) -> Result<Self, String> {
         let tokenizer = Self::from_json(TOKENIZER_JSON)?;
+        let vocab_size = tokenizer.vocab_size();
+        if vocab_size != config.vocab_size as usize {
+            return Err(format!(
+                "tokenizer vocabulary size {vocab_size} does not match config.vocab_size {}",
+                config.vocab_size
+            ));
+        }
+        Ok(tokenizer)
+    }
+
+    /// Borrow the process-wide committed tokenizer after checking the record's vocabulary size.
+    ///
+    /// # Errors
+    ///
+    /// Returns a parse error or an error naming both sizes when the tokenizer's vocabulary size
+    /// differs from `config.vocab_size`.
+    pub fn from_config_shared(config: &WhisperModelConfig) -> Result<&'static Self, String> {
+        static TOKENIZER: OnceLock<Result<WhisperTokenizer, String>> = OnceLock::new();
+
+        let tokenizer = TOKENIZER
+            .get_or_init(|| Self::from_json(TOKENIZER_JSON))
+            .as_ref()
+            .map_err(Clone::clone)?;
         let vocab_size = tokenizer.vocab_size();
         if vocab_size != config.vocab_size as usize {
             return Err(format!(
@@ -270,6 +294,33 @@ mod tests {
             .expect_err("a mismatching vocabulary is refused");
         assert!(error.contains("100"), "{error}");
         assert!(error.contains("51866"), "{error}");
+    }
+
+    #[test]
+    fn the_committed_tokenizer_is_parsed_once() {
+        let config = WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("the committed config parses");
+        let first = WhisperTokenizer::from_config_shared(&config)
+            .expect("the committed tokenizer matches the record");
+        let second = WhisperTokenizer::from_config_shared(&config)
+            .expect("the committed tokenizer matches the record");
+        assert!(std::ptr::eq(first, second));
+
+        let mut mismatched_config = config.clone();
+        mismatched_config.vocab_size -= 1;
+        let shared_error = WhisperTokenizer::from_config_shared(&mismatched_config)
+            .expect_err("a mismatching vocabulary is refused after initialization");
+        let owned_error = WhisperTokenizer::from_config(&mismatched_config)
+            .expect_err("the owned constructor refuses the same mismatch");
+        assert_eq!(shared_error, owned_error);
+
+        let ids = [50_258, 50_259, 50_360, 50_364, 15_947, 1_002, 0];
+        let shared_text = first.decode(&ids).expect("shared tokenizer decodes");
+        let owned_text = WhisperTokenizer::from_config(&config)
+            .expect("the committed tokenizer matches the record")
+            .decode(&ids)
+            .expect("owned tokenizer decodes");
+        assert_eq!(shared_text, owned_text);
     }
 
     /// The refusal is reachable from the decode path: `decode_transcript` is the
