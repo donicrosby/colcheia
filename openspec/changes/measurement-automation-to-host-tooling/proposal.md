@@ -101,9 +101,10 @@ None.
   and this change archives after it. The design names which blocks come from
   that delta and how the fold is rehearsed.
 - The long-form change's own documents are its record and are not edited here;
-  its remaining device stages land before this change's build and drive the
-  automation from its repository paths as they stand on `main`; this change's
-  build starts once they have landed, the move being byte-identical.
+  its remaining stages land before this change's build, its device stages
+  driving the automation from its repository paths as they stand on `main`;
+  this change's build starts once they have landed, the move being
+  byte-identical.
 
 ## Non-goals
 
