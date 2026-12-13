@@ -149,7 +149,7 @@ The runner SHALL gate the measurement on no GPU-device-holding container other t
   sandbox's CPU under `agent_sandbox_cpu` with `co_tenant_cpu_violations` empty
 - Proved by: `agent_sandbox_names` and `_snapshot_once`
   (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`);
-  `crates/colcheia-whisper/scripts/tests/test_quiet_window_gate.py` (planned; not built)
+  `crates/colcheia-whisper/scripts/tests/test_quiet_window_gate.py` (`test_a_busy_sandbox_does_not_block_the_measurement`)
 
 #### Scenario: An unreadable own image leaves the gate as it was
 - **WHEN** the image of the container the runner runs in cannot be read
@@ -157,4 +157,4 @@ The runner SHALL gate the measurement on no GPU-device-holding container other t
   device-holding container is a violation as in the first scenario
 - Proved by: `agent_sandbox_names`
   (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`);
-  `crates/colcheia-whisper/scripts/tests/test_quiet_window_gate.py` (planned; not built)
+  `crates/colcheia-whisper/scripts/tests/test_quiet_window_gate.py` (`test_an_unreadable_own_image_leaves_the_gate_as_it_was`)
