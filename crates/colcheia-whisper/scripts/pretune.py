@@ -513,7 +513,10 @@ def warm_long_form(fixture):
         "line": "long-form", "fixture": fixture,
         "detector_weights": str(detector),
     })
-    used_fraction = system_mem_used_fraction()
+    try:
+        used_fraction = system_mem_used_fraction()
+    except RuntimeError as error:
+        raise SystemExit(f"host memory use could not be read: {error}") from error
     record["system_mem_used_fraction_at_start"] = used_fraction
     reason = watchdog_reason(used_fraction)
     if reason:

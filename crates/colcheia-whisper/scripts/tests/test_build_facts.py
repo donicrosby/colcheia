@@ -616,6 +616,22 @@ class LoaderConstantTests(unittest.TestCase):
         self.assertEqual([event["event"] for event in record["events"]],
                          ["warmup_requested", "warmed"])
 
+    def test_a_long_form_session_refuses_to_start_when_host_memory_cannot_be_read(self):
+        probe = self.load_script("pretune_long_form_read_probe", "pretune.py")
+        fixture = "librispeech-scarlet-letter-window"
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(probe, "RAW", Path(directory)), \
+                patch.object(probe, "detector_weights_path", return_value=Path("/detector.onnx")), \
+                patch.object(probe, "cache_bytes", return_value=0), \
+                patch.object(probe, "system_mem_used_fraction",
+                             side_effect=RuntimeError("missing MemAvailable")), \
+                patch.object(probe, "prepare_long_form_waveform") as prepare:
+            with self.assertRaises(SystemExit) as raised:
+                probe.warm_long_form(fixture)
+        self.assertIn("host memory use could not be read", str(raised.exception))
+        self.assertIn("missing MemAvailable", str(raised.exception))
+        prepare.assert_not_called()
+
     def test_the_long_form_drive_warms_one_session_per_committed_fixture(self):
         probe = self.load_script("pretune_long_form_drive_probe", "pretune.py")
         with patch.object(probe, "system_mem_used_fraction", return_value=0.5), \
