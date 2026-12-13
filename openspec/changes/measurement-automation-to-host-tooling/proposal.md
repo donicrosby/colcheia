@@ -20,13 +20,13 @@ keeps the peaks the records carry.
 ## What Changes
 
 - The six measurement scripts under `crates/colcheia-whisper/scripts/` move to
-  the colcheia skill's own `scripts/measure/` directory, outside every repository,
-  byte for byte:
+  the colcheia skill's own `scripts/measure/rtf/` directory, outside every
+  repository, byte for byte:
   the interleaved measurement runner (`run_rtf_measurement.py`), the CTranslate2
   baseline service script (`rtf_baseline.py`), the bounded pre-tune driver
   (`pretune.py`), the CPU-only ready probe (`ready_probe.py`), the
   userspace-version reader (`rocm_userspace.py`) and the external memory probe
-  (`whisper_memory_probe.py`). Nothing of their behaviour changes.
+  (`whisper_memory_probe.py`). The move changes nothing of their content.
 - The host test modules that load that automation move with it. The rule: a test
   module under `crates/colcheia-whisper/scripts/tests/` leaves with the scripts it
   loads — by import or by path — and stays otherwise. At this change's base the
@@ -37,6 +37,12 @@ keeps the peaks the records carry.
   the runner or load the baseline service; the tests of the shared voice-text rule
   and of the committed candidate samples stay (named in the design). A module
   added later is covered by the rule, not by that list.
+- The moved automation is then adapted at its new home, in the skill's
+  `scripts/measure/rtf/` directory and nowhere else: the repository root and the
+  tooling directory become fail-closed launcher variables, the baseline service
+  and the ready probe start from the tooling mount, and the moved test modules run
+  from the destination. The adaptation edits the anchors and the mounts, not what
+  is measured; the repository changes only by the tasks' ticks.
 - What stays is every script a person would run on their own system: the golden,
   fixture and constant generators, the derivation and key-printing helpers, their
   tests, the shared test loader, the committed samples and coverage vectors, and
@@ -85,9 +91,11 @@ None.
 ## Impact
 
 - Files moved (unchanged bytes): the six scripts and the seven host test modules
-  above. Each moved file's sha256 in the repository before the move and in the
-  destination after is recorded in the destination README's provenance table,
-  beside its name and byte count. Files edited: `crates/colcheia-whisper/README.md`,
+  above, and the split's leaving tests as a destination module. Each moved file's
+  sha256 in the repository before the move and in the destination after is recorded
+  in the destination README's provenance table, beside its name and byte count; the
+  adaptation adds each changed file's as-adapted sha256 and date beside the
+  as-moved one. Files edited: `crates/colcheia-whisper/README.md`,
   `crates/colcheia-whisper/tests/attention_counts_memo.rs` and
   `tests/layernorm_direct.rs` (comment-only), `scripts/tests/README.md`, and
   `scripts/tests/test_decode_identity.py` (the split). No engine code, no

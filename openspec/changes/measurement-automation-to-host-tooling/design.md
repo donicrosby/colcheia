@@ -13,8 +13,8 @@ the moved automation still measures is ASSUMED until the proof session runs.
 ## Goals / Non-Goals
 
 **Goals:**
-- Move the machine-written measurement automation out of the repository without
-  changing a byte of it, and keep it runnable on the measurement host.
+- Move the machine-written measurement automation out of the repository byte for
+  byte, then adapt it at its new home so it stays runnable on the measurement host.
 - Correct every spec proof line that names a leaving file so it names the
   automation by what it is and where it lives.
 - Leave the measurement host's own operational guard with its tooling: the store
@@ -23,7 +23,8 @@ the moved automation still measures is ASSUMED until the proof session runs.
   system still finds the generators, the binaries and the host tests they run.
 
 **Non-Goals:**
-- No behaviour change to the automation, the engine, the protocol or the records.
+- No change to what the automation measures or how (the protocol), the engine, or
+  the records; the adaptation edits only the anchors and the mounts.
 - No edit to the long-form performance change's documents.
 - No new capability; the four capabilities touched keep their requirements except
   the three that state the host's memory guard.
@@ -65,6 +66,20 @@ the moved automation still measures is ASSUMED until the proof session runs.
   block whose header is not yet in the store exits 0 and prints only an
   `ℹ [INFO] … Archive would refuse this delta … not found` line, which the gate
   script's warning pattern does not trip. VERIFIED by a probe on a scratch export.
+- The anchors the adaptation replaces (VERIFIED at main `3d5bdaba`): the runner's
+  and the pre-tune drive's root is `Path(__file__).resolve().parents[3]`
+  (`run_rtf_measurement.py:22`, `pretune.py:62`); the runner mounts that root as
+  `/repo` (`run_rtf_measurement.py:725`) and starts the baseline service from
+  `/repo/crates/colcheia-whisper/scripts/rtf_baseline.py`
+  (`run_rtf_measurement.py:755`); the ready probe puts
+  `/repo/crates/colcheia-whisper/scripts` on `sys.path` (`ready_probe.py:32`) and
+  reads the baseline module's file for its hash (`ready_probe.py:98`); every moved
+  test module anchors on `parents[2]` for the crate and imports `import_helpers`
+  from the repository's `scripts/tests/`. `rtf_baseline.py`, `rocm_userspace.py`
+  and `whisper_memory_probe.py` name no host anchor. A byte-for-byte move therefore
+  lands automation that cannot start a session; the base-time proof is the moved
+  suite failing on its imports (`ModuleNotFoundError: No module named
+  'import_helpers'`).
 
 ## Decisions
 
@@ -83,29 +98,39 @@ sha256 as it left the repository. The directory's literal path on the machine is
 the skill's own and never enters this repository.
 
 What proves a moved file is the same file: its sha256 in the repository before the
-move equals its sha256 in `scripts/measure/` after, and the pair is recorded in
+move equals its sha256 in `scripts/measure/rtf/` after, and the pair is recorded in
 that README's provenance table beside the file's name and byte count. The move
-adds one row per file; the rows already there are not touched.
+adds one row per file; the rows already there are not touched. The adaptation
+(item 3.1) then edits some of those files; each changed file's row carries its
+as-adapted sha256 and the date beside the as-moved one, and the as-moved values
+stay as recorded. A later record cites the as-adapted hash of a changed file —
+that is what runs — and the as-moved hash as the move's proof.
 
 Today the runner mounts the repository into its containers and starts the
-baseline service script and the ready probe from repository paths. After the
-move a session mounts two things:
+baseline service script from a repository path; the ready probe and the memory
+probe are started and mounted from repository paths by the documented commands.
+The move is byte for byte, so these anchors do not resolve at the new home; the
+adaptation (item 3.1) is the task that makes the end state below true. After the
+move and the adaptation a session mounts two things:
 
 1. the repository, read-only, for the committed inputs the automation reads — the
    golden fixtures, the committed samples and coverage vectors, the tokenizer,
    the configuration records, and the candidate binary built from the crate; and
-2. the skill's `scripts/measure/` directory, at a launcher-defined mount path,
+2. the skill's `scripts/measure/rtf/` directory, at a launcher-defined mount path,
    from which the automation runs.
 
-The runner starts the baseline service script and the ready probe from the
-tooling mount, not from repository paths; the external memory probe is mounted
-from the tooling directory into each device container; the pre-tune driver and
-the userspace-version reader run from the tooling mount. The mount path is a
-launcher variable, so no machine path is written into the repository. The crate
+The repository root and the tooling directory are the launcher variables
+`WHISPER_REPO_HOST` and `WHISPER_TOOLING_HOST`, read fail-closed: a session without
+them refuses before any container starts. The runner mounts the tooling directory
+read-only and starts the baseline service script from the tooling mount, not from
+a repository path; the ready probe finds its companions beside itself and is
+started from the tooling mount, and the external memory probe comes from the
+tooling directory; the pre-tune driver and the userspace-version reader run from
+the tooling directory. No machine path is written into the repository. The crate
 README's device commands and the two device-test comments gain the tooling mount
-and run the memory probe from it. This keeps the automation runnable on the
-measurement host while the repository holds only what a person runs on their own
-system.
+and run the memory probe and the ready probe from it. This keeps the automation
+runnable on the measurement host while the repository holds only what a person
+runs on their own system.
 
 ### What proves the moved automation still measures
 
@@ -116,8 +141,12 @@ markdown section appended to `results/rtf.md` carrying the protocol, both arms'
 versions, the co-tenant snapshots per repetition, the memory peaks and the min
 and median. It is a task of this change; the device window is cleared before it
 starts and the run is announced.
-ASSUMED until that session runs — the move is byte-identical, so the session is
-expected to reproduce the runner's record shape, and the task is the proof.
+The move is byte-identical, but the running copies are then adapted at the new
+home (item 3.1): after the adaptation they differ from the repository's last
+bytes by exactly the adaptation — the anchors and the mounts, not what is
+measured. The as-moved hashes are the move's proof; the device session is the
+adaptation's. ASSUMED until that session runs — it is expected to reproduce the
+runner's record shape, and the task is the proof.
 
 ### The memory watchdog is the host's guard, not the store's requirement
 
