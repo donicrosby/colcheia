@@ -385,5 +385,5 @@ The scripts' host suite runs by discovery and needs `numpy` for one module,
 `test_frontend_rule_derivation.py`, which this image's `python3` does not
 carry; run it as
 `uvx --with numpy python -m unittest discover -s crates/colcheia-whisper/scripts/tests`
-(157 tests at this revision). The plain interpreter's error at that module's
+(166 tests at this revision). The plain interpreter's error at that module's
 import is the missing dependency, not a failing test.
