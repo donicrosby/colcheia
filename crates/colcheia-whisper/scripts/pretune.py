@@ -116,7 +116,7 @@ def system_mem_used_fraction(path=Path("/proc/meminfo")):
     except KeyError as error:
         raise RuntimeError(f"missing {error.args[0]} in host memory information") from error
     if total <= 0 or available < 0 or available > total:
-        raise ValueError("invalid host memory values")
+        raise RuntimeError("invalid host memory values")
     return (total - available) / total
 
 
@@ -337,10 +337,20 @@ def run_session(label, record, name, out, command, drive):
         while not stop.wait(SAMPLE_SECONDS):
             try:
                 sample = snapshot(name, excluded={name})
-            except Exception as error:  # noqa: BLE001
-                watchdog_abort["reason"] = f"host memory usage sample failed: {error}"
-                subprocess.run(["docker", "kill", name], capture_output=True, text=True)
-                return
+            except Exception:  # noqa: BLE001
+                try:
+                    used_fraction = system_mem_used_fraction()
+                except (RuntimeError, ValueError) as error:
+                    watchdog_abort["reason"] = f"host memory usage sample failed: {error}"
+                    subprocess.run(["docker", "kill", name], capture_output=True, text=True)
+                    return
+                reason = watchdog_reason(used_fraction)
+                if reason:
+                    watchdog_abort["reason"] = reason
+                    subprocess.run(["docker", "kill", name], capture_output=True, text=True)
+                    return
+                continue
+            sample = {"system_mem_used_fraction": used_fraction}
             delta = max(integer(GPU_SYSFS / "mem_info_gtt_used") - baseline_gtt, 0)
             peaks["rss_bytes"] = max(peaks["rss_bytes"], sample["container_rss_bytes"] or 0)
             peaks["gtt_delta_bytes"] = max(peaks["gtt_delta_bytes"], delta)
