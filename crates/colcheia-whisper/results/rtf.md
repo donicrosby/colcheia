@@ -1581,3 +1581,406 @@ runner's own kill path inside a call, but its reason was not captured and no
 reading of it survives — every watchdog cell of both sessions reads zero.
 Nothing the section cites rests on the cause: its figures come from the
 completed session. No figure changes and no earlier line is edited.
+
+## Long-form breakdown on the voice fixtures (2026-12-13)
+
+The instrumented breakdown of the long-form line, run on the three committed
+voice fixtures under the measurement spec: ten warm-up calls per arm, five
+interleaved timed repetitions against the standard's own chunked
+transcription, the co-tenant snapshot before every repetition, the runner's
+memory watchdog, and one instrumented breakdown pass per session. One session
+per fixture per line; the autotune-off sessions ran from 05:47Z and the
+autotune-on sessions from 06:35Z, all on 2026-12-13. These figures sit beside
+the landed section's and replace none of them.
+
+The engine is at commit `f0a3ad485d93264b8c7e8852bbee2c194906d3f8` (its Rust
+sources; the sessions ran at the tip
+`6a09f77bcfc0e1023c0f8bf93530e7841f906246`, whose diff over that commit is
+`AGENTS.md` and `openspec/config.yaml` only). Two release `whisper-rtf`
+binaries ran. The autotune-off binary is
+`1e497b235e6d3ab1dee67b4b01549dd09df009abecd1b7200a4b8d897e5942fb`
+(`burn-cubecl` features `fft, hip, persistence, std`, autotune absent — the
+measured build), built with `cargo build --locked --release -p
+colcheia-whisper --no-default-features --bin whisper-rtf`; the autotune-on
+binary is
+`c1835ac3daadfd98325002f8c456ac5c62570138a662a05ee75b69fc912aab04`
+(`burn-cubecl` features `autotune, fft, hip, persistence, std`), built with
+the same command without `--no-default-features`. The candidate image is
+`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697`,
+its loader-path HIP `7.13.99004` (`7.13.99004-3309c6114a` as the engine's
+userspace record reports it); the baseline is CTranslate2 4.8.2
+(faster-whisper 1.2.1, torch 2.14.0+rocm10.1.0, HIP `7.16.26385`) in
+`ghcr.io/donicrosby/speakeasy:rocm@sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e`.
+The two arms ran in different containers on one kernel driver and one GPU
+(`gfx1151`). The checkpoint is the turbo snapshot
+`0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf`; the candidate's detector weights
+are the baseline file `silero_vad_v6.onnx`, sha256
+`4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2`. The
+candidate's option set is the library's except the maximum-speech cut:
+threshold 0.5, minimum silence 2000 ms, speech pad 400 ms, no minimum speech
+length, window maximum thirty seconds, decode length unset. Each session's
+waveform is the fixture's committed audio decoded once by the baseline image's
+own reader; the window fixture's committed `waveform_f32.npy` matched byte for
+byte (`5b03945e…`), while the human clip and the passage carry no committed
+waveform, so no byte-for-byte assertion applies to them.
+
+The autotune-off line is the measured build and the whole-line figures below
+are its own; the autotune-on line is timed in its own sessions after each
+fixture's bounded pre-tune and is reported under "The autotune-on line". Which
+memory watcher ran inside the timed bracket: the runner's `docker stats`
+fallback at a 1.0 s interval — neither service container's host PID resolves
+in the worker sandbox — so every timed call finished inside one sample
+interval and every `watchdog_peak` cell reads zero: not measured, never a
+small peak. An absolute factor under the fallback is compared only with
+figures taken under the same watcher. Each service ran under a 12 GiB cgroup
+with no swap (`Memory=MemorySwap=12884901888` read back on the running
+containers of every session).
+
+### librispeech-scarlet-letter
+
+The human fixture (LibriSpeech clip `1221-135767-0000`, 24.85 s, 397 600
+samples). Run id `run-1797140855-7603`.
+
+**Times.**
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---|---|---|
+| candidate | 0.863622866, 0.891647340, 0.929427542, 0.881856962, 0.886504994 | 0.863622866 | 0.886504994 | 0.034753 | 0.035674 |
+| baseline | 0.610667033, 0.626207082, 0.617206693, 0.609541855, 0.621487567 | 0.609541855 | 0.617206693 | 0.024529 | 0.024837 |
+
+The candidate's total is 1.436318× the baseline's at the median and 1.416839×
+at the minima — above the 1.0 line, so the long-form path is 43.6 % slower
+than the standard on this fixture by real-time factor; recorded as that number
+and as a finding for performance work, never a failure of this record and
+never a reason to re-run. The candidate generated 87 ids on every repetition
+(stop `eos`) in one window; the baseline returned 2 segments on every
+repetition, its token count not measured. The arms' segment texts agree on
+this fixture (sha256 `1db3065d…`).
+
+**Breakdown (instrumented pass).** Instrumented total, marked `instrumented:
+true`: min 0.889643267 s, median 0.902939111 s (repetitions 0.889643267,
+0.898967772, 0.902939111, 0.924039300, 0.936212089), one window. The
+uninstrumented candidate median was 0.886504994 s, so the instrumented total
+ran 0.016434117 s (1.85 %) above it.
+
+| stage | min (s) | median (s) | share of instrumented total |
+|---|---:|---:|---:|
+| `detector` | 0.426812 | 0.434606 | 0.4813 |
+| `decode` (loop total) | 0.257894 | 0.260908 | 0.2890 |
+| `decode_step_device` (inside `decode`) | 0.227274 | 0.228915 | 0.2535 |
+| `decode_step_host` (inside `decode`) | 0.023363 | 0.024441 | 0.0271 |
+| `decode_prefix` (inside `decode`) | 0.005220 | 0.006065 | 0.0067 |
+| `decode_cache` (inside `decode`) | 0.000161 | 0.000304 | 0.0003 |
+| `encoder` | 0.165290 | 0.166589 | 0.1845 |
+| `call_setup` | 0.019197 | 0.024404 | 0.0270 |
+| `frontend` | 0.009020 | 0.009143 | 0.0101 |
+| `window_audio` | 0.000206 | 0.000223 | 0.0002 |
+| `segments` | 0.000042 | 0.000061 | 0.0001 |
+| `silence_map` | 0.000011 | 0.000012 | 0.0000 |
+| `windowing` | 0.000010 | 0.000012 | 0.0000 |
+
+The thirteen stages nest: `decode`'s four children sum to 0.2876 against its
+own 0.2890, and the window-level stages plus `decode` sum to 0.9922 of the
+instrumented total, the remainder being the composition's own glue between
+spans. The emitted shares therefore sum above 1 in the flat list; read the
+tree, not the flat list.
+
+### kokoro-pride-and-prejudice
+
+The synthesized fixture (21.54 s, 344 677 samples). Run id
+`run-1797141072-36318`.
+
+**Times.**
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---|---|---|
+| candidate | 0.850501237, 0.858805852, 0.871943662, 0.819118840, 0.847674805 | 0.819118840 | 0.850501237 | 0.038024 | 0.039480 |
+| baseline | 0.690563598, 0.703864965, 0.706559040, 0.698810793, 0.683137890 | 0.683137890 | 0.698810793 | 0.031711 | 0.032439 |
+
+The candidate's total is 1.217069× the baseline's at the median and 1.199053×
+at the minima — above the 1.0 line, so the long-form path is 21.7 % slower
+than the standard on this fixture by real-time factor; recorded as that number
+and as a finding for performance work, never a failure of this record and
+never a reason to re-run. The candidate generated 87 ids on every repetition
+(stop `eos`) in one window; the baseline returned 5 segments on every
+repetition, its token count not measured. The arms' segment texts differ
+(candidate `119a7afe…`, baseline `ff66585a…`); the arms share no decoder, so
+no token identity is claimed between them.
+
+**Breakdown (instrumented pass).** Instrumented total, marked `instrumented:
+true`: min 0.813857030 s, median 0.846442324 s (repetitions 0.813857030,
+0.844750134, 0.846442324, 0.869516802, 0.870322877), one window. The
+uninstrumented candidate median was 0.850501237 s, so the instrumented total
+read 0.004058913 s (0.48 %) below it — inside that session's uninstrumented
+spread (0.819118840–0.871943662 s); the instrument's cost is not resolvable
+under this fixture's noise.
+
+| stage | min (s) | median (s) | share of instrumented total |
+|---|---:|---:|---:|
+| `detector` | 0.364592 | 0.381433 | 0.4506 |
+| `decode` (loop total) | 0.257410 | 0.259241 | 0.3063 |
+| `decode_step_device` (inside `decode`) | 0.227294 | 0.229411 | 0.2710 |
+| `decode_step_host` (inside `decode`) | 0.022243 | 0.023480 | 0.0277 |
+| `decode_prefix` (inside `decode`) | 0.005610 | 0.005907 | 0.0070 |
+| `decode_cache` (inside `decode`) | 0.000298 | 0.000332 | 0.0004 |
+| `encoder` | 0.163173 | 0.171233 | 0.2023 |
+| `call_setup` | 0.014711 | 0.019247 | 0.0227 |
+| `frontend` | 0.009036 | 0.009202 | 0.0109 |
+| `window_audio` | 0.000190 | 0.000210 | 0.0002 |
+| `segments` | 0.000038 | 0.000053 | 0.0001 |
+| `silence_map` | 0.000011 | 0.000011 | 0.0000 |
+| `windowing` | 0.000010 | 0.000011 | 0.0000 |
+
+`decode`'s children sum to 0.3061 against its own 0.3063; the window-level
+stages plus `decode` sum to 0.9931 of the instrumented total.
+
+### librispeech-scarlet-letter-window
+
+The window cut (6.0 s, 96 000 samples). Run id `run-1797141337-69293`. The
+decoded waveform equals the committed `waveform_f32.npy`
+(`5b03945edc7711d1630c2443d359578022d4e2e95a85af32ccef5d8eb0118592`).
+
+**Times.**
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---|---|---|
+| candidate | 0.391249714, 0.387764855, 0.388153987, 0.387621056, 0.408323737 | 0.387621056 | 0.388153987 | 0.064604 | 0.064692 |
+| baseline | 0.376965139, 0.355911186, 0.377019462, 0.358773933, 0.359627596 | 0.355911186 | 0.359627596 | 0.059319 | 0.059938 |
+
+The candidate's total is 1.079322× the baseline's at the median and 1.089095×
+at the minima — above the 1.0 line, the smallest of the three and still above
+it, so the long-form path is 7.9 % slower than the standard on this fixture by
+real-time factor; recorded as that number and as a finding for performance
+work, never a failure of this record and never a reason to re-run. The
+candidate generated 25 ids on every repetition (stop `eos`) in one window; the
+baseline returned 1 segment on every repetition, its token count not measured.
+The arms' segment texts differ (candidate `41957031…`, baseline `dac1c07c…`).
+
+**Breakdown (instrumented pass).** Instrumented total, marked `instrumented:
+true`: min 0.382537340 s, median 0.390740530 s (repetitions 0.382537340,
+0.386440730, 0.390740530, 0.393428131, 0.407167417), one window. The
+uninstrumented candidate median was 0.388153987 s, so the instrumented total
+ran 0.002586543 s (0.67 %) above it.
+
+| stage | min (s) | median (s) | share of instrumented total |
+|---|---:|---:|---:|
+| `encoder` | 0.165991 | 0.170649 | 0.4367 |
+| `detector` | 0.101926 | 0.108359 | 0.2773 |
+| `decode` (loop total) | 0.079926 | 0.083009 | 0.2124 |
+| `decode_step_device` (inside `decode`) | 0.065739 | 0.068456 | 0.1752 |
+| `decode_step_host` (inside `decode`) | 0.006668 | 0.007043 | 0.0180 |
+| `decode_prefix` (inside `decode`) | 0.005622 | 0.005996 | 0.0153 |
+| `decode_cache` (inside `decode`) | 0.000308 | 0.000327 | 0.0008 |
+| `call_setup` | 0.016246 | 0.020320 | 0.0520 |
+| `frontend` | 0.008915 | 0.009089 | 0.0233 |
+| `window_audio` | 0.000085 | 0.000088 | 0.0002 |
+| `segments` | 0.000021 | 0.000023 | 0.0001 |
+| `silence_map` | 0.000013 | 0.000013 | 0.0000 |
+| `windowing` | 0.000009 | 0.000010 | 0.0000 |
+
+`decode`'s children sum to 0.2093 against its own 0.2124; the window-level
+stages plus `decode` sum to 1.0021 of the instrumented total (each stage's
+median is its own, so the sum can sit slightly above 1).
+
+### The per-window overhead
+
+The per-window overhead is the window-independent part of the per-window
+stages: the frontend pads to the sample window, and the encoder runs the
+padded positions whatever the window's length. Read from the autotune-off
+breakdowns, the six-second cut's frontend median is 0.009089 s and its
+encoder median 0.170649 s; the near-thirty-second human clip (24.85 s) reads
+0.009143 s and 0.166589 s. The frontend moves by −0.000055 s and the encoder
+by +0.004060 s (2.4 %) between the two lengths, so the fixed part both stages
+carry is about 9 ms of frontend and 0.17 s of encoder per window. The
+multiplication across windows is not measured: every committed fixture yields
+one window, and no figure for a constructed multi-window recording is written.
+
+### The autotune-on line
+
+All three pre-tunes completed, so all three fixtures are timed autotune on;
+none is listed as not measured. Each pre-tune ran the same candidate image
+digest as the measured sessions, and each record names its own outcome.
+
+**librispeech-scarlet-letter.** Pre-tune outcome `completed`, exit 0, 88.0 s,
+204 kernels compiled, cache 84 314 236 → 87 178 564 bytes, the tuner log
+ending on `[END_KERNEL_COMPILATION]` (224 399 lines); peaks RSS 704 328 499 B
+and GTT delta 4 705 316 864 B at the tool's 15 s sample interval. Its samples
+read `quiet: false`: it ran beside agent sandboxes reading up to 192 % CPU, so
+its kernels were selected under processor contention, which nothing in this
+record measures. Its timed line, run id `run-1797143756-4623`:
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---|---|---|
+| candidate | 0.830842841, 0.799612575, 0.817553333, 0.817875543, 1.357174535 | 0.799612575 | 0.817875543 | 0.032178 | 0.032912 |
+| baseline | 0.604307453, 0.602563878, 5.129673853, 0.606457388, 0.607660064 | 0.602563878 | 0.606457388 | 0.024248 | 0.024405 |
+
+The candidate's total is 1.348612× the baseline's at the median and 1.327017×
+at the minima in that session; beside it, this record's autotune-off ratio for
+the same fixture is 1.436318× at the median and 1.416839× at the minima (run
+`run-1797140855-7603`) — each its own session's figures. The session carries
+two visible outliers — the standard's third repetition at 5.129673853 s and
+the candidate's fifth at 1.357174535 s — kept in the record; the harness
+reports min and median.
+
+**kokoro-pride-and-prejudice.** Pre-tune outcome `completed`, exit 0, 55.3 s,
+117 kernels compiled, cache 90 359 900 → 90 521 356 bytes, the tuner log
+ending on `[END_KERNEL_COMPILATION]` (89 482 lines); peaks RSS 708 208 230 B
+and GTT delta 2 073 710 592 B at the tool's 15 s sample interval. Its samples
+read `quiet: false` as well: agent sandboxes held above 10 % CPU (the real
+GPU-holding tenants at or below 1.36 %). Its timed line, run id
+`run-1797143991-39845`:
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---|---|---|
+| candidate | 0.738108698, 0.757849791, 0.758777996, 0.743958929, 0.780066032 | 0.738108698 | 0.757849791 | 0.034263 | 0.035180 |
+| baseline | 0.662091780, 0.670424599, 0.657858160, 0.661013552, 0.678112481 | 0.657858160 | 0.662091780 | 0.030538 | 0.030734 |
+
+The candidate's total is 1.144630× the baseline's at the median and 1.121988×
+at the minima in that session; beside it, this record's autotune-off ratio for
+the same fixture is 1.217069× at the median and 1.199053× at the minima (run
+`run-1797141072-36318`).
+
+**librispeech-scarlet-letter-window.** Pre-tune outcome `completed`, exit 0,
+14.4 s, 0 kernels compiled (every tuner lookup a cache Hit), cache
+90 521 356 → 90 521 356 bytes, the tuner log ending on a
+`MatmulTuneKey … Hit { winner_index: 2 }` line (22 lines; no
+`[END_KERNEL_COMPILATION]` because nothing compiled); zero watchdog samples
+landed in the 14.4 s session, so its peaks are not measured at the 15 s
+sample interval. Its samples read `quiet: false` as well: agent sandboxes held
+above 10 % CPU (the real GPU-holding tenants at or below 6.08 %). Its timed
+line, run id `run-1797144200-66902`:
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---|---|---|
+| candidate | 0.359041755, 0.352913210, 0.353546758, 0.352943075, 0.354584263 | 0.352913210 | 0.353546758 | 0.058819 | 0.058924 |
+| baseline | 0.370665004, 0.352774972, 0.360996423, 0.354631252, 0.351141203 | 0.351141203 | 0.354631252 | 0.058524 | 0.059105 |
+
+The candidate's total is 0.996942× the baseline's at the median and 1.005046×
+at the minima in that session; beside it, this record's autotune-off ratio for
+the same fixture is 1.079322× at the median and 1.089095× at the minima (run
+`run-1797141337-69293`). The autotune-on line is timed, never judged for
+numerics: the two arms do not share a decoder, and no token identity is
+claimed; the segment-text hashes agree between arms only for the human clip.
+
+### The quiet window and the co-tenants
+
+All six counted sessions ran the runner as landed: each of their 66 snapshot
+records carries `agent_sandbox_cpu` and no agent sandbox appears among the
+co-tenant violations (every `co_tenant_cpu_violations` reads `{}`), the runner
+was unchanged at the base the sessions ran, and no runner amendment was
+applied — the amended quiet-window requirement names that behaviour as the
+rule, not a departure. Every pre-session reading was at or over the 40 GiB
+floor: 94.08, 101.56 and 92.00 GiB for the autotune-off sessions, and 94.37,
+94.72 and 94.16 GiB for the autotune-on sessions.
+
+The earlier attempts are not counted. Two of them, `run-1797128600-9765` and
+`run-1797128060-52910`, ran a runner amended in the worktree instead — the
+uncommitted diff leaves an agent sandbox out of the co-tenant predicate and
+records it — a departure from the requirement's wording at the time, archived
+as `runner-quiet-gate.diff` (sha256
+`fcf92b7033f26b9c02c7e7643f05bd495850c2742e878bb66b8a4c0dc8f08482`) with
+that attempt's evidence; `run-1797128060-52910` stopped during warm-up before
+any timed repetition and holds no figure. A third, `run-1797138469-9789`,
+completed five interleaved repetitions per arm on the human clip and ended in
+a GPU fault in its breakdown pass (`HW Exception by GPU node-1 … reason :GPU
+Hang`), so it has no breakdown record and none of its figures is used.
+
+No real GPU-holding tenant crossed 10 % CPU in any of the 66 snapshots, so no
+snapshot was refused and no gate waited. Agent sandboxes (the workers' own
+command containers) ran at 12.65–211.35 % CPU, recorded under
+`agent_sandbox_cpu` and never gating. `gpu_busy_percent` read 100 in every
+snapshot (a resident ROCm context holds it there; recorded, never gated). Host
+`MemAvailable` ranged 81.1–98.1 GiB across the delivered snapshots. The
+embedding model was unloaded once through its own management tool before each
+set of sessions and came back resident on its own; it held about 10 GiB of GTT
+through the autotune-off passage and window sessions, and a resident model's
+fdinfo allocation of 10 467 663 872–10 484 490 240 B appears in every
+autotune-on snapshot — recorded, never gated. Nothing live was stopped,
+restarted or reconfigured.
+
+**Peaks.** The watchdog sampled at 1.0 s inside every timed bracket. In the
+autotune-off sessions every peak cell reads zero and is not measured, because
+every call finished inside one sampling interval. In the autotune-on human
+session two cells are nonzero: the baseline's third repetition at RSS
+2 058 363 076 B and GTT delta 3 457 024 B, and the candidate's fifth at RSS
+317 403 955 B; every other autotune-on cell reads zero and is not measured. No
+session was aborted by the watchdog and none stepped its 12 GiB cgroup.
+
+### Not measured (long-form breakdown)
+
+- Process RSS and GTT peaks at a finer granularity than the watchdog's
+  one-second sample: the zero cells above are not measured, never a small
+  peak.
+- The multiplication of the per-window overhead across windows: every
+  committed fixture yields one window, and no constructed multi-window input
+  is measured.
+- The baseline's generated-token counts: its reply carries segment records
+  only.
+- The autotune-on line's numerics: it is timed, never judged against the
+  reference.
+- The instrument's cost on the passage: the instrumented total read 0.48 %
+  below the uninstrumented median, inside that session's spread.
+- The pre-tunes' kernel selection in a quiet window: all three records read
+  `quiet: false`, and the difference from a quiet-window selection is not
+  measured.
+
+### Deviations (long-form breakdown)
+
+- The memory watcher inside every timed bracket was the `docker stats`
+  fallback at a 1.0 s interval, because the containers' host PIDs do not
+  resolve in the worker sandbox; these absolute factors are comparable only
+  with figures taken under the same watcher.
+- Three earlier attempts are named above and none of their figures is used:
+  two ran an amended runner (`run-1797128600-9765`, `run-1797128060-52910`)
+  and one ended in a GPU fault (`run-1797138469-9789`).
+- The human clip and the passage carry no committed waveform, so only the
+  window cut's waveform is asserted byte for byte.
+- All three pre-tunes ran outside the quiet predicate (`quiet: false`, agent
+  sandboxes above 10 % CPU); the human clip's record additionally shows
+  processor contention up to 192 % CPU, and the difference in kernel selection
+  is not measured.
+- The pre-tune cache sizes are `du -sb` totals; the passage's record states
+  that one root-owned unreadable subdirectory is omitted from both of its
+  readings.
+- The human clip's pre-tune ran the earlier autotune-on binary
+  (`b31112efc589c9a16bf0a8ae5d6f3e6483a7a2b02e2f4a228115559d009ce473`),
+  before the parser fix was built into the timed binary
+  (`c1835ac3daadfd98325002f8c456ac5c62570138a662a05ee75b69fc912aab04`); the
+  parser fix changes only the harness's stage-span reader, not the library's
+  timed kernels.
+- The autotune-on window session's first prelaunch idle check read
+  `gpu_busy_percent` 0 then 82 five seconds apart; it was waited out, and the
+  next pair read 1 then 0 before launch.
+- The autotune-on line is timed, never judged for numerics: no token identity
+  is claimed, and the segment-text hashes agree between arms only for the
+  human clip.
+- The `kokoro-pride-and-prejudice` instrumented total read 0.48 % below its
+  uninstrumented median, inside that session's noise, so the instrument's
+  pass is not longer there.
+- The engine commit named is the build commit; the sessions' base differs only
+  in `AGENTS.md` and `openspec/config.yaml`, documents only.
+
+### A note on the ready probe (2026-12-13)
+
+The device sessions recorded before this stage span 2026-12-11 to 2026-12-12.
+The baseline service script
+(`crates/colcheia-whisper/scripts/rtf_baseline.py`) changed twice in that
+span: `28193db` on 2026-12-11 (the chunked-transcription arm) and `e0e703a` on
+2026-12-12 (the waveform's samples handed to the baseline). No archived
+ready-probe output covers the changed script: the last archived probe before
+them (2026-12-09) verified
+`2b026427dff326611870308636a4e3bcc4e21d4ceb29318fc39330c2f2a2ce42`, and the
+changed script's sha256 `c77a296b…` first appears in an archived probe in this
+stage's own pre-tune. The sessions that ran the script — the long-form timing
+sessions of 2026-12-12 — ran after both changes and reached its ready records
+on the device: their `service_ready` records carry CTranslate2 4.8.2,
+faster-whisper 1.2.1, torch 2.14.0+rocm10.1.0 and HIP 7.16.26385, so their
+figures stand and none is changed. The archived check the measurement spec
+requires before the first device run is missing for them and is written as
+missing. This stage's sessions each name their own probe output: the human
+clip's pre-tune ran `scripts/ready_probe.py` (exit 0, script sha256
+`c77a296b…`, peak RSS 4 132 003 840 B), and the autotune-off measurement ran
+it again (exit 0, same script sha256, peak RSS 4 117 823 488 B, wall 1.253 s);
+the passage's and the window's pre-tunes and the autotune-on measurement
+record that the archived probe's script sha256 equals the current
+`rtf_baseline.py`, so no re-run was due.
