@@ -6,7 +6,10 @@ at your tip with `HEAD` in the base's place), or the text a record must carry fo
 a device item — a device run is never itself a gate. The destination of every
 move is the colcheia skill's own `scripts/measure/` directory, outside every
 repository; its literal path on the machine is the skill's own and is never
-written into this repository. No item adds a script to the repository.
+written into this repository. No item adds a script to the repository. No item
+that moves, removes or edits a repository path runs before the long-form
+performance change's remaining stages have landed on `main` — the order the
+design's "The order against the long-form performance change" section states.
 
 ## 1. The measurement automation leaves the repository
 
@@ -124,9 +127,10 @@ written into this repository. No item adds a script to the repository.
   the accelerator at a time, the host's memory guard recording its peaks, the
   co-tenant snapshot before every repetition, the quiet window, both images by
   digest and both userspace versions, nothing live touched; the device window is
-  cleared before the run starts and the run is announced as it starts. Append a
-  dated section to `crates/colcheia-whisper/results/rtf.md` in the shape the runner
-  writes today.
+  cleared before the run starts and the run is announced as it starts. It runs
+  after the long-form performance change's remaining stages have landed, never
+  while this change is under review. Append a dated section to
+  `crates/colcheia-whisper/results/rtf.md` in the shape the runner writes today.
   Gate (the record's text, not a run): the section carries the protocol, both
   arms' versions, the co-tenant snapshots per repetition, the memory peaks and the
   min and median; the run's raw per-repetition evidence sits in its own

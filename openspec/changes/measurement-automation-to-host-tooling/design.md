@@ -225,6 +225,13 @@ change's archive); the gate still prints `openspec: OK`. The close-out rehearses
 the archive on a scratch export of main with `long-form-line-performance` archived
 first, reads the folded store, and only then archives for real.
 
+No task of this change that moves, removes or edits a repository path runs before
+the long-form change's remaining stages have landed on `main`. Its remaining
+measurement stages still drive the runner and the baseline service from those
+repository paths as they stand on `main`, so a move landed while that chain is
+mid-flight would remove the paths they invoke and race its device stages. This
+change's build starts then, and only its documents may land earlier.
+
 ### The split of test_decode_identity.py
 
 The module loads the shared voice-text helper, the runner and the baseline
