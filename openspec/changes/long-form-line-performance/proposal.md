@@ -74,3 +74,14 @@ change measures first, then fixes what the numbers order, then re-measures once.
   spec; a new fixture in the golden discipline; any numeric change in the
   detector or the windowing machine.
 - The audio endpoint lane and anything else on the functional roadmap.
+
+Amendment (2026-12-13) — the quiet window's tenant: the rtf-measurement delta
+gains a second MODIFIED block under "The measurement waits for a quiet window" —
+an agent sandbox, a container running the image of the shell the runner itself
+runs in, is recorded in every snapshot and never gates, its load being processor
+work rather than a use of the accelerator. This restates the quiet window's
+tenant definition, the one protocol rule the amendment touches; the rest of the
+protocol stands. It follows the session's one-predicate amendment of the runner:
+a measurement session already ran with the runner so amended, and its diff is
+archived with that session's record. The rule's build in the runner, with one
+host test per scenario, enters the tasks beside the amendment point.

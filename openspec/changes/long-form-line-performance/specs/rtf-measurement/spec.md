@@ -129,3 +129,32 @@ from a ready record.
 - **WHEN** a device session's service script sha256 differs from the script the last archived probe verified, or no probe is archived
 - **THEN** the probe runs to a ready record before the session's first device run, its output is archived with the session's evidence, and the session's record names the probe's result
 - Proved by: the README's ready-probe procedure and the probe-captured samples' host tests; nothing pins the ordering until a session runs it
+
+### Requirement: The measurement waits for a quiet window
+The runner SHALL gate the measurement on no GPU-device-holding container other than the arm's own and other than an agent sandbox exceeding 10 % CPU, retrying every 2 s for up to 180 s and refusing otherwise. An agent sandbox — a container running the image of the shell the runner itself runs in — SHALL be recorded in every snapshot and never gate. `gpu_busy_percent` SHALL be recorded and never gated, because an idle resident context can hold it at its maximum while the clock idles.
+
+#### Scenario: A busy co-tenant blocks the measurement
+- **WHEN** a GPU-device-holding container other than the arm's own, not an agent sandbox, reads above
+  10 % CPU for the whole 180 s wait
+- **THEN** the runner writes a `snapshot_refused` record and raises
+  "quiet-window gate refused measurement"
+- Proved by: `snapshot` and `_snapshot_once`
+  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`); every rep in the
+  record passed (`co_tenant_cpu_violations` empty)
+
+#### Scenario: A busy agent sandbox does not block the measurement
+- **WHEN** a container running the runner's own image reads above 10 % CPU for the whole 180 s wait and
+  every other GPU-device-holding container other than the arm's own is at or below 10 % CPU
+- **THEN** every snapshot record is `quiet`, the measurement proceeds, and each record carries the
+  sandbox's CPU under `agent_sandbox_cpu` with `co_tenant_cpu_violations` empty
+- Proved by: `agent_sandbox_names` and `_snapshot_once`
+  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`);
+  `crates/colcheia-whisper/scripts/tests/test_quiet_window_gate.py` (planned; not built)
+
+#### Scenario: An unreadable own image leaves the gate as it was
+- **WHEN** the image of the container the runner runs in cannot be read
+- **THEN** no container is an agent sandbox, `agent_sandbox_cpu` is empty in every record, and a busy
+  device-holding container is a violation as in the first scenario
+- Proved by: `agent_sandbox_names`
+  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`);
+  `crates/colcheia-whisper/scripts/tests/test_quiet_window_gate.py` (planned; not built)
