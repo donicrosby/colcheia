@@ -473,12 +473,16 @@ class LoaderConstantTests(unittest.TestCase):
             probe.system_mem_used_fraction(Path(directory))
 
     def test_pretune_environment_limit_rejects_invalid_values(self):
-        for value in ("bad", "", "-0.1", "1.1", "nan"):
+        for index, value in enumerate(("bad", "", "-0.1", "1.1", "nan")):
+            module_name = f"pretune_invalid_limit_{index}"
             with self.subTest(value=value), patch.dict(
                 os.environ, {"WHISPER_PRETUNE_MAX_SYSTEM_MEM_USED": value}
             ):
-                with self.assertRaises((ValueError, TypeError)):
-                    self.load_script(f"pretune_invalid_limit_{len(value)}", "pretune.py")
+                try:
+                    with self.assertRaises((ValueError, TypeError)):
+                        self.load_script(module_name, "pretune.py")
+                finally:
+                    sys.modules.pop(module_name, None)
 
     def test_a_long_form_session_records_the_bounds_cache_and_log_stop(self):
         probe = self.load_script("pretune_long_form_session_probe", "pretune.py")
