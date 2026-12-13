@@ -101,7 +101,7 @@ here: they enter by the amendment (item 5).
 
 ## 4. The dated record section: what the breakdown found and what it orders — host
 
-- [ ] Append to the breakdown section the analysis the amendment reads: what the
+- [x] Append to the breakdown section the analysis the amendment reads: what the
   breakdown found (the shares, largest first) and what it orders by the design's
   fix rule — the defects and levers the shares name, each with its measured cost
   and its line, and what lies beyond the stock levers with its number. This is

@@ -1582,6 +1582,17 @@ reading of it survives — every watchdog cell of both sessions reads zero.
 Nothing the section cites rests on the cause: its figures come from the
 completed session. No figure changes and no earlier line is edited.
 
+## The first long-form attempt's stop, the session log's second line (2026-12-13)
+
+Corrects, by addition, the sentence in "The first long-form attempt's stop
+(2026-12-12)" that says the session log holds one line. The log holds two.
+The first is the service's exit with code 137 after 38.9 s, during the second
+measured call of the measure operation, its stderr tail empty. The second is
+the wrapper's own `rc=0` marker, printed after the service's line. The marker
+is the wrapper's exit status, not the service's: it carries no cause, and what
+stopped the service remains not recorded. Nothing the stop section cites rests
+on the marker, and no figure changes and no earlier line is edited.
+
 ## Long-form breakdown on the voice fixtures (2026-12-13)
 
 The instrumented breakdown of the long-form line, run on the three committed
@@ -1984,3 +1995,130 @@ it again (exit 0, same script sha256, peak RSS 4 117 823 488 B, wall 1.253 s);
 the passage's and the window's pre-tunes and the autotune-on measurement
 record that the archived probe's script sha256 equals the current
 `rtf_baseline.py`, so no re-run was due.
+
+### What the breakdown orders (2026-12-13)
+
+The change's fix rule (its design, section 4) applied to this record's own
+numbers: a fix is ordered only where the shares name a defect — work the
+composition does that the reference's path does not need — or a lever the pins
+carry and leave un-ruled on this line. What follows cuts no stage and writes no
+file list, proof or gate, and it measures nothing: every figure is the record's
+own or arithmetic on it, labelled where it is arithmetic, and every source line
+is opened in the tree at this record's commit. The stages nest — `decode`'s
+four children sit inside it, so a flat list of shares sums above 1 — and each
+fixture is read as a tree.
+
+**What the breakdown found.** Largest first, per fixture, with the instrumented
+total beside the uninstrumented median it was taken beside.
+
+- The human clip, instrumented total 0.902939111 s beside the uninstrumented
+  median 0.886504994 s: `detector` 0.434606 s (0.4813); `decode` 0.260908 s
+  (0.2890), with `decode_step_device` 0.228915 s (0.2535),
+  `decode_step_host` 0.024441 s (0.0271), `decode_prefix` 0.006065 s (0.0067)
+  and `decode_cache` 0.000304 s (0.0003) inside it; `encoder` 0.166589 s
+  (0.1845); `call_setup` 0.024404 s (0.0270); `frontend` 0.009143 s (0.0101);
+  `window_audio` 0.000223 s (0.0002); `segments` 0.000061 s (0.0001);
+  `silence_map` 0.000012 s and `windowing` 0.000012 s (0.0000 each).
+- The passage, instrumented total 0.846442324 s beside the uninstrumented
+  median 0.850501237 s: `detector` 0.381433 s (0.4506); `decode` 0.259241 s
+  (0.3063), with `decode_step_device` 0.229411 s (0.2710),
+  `decode_step_host` 0.023480 s (0.0277), `decode_prefix` 0.005907 s (0.0070)
+  and `decode_cache` 0.000332 s (0.0004) inside it; `encoder` 0.171233 s
+  (0.2023); `call_setup` 0.019247 s (0.0227); `frontend` 0.009202 s (0.0109);
+  `window_audio` 0.000210 s (0.0002); `segments` 0.000053 s (0.0001);
+  `silence_map` 0.000011 s and `windowing` 0.000011 s (0.0000 each).
+- The window cut, instrumented total 0.390740530 s beside the uninstrumented
+  median 0.388153987 s: `encoder` 0.170649 s (0.4367); `detector` 0.108359 s
+  (0.2773); `decode` 0.083009 s (0.2124), with `decode_step_device` 0.068456 s
+  (0.1752), `decode_step_host` 0.007043 s (0.0180), `decode_prefix` 0.005996 s
+  (0.0153) and `decode_cache` 0.000327 s (0.0008) inside it; `call_setup`
+  0.020320 s (0.0520); `frontend` 0.009089 s (0.0233); `window_audio`
+  0.000088 s (0.0002); `segments` 0.000023 s (0.0001); `silence_map`
+  0.000013 s and `windowing` 0.000010 s (0.0000 each).
+
+**What it orders.** Two defects, the larger share first. The decode step's
+device span and the encoder are not defects under the rule — each does the
+work the reference's path also does, a forward a token and an encoder pass a
+window — and their numbers size the beyond-stock list below.
+
+1. The detector's per-frame device round trip. The composition scores the
+   recording one frame at a time and pays a device round trip for each: a
+   64-context-sample plus 512-new-sample input is uploaded, run through the
+   detector forward, and one probability is read back to the host through a
+   blocking readback — `score_frame` (`crates/colcheia-voice-activity/src/
+   streaming.rs:135`, the upload at :147-150, the forward at :151 and the
+   readback at :152-158), called from `score_recording`'s loop (:183-186) at
+   the framing's 64 + 512 samples (`crates/colcheia-voice-activity/src/
+   framing.rs:168`). Measured cost: 0.434606 s and 0.4813 of the human clip,
+   0.381433 s and 0.4506 of the passage, and 0.108359 s and 0.2773 of the
+   window cut. Arithmetic on the record's sample counts at the 512-sample
+   stride: 777, 674 and 188 frames over 397 600, 344 677 and 96 000 samples,
+   0.56, 0.57 and 0.58 ms a frame. The reference's path does not make that
+   round trip. Both sides run the same `silero_vad_v6.onnx` the record names;
+   the reference scores the recording's frames in one batched session call —
+   faster-whisper 1.2.1 hands the padded audio to the model once
+   (`faster_whisper/vad.py:89`), and `SileroVADModel.__call__` runs the ONNX
+   session in batches of up to 10 000 frames on the CPU execution provider
+   (:295, :312, :339-345) — so its per-frame scores never cross a device
+   boundary.
+2. The per-call tokenizer rebuild. Every transcription call parses the
+   committed tokenizer: `WhisperTokenizer::from_config` runs inside the
+   composition (`crates/colcheia-whisper/src/long_form.rs:696`), and
+   `from_json` parses the 2 710 337-byte JSON into the id table and the
+   special-token set on every call (`crates/colcheia-whisper/src/decoder/
+   tokenizer.rs:108` → :17 and :19, the `include_str!` at :7). Measured cost:
+   0.024404 s and 0.0270 of the human clip, 0.019247 s and 0.0227 of the
+   passage, and 0.020320 s and 0.0520 of the window cut — the `call_setup`
+   stage, whose remaining work is the prefix and the length bound. The
+   reference does not re-read a vocabulary per call: faster-whisper loads its
+   tokenizer once with the model (`faster_whisper/transcribe.py:702-706`), and
+   a call wraps that loaded object (`:507`).
+
+The one lever the design names is the crate's `autotune` feature
+(`crates/colcheia-whisper/Cargo.toml:8-9`, `autotune = ["burn/autotune"]`);
+its mechanism at the cubecl pin is the tuner benchmarking a kernel's
+candidates and ending a tune once one reaches the level's fraction of the
+modeled roofline — `balanced` by default, 0.8
+(`crates/cubecl-runtime/src/config/autotune.rs:160-176`,
+`crates/cubecl-runtime/src/tune/bounds.rs:72-76`), the level overridable
+through `CUBECL_AUTOTUNE_LEVEL` (`crates/cubecl-runtime/src/config/env.rs:19`)
+— and caching the selection. This record rules that lever on this line: the
+autotune-on sessions moved the median ratio from 1.436318 to 1.348612 on the
+human clip, from 1.217069 to 1.144630 on the passage and from 1.079322 to
+0.996942 on the window cut (each its own session's medians; 0.087706, 0.072439
+and 0.082380 less in ratio, 6.1, 6.0 and 7.6 % of the autotune-off ratio,
+arithmetic). It is therefore measured, not un-ruled, on this line: it names no
+fix stage, and every timed repetition stays on the autotune-off build the
+measurement spec requires.
+
+**Beyond the stock levers.** Not built here; each is listed with the number
+that sizes it.
+
+- A kernel written by hand. The decode step's device share is 0.228915 s
+  (0.2535) of the human clip, 0.229411 s (0.2710) of the passage and
+  0.068456 s (0.1752) of the window cut; the record's launch accounting counts
+  132.0 kernel dispatches a forward on its decoder line, whose step is the same
+  forward, logits projection and readback this loop runs, so the step's
+  0.228915 s over the decode's 87 ids is 2.63 ms an id and 19.9 µs a dispatch
+  (arithmetic on the record's own figures; the passage and the window cut read
+  2.64 ms and 2.74 ms an id). A step fused into a handful of dispatches is the
+  hand-written kernel this share sizes.
+- An on-device logits filter and selection — a mechanism the pins do not
+  carry: the suppression lists, the timestamp rules and the argmax run on the
+  host over the read-back logits (`crates/colcheia-whisper/src/decoder/
+  generate.rs:590-621`), and the record's trace counts two host-to-device
+  uploads and one device-to-host readback a step. Its number is the step's
+  host span: 0.024441 s (0.0271) of the human clip, 0.023480 s (0.0277) of
+  the passage and 0.007043 s (0.0180) of the window cut.
+- Graph capture and replay, banned on this device. It targets the same launch
+  path as the hand-written kernel — 132.0 dispatches a forward, 2.63 ms an id
+  on the human clip — and no figure for it on this line is measured.
+- Batch decoding across windows, a mechanism the line does not carry: every
+  window is encoded and decoded on its own, so each pays the window-independent
+  frontend and encoder again. The window cut's frontend 0.009089 s plus encoder
+  0.170649 s is 0.179738 s a window; the human clip's 0.009143 s and
+  0.166589 s stand 0.004060 s (2.4 %) away on the encoder. A recording cut into
+  W windows pays it W times, and a pass that encodes the windows together pays
+  it once, so the fixed cost beyond the first window is
+  (W − 1) × 0.179738 s — labelled arithmetic on the measured overhead, the
+  multiplication itself not measured.
