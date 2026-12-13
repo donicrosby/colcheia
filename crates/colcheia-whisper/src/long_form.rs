@@ -693,7 +693,8 @@ where
             prefix: prefix.len(),
         });
     }
-    let tokenizer = WhisperTokenizer::from_config(&config.model).map_err(LongFormError::Decode)?;
+    let tokenizer =
+        WhisperTokenizer::from_config_shared(&config.model).map_err(LongFormError::Decode)?;
     observe_long_form_event(observer, LongFormTimingEvent::CallSetupComplete);
 
     observe_long_form_event(observer, LongFormTimingEvent::DetectorStart);
