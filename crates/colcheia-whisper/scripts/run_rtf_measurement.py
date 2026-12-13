@@ -535,6 +535,26 @@ def gpu_device_holders():
     return holders
 
 
+def agent_sandbox_names():
+    """Containers running the image of the shell this runner runs in.
+
+    A sandbox is granted the GPU device nodes by default, so it appears among
+    the device holders; its CPU load is processor work, not a co-tenant's use
+    of the accelerator. The gate records these containers' CPU beside the
+    co-tenant violations and never counts them as tenants. An own image that
+    cannot be read names no sandbox, leaving the gate as it was.
+    """
+    try:
+        image = run(["docker", "inspect", "-f", "{{.Config.Image}}", os.uname().nodename]).stdout.strip()
+        if not image:
+            return set()
+        listed = run(["docker", "ps", "--filter", f"ancestor={image}",
+                      "--format", "{{.Names}}"])
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return set()
+    return {line.strip().lstrip("/") for line in listed.stdout.splitlines() if line.strip()}
+
+
 def drm_process_memory(container_name):
     """Read GPU memory allocated by processes inside a container."""
     command = [
@@ -565,12 +585,14 @@ def snapshot(arm, batch, repetition, excluded=(), wait_seconds=180):
 
 def _snapshot_once(arm, batch, repetition, excluded=()):
     holders = gpu_device_holders()
+    sandboxes = agent_sandbox_names()
     # Gate and record every GPU-device holder, not only the known tenants and
     # the arm's own containers: a stray container granted the GPU nodes — the
     # exact case the enumerate-all `docker_stats` above exists to catch — must
     # reach both the CPU gate and the snapshot's `docker_stats` field.
     names = list(dict.fromkeys(GPU_TENANTS + [CANDIDATE_NAME, BASELINE_NAME] + sorted(holders)))
     stats = docker_stats(names)
+    sandbox_stats = docker_stats(sorted(sandboxes))
     busy = integer(GPU_SYSFS / "gpu_busy_percent")
     clock = gpu_clock()
     load = os.getloadavg()
@@ -582,7 +604,10 @@ def _snapshot_once(arm, batch, repetition, excluded=()):
     cpu_violations = {
         name: data["cpu_percent"]
         for name, data in stats.items()
-        if name in holders and name not in excluded and data["cpu_percent"] > 10.0
+        if name in holders
+        and name not in excluded
+        and name not in sandboxes
+        and data["cpu_percent"] > 10.0
     }
     # The busy counter and clocks are evidence fields, not quiet signals; the
     # predicate excludes only active GPU-device co-tenants above the CPU
@@ -608,6 +633,9 @@ def _snapshot_once(arm, batch, repetition, excluded=()):
         "mem_quiet": mem_quiet,
         "co_tenants_quiet": not cpu_violations,
         "co_tenant_cpu_violations": cpu_violations,
+        "agent_sandbox_cpu": {
+            name: data["cpu_percent"] for name, data in sandbox_stats.items()
+        },
         "quiet": not cpu_violations,
         "gpu_device_holders": sorted(holders),
         "device_gtt_by_container": {

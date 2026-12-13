@@ -137,7 +137,7 @@ here: they enter by the amendment (item 5).
 
 ## The quiet window's tenant in the runner — host
 
-- [ ] Build the quiet window's tenant into the runner
+- [x] Build the quiet window's tenant into the runner
   (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`): `agent_sandbox_names`
   reads the image of the container the runner runs in and names the containers
   of that image, an empty set when it cannot be read; `_snapshot_once` counts a
