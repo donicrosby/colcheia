@@ -255,10 +255,9 @@ reply is refused; the long-form serve loop's `warmup` arm). A repeated
 A fixture's waveform is its committed `waveform_f32.npy` where it has one, and
 otherwise comes from the baseline image's own reader over the committed
 audio, which runs without a device. The bounds are the batch drive's —
-5400 s wall cap, 10 GiB RSS abort, 6 GiB GTT-delta abort, 40 GiB host floor,
-12 GiB cgroup — and each fixture's record carries the cache size before and
-after, the kernels compiled, the peaks and where the log stopped. No
-measurement is taken.
+5400 s wall cap and a 12 GiB cgroup; each fixture's record carries the cache
+size before and after, the kernels compiled, the peaks and where the log
+stopped. No measurement is taken.
 
 ```sh
 WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
@@ -359,10 +358,10 @@ WHISPER_RTF_BINARY=/target/release/whisper-rtf \
 python3 scripts/run_rtf_measurement.py
 ```
 
-The runner's batch-1 RSS watchdog defaults to 10 GiB; the recorded measurement
-used a 3 GiB budget. The documented invocation above uses the current 10 GiB
-default. The batch-16 RSS watchdog is 34 GiB. The autotune-on pre-tune enforces
-a 10 GiB RSS watchdog and a 6 GiB GTT-delta watchdog.
+`watchdog_peak` — RSS, GTT delta and host-memory fraction — across every
+batch-1 and batch-16 call, including warm-ups and breakdowns. The pre-tune
+watchdog aborts only when the host's memory in use exceeds 90 percent of the
+system's; the rest is recorded.
 
 Before a device session whose baseline service script changed, the CPU-only
 ready probe exercises the script's ready path against the real library — no
@@ -386,5 +385,5 @@ The scripts' host suite runs by discovery and needs `numpy` for one module,
 `test_frontend_rule_derivation.py`, which this image's `python3` does not
 carry; run it as
 `uvx --with numpy python -m unittest discover -s crates/colcheia-whisper/scripts/tests`
-(130 tests at this revision). The plain interpreter's error at that module's
+(152 tests at this revision). The plain interpreter's error at that module's
 import is the missing dependency, not a failing test.
