@@ -360,8 +360,8 @@ python3 scripts/run_rtf_measurement.py
 The runner records RSS and GTT delta in its per-call `watchdog_peak`, while
 its host-memory fraction appears in the same record. Each pre-tune session
 records RSS, GTT delta and the host-memory fraction in `watchdog_peaks`. Both
-watchdogs abort only when host memory use exceeds 90 percent of the system's,
-including during warm-ups and breakdowns.
+watchdogs abort when host memory use exceeds 90 percent of the system's or a
+reading cannot be taken, including during warm-ups and breakdowns.
 
 Before a device session whose baseline service script changed, the CPU-only
 ready probe exercises the script's ready path against the real library — no
