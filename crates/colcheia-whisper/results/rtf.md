@@ -1691,10 +1691,11 @@ ran 0.016434117 s (1.85 %) above it.
 | `windowing` | 0.000010 | 0.000012 | 0.0000 |
 
 The thirteen stages nest: `decode`'s four children sum to 0.2876 against its
-own 0.2890, and the window-level stages plus `decode` sum to 0.9922 of the
-instrumented total, the remainder being the composition's own glue between
-spans. The emitted shares therefore sum above 1 in the flat list; read the
-tree, not the flat list.
+own 0.2890, and the window-level stages plus `decode` sum to 0.9923 of the
+instrumented total (every sum in this section is computed at full precision,
+not from the displayed four-decimal shares), the remainder being the
+composition's own glue between spans. The emitted shares therefore sum above
+1 in the flat list; read the tree, not the flat list.
 
 ### kokoro-pride-and-prejudice
 
@@ -1789,7 +1790,7 @@ ran 0.002586543 s (0.67 %) above it.
 | `silence_map` | 0.000013 | 0.000013 | 0.0000 |
 | `windowing` | 0.000009 | 0.000010 | 0.0000 |
 
-`decode`'s children sum to 0.2093 against its own 0.2124; the window-level
+`decode`'s children sum to 0.2094 against its own 0.2124; the window-level
 stages plus `decode` sum to 1.0021 of the instrumented total (each stage's
 median is its own, so the sum can sit slightly above 1).
 
@@ -1816,7 +1817,8 @@ digest as the measured sessions, and each record names its own outcome.
 204 kernels compiled, cache 84 314 236 → 87 178 564 bytes, the tuner log
 ending on `[END_KERNEL_COMPILATION]` (224 399 lines); peaks RSS 704 328 499 B
 and GTT delta 4 705 316 864 B at the tool's 15 s sample interval. Its samples
-read `quiet: false`: it ran beside agent sandboxes reading up to 192 % CPU, so
+read `quiet: false`: it ran beside agent sandboxes reading up to 202.68 % CPU
+and, in its second sample, a real GPU-holding tenant reading 15.05 % CPU, so
 its kernels were selected under processor contention, which nothing in this
 record measures. Its timed line, run id `run-1797143756-4623`:
 
@@ -1838,8 +1840,8 @@ reports min and median.
 ending on `[END_KERNEL_COMPILATION]` (89 482 lines); peaks RSS 708 208 230 B
 and GTT delta 2 073 710 592 B at the tool's 15 s sample interval. Its samples
 read `quiet: false` as well: agent sandboxes held above 10 % CPU (the real
-GPU-holding tenants at or below 1.36 %). Its timed line, run id
-`run-1797143991-39845`:
+GPU-holding tenants at or below 0.84 % in the two samples; the prelaunch
+snapshot read 1.36 %). Its timed line, run id `run-1797143991-39845`:
 
 | arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
 |---|---|---|---|---|---|
@@ -1854,12 +1856,13 @@ the same fixture is 1.217069× at the median and 1.199053× at the minima (run
 **librispeech-scarlet-letter-window.** Pre-tune outcome `completed`, exit 0,
 14.4 s, 0 kernels compiled (every tuner lookup a cache Hit), cache
 90 521 356 → 90 521 356 bytes, the tuner log ending on a
-`MatmulTuneKey … Hit { winner_index: 2 }` line (22 lines; no
+`MatmulTuneKey … Hit { winner_index: 0 }` line (22 lines; no
 `[END_KERNEL_COMPILATION]` because nothing compiled); zero watchdog samples
 landed in the 14.4 s session, so its peaks are not measured at the 15 s
-sample interval. Its samples read `quiet: false` as well: agent sandboxes held
-above 10 % CPU (the real GPU-holding tenants at or below 6.08 %). Its timed
-line, run id `run-1797144200-66902`:
+sample interval. Its `gpu_at_start` and `gpu_at_end` snapshots read
+`quiet: false` as well: agent sandboxes held above 10 % CPU (the real
+GPU-holding tenants at or below 6.08 %). Its timed line, run id
+`run-1797144200-66902`:
 
 | arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
 |---|---|---|---|---|---|
@@ -1948,8 +1951,8 @@ session was aborted by the watchdog and none stepped its 12 GiB cgroup.
   window cut's waveform is asserted byte for byte.
 - All three pre-tunes ran outside the quiet predicate (`quiet: false`, agent
   sandboxes above 10 % CPU); the human clip's record additionally shows
-  processor contention up to 192 % CPU, and the difference in kernel selection
-  is not measured.
+  processor contention up to 202.68 % CPU, and the difference in kernel
+  selection is not measured.
 - The pre-tune cache sizes are `du -sb` totals; the passage's record states
   that one root-owned unreadable subdirectory is omitted from both of its
   readings.
