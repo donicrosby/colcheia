@@ -55,6 +55,32 @@ swap.
 - Proved by: the `timing` records written in `main_encoder` (the interleaved measurement runner in the measurement host's own tooling) and
   `crates/colcheia-whisper/results/rtf.md`, "Protocol"
 
+### Requirement: Every repetition records a co-tenant snapshot
+Before every timed repetition the runner SHALL record `docker stats
+--no-stream` for every running container granted the GPU device nodes plus the
+named tenants, `mem_info_vram_used`, `mem_info_gtt_used` and `gpu_busy_percent`
+from the amdgpu sysfs directory, the active `pp_dpm_sclk` level and hwmon
+frequency, the host load average and `MemAvailable`, and the DRM fdinfo GTT of
+each GPU-holding container.
+
+#### Scenario: The snapshot fields are recorded per repetition
+- **WHEN** the unfold + GEMM session ran
+- **THEN** the batch-1 snapshots carried `gpu_busy_percent` 100, the clock at
+  2725–2893 MHz, `mem_info_gtt_used` 23 884 107 776 to 52 501 291 008 bytes,
+  `mem_info_vram_used` 328 441 856 to 499 458 048 bytes, host `MemAvailable`
+  62.8–92.4 GB and load 4.47–5.49; the batch-16 snapshots 100, 2885–2897 MHz,
+  55 487 037 440 bytes, 502 091 776 bytes, 61.7–61.9 GB and 7.30–8.12
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Co-tenant snapshots
+  per rep"
+
+#### Scenario: A co-tenant's GTT growth appears in the aggregate
+- **WHEN** a co-tenant grew GTT between the fourth and fifth batch-1
+  repetitions with no bench of ours in between
+- **THEN** the batch-1 aggregate GTT figures are a range and the runner's own
+  per-rep GTT-delta record read zero against its per-call baseline
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Co-tenant snapshots
+  per rep"
+
 ### Requirement: The measurement waits for a quiet window
 The runner SHALL gate the measurement on no GPU-device-holding container other than the arm's own and other than an agent sandbox exceeding 10 % CPU, retrying every 2 s for up to 180 s and refusing otherwise. An agent sandbox — a container running the image of the shell the runner itself runs in — SHALL be recorded in every snapshot and never gate. `gpu_busy_percent` SHALL be recorded and never gated, because an idle resident context can hold it at its maximum while the clock idles.
 
@@ -137,6 +163,19 @@ autotune-off build needs no pre-tune.
 - **THEN** every committed tune was a `Hit`, nothing compiled, and the cache
   stayed at 9 378 668 bytes; only the attention key was a `Miss`
 - Proved by: `crates/colcheia-whisper/results/rtf.md`, "Cache stability"
+
+### Requirement: The decoder line runs autotune off and records its memory peaks
+
+Every timed decoder-line rep MUST run the `--no-default-features` (autotune
+off) build, the path every conformance number was taken on, inside the 12 GiB
+cgroup; the whole-run peak MUST be recorded by the external memory probe in the
+measurement host's own tooling, and the autotune-on decoder line MUST be listed
+as not measured while the pre-tune does not complete.
+
+#### Scenario: Peaks
+- **WHEN** the external probe runs the decode line under the 12 GiB cgroup
+- **THEN** the process-tree RSS peak is 1.084 GiB (1.164 GB) and the GTT-delta peak 1.930 GiB (2.072 GB), with the model loaded at service start so the runner's per-call GTT delta reads 0
+- Proved by: the external probe's record of the one guarded decode-line run — its process-tree RSS and GTT-delta peaks and its return code; the raw probe JSONL is not published (record: `results/rtf.md`, "Peaks", decoder line)
 
 ### Requirement: Decoder-line RTF is the encoder plus decoder wall clock over the 30-second window
 
@@ -464,7 +503,7 @@ voice-activity filter; no token identity is claimed between the arms.
 ### Requirement: The long-form line runs autotune off and is timed autotune on only after a bounded pre-tune
 
 Every timed long-form repetition SHALL run the autotune-off build inside the
-cgroup with the runner's memory watchdogs. The autotune-on line SHALL be timed
+cgroup, its memory peaks recorded. The autotune-on line SHALL be timed
 only after a bounded pre-tune completes for the line's shapes; while the
 pre-tune does not complete the autotune-on line SHALL be listed as not measured
 with the pre-tune's own record of where it stopped.
