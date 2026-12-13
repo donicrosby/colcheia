@@ -24,24 +24,63 @@ written into this repository. No item adds a script to the repository.
   `git cat-file -e HEAD:crates/colcheia-whisper/scripts/<name>` exits nonzero;
   the file exists in `scripts/measure/` and its README row carries that sha256
   and byte count.
-- [ ] 1.2 Move the six host test modules that exist only to test the automation
-  to the destination byte for byte and remove them from
-  `crates/colcheia-whisper/scripts/tests/`: `test_build_facts.py`,
-  `test_long_form_line.py`, `test_run_raw_file.py`, `test_service_failure.py`,
-  `test_host_restoration.py`, `test_quiet_window_gate.py`. Gate: for each, the
-  destination `sha256sum` equals `git show <base>:<path> | sha256sum`;
-  `git cat-file -e HEAD:<path>` exits nonzero; the file exists at the destination.
+- [ ] 1.2 Move the host test modules that load the leaving scripts to the colcheia
+  skill's `scripts/measure/` directory byte for byte and remove them from
+  `crates/colcheia-whisper/scripts/tests/`. The rule: a test module under that
+  directory leaves with the scripts it loads — by import or by path — and stays
+  otherwise. Derive the list at your base with
+  `grep -lE 'run_rtf_measurement|rtf_baseline|pretune|ready_probe|whisper_memory_probe|rocm_userspace' crates/colcheia-whisper/scripts/tests/test_*.py`;
+  at main `63aa56c` it names `test_build_facts.py`, `test_host_restoration.py`,
+  `test_long_form_line.py`, `test_quiet_window_gate.py`, `test_run_raw_file.py`,
+  `test_service_failure.py` and part of `test_decode_identity.py` (item 2.1). A
+  module added after that base is covered by the rule, not by this list. Record
+  each moved module in the destination README's provenance table as item 1.1 does.
+  Gate: for each whole module the command names, the `scripts/measure/`
+  `sha256sum` equals `git show <base>:<path> | sha256sum`;
+  `git cat-file -e HEAD:<path>` exits nonzero; the file exists in
+  `scripts/measure/` with its README row; the modules the command does not name
+  are still in the tree.
 
 ## 2. The staying decode-identity module is split
 
 - [ ] 2.1 Edit `crates/colcheia-whisper/scripts/tests/test_decode_identity.py`:
-  remove the twenty-nine tests that load the runner or the baseline service and
-  the helpers only they use (the baseline loader, the fakes, the owed-key
+  remove the twenty-nine tests that call the runner or load the baseline service
+  and the helpers only they use (the baseline loader, the fakes, the owed-key
   assertion), keep the seven tests named in the design (the shared voice-text
   rule and the committed candidate samples), drop the runner and baseline imports
-  and adjust the module teardown to the modules it still loads. The module keeps
-  its justification: it tests the shared voice-text rule and the committed samples
-  a person regenerates and runs on their own system. Gate:
+  and adjust the module teardown to the modules it still loads. The twenty-nine,
+  by name at main `63aa56c`:
+  `CoverageRuleTests.test_decode_word_agreement_is_the_shared_function`;
+  `DecodeSampleTests.test_candidate_reply_file_produces_timing_sample`,
+  `test_candidate_last_token_id_tracks_ids_with_eos_without_eos_and_empty`,
+  `test_baseline_last_token_id_tracks_ids_with_eos_without_eos_and_empty`;
+  `CandidateSampleReaderTests.test_candidate_diagnostic_feeds_the_first_difference_read`;
+  `TokenIdentityTests.test_candidate_eos_tail_is_removed_from_transcription`,
+  `test_middle_difference_reports_index_and_both_ids`,
+  `test_first_token_difference_is_reported`,
+  `test_proper_prefix_is_not_identical_and_has_no_difference_index`,
+  `test_equal_transcription_at_cap_keeps_both_stop_reasons`,
+  `test_generated_only_baseline_layout_is_returned_verbatim`,
+  `test_prompt_led_baseline_layout_is_refused_with_first_eight_ids`,
+  `test_start_token_only_baseline_layout_is_refused`,
+  `test_effective_baseline_bound_uses_prompt_length`,
+  `test_token_identity_keeps_stop_reasons_and_strips_only_candidate_eos`;
+  `FixtureAndProtocolTests.test_fixture_paths_cover_default_and_both_voice_fixtures`,
+  `test_suppression_hash_mismatch_refuses_and_names_hashes`,
+  `test_fixture_name_cannot_escape_voice_fixture_root`,
+  `test_timed_operation_does_not_request_logits`,
+  `test_baseline_stop_is_derived_from_library_bound`,
+  `test_baseline_ready_reads_suppressions_from_snapshot_config`,
+  `test_baseline_ready_refuses_converted_suppression_drift`,
+  `test_first_difference_diagnostic_uses_candidate_leading_pairs`,
+  `test_diagnostic_calls_are_distinct_and_follow_timed_samples`,
+  `test_runner_import_creates_nothing_and_reads_no_measurement_environment`;
+  `BaselineServeReplyTests.test_encoder_measure_and_not_measured_reach_the_runners_reads`,
+  `test_decode_measure_reaches_the_runners_reads`,
+  `test_owed_key_assertion_fails_on_a_dropped_field`,
+  `test_the_close_path_reaches_the_injected_kill_command_only`.
+  The module keeps its justification: it tests the shared voice-text rule and the
+  committed samples a person regenerates and runs on their own system. Gate:
   `uvx --with numpy python -m unittest discover -s crates/colcheia-whisper/scripts/tests`
   passes; the seven named tests are present and the twenty-nine are gone;
   `grep -nE 'run_rtf_measurement|rtf_baseline' crates/colcheia-whisper/scripts/tests/test_decode_identity.py`

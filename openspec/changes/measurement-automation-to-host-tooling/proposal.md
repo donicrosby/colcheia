@@ -25,12 +25,15 @@ name it by what it is and where it lives.
   (`pretune.py`), the CPU-only ready probe (`ready_probe.py`), the
   userspace-version reader (`rocm_userspace.py`) and the external memory probe
   (`whisper_memory_probe.py`). Nothing of their behaviour changes.
-- The host test modules that exist only to test that automation move with it:
-  `test_build_facts.py`, `test_long_form_line.py`, `test_run_raw_file.py`,
-  `test_service_failure.py`, `test_host_restoration.py` and
-  `test_quiet_window_gate.py`. In `test_decode_identity.py` the tests that load
-  the runner or the baseline service leave; the tests of the shared voice-text
-  rule and of the committed candidate samples stay (named in the design).
+- The host test modules that load that automation move with it. The rule: a test
+  module under `crates/colcheia-whisper/scripts/tests/` leaves with the scripts it
+  loads — by import or by path — and stays otherwise. At this change's base the
+  rule names `test_build_facts.py`, `test_host_restoration.py`,
+  `test_long_form_line.py`, `test_quiet_window_gate.py`, `test_run_raw_file.py`,
+  `test_service_failure.py` and, in `test_decode_identity.py`, the tests that call
+  the runner or load the baseline service; the tests of the shared voice-text rule
+  and of the committed candidate samples stay (named in the design). A module
+  added later is covered by the rule, not by that list.
 - What stays is every script a person would run on their own system: the golden,
   fixture and constant generators, the derivation and key-printing helpers, their
   tests, the shared test loader, the committed samples and coverage vectors, and

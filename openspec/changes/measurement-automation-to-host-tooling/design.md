@@ -219,8 +219,11 @@ first, reads the folded store, and only then archives for real.
 ### The split of test_decode_identity.py
 
 The module loads the shared voice-text helper, the runner and the baseline
-service. Seven tests stay — they test the shared voice-text rule and the committed
-candidate samples without loading the runner or baseline:
+service, and holds 36 tests at main `63aa56c`. A test leaves when its body calls
+the runner or loads the baseline service; a test that only reads a committed
+sample or calls the shared voice-text rule stays. Seven tests stay — they test
+the shared voice-text rule and the committed candidate samples without loading
+the runner or baseline:
 `test_currency_apostrophe_and_number_fold`,
 `test_three_real_decode_vectors_match_recorded_coverage`,
 `test_word_agreement_returns_description_not_score`,
@@ -239,14 +242,29 @@ loads. The task ends with the module's justification: it tests the shared
 voice-text rule and the committed samples a person regenerates and runs on their
 own system.
 
-### test_quiet_window_gate.py leaves
+### The host-test inventory is a rule, its list evidence at the base
 
-The explicit leaving list names five host test modules;
-`test_quiet_window_gate.py` is a sixth that meets the same criterion — it exists
-only to test the runner's quiet-window gate (it loads the runner and every test
-drives the runner's snapshot functions). It leaves with the automation, and the
-quiet-window requirement's proofs name its tests in the measurement host's own
-tooling. This addition to the explicit list is recorded as a deviation.
+A test module under `crates/colcheia-whisper/scripts/tests/` leaves with the
+scripts it loads — by import or by path — and stays otherwise. The list is
+derived, not remembered:
+
+```
+grep -lE 'run_rtf_measurement|rtf_baseline|pretune|ready_probe|whisper_memory_probe|rocm_userspace' \
+  crates/colcheia-whisper/scripts/tests/test_*.py
+```
+
+At main `63aa56c` it names six whole modules — `test_build_facts.py`,
+`test_host_restoration.py`, `test_long_form_line.py`, `test_quiet_window_gate.py`,
+`test_run_raw_file.py`, `test_service_failure.py` — and part of a seventh,
+`test_decode_identity.py`, whose split is above. `test_frontend_rule_derivation.py`
+and `test_golden_voice.py` name none of the six and stay, as does
+`import_helpers.py`, which both staying modules import. A module added later is
+covered by the rule, not by this list: one that loads the memory probe leaves
+with it.
+
+Every staying script under `crates/colcheia-whisper/scripts/` was read for imports
+of the leaving six — the golden, fixture and constant generators, the derivation
+and key-printing helpers and the shared voice-text rule — and none loads one.
 
 ## Risks / Trade-offs
 
