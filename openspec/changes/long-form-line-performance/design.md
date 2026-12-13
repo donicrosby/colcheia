@@ -383,3 +383,41 @@ conditional item.
 - Every other requirement is byte-identical; the fold proves it (the scratch
   archive of a copy of `openspec/`, the folded main specs diffed against the
   committed ones).
+
+## Amendment — the quiet window's tenant
+
+2026-12-13.
+
+**The cause.** An agent sandbox — a container running the image of the shell the
+runner itself runs in — is granted the GPU's device nodes by default, and its
+load is processor work, not a use of the accelerator: a sandbox reading
+100–200 % CPU is compiling or building, not running kernels. The landed rule
+gates on every GPU-device-holding container other than the arm's own above
+10 % CPU, so on a host where other agents work it refused a session in which
+every GPU-using container idled — the runner's predicate, read as the runner
+computes it on every poll across an hour, never held, and the measurement could
+not start.
+
+**The decision.** The quiet window names its tenant. The gate counts a
+co-tenant CPU violation only for a GPU-device-holding container that is neither
+the arm's own nor an agent sandbox; an agent sandbox is recorded in every
+snapshot under `agent_sandbox_cpu` and never gates; when the image of the
+container the runner runs in cannot be read, no container is an agent sandbox
+and the gate stands as it was. The wait (every 2 s), the retry budget (180 s)
+and the refusal are unchanged, and `gpu_busy_percent` stays recorded and never
+gated. The rtf-measurement delta gains a second MODIFIED block under the
+standing requirement's exact header, carrying its standing scenario and two new
+ones; the rule's build in the runner, with one host test per scenario, is the
+item added beside the amendment point.
+
+**The alternatives, not taken.** A configured list of sandbox names: a list
+that goes stale as containers come and go. A probe of whether a process inside
+each holder has the device open: a call into every holder at every snapshot,
+and a probe that hangs or is refused must count as use, so the gate would
+inherit the probe's failure modes. The landed rule itself: unrunnable where
+agents hold the device by default.
+
+**The consequence left open.** A sandbox that runs GPU work directly is
+recorded — its DRM memory under `device_gtt_by_container`, its CPU under
+`docker_stats` — and is not gated. The record carries it; nothing refuses a
+session for it.

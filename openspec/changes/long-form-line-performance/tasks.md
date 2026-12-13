@@ -135,6 +135,23 @@ here: they enter by the amendment (item 5).
   prints nothing today (exit 1); at the tip (after the amendment) it prints the
   heading.
 
+## The quiet window's tenant in the runner — host
+
+- [ ] Build the quiet window's tenant into the runner
+  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`): `agent_sandbox_names`
+  reads the image of the container the runner runs in and names the containers
+  of that image, an empty set when it cannot be read; `_snapshot_once` counts a
+  co-tenant CPU violation only for a device-holding container that is neither
+  the arm's own nor an agent sandbox, and records every sandbox's CPU under
+  `agent_sandbox_cpu`; the wait, the retry and the refusal are unchanged. Prove
+  it with `crates/colcheia-whisper/scripts/tests/test_quiet_window_gate.py`,
+  one test per scenario of the amended requirement, and clear that
+  requirement's unbuilt-proof markers. Gate:
+  `git grep -n -F 'agent_sandbox_names' main -- crates/colcheia-whisper/scripts/run_rtf_measurement.py`
+  prints nothing today (exit 1), at the tip at least one line;
+  `git cat-file -e main:crates/colcheia-whisper/scripts/tests/test_quiet_window_gate.py`
+  fails today, at the tip exits 0.
+
 ## 6. The re-measure — DEVICE
 
 - [ ] DEVICE. Under the same device discipline as item 3, after the fix stages
@@ -158,7 +175,7 @@ here: they enter by the amendment (item 5).
   archive through the CLI. Every preceding item clears its own markers; this
   item verifies none remains on any proof line, runs the store gate and the
   commit-time checks, archives the change
-  (`npx -y @fission-ai/openspec@2.2.0 archive long-form-line-performance --yes`),
+  (with the CLI release `scripts/openspec-validate.sh` pins, in the form `npx -y @fission-ai/openspec@RELEASE archive long-form-line-performance --yes` with RELEASE that release, its result read with `--json`),
   and re-runs the store gate on the archived store. The sweep is written with a
   character-class space so its own text does not match it. Gate:
   `git grep -n -i -E 'planned; not[ ]built' HEAD -- openspec/specs 'openspec/changes/*/specs' 'openspec/changes/archive/*/specs'`
