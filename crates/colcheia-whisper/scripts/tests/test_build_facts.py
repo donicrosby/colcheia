@@ -522,6 +522,81 @@ class LoaderConstantTests(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertEqual([call.args[0] for call in warm.call_args_list], ["a", "b"])
 
+    def test_fixture_selection_defaults_to_every_committed_fixture(self):
+        probe = self.load_script("pretune_fixture_selection_default_probe", "pretune.py")
+
+        self.assertEqual(
+            probe.select_long_form_fixtures(),
+            sorted(probe.golden_voice.FIXTURES),
+        )
+
+    def test_fixture_selection_accepts_one_committed_fixture(self):
+        probe = self.load_script("pretune_fixture_selection_one_probe", "pretune.py")
+        fixture = "librispeech-scarlet-letter"
+
+        self.assertEqual(probe.select_long_form_fixtures([fixture]), [fixture])
+
+    def test_fixture_selection_preserves_requested_order(self):
+        probe = self.load_script("pretune_fixture_selection_order_probe", "pretune.py")
+        fixtures = ["librispeech-scarlet-letter", "kokoro-pride-and-prejudice"]
+
+        self.assertEqual(probe.select_long_form_fixtures(fixtures), fixtures)
+
+    def test_fixture_selection_names_unknown_fixtures_and_committed_sets(self):
+        probe = self.load_script("pretune_fixture_selection_unknown_probe", "pretune.py")
+
+        with self.assertRaises(ValueError) as raised:
+            probe.select_long_form_fixtures(["missing"])
+
+        message = str(raised.exception)
+        self.assertIn("unknown voice fixture 'missing'", message)
+        self.assertIn("committed fixtures", message)
+        for fixture in sorted(probe.golden_voice.FIXTURES):
+            self.assertIn(fixture, message)
+
+    def test_long_form_drive_warms_only_a_named_fixture(self):
+        probe = self.load_script("pretune_named_fixture_drive_probe", "pretune.py")
+        fixture = "librispeech-scarlet-letter-window"
+        with patch.object(probe, "mem_available", return_value=probe.HOST_FLOOR), \
+                patch.object(probe, "warm_long_form", return_value="completed") as warm:
+            status = probe.main(["--line", "long-form", "--fixture", fixture])
+
+        self.assertEqual(status, 0)
+        warm.assert_called_once_with(fixture)
+
+    def test_long_form_drive_warms_repeated_fixtures_in_requested_order(self):
+        probe = self.load_script("pretune_repeated_fixture_drive_probe", "pretune.py")
+        fixtures = ["librispeech-scarlet-letter", "kokoro-pride-and-prejudice"]
+        args = ["--line", "long-form"]
+        for fixture in fixtures:
+            args.extend(["--fixture", fixture])
+        with patch.object(probe, "mem_available", return_value=probe.HOST_FLOOR), \
+                patch.object(probe, "warm_long_form", return_value="completed") as warm:
+            status = probe.main(args)
+
+        self.assertEqual(status, 0)
+        self.assertEqual([call.args[0] for call in warm.call_args_list], fixtures)
+
+    def test_unknown_fixture_is_refused_before_host_check_and_warmup(self):
+        probe = self.load_script("pretune_unknown_fixture_drive_probe", "pretune.py")
+        with patch.object(probe, "mem_available") as host_memory, \
+                patch.object(probe, "warm_long_form") as warm, \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                probe.main(["--line", "long-form", "--fixture", "missing"])
+
+        host_memory.assert_not_called()
+        warm.assert_not_called()
+
+    def test_fixture_is_rejected_for_encoder_line(self):
+        probe = self.load_script("pretune_fixture_encoder_drive_probe", "pretune.py")
+        with patch.object(probe, "mem_available") as host_memory, \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                probe.main(["--line", "encoder", "--fixture", "librispeech-scarlet-letter"])
+
+        host_memory.assert_not_called()
+
     def test_autotune_characterization_command_carries_the_constant(self):
         probe = self.load_script("autotune_command_probe", "autotune_characterization.py")
         self.assert_carries_constant(probe.container_command())
