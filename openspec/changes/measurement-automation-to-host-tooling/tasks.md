@@ -14,21 +14,23 @@ design's "The order against the long-form performance change" section states.
 ## 1. The measurement automation leaves the repository
 
 - [ ] 1.1 Move the six measurement scripts to the colcheia skill's
-  `scripts/measure/` directory byte for byte and remove them from
+  `scripts/measure/rtf/` directory byte for byte and remove them from
   `crates/colcheia-whisper/scripts/`:
   `run_rtf_measurement.py`, `rtf_baseline.py`, `pretune.py`, `ready_probe.py`,
   `rocm_userspace.py`, `whisper_memory_probe.py`. Copy each file, prove the bytes
-  are the same, then remove it from the tree; change nothing of its content.
-  Record each file in that directory's README provenance table — its name, its
+  are the same, then remove it from the tree; change nothing of its content. The
+  six sit flat in `scripts/measure/rtf/`, the test modules in `scripts/measure/rtf/tests/`
+  (item 1.2), apart from the directory's two one-time scripts, which are not touched.
+  Record each file in the destination README's provenance table — its name, its
   byte count and its sha256, taken in the repository before the move and in
-  `scripts/measure/` after.
-  Gate: for each file, `sha256sum` of the `scripts/measure/` copy equals
+  `scripts/measure/rtf/` after.
+  Gate: for each file, `sha256sum` of the `scripts/measure/rtf/` copy equals
   `git show <base>:crates/colcheia-whisper/scripts/<name> | sha256sum`;
   `git cat-file -e HEAD:crates/colcheia-whisper/scripts/<name>` exits nonzero;
-  the file exists in `scripts/measure/` and its README row carries that sha256
+  the file exists in `scripts/measure/rtf/` and its README row carries that sha256
   and byte count.
 - [ ] 1.2 Move the host test modules that load the leaving scripts to the colcheia
-  skill's `scripts/measure/` directory byte for byte and remove them from
+  skill's `scripts/measure/rtf/tests/` directory byte for byte and remove them from
   `crates/colcheia-whisper/scripts/tests/`. The rule: a test module under that
   directory leaves with the scripts it loads — by import or by path — and stays
   otherwise. Derive the list at your base with
@@ -37,23 +39,31 @@ design's "The order against the long-form performance change" section states.
   `test_long_form_line.py`, `test_memory_probe_watchdog.py`,
   `test_quiet_window_gate.py`, `test_run_raw_file.py`, `test_service_failure.py`
   and part of `test_decode_identity.py` (item 2.1). A
-  module added after that base is covered by the rule, not by this list. Record
+  module added after that base is covered by the rule, not by this list. The moved
+  modules sit in `scripts/measure/rtf/tests/`, beside the scripts' directory; the
+  split's leaving tests (item 2.1) land there too. Record
   each moved module in the destination README's provenance table as item 1.1 does.
-  Gate: for each whole module the command names, the `scripts/measure/`
+  Gate: for each whole module the command names, the `scripts/measure/rtf/tests/`
   `sha256sum` equals `git show <base>:<path> | sha256sum`;
   `git cat-file -e HEAD:<path>` exits nonzero; the file exists in
-  `scripts/measure/` with its README row; the modules the command does not name
-  are still in the tree.
+  `scripts/measure/rtf/tests/` with its README row; the modules the command does not
+  name are still in the tree.
 
 ## 2. The staying decode-identity module is split
 
-- [ ] 2.1 Edit `crates/colcheia-whisper/scripts/tests/test_decode_identity.py`:
-  remove the thirty-five tests that call the runner or load the baseline service
-  and the helpers only they use (the baseline loader, the fakes, the owed-key
-  assertion), keep the seven tests named in the design (the shared voice-text
-  rule and the committed candidate samples), drop the runner and baseline imports
-  and adjust the module teardown to the modules it still loads. The thirty-five,
-  by name at main `93c0b8a`:
+- [ ] 2.1 Split `crates/colcheia-whisper/scripts/tests/test_decode_identity.py`:
+  the thirty-five tests that call the runner or load the baseline service, and the
+  helpers only they use (the baseline loader, the fakes, the owed-key assertion),
+  leave with the automation — copied as they stand, with the runner and baseline
+  imports and the anchoring they use, into
+  `scripts/measure/rtf/tests/test_decode_identity.py` at the destination, their test
+  bodies proven byte-identical to the base's, then removed from the staying module.
+  Keep the seven tests named in the design (the shared voice-text rule and the
+  committed candidate samples), drop the runner and baseline imports and adjust the
+  module teardown to the modules it still loads. The destination module is recorded
+  in the README's provenance table like a moved module, its row naming the base
+  commit's `test_decode_identity.py` as its source; the adaptation (item 3.1) refits
+  its anchoring. The thirty-five, by name at main `93c0b8a`:
   `CoverageRuleTests.test_decode_word_agreement_is_the_shared_function`;
   `DecodeSampleTests.test_candidate_reply_file_produces_timing_sample`,
   `test_candidate_last_token_id_tracks_ids_with_eos_without_eos_and_empty`,
@@ -94,24 +104,87 @@ design's "The order against the long-form performance change" section states.
   `uvx --with numpy python -m unittest discover -s crates/colcheia-whisper/scripts/tests`
   passes; the seven named tests are present and the thirty-five are gone;
   `grep -nE 'run_rtf_measurement|rtf_baseline' crates/colcheia-whisper/scripts/tests/test_decode_identity.py`
-  prints nothing.
+  prints nothing; the destination module holds the thirty-five, their test bodies
+  byte-identical to the base's, and its README row is present.
 
-## 3. The repository's documents name the automation by role and home
+## 3. The moved automation is adapted at its new home
 
-- [ ] 3.1 Rewrite the crate README's measurement sections so they name the
+- [ ] 3.1 Adapt the moved automation where it then lives, in the colcheia skill's
+  `scripts/measure/rtf/` directory, and nowhere else; the repository changes only
+  by this item's tick. The move left the files byte for byte with the repository's
+  anchors, which do not resolve at the new home (VERIFIED at main `3d5bdaba`): the
+  runner's and the pre-tune drive's root is `Path(__file__).resolve().parents[3]`
+  (`run_rtf_measurement.py:22`, `pretune.py:62`), the runner mounts that root as
+  `/repo` (`run_rtf_measurement.py:725`) and starts the baseline service from
+  `/repo/crates/colcheia-whisper/scripts/rtf_baseline.py`
+  (`run_rtf_measurement.py:755`), the ready probe puts
+  `/repo/crates/colcheia-whisper/scripts` on `sys.path` (`ready_probe.py:32`) and
+  reads the baseline module's file for its hash (`ready_probe.py:98`), and every
+  moved test module anchors on `parents[2]` for the crate and
+  `SCRIPTS = CRATE / "scripts"` for the scripts, importing `import_helpers` from
+  the repository's `scripts/tests/`.
+  The adaptation makes the repository root and the tooling directory launcher
+  variables — `WHISPER_REPO_HOST` (the repository checkout) and
+  `WHISPER_TOOLING_HOST` (the `scripts/measure/rtf/` directory) — read fail-closed
+  where the `parents[3]` root stood: a session without them refuses before any
+  container starts, naming the variable and the reason, and a value that is unset,
+  empty, relative, or names no existing directory is refused the same way. This is
+  the runner's own fail-closed style — `runtime_settings()` reads its required
+  variables by `os.environ[...]` with no default (`run_rtf_measurement.py:51-54`)
+  and `require_long_form_environment()` refuses a session before any container when
+  one is unset (`run_rtf_measurement.py:229-237`); the pre-tune drive reads its
+  variables the same way at module load (`pretune.py:70-73`). The runner mounts the
+  tooling directory read-only at `/tooling` and starts the baseline service from
+  `/tooling/rtf_baseline.py`; the ready probe finds its companions beside itself
+  (`SCRIPTS` becomes its own directory) and reads the repository's golden and shared
+  helpers through the repository mount; the memory probe comes from the tooling
+  directory. The runner and the pre-tune drive resolve the repository's shared
+  helpers (`voice_text`, `golden_voice`) through `WHISPER_REPO_HOST`. The moved test
+  modules in `scripts/measure/rtf/tests/` find the scripts beside themselves (their
+  own directory's parent) and the repository — its committed samples, coverage
+  vectors and `import_helpers.py`, which stays the one copy in the repository's
+  `scripts/tests/` — through `WHISPER_REPO_HOST`; no `parents[N]` anchor and no
+  literal `/repo/crates/colcheia-whisper/scripts` path remains in the moved files.
+  The one documented command that runs the moved suite from the destination is
+  written in the destination README:
+  `WHISPER_REPO_HOST=<checkout> WHISPER_TOOLING_HOST=<tooling> uvx --with numpy
+  python -m unittest discover -s "$WHISPER_TOOLING_HOST/tests"`. The suite passes
+  with the count of tests that left with the automation — the base's 169 less the
+  staying suite's count after the move.
+  Gate: the documented command, run from the destination, prints `OK` with the
+  count of tests that left (the base's 169 less the staying suite's count after the
+  move); the runner and the pre-tune drive, each
+  invoked without `WHISPER_REPO_HOST` and `WHISPER_TOOLING_HOST`, refuse before any
+  container starts, naming the variable; over the moved files in the destination,
+  `grep -rn 'parents\[' --include='*.py' .` and
+  `grep -rn -F '/repo/crates/colcheia-whisper/scripts' --include='*.py' .` print
+  nothing. The base-time failure this item removes: with the six scripts and the
+  whole leaving modules copied byte for byte from `<base>` into a scratch directory
+  in the layout above, the same command fails on the imports this item removes
+  (`ModuleNotFoundError: No module named 'import_helpers'`); run it at the base and
+  keep the failure.
+
+## 4. The repository's documents name the automation by role and home
+
+- [ ] 4.1 Rewrite the crate README's measurement sections so they name the
   automation by role and its home in the measurement host's own tooling and mount
   the tooling: the pre-tune section, the encoder-line runner invocation, the
   ready-probe paragraph and command, and the smoke-test command's memory-probe
-  line. Keep what a person runs on their own system (the binaries, the build
+  line. The measurement sections mount the tooling by its launcher variable
+  (`WHISPER_TOOLING_HOST`) and the repository by its own (`WHISPER_REPO_HOST`), run
+  the memory probe and the ready probe from the tooling mount, and give the moved
+  suite's command (item 3.1) with its count; no machine path is written into the
+  repository. Keep what a person runs on their own system (the binaries, the build
   commands, the generators). Re-derive the host-suite count from the discovery
   run at the tip: the base states 169 and collects 169, and the split removes
   tests from the suite. Gate:
   `grep -nE 'run_rtf_measurement|rtf_baseline|pretune\.py|ready_probe|whisper_memory_probe|rocm_userspace' crates/colcheia-whisper/README.md`
   prints no repository path of a leaving script (the automation is named by role
   and home); the README's stated host-suite count equals the discovery run's
-  collected count; the device commands mount the tooling and run the memory probe
-  from it.
-- [ ] 3.2 Update the device-test comments in
+  collected count; the device commands mount the tooling and the repository by
+  their launcher variables and run the memory probe and the ready probe from the
+  tooling mount; the moved suite's command is given with its count.
+- [ ] 4.2 Update the device-test comments in
   `crates/colcheia-whisper/tests/attention_counts_memo.rs` and
   `tests/layernorm_direct.rs` and `scripts/tests/README.md` to name the memory
   probe and the ready probe by role and home and to mount the tooling; comment and
@@ -120,16 +193,16 @@ design's "The order against the long-form performance change" section states.
   and `grep -nF 'scripts/ready_probe.py' crates/colcheia-whisper/scripts/tests/README.md`
   print nothing; `cargo fmt --check --all` passes.
 
-## 4. The moved automation still measures (device)
+## 5. The moved automation still measures (device)
 
-- [ ] 4.1 One device session driven by the moved automation from its new home, on
-  a committed fixture, under the measurement discipline: one device container on
-  the accelerator at a time, the host's memory guard recording its peaks, the
-  co-tenant snapshot before every repetition, the quiet window, both images by
-  digest and both userspace versions, nothing live touched; the device window is
-  cleared before the run starts and the run is announced as it starts. It runs
-  after the long-form performance change's remaining stages have landed, never
-  while this change is under review. Append a dated section to
+- [ ] 5.1 One device session driven by the moved automation from its new home, as
+  adapted by item 3.1, on a committed fixture, under the measurement discipline:
+  one device container on the accelerator at a time, the host's memory guard
+  recording its peaks, the co-tenant snapshot before every repetition, the quiet
+  window, both images by digest and both userspace versions, nothing live touched;
+  the device window is cleared before the run starts and the run is announced as it
+  starts. It runs after the long-form performance change's remaining stages have
+  landed, never while this change is under review. Append a dated section to
   `crates/colcheia-whisper/results/rtf.md` in the shape the runner writes today.
   Gate (the record's text, not a run): the section carries the protocol, both
   arms' versions, the co-tenant snapshots per repetition, the memory peaks and the
@@ -138,9 +211,9 @@ design's "The order against the long-form performance change" section states.
   it; `git diff --numstat <base>..HEAD -- crates/colcheia-whisper/results/rtf.md`
   shows zero deletions (the record is appended, never written over).
 
-## 5. Close-out
+## 6. Close-out
 
-- [ ] 5.1 Run the store gate and the commit-time checks, then archive after
+- [ ] 6.1 Run the store gate and the commit-time checks, then archive after
   `long-form-line-performance` archives. Sweep the unbuilt-proof markers this
   change's delta carries: none is added, and the one carried forward (the
   re-measure record in the long-form speed requirement) belongs to the long-form
