@@ -156,12 +156,8 @@ def main(argv=None):
             "compiler_processes": [],
         }
         emit(output_path, sample)
-        try:
-            end_gtt = read_int(GTT_PATH)
-            end_vram = read_int(VRAM_PATH)
-        except RuntimeError:
-            end_gtt = None
-            end_vram = None
+        end_gtt = read_int(GTT_PATH)
+        end_vram = read_int(VRAM_PATH)
         emit(output_path, {"kind": "watchdog_abort", "reason": reason})
         summary = {
             "kind": "summary",
