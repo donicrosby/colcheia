@@ -68,9 +68,9 @@ class WatchdogRuleTests(unittest.TestCase):
                     text=True,
                     check=False,
                 )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(variable, result.stderr)
-            self.assertIn("finite", result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(variable, result.stderr)
+                self.assertIn("finite", result.stderr)
 
         for value in ("0", "1"):
             environment = dict(os.environ, **{variable: value})
@@ -82,7 +82,7 @@ class WatchdogRuleTests(unittest.TestCase):
                     text=True,
                     check=False,
                 )
-            self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_fraction_below_the_limit_has_no_reason(self):
         self.assertIsNone(probe.abort_reason(0.78, 0.90))
