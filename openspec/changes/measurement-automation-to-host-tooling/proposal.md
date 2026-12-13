@@ -68,7 +68,9 @@ None.
   the automation by role and home; the pre-tune requirement's body names the
   driver by role. The two memory-watchdog requirements are removed, and the
   per-call peak record, the co-tenant snapshot's GTT delta, the decoder line's
-  peaks and the long-form line's cgroup condition are reworded to record only.
+  peaks and the long-form line's cgroup condition are reworded to record only;
+  the pre-tune's memory aborts leave its body, which keeps the wall cap and what
+  the session records.
   Includes blocks written from the long-form performance change's delta (see
   Impact for the order).
 - `performance-gate`: proof lines naming the runner and the baseline service
