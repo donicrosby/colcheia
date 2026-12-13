@@ -2396,9 +2396,16 @@ running containers of every session).
   `librispeech-scarlet-letter`, was stopped before its summary was written:
   `MEMORY WATCHDOG ABORT: GTT delta 10779578368 exceeded the 6442450944-byte
   instant limit or peak GTT delta 10779578368 exceeded the 6442450944-byte
-  probe limit`. The guard was re-run, and every comparison cited is from the
-  completed run. One fixed-build long-form guard run was repeated after its
-  pre-check's first `gpu_busy_percent` read was 46; the repeated run's ids are
-  byte-identical to the kept first run's.
+  probe limit`. The attempt began with the resident embedding model unloaded by
+  the guard's own pre-run step. The device's GTT use was 179,490,816 B at
+  start and 8,856,612,544 B at end, while the run's own peak process-tree RSS
+  was 1,810,481,152 B. The watchdog's GTT reading is system-wide, not a
+  per-process allocation. The re-run used the landed watchdog, which aborts
+  only when system memory use exceeds 90 percent, with the model resident at
+  phase start (10,665,144,320 B GTT); its completed runs' peak GTT deltas were
+  about 2.07 GB. Every comparison cited is from the completed run. One
+  fixed-build long-form guard run was repeated after its pre-check's first
+  `gpu_busy_percent` read was 46; the repeated run's ids are byte-identical to
+  the kept first run's.
 - No timing session was repeated and no stop or device fault occurred in the
   timing sessions; none of the six printed a stop reason line.
