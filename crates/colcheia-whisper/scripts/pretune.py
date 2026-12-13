@@ -15,11 +15,11 @@ warm-up takes no batch (the long-form serve loop's ``warmup`` arm).
 
 It records the wall time, the log size and line count, the compilation count
 (the ``[END_KERNEL_COMPILATION]`` markers), the cache directory size, the peak
-container RSS and GTT delta, and the co-tenant snapshot. A 10 GiB RSS watchdog,
-the GTT-delta watchdog and a wall cap bound each session; a session that does
-not finish is reported by where the log stopped.
+container RSS and GTT delta, and the co-tenant snapshot. A watchdog
+aborts only when host memory use exceeds 90 percent of total; the other memory
+figures are recorded, and a wall cap bounds each session.
 
-Environment (the measured RTF runner's variables, plus the two caps):
+Environment (the measured RTF runner's variables, plus the caps):
 
 - ``WHISPER_CHECKPOINT_HOST``   host directory holding ``model.safetensors``
 - ``WHISPER_CACHE_HOST``        persistent host cache directory (mounted at
@@ -37,8 +37,7 @@ Environment (the measured RTF runner's variables, plus the two caps):
 - ``WHISPER_PRETUNE_BATCHES``   comma-separated batches to warm up (default ``1,16``)
 - ``WHISPER_PRETUNE_CGROUP``    cgroup memory limit, no swap (default ``12g``)
 - ``WHISPER_PRETUNE_CAP_SECONDS`` wall cap per batch (default ``5400``)
-- ``WHISPER_PRETUNE_GTT_LIMIT_BYTES`` GTT-delta abort (default ``6`` GiB)
-- The pre-tune RSS abort is fixed at ``10`` GiB.
+- ``WHISPER_PRETUNE_MAX_SYSTEM_MEM_USED`` host-memory watchdog limit (default ``0.90``)
 
 The runner writes its evidence under ``crates/colcheia-whisper/results/raw/``
 (ignored); the raw CubeCL debug log is kept beside the JSON summary.
@@ -46,6 +45,7 @@ The runner writes its evidence under ``crates/colcheia-whisper/results/raw/``
 
 import argparse
 import json
+import math
 import os
 import re
 import select
@@ -76,9 +76,16 @@ BINARY = os.environ.get("WHISPER_RTF_BINARY", "/target/release/whisper-rtf")
 BATCHES = [int(b) for b in os.environ.get("WHISPER_PRETUNE_BATCHES", "1,16").split(",") if b]
 CGROUP = os.environ.get("WHISPER_PRETUNE_CGROUP", "12g")
 CAP_SECONDS = int(os.environ.get("WHISPER_PRETUNE_CAP_SECONDS", "5400"))
-GTT_LIMIT = int(os.environ.get("WHISPER_PRETUNE_GTT_LIMIT_BYTES", str(6 * 1024**3)))
-RSS_LIMIT = 10 * 1024**3
-HOST_FLOOR = 40 * 1024**3
+
+
+def system_memory_limit(value):
+    limit = float(value)
+    if not math.isfinite(limit) or not 0.0 <= limit <= 1.0:
+        raise ValueError("system memory use limit must be finite and between 0 and 1")
+    return limit
+
+
+MAX_SYSTEM_MEM_USED = system_memory_limit(os.environ.get("WHISPER_PRETUNE_MAX_SYSTEM_MEM_USED", "0.90"))
 GPU_TENANTS = ["comfyui", "lemonade-server", "speakeasy", "insanely-fast-whisper-rocm"]
 SAMPLE_SECONDS = 15.0
 READY_SECONDS = 600
@@ -90,12 +97,27 @@ def integer(path):
     return int(Path(path).read_text().strip())
 
 
-def mem_available():
-    return next(
-        int(line.split()[1]) * 1024
-        for line in Path("/proc/meminfo").read_text().splitlines()
-        if line.startswith("MemAvailable:")
-    )
+def system_mem_used_fraction(path=Path("/proc/meminfo")):
+    values = {}
+    try:
+        with open(Path(path), "r", encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+        for line in lines:
+            name, separator, value = line.partition(":")
+            if name in {"MemTotal", "MemAvailable"}:
+                if not separator or not value.split():
+                    raise ValueError(f"invalid {name} value in host memory information")
+                values[name] = int(value.split()[0]) * 1024
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"cannot read host memory information: {error}") from error
+    try:
+        total = values["MemTotal"]
+        available = values["MemAvailable"]
+    except KeyError as error:
+        raise RuntimeError(f"missing {error.args[0]} in host memory information") from error
+    if total <= 0 or available < 0 or available > total:
+        raise RuntimeError("invalid host memory values")
+    return (total - available) / total
 
 
 def docker_stats(names):
@@ -132,11 +154,14 @@ def rss_of(memory):
     return int(float(match.group(1)) * scale[match.group(2)])
 
 
-def watchdog_reason(rss_bytes, gtt_delta_bytes):
-    if rss_bytes is not None and rss_bytes > RSS_LIMIT:
-        return f"rss>{RSS_LIMIT}"
-    if gtt_delta_bytes > GTT_LIMIT:
-        return f"gtt_delta>{GTT_LIMIT}"
+def watchdog_reason(used_fraction):
+    if used_fraction is not None and (math.isnan(used_fraction) or not 0.0 <= used_fraction <= 1.0):
+        return f"invalid system_mem_used_fraction={used_fraction!r}"
+    if used_fraction is not None and used_fraction > MAX_SYSTEM_MEM_USED:
+        return (
+            f"system_mem_used_fraction={used_fraction:.6f} "
+            f"exceeds {MAX_SYSTEM_MEM_USED:.2f}"
+        )
     return None
 
 
@@ -154,13 +179,31 @@ def snapshot(container, excluded=()):
         "gpu_busy_percent": integer(GPU_SYSFS / "gpu_busy_percent"),
         "mem_info_gtt_used_bytes": integer(GPU_SYSFS / "mem_info_gtt_used"),
         "mem_info_vram_used_bytes": integer(GPU_SYSFS / "mem_info_vram_used"),
-        "host_mem_available_bytes": mem_available(),
+        "system_mem_used_fraction": system_mem_used_fraction(),
         "host_load_average": os.getloadavg(),
         "container_rss_bytes": rss_of(stats.get(container, {}).get("memory")),
         "docker_stats": stats,
         "co_tenant_cpu_violations": violations,
         "quiet": not violations,
     }
+
+
+def memory_sample(container, excluded=()):
+    try:
+        return snapshot(container, excluded=excluded)
+    except Exception as sample_error:  # noqa: BLE001
+        try:
+            used_fraction = system_mem_used_fraction()
+        except (RuntimeError, ValueError) as error:
+            raise RuntimeError(f"host memory usage sample failed: {error}") from error
+        reason = watchdog_reason(used_fraction)
+        if reason:
+            raise RuntimeError(reason) from sample_error
+        return {
+            "container_rss_bytes": None,
+            "system_mem_used_fraction": used_fraction,
+            "sampling_error": str(sample_error),
+        }
 
 
 def container_command(name, out):
@@ -274,8 +317,8 @@ def session_record(identity):
     return {
         **identity,
         "image": IMAGE, "binary": BINARY, "cgroup": CGROUP,
-        "hard_cap_seconds": CAP_SECONDS, "rss_limit_bytes": RSS_LIMIT,
-        "gtt_limit_bytes": GTT_LIMIT, "host_floor_bytes": HOST_FLOOR,
+        "hard_cap_seconds": CAP_SECONDS,
+        "max_system_mem_used": MAX_SYSTEM_MEM_USED,
         "cache_bytes_before": cache_bytes(), "samples": [], "events": [],
         "started_unix": time.time(),
     }
@@ -286,9 +329,10 @@ def run_session(label, record, name, out, command, drive):
 
     ``drive`` gets the process, the record, the wall deadline and a callback
     that starts the monitor; it returns the outcome. The monitor samples the
-    co-tenants, the container RSS and the GTT delta and enforces both
-    watchdogs; the finalizer kills the container, joins the monitor and
-    records the peaks, the cache's growth and where the log stopped.
+    co-tenants, the container RSS and the GTT delta, enforcing the host-memory
+    watchdog; the other memory figures are recorded only. The finalizer kills
+    the container, joins the monitor and records the peaks, the cache's growth
+    and where the log stopped.
     """
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -303,7 +347,7 @@ def run_session(label, record, name, out, command, drive):
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     deadline = time.monotonic() + CAP_SECONDS
     baseline_gtt = integer(GPU_SYSFS / "mem_info_gtt_used")
-    peaks = {"rss_bytes": 0, "gtt_delta_bytes": 0}
+    peaks = {"rss_bytes": 0, "gtt_delta_bytes": 0, "system_mem_used_fraction": None}
     watchdog_abort = {"reason": None}
     stop = threading.Event()
     monitor_thread = None
@@ -311,12 +355,20 @@ def run_session(label, record, name, out, command, drive):
     def monitor():
         while not stop.wait(SAMPLE_SECONDS):
             try:
-                sample = snapshot(name, excluded={name})
-            except Exception:  # noqa: BLE001
-                continue
+                sample = memory_sample(name, excluded={name})
+            except RuntimeError as error:
+                watchdog_abort["reason"] = str(error)
+                subprocess.run(["docker", "kill", name], capture_output=True, text=True)
+                return
+            used_fraction = sample["system_mem_used_fraction"]
             delta = max(integer(GPU_SYSFS / "mem_info_gtt_used") - baseline_gtt, 0)
             peaks["rss_bytes"] = max(peaks["rss_bytes"], sample["container_rss_bytes"] or 0)
             peaks["gtt_delta_bytes"] = max(peaks["gtt_delta_bytes"], delta)
+            peaks["system_mem_used_fraction"] = (
+                used_fraction
+                if peaks["system_mem_used_fraction"] is None
+                else max(peaks["system_mem_used_fraction"], used_fraction)
+            )
             sample["gtt_delta_bytes"] = delta
             if log_path.exists():
                 text = log_path.read_text(errors="replace")
@@ -325,9 +377,7 @@ def run_session(label, record, name, out, command, drive):
                 sample["tuner_log_tail"] = text[-1000:]
             record["samples"].append(sample)
             summary_path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
-            watchdog_abort["reason"] = watchdog_reason(
-                sample["container_rss_bytes"], delta
-            )
+            watchdog_abort["reason"] = watchdog_reason(used_fraction)
             if watchdog_abort["reason"]:
                 subprocess.run(["docker", "kill", name], capture_output=True, text=True)
                 return
@@ -463,16 +513,20 @@ def warm_long_form(fixture):
         "line": "long-form", "fixture": fixture,
         "detector_weights": str(detector),
     })
-    available = mem_available()
-    record["host_mem_available_at_start"] = available
-    if available < HOST_FLOOR:
-        record.update({"outcome": "host_floor_not_met", "ended_unix": time.time(),
+    try:
+        used_fraction = system_mem_used_fraction()
+    except RuntimeError as error:
+        raise SystemExit(f"host memory use could not be read: {error}") from error
+    record["system_mem_used_fraction_at_start"] = used_fraction
+    reason = watchdog_reason(used_fraction)
+    if reason:
+        record.update({"outcome": "host_memory_limit_not_met", "ended_unix": time.time(),
                        "cache_bytes_after": cache_bytes()})
         summary_path = out / "pretune.json"
         summary_path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
-        print(f"long-form {fixture}: host floor not met ({available} < {HOST_FLOOR}); "
+        print(f"long-form {fixture}: {reason}; "
               f"summary: {summary_path}")
-        return "host_floor_not_met"
+        return "host_memory_limit_not_met"
     waveform = prepare_long_form_waveform(fixture, out)
     record["waveform"] = str(waveform)
     name = f"colcheia-rtf-pretune-long-form-{fixture}"
@@ -500,8 +554,13 @@ def main(argv=None):
             fixtures = select_long_form_fixtures(args.fixtures)
         except ValueError as error:
             parser.error(str(error))
-    if mem_available() < HOST_FLOOR:
-        raise SystemExit(f"host floor not met: {mem_available()} < {HOST_FLOOR}")
+    try:
+        used_fraction = system_mem_used_fraction()
+    except RuntimeError as error:
+        raise SystemExit(f"host memory use could not be read: {error}") from error
+    reason = watchdog_reason(used_fraction)
+    if reason:
+        raise SystemExit(f"host memory use limit not met: {reason}")
     if args.line == "long-form":
         outcomes = {}
         for fixture in fixtures:

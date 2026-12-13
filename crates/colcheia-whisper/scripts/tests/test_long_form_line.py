@@ -346,7 +346,7 @@ class LongFormRunnerTests(unittest.TestCase):
                 self.measured = 0
                 services.append(self)
 
-            def call(self, operation, batch, memory_budget=None):
+            def call(self, operation, batch):
                 self.calls.append(operation)
                 if operation == "warmup":
                     return {"event": "warmed", "calls": 10}

@@ -24,19 +24,15 @@ belong to the committed golden fixture, so the guard names both hashes and exits
 before any sub-test runs a forward. The field is the generator's `config_sha256`
 (`scripts/make_golden.py` records it beside `model_revision`).
 
-The smoke-test container has a 6 GiB memory limit and no swap allowance. Its
-watchdog aborts at the 3 GiB process-tree RSS budget or 6 GiB of GTT growth
-(whichever is reached first); the host must have at least 40 GiB
-`MemAvailable` before and during the run. The full-length conformance results
+The smoke-test container has a 6 GiB memory limit and no swap allowance. The
+probe aborts the run when the host's memory in use exceeds 90 percent of the
+system's; the process tree's resident memory, the GTT delta and VRAM are
+recorded and never trip it. The full-length conformance results
 record a 1.79 GB process-tree RSS / 1.72 GB GTT-delta peak under a 12 GiB
 cgroup limit; with the stem as an F32 unfold + GEMM (spec §4.2) the same
 sub-test peaks at 1.70 GB RSS / 1.80 GB GTT delta.
-The 40 GiB `MemAvailable` floor is a separate host-availability guard, not a
-measure of either cgroup use or GTT growth, and it is the probe's default for
-both builds. The autotune-on forward measured 7.0 GB process-tree RSS / 1.5 GB
-GTT delta under its 12 GiB cgroup, so the host's exposure is the cgroup; a
-higher floor is unmeetable in the box's steady state, where the live model
-server holds tens of GiB of GTT resident. The GTT bound is sampled against
+The autotune-on forward measured 7.0 GB process-tree RSS / 1.5 GB GTT delta
+under its 12 GiB cgroup. The GTT and VRAM counters are read from
 `/sys/class/drm` inside the container. The attention call launches the fused
 routine directly on every build; a call the routines decline runs burn's
 attention (the fallback) for that call and is counted, and the conformance and
@@ -52,8 +48,9 @@ directory.
 The autotuner is the observed memory and time cost: the autotune-on full-length
 forward did not complete within 43 minutes, while the same full-length
 forward with autotuning disabled completed at 1.79 GB RSS and 1.72 GB GTT
-delta under a 12 GiB cgroup. The 40 GiB `MemAvailable` floor is rechecked by
-the watchdog throughout the run.
+delta under a 12 GiB cgroup. The probe aborts the run when the host's memory
+in use exceeds 90 percent of the system's; the process tree's resident memory,
+the GTT delta and VRAM are recorded and never trip it.
 
 Both commands run with autotuning disabled (`--no-default-features`). The
 new ignored device test, `device_fused_layernorm_matches_composed`, lives in
@@ -97,8 +94,7 @@ docker run --rm \
   -e XDG_CACHE_HOME=/cache \
   -e LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib \
   -e WHISPER_CHECKPOINT=/checkpoint \
-  -e WHISPER_PROBE_MAX_RSS_BYTES=3221225472 \
-  -e WHISPER_PROBE_MAX_GTT_DELTA_BYTES=6442450944 \
+  -e WHISPER_PROBE_MAX_SYSTEM_MEM_USED=0.90 \
   -v "${WHISPER_CHECKPOINT}:/checkpoint:ro" \
   -v "${XDG_CACHE_HOME_HOST}:/cache" \
   -v "${WHISPER_REPO}:/repo:ro" \
@@ -175,9 +171,8 @@ The default (autotune-on) build of the same sub-test does not complete in
 Substitute any sub-test name for `golden` in the same invocation. Run each
 device sub-test alone on the GPU, with a co-tenant snapshot before and after
 (`docker stats --no-stream` plus `mem_info_vram_used`, `mem_info_gtt_used`
-and `gpu_busy_percent` under `/sys/class/drm/card*/device`): the GTT limit
-is measured against the whole box, so a co-tenant's own GTT swing can abort
-a run that is nowhere near the budget.
+and `gpu_busy_percent` under `/sys/class/drm/card*/device`): the GTT delta is
+recorded, but it does not trip the host-memory watchdog.
 
 ### The long-form sub-tests
 
@@ -259,10 +254,9 @@ reply is refused; the long-form serve loop's `warmup` arm). A repeated
 A fixture's waveform is its committed `waveform_f32.npy` where it has one, and
 otherwise comes from the baseline image's own reader over the committed
 audio, which runs without a device. The bounds are the batch drive's —
-5400 s wall cap, 10 GiB RSS abort, 6 GiB GTT-delta abort, 40 GiB host floor,
-12 GiB cgroup — and each fixture's record carries the cache size before and
-after, the kernels compiled, the peaks and where the log stopped. No
-measurement is taken.
+5400 s wall cap and a 12 GiB cgroup; each fixture's record carries the cache
+size before and after, the kernels compiled, the peaks and where the log
+stopped. No measurement is taken.
 
 ```sh
 WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
@@ -363,10 +357,11 @@ WHISPER_RTF_BINARY=/target/release/whisper-rtf \
 python3 scripts/run_rtf_measurement.py
 ```
 
-The runner's batch-1 RSS watchdog defaults to 10 GiB; the recorded measurement
-used a 3 GiB budget. The documented invocation above uses the current 10 GiB
-default. The batch-16 RSS watchdog is 34 GiB. The autotune-on pre-tune enforces
-a 10 GiB RSS watchdog and a 6 GiB GTT-delta watchdog.
+The runner records RSS and GTT delta in its per-call `watchdog_peak`, while
+its host-memory fraction appears in the same record. Each pre-tune session
+records RSS, GTT delta and the host-memory fraction in `watchdog_peaks`. Both
+watchdogs abort when host memory use exceeds 90 percent of the system's or a
+reading cannot be taken, including during warm-ups and breakdowns.
 
 Before a device session whose baseline service script changed, the CPU-only
 ready probe exercises the script's ready path against the real library — no
@@ -390,5 +385,5 @@ The scripts' host suite runs by discovery and needs `numpy` for one module,
 `test_frontend_rule_derivation.py`, which this image's `python3` does not
 carry; run it as
 `uvx --with numpy python -m unittest discover -s crates/colcheia-whisper/scripts/tests`
-(130 tests at this revision). The plain interpreter's error at that module's
+(169 tests at this revision). The plain interpreter's error at that module's
 import is the missing dependency, not a failing test.

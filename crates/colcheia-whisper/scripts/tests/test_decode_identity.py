@@ -4,6 +4,7 @@ import math
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -458,7 +459,7 @@ class FixtureAndProtocolTests(unittest.TestCase):
             def __init__(self, name):
                 self.name = name
 
-            def call(self, operation, batch, memory_budget):
+            def call(self, operation, batch):
                 events.append((self.name, operation))
                 return {
                     "leading": [
@@ -525,6 +526,77 @@ class FixtureAndProtocolTests(unittest.TestCase):
                                 parent.rmdir()
                             else:
                                 break
+
+    def test_runner_memory_watchdog_records_large_gtt_without_aborting(self):
+        stop = threading.Event()
+        peaks = {"rss_bytes": 0, "gtt_delta_bytes": 0, "system_mem_used_fraction": None}
+        errors = []
+        with patch.object(runner, "container_rss", return_value=99 * 1024**3), \
+             patch.object(runner, "integer", return_value=12 * 1024**3) as read_integer, \
+             patch.object(runner, "system_mem_used_fraction", return_value=0.5), \
+             patch.object(stop, "wait", side_effect=[False, True]), \
+             patch.object(runner, "SAMPLE_SECONDS", 0):
+            runner.Service._watch_memory(
+                types.SimpleNamespace(name="stub", container_pid=1, kill_command=lambda name: None),
+                stop,
+                0,
+                peaks,
+                errors,
+            )
+        self.assertEqual(errors, [])
+        self.assertEqual(peaks, {
+            "rss_bytes": 99 * 1024**3,
+            "gtt_delta_bytes": 12 * 1024**3,
+            "system_mem_used_fraction": 0.5,
+        })
+
+    def test_runner_memory_watchdog_aborts_over_host_limit(self):
+        stop = threading.Event()
+        peaks = {"rss_bytes": 0, "gtt_delta_bytes": 0, "system_mem_used_fraction": None}
+        errors = []
+        killed = []
+        with patch.object(runner, "container_rss", return_value=0), \
+             patch.object(runner, "integer", return_value=12 * 1024**3), \
+             patch.object(runner, "system_mem_used_fraction", return_value=0.91), \
+             patch.object(stop, "wait", return_value=False), \
+             patch.object(runner, "SAMPLE_SECONDS", 0):
+            runner.Service._watch_memory(
+                types.SimpleNamespace(name="stub", container_pid=1, kill_command=killed.append),
+                stop,
+                12 * 1024**3,
+                peaks,
+                errors,
+            )
+        self.assertEqual(killed, ["stub"])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("0.910000", errors[0])
+
+    def test_runner_system_memory_fraction_uses_memtotal_less_memavailable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "meminfo")
+            path.write_text("MemTotal: 128 kB\nMemAvailable: 12 kB\n")
+            self.assertAlmostEqual(runner.system_mem_used_fraction(path), 0.90625)
+
+    def test_runner_system_memory_read_fails_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "meminfo")
+            for contents in ("", "MemTotal: 128 kB\n"):
+                path.write_text(contents)
+                with self.subTest(contents=contents), self.assertRaises((KeyError, ValueError, RuntimeError)):
+                    runner.system_mem_used_fraction(path)
+        with self.assertRaises((OSError, RuntimeError)):
+            runner.system_mem_used_fraction(Path(directory))
+
+    def test_invalid_runner_memory_fractions_abort(self):
+        for value in (float("nan"), -0.1, 1.1):
+            with self.subTest(value=value):
+                self.assertIsNotNone(runner.memory_watchdog_reason(value))
+
+    def test_runner_limit_is_fixed_and_ignores_old_limit_environment(self):
+        with patch.dict(runner.os.environ, {"WHISPER_RTF_MAX_SYSTEM_MEM_USED": "nan"}):
+            self.assertEqual(runner.MAX_SYSTEM_MEM_USED, 0.90)
+        self.assertIsNone(runner.memory_watchdog_reason(0.90))
+        self.assertIn("exceeds", runner.memory_watchdog_reason(0.91))
 
 
 class BaselineServeReplyTests(unittest.TestCase):
@@ -659,10 +731,10 @@ class BaselineServeReplyTests(unittest.TestCase):
                 not_measured = service.call("measure", 16)
             finally:
                 service.close()
-        # main_encoder's timing read: elapsed_seconds indexed, the watchdog
-        # peak optional (Service.call attaches it only under a budget).
+        # main_encoder's timing read: elapsed_seconds indexed, with watchdog peaks.
         timing = {"elapsed_seconds": measured["elapsed_seconds"], "watchdog_peak": measured.get("watchdog_peak")}
         self.assertGreater(timing["elapsed_seconds"], 0.0)
+        self.assertEqual(timing["watchdog_peak"]["rss_bytes"], 0)
         # Service.call's event classification: an error or not_measured
         # reply rides the raw stream as a service_event record.
         self.assertEqual(not_measured.get("event"), "not_measured")

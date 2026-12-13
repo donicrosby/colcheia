@@ -62,7 +62,15 @@ STUB_HANG_AFTER_COMMAND = (
     "import sys, time\n"
     "print('{\"event\": \"ready\"}', flush=True)\n"
     "sys.stdin.readline()\n"
-    "time.sleep(10)\n"
+    "time.sleep(0.3)\n"
+)
+
+STUB_REPLY_AFTER_COMMAND = (
+    "import sys, time\n"
+    "print('{\"event\": \"ready\"}', flush=True)\n"
+    "sys.stdin.readline()\n"
+    "time.sleep(0.1)\n"
+    "print('{\"event\": \"sample\", \"elapsed_seconds\": 0.1}', flush=True)\n"
 )
 
 
@@ -174,7 +182,46 @@ class ServiceFailureTests(unittest.TestCase):
         self.assertNotIn("timed out", message)
         self.assertNotIn("within the deadline", message)
 
-    def test_a_watchdog_kill_names_its_reason_and_still_reports_the_exit(self):
+    def test_large_rss_and_gtt_are_recorded_without_stopping_below_the_host_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.use_raw_directory(directory)
+            self.use_stub_sysfs(directory)
+            killed = []
+
+            def stop(name):
+                killed.append(name)
+
+            service = runner.Service(
+                "stub-watchdog",
+                process_command=[sys.executable, "-c", STUB_REPLY_AFTER_COMMAND],
+                container_pid_read=lambda: 7,
+                kill_command=stop,
+            )
+            try:
+                gtt_reads = 0
+
+                def gtt_value(_path):
+                    nonlocal gtt_reads
+                    gtt_reads += 1
+                    return 0 if gtt_reads == 1 else 12 * 1024**3
+
+                with patch.object(runner, "SAMPLE_SECONDS", 0.01), \
+                     patch.object(runner, "system_mem_used_fraction", return_value=0.5), \
+                     patch.object(runner, "container_rss", return_value=99 * 1024**3), \
+                     patch.object(runner, "integer", side_effect=gtt_value):
+                    result = service.call("measure", 1)
+            finally:
+                service.close()
+
+        self.assertEqual(result["event"], "sample")
+        self.assertEqual(result["watchdog_peak"], {
+            "rss_bytes": 99 * 1024**3,
+            "gtt_delta_bytes": 12 * 1024**3,
+            "system_mem_used_fraction": 0.5,
+        })
+        self.assertEqual(killed, [])
+
+    def test_host_memory_over_limit_stops_the_service_and_names_the_fraction(self):
         with tempfile.TemporaryDirectory() as directory:
             self.use_raw_directory(directory)
             self.use_stub_sysfs(directory)
@@ -193,16 +240,16 @@ class ServiceFailureTests(unittest.TestCase):
             )
             holder["service"] = service
             try:
-                with patch.object(runner, "container_rss", return_value=99 * 1024**3):
+                with patch.object(runner, "SAMPLE_SECONDS", 0.01), \
+                     patch.object(runner, "system_mem_used_fraction", return_value=0.91):
                     with self.assertRaises(RuntimeError) as caught:
-                        service.call("measure", 1, (1 * 1024**3, 1 * 1024**3))
+                        service.call("measure", 1)
             finally:
                 service.close()
 
         message = str(caught.exception)
-        self.assertIn("stopped by the memory watchdog", message)
-        self.assertIn("rss=", message)
-        self.assertIn("the measure operation", message)
+        self.assertIn("memory watchdog", message)
+        self.assertIn("0.91", message)
         self.assertEqual(killed, ["stub-watchdog"])
 
 
