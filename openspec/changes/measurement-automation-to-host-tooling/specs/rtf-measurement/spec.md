@@ -84,27 +84,6 @@ The runner SHALL gate the measurement on no GPU-device-holding container other t
   (the interleaved measurement runner in the measurement host's own tooling);
   the quiet-window gate host test `test_an_unreadable_own_image_leaves_the_gate_as_it_was` there
 
-### Requirement: Every candidate call runs under a memory watchdog
-During every candidate call the runner SHALL sample each second the
-container's RSS (the process status where the host PID is reachable, else
-`docker stats`) and the GTT delta against the call's baseline, track both
-peaks, kill the container when either exceeds its budget, and fail the call
-with "memory watchdog: …".
-
-#### Scenario: The watchdog peaks are attached to each call
-- **WHEN** a call completes under a budget
-- **THEN** its result carries `watchdog_peak` with the RSS and GTT-delta peaks
-- Proved by: `Service.call` and `_watch_memory` (the interleaved measurement runner in the measurement host's own tooling); the batch-16
-  run's 0.467 GB per-rep RSS peak in `crates/colcheia-whisper/results/rtf.md`,
-  "Peaks"
-
-#### Scenario: A breach kills the container and fails the call
-- **WHEN** RSS or the GTT delta exceeds the call's budget
-- **THEN** the watchdog appends the reason, runs `docker kill` on the
-  container, and the call raises "memory watchdog: …"
-- Proved by: `_watch_memory` (the interleaved measurement runner in the measurement host's own tooling); no abort occurred in
-  the recorded encoder-line runs at either batch
-
 ### Requirement: Raw evidence is kept apart from the measured record
 
 The runner SHALL write each run's raw per-rep evidence to its own
@@ -127,6 +106,13 @@ repetition, both arms' versions, the build profile and the co-tenant ranges.
 - **WHEN** two runs execute in one tree
 - **THEN** each writes its own run-id-named file holding only its own records, nothing is appended across runs, and a reused run id refuses rather than appends
 - Proved by: the host test driving two run starts and the append path in one tree; the crate's `.gitignore` unchanged
+
+#### Scenario: Each call's result carries its recorded memory peaks
+- **WHEN** a candidate call completes
+- **THEN** its result carries `watchdog_peak` with the RSS and GTT-delta peaks the call recorded
+- Proved by: `Service.call` and `_watch_memory` (the interleaved measurement runner in the measurement host's own tooling); the batch-16
+  run's 0.467 GB per-rep RSS peak in `crates/colcheia-whisper/results/rtf.md`,
+  "Peaks"
 
 ### Requirement: The autotune-on cache is warmed by a bounded pre-tune
 The bounded pre-tune driver SHALL warm the autotune-on build's persistent CubeCL
@@ -497,3 +483,25 @@ with the pre-tune's own record of where it stopped.
 - **WHEN** the long-form line is timed
 - **THEN** the build is autotune off, the path every conformance number uses
 - Proved by: the record's long-form section ("batch 1, autotune off")
+
+## REMOVED Requirements
+
+### Requirement: Every candidate call runs under a memory watchdog
+
+**Reason and migration**: a memory watchdog is the measurement host's own
+operational guard — it trips only when the memory in use on that host exceeds
+nine tenths of the system's, and everything else it reads it records — so it is
+not a requirement of the engine's repository; the rule lives where the tooling
+lives. The records keep the peaks they recorded (`watchdog_peak`,
+`system_mem_used_fraction`); the per-call peak record rides the raw-evidence
+requirement, and the budget-abort scenario leaves with this one.
+
+### Requirement: Watchdog budgets are set per batch
+
+**Reason and migration**: the per-batch RSS and GTT-delta budgets are the
+measurement host's own operational settings, not a requirement of the engine's
+repository; the guard trips only when the memory in use on that host exceeds
+nine tenths of the system's, and everything else it reads it records. The rule
+and its settings live where the tooling lives. The records keep the peaks they
+recorded (`watchdog_peak`, `system_mem_used_fraction`) and the cgroup limits
+each session ran under.
