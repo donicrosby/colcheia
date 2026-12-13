@@ -47,7 +47,7 @@ instrument SHALL be a seam that does nothing when it is not installed.
 #### Scenario: The per-window overhead is reported and the multiplication is not measured
 - **WHEN** the breakdown is recorded on the committed fixtures
 - **THEN** the window-independent part of the per-window stages is reported as the per-window overhead, the six-second cut showing the fixed part against the near-thirty-second clip, and the multiplication across windows is written as not measured
-- Proved by: the breakdown record (planned; not built)
+- Proved by: the breakdown record (record: `crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice fixtures (2026-12-13)")
 
 ### Requirement: The long-form line runs autotune off and is timed autotune on only after a bounded pre-tune
 
@@ -65,7 +65,7 @@ with the pre-tune's own record of where it stopped.
 #### Scenario: Both pre-tune outcomes are written
 - **WHEN** a fixture's pre-tune completes
 - **THEN** its autotune-on line is timed; and when a fixture's pre-tune does not complete, its autotune-on line is listed as not measured with the pre-tune's stop record
-- Proved by: the pre-tune record and the timing record (planned; not built)
+- Proved by: the pre-tune record and the timing record (record: `crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice fixtures (2026-12-13)")
 
 #### Scenario: The autotune-off build is the measured one
 - **WHEN** the long-form line is timed

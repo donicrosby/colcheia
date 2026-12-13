@@ -77,7 +77,7 @@ here: they enter by the amendment (item 5).
 
 ## 3. The device measurement — DEVICE
 
-- [ ] DEVICE. Waits for items 1 and 2 to land and for the device to be free (one
+- [x] DEVICE. Waits for items 1 and 2 to land and for the device to be free (one
   container on the GPU at a time), under the design's device discipline: the
   harness's protocol, the probe inside the container, the co-tenant snapshot
   before every repetition, the quiet window, both images by digest and both
@@ -101,7 +101,7 @@ here: they enter by the amendment (item 5).
 
 ## 4. The dated record section: what the breakdown found and what it orders — host
 
-- [ ] Append to the breakdown section the analysis the amendment reads: what the
+- [x] Append to the breakdown section the analysis the amendment reads: what the
   breakdown found (the shares, largest first) and what it orders by the design's
   fix rule — the defects and levers the shares name, each with its measured cost
   and its line, and what lies beyond the stock levers with its number. This is
