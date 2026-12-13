@@ -472,6 +472,15 @@ class LoaderConstantTests(unittest.TestCase):
         with self.assertRaises((OSError, RuntimeError)):
             probe.system_mem_used_fraction(Path(directory))
 
+    def test_pretune_watchdog_records_fraction_on_a_non_memory_snapshot_failure(self):
+        probe = self.load_script("pretune_snapshot_failure_probe", "pretune.py")
+        with patch.object(probe, "snapshot", side_effect=OSError("snapshot unavailable")), \
+             patch.object(probe, "system_mem_used_fraction", return_value=0.5):
+            sample = probe.memory_sample("stub", excluded={"stub"})
+
+        self.assertEqual(sample["system_mem_used_fraction"], 0.5)
+        self.assertIn("snapshot unavailable", sample["sampling_error"])
+
     def test_pretune_environment_limit_rejects_invalid_values(self):
         for index, value in enumerate(("bad", "", "-0.1", "1.1", "nan")):
             module_name = f"pretune_invalid_limit_{index}"

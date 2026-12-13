@@ -188,6 +188,24 @@ def snapshot(container, excluded=()):
     }
 
 
+def memory_sample(container, excluded=()):
+    try:
+        return snapshot(container, excluded=excluded)
+    except Exception as sample_error:  # noqa: BLE001
+        try:
+            used_fraction = system_mem_used_fraction()
+        except (RuntimeError, ValueError) as error:
+            raise RuntimeError(f"host memory usage sample failed: {error}") from error
+        reason = watchdog_reason(used_fraction)
+        if reason:
+            raise RuntimeError(reason) from sample_error
+        return {
+            "container_rss_bytes": None,
+            "system_mem_used_fraction": used_fraction,
+            "sampling_error": str(sample_error),
+        }
+
+
 def container_command(name, out):
     return [
         "docker", "run", "--rm", "-i", "--name", name,
@@ -336,21 +354,12 @@ def run_session(label, record, name, out, command, drive):
     def monitor():
         while not stop.wait(SAMPLE_SECONDS):
             try:
-                sample = snapshot(name, excluded={name})
-            except Exception:  # noqa: BLE001
-                try:
-                    used_fraction = system_mem_used_fraction()
-                except (RuntimeError, ValueError) as error:
-                    watchdog_abort["reason"] = f"host memory usage sample failed: {error}"
-                    subprocess.run(["docker", "kill", name], capture_output=True, text=True)
-                    return
-                reason = watchdog_reason(used_fraction)
-                if reason:
-                    watchdog_abort["reason"] = reason
-                    subprocess.run(["docker", "kill", name], capture_output=True, text=True)
-                    return
-                continue
-            sample = {"system_mem_used_fraction": used_fraction}
+                sample = memory_sample(name, excluded={name})
+            except RuntimeError as error:
+                watchdog_abort["reason"] = str(error)
+                subprocess.run(["docker", "kill", name], capture_output=True, text=True)
+                return
+            used_fraction = sample["system_mem_used_fraction"]
             delta = max(integer(GPU_SYSFS / "mem_info_gtt_used") - baseline_gtt, 0)
             peaks["rss_bytes"] = max(peaks["rss_bytes"], sample["container_rss_bytes"] or 0)
             peaks["gtt_delta_bytes"] = max(peaks["gtt_delta_bytes"], delta)
