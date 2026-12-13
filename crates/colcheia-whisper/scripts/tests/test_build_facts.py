@@ -228,7 +228,7 @@ class ResultRecordTests(unittest.TestCase):
             metadata = baseline_metadata if name == baseline else {"event": "ready"}
             service = types.SimpleNamespace(name=name, metadata=dict(metadata), close=lambda: None)
             service.call = (
-                lambda operation, batch, memory_budget=None, _name=name:
+                lambda operation, batch, _name=name:
                 table[(_name, operation)]
             )
             return service
@@ -451,6 +451,35 @@ class LoaderConstantTests(unittest.TestCase):
         self.assertEqual(monitor_started, [True])
         self.assertTrue(any(event["event"] == "warmed" for event in record["events"]))
 
+    def test_pretune_watchdog_uses_only_the_host_memory_fraction(self):
+        probe = self.load_script("pretune_watchdog_probe", "pretune.py")
+        self.assertIsNone(probe.watchdog_reason(0.5))
+        self.assertIn("0.910000", probe.watchdog_reason(0.91))
+        self.assertIsNotNone(probe.watchdog_reason(float("nan")))
+        self.assertIsNotNone(probe.watchdog_reason(-0.1))
+        self.assertIsNotNone(probe.watchdog_reason(1.1))
+
+    def test_pretune_system_memory_fraction_and_read_failures(self):
+        probe = self.load_script("pretune_system_memory_probe", "pretune.py")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "meminfo")
+            path.write_text("MemTotal: 128 kB\nMemAvailable: 12 kB\n")
+            self.assertAlmostEqual(probe.system_mem_used_fraction(path), 0.90625)
+            for contents in ("", "MemTotal: 128 kB\n"):
+                path.write_text(contents)
+                with self.subTest(contents=contents), self.assertRaises((KeyError, ValueError, RuntimeError)):
+                    probe.system_mem_used_fraction(path)
+        with self.assertRaises((OSError, RuntimeError)):
+            probe.system_mem_used_fraction(Path(directory))
+
+    def test_pretune_environment_limit_rejects_invalid_values(self):
+        for value in ("bad", "", "-0.1", "1.1", "nan"):
+            with self.subTest(value=value), patch.dict(
+                os.environ, {"WHISPER_PRETUNE_MAX_SYSTEM_MEM_USED": value}
+            ):
+                with self.assertRaises((ValueError, TypeError)):
+                    self.load_script(f"pretune_invalid_limit_{len(value)}", "pretune.py")
+
     def test_a_long_form_session_records_the_bounds_cache_and_log_stop(self):
         probe = self.load_script("pretune_long_form_session_probe", "pretune.py")
         read_fd, write_fd = os.pipe()
@@ -473,9 +502,9 @@ class LoaderConstantTests(unittest.TestCase):
             with patch.object(probe, "RAW", Path(directory)), \
                     patch.object(probe, "prepare_long_form_waveform", return_value=Path("/waveform.npy")), \
                     patch.object(probe, "detector_weights_path", return_value=Path("/detector.onnx")), \
-                    patch.object(probe, "mem_available", return_value=probe.HOST_FLOOR), \
+                    patch.object(probe, "system_mem_used_fraction", return_value=0.5), \
                     patch.object(probe, "cache_bytes", side_effect=[100, 200]), \
-                    patch.object(probe, "snapshot", return_value={"container_rss_bytes": 12}), \
+                    patch.object(probe, "snapshot", return_value={"container_rss_bytes": 12, "system_mem_used_fraction": 0.5}), \
                     patch.object(probe, "integer", return_value=7), \
                     patch.object(probe.subprocess, "Popen", side_effect=start), \
                     patch.object(probe.subprocess, "run",
@@ -493,9 +522,8 @@ class LoaderConstantTests(unittest.TestCase):
         self.assertEqual(record["cache_bytes_before"], 100)
         self.assertEqual(record["cache_bytes_after"], 200)
         self.assertEqual(record["hard_cap_seconds"], probe.CAP_SECONDS)
-        self.assertEqual(record["rss_limit_bytes"], probe.RSS_LIMIT)
-        self.assertEqual(record["gtt_limit_bytes"], probe.GTT_LIMIT)
-        self.assertEqual(record["host_floor_bytes"], probe.HOST_FLOOR)
+        self.assertEqual(record["max_system_mem_used"], probe.MAX_SYSTEM_MEM_USED)
+        self.assertIsNone(record["watchdog_peaks"]["system_mem_used_fraction"])
         self.assertEqual(record["cgroup"], probe.CGROUP)
         self.assertEqual(record["kernels_compiled"], 2)
         self.assertTrue(record["tuner_log_last_entry"].endswith("last line"))
@@ -504,7 +532,7 @@ class LoaderConstantTests(unittest.TestCase):
 
     def test_the_long_form_drive_warms_one_session_per_committed_fixture(self):
         probe = self.load_script("pretune_long_form_drive_probe", "pretune.py")
-        with patch.object(probe, "mem_available", return_value=probe.HOST_FLOOR), \
+        with patch.object(probe, "system_mem_used_fraction", return_value=0.5), \
                 patch.object(probe, "long_form_fixtures", return_value=["a", "b"]), \
                 patch.object(probe, "warm_long_form", side_effect=["completed", "completed"]) as warm:
             status = probe.main(["--line", "long-form"])
@@ -514,7 +542,7 @@ class LoaderConstantTests(unittest.TestCase):
 
     def test_the_long_form_drive_stops_at_the_first_incomplete_fixture(self):
         probe = self.load_script("pretune_long_form_stop_probe", "pretune.py")
-        with patch.object(probe, "mem_available", return_value=probe.HOST_FLOOR), \
+        with patch.object(probe, "system_mem_used_fraction", return_value=0.5), \
                 patch.object(probe, "long_form_fixtures", return_value=["a", "b", "c"]), \
                 patch.object(probe, "warm_long_form", side_effect=["completed", "wall_cap_abort"]) as warm:
             status = probe.main(["--line", "long-form"])
@@ -557,7 +585,7 @@ class LoaderConstantTests(unittest.TestCase):
     def test_long_form_drive_warms_only_a_named_fixture(self):
         probe = self.load_script("pretune_named_fixture_drive_probe", "pretune.py")
         fixture = "librispeech-scarlet-letter-window"
-        with patch.object(probe, "mem_available", return_value=probe.HOST_FLOOR), \
+        with patch.object(probe, "system_mem_used_fraction", return_value=0.5), \
                 patch.object(probe, "warm_long_form", return_value="completed") as warm:
             status = probe.main(["--line", "long-form", "--fixture", fixture])
 
@@ -570,7 +598,7 @@ class LoaderConstantTests(unittest.TestCase):
         args = ["--line", "long-form"]
         for fixture in fixtures:
             args.extend(["--fixture", fixture])
-        with patch.object(probe, "mem_available", return_value=probe.HOST_FLOOR), \
+        with patch.object(probe, "system_mem_used_fraction", return_value=0.5), \
                 patch.object(probe, "warm_long_form", return_value="completed") as warm:
             status = probe.main(args)
 
@@ -579,7 +607,7 @@ class LoaderConstantTests(unittest.TestCase):
 
     def test_unknown_fixture_is_refused_before_host_check_and_warmup(self):
         probe = self.load_script("pretune_unknown_fixture_drive_probe", "pretune.py")
-        with patch.object(probe, "mem_available") as host_memory, \
+        with patch.object(probe, "system_mem_used_fraction") as host_memory, \
                 patch.object(probe, "warm_long_form") as warm, \
                 contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
@@ -590,7 +618,7 @@ class LoaderConstantTests(unittest.TestCase):
 
     def test_fixture_is_rejected_for_encoder_line(self):
         probe = self.load_script("pretune_fixture_encoder_drive_probe", "pretune.py")
-        with patch.object(probe, "mem_available") as host_memory, \
+        with patch.object(probe, "system_mem_used_fraction") as host_memory, \
                 contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
                 probe.main(["--line", "encoder", "--fixture", "librispeech-scarlet-letter"])
