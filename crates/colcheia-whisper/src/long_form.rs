@@ -462,6 +462,10 @@ pub fn transcribe_long_form(
 /// # Errors
 ///
 /// The errors of [`LongFormError`], as its variants name.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the observer is additive to the existing composition arguments"
+)]
 pub fn transcribe_long_form_observed<O>(
     detector: &mut VoiceActivityDetector,
     encoder: &WhisperEncoder,
@@ -540,6 +544,10 @@ pub fn transcribe_long_form_windows(
 /// # Errors
 ///
 /// The errors of [`LongFormError`], as its variants name.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the observer is additive to the existing composition arguments"
+)]
 pub fn transcribe_long_form_windows_observed<O>(
     detector: &mut VoiceActivityDetector,
     encoder: &WhisperEncoder,
