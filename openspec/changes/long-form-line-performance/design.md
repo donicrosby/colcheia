@@ -421,3 +421,198 @@ agents hold the device by default.
 recorded — its DRM memory under `device_gtt_by_container`, its CPU under
 `docker_stats` — and is not gated. The record carries it; nothing refuses a
 session for it.
+
+## Amendment — Fix stages the breakdown orders
+
+2026-12-13.
+
+**The cause.** The breakdown is measured and on the record:
+`crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice
+fixtures (2026-12-13)" (the three fixture sections, run ids
+`run-1797140855-7603`, `run-1797141072-36318`, `run-1797141337-69293`) and
+"What the breakdown orders (2026-12-13)" (the fix rule applied to the record's
+own numbers). Section 4's rule now has shares to choose by, and item 5 orders
+this amendment. Every figure below is the record's own or arithmetic on it,
+labelled where it is arithmetic; every engine line cited is opened at `main`
+`fdc04d6`, whose code is the record's build commit `f0a3ad4`'s unchanged (the
+diff between them is documents only — no source line moves). The reference's
+lines are the record's own citations, named where they are used.
+
+**The decision.** Two fix stages are cut, in the breakdown's share order,
+largest first; both are defects under (a) — work the composition does that the
+reference's path does not need. The autotune lever is measured, not un-ruled,
+on this line, and its adoption is the repository owner's question, written
+below. Nothing beyond the stock levers is built; the record's beyond-stock
+list stands with its numbers.
+
+The bound a stage's share puts on the ratio is the engine's uninstrumented
+median less the stage's instrumented median, over the standard's median — the
+ratio the fixture would carry if the stage's whole measured cost vanished. It
+is an upper bound: a fixed stage still does its work, and the residual is
+measured, never promised. Arithmetic on the record's tables (the engine and
+standard medians from each fixture's Times table, the stage medians from its
+breakdown table):
+
+| fixture | detector bound | call_setup bound |
+|---|---|---|
+| human clip | (0.886504994 − 0.434606) / 0.617206693 = 0.732168 | (0.886504994 − 0.024404) / 0.617206693 = 1.396778 |
+| synthesized passage | (0.850501237 − 0.381433) / 0.698810793 = 0.671238 | (0.850501237 − 0.019247) / 0.698810793 = 1.189527 |
+| six-second window cut | (0.388153987 − 0.108359) / 0.359627596 = 0.778013 | (0.388153987 − 0.020320) / 0.359627596 = 1.022819 |
+
+- The detector's per-frame device round trip (0.434606 s and 0.4813 of the
+  human clip, 0.381433 s and 0.4506 of the passage, 0.108359 s and 0.2773 of
+  the window cut) is cut: its bound is under 1.0 on every fixture, so removing
+  its cost alone could bring every fixture to parity.
+- The per-call tokenizer rebuild (the `call_setup` stage: 0.024404 s and
+  0.0270, 0.019247 s and 0.0227, 0.020320 s and 0.0520) is cut: its bound stays
+  above 1.0 on every fixture — it cannot reach parity alone — but it moves the
+  ratio by 0.039539, 0.027543 and 0.056503 (arithmetic: the stage's median over
+  the standard's median), and the rule cuts where the share moves the ratio,
+  not where it reaches parity.
+
+Not cut, each with its number and reason: the encoder (0.166589 / 0.171233 /
+0.170649 s) and the decode step's device span (0.228915 / 0.229411 / 0.068456 s)
+are not defects — each does the work the reference's path also does, an encoder
+pass a window and a forward a token — and their numbers size the beyond-stock
+list. The decode step's host span (0.024441 / 0.023480 / 0.007043 s) is the
+reference's own host work (the suppression lists, the timestamp rules, the
+argmax over the read-back logits); moving it on device is a mechanism the pins
+do not carry, on the beyond-stock list. The frontend (0.009143 / 0.009202 /
+0.009089 s) and the window-level host stages (`window_audio`, `segments`,
+`silence_map`, `windowing`, each at most 0.000223 s) are the reference's
+equivalent work — the mel computation, the chunking, the segment pairing, the
+time restoration — not defects. The beyond-stock list stands as the record
+carries it: a hand-written kernel sized by the decode step's device share; an
+on-device logits filter and selection sized by its host share; graph capture
+and replay, banned on this device, no figure on this line measured; batch
+decoding across windows sized by (W − 1) × 0.179738 s (labelled arithmetic on
+the measured per-window overhead, the multiplication itself not measured).
+
+**The first stage — the detector scores the whole recording in one upload.**
+The defect: `score_recording` scores the recording one frame at a time
+(`crates/colcheia-voice-activity/src/streaming.rs:183-186`), and each
+`score_frame` (:135) uploads a 64-context-sample plus 512-new-sample input
+(:147-150), runs the forward (:151) and reads one probability back through a
+blocking readback (:152-158), at the framing's 64 + 512 samples
+(`crates/colcheia-voice-activity/src/framing.rs:168-171`). The record's
+arithmetic: 777, 674 and 188 frames over the three fixtures, 0.56, 0.57 and
+0.58 ms a frame. The reference's path does not make that round trip: it hands
+the padded audio to the model once and scores the frames in batched session
+calls on the CPU execution provider (the record cites
+`faster_whisper/vad.py:89`, :295, :312, :339-345).
+
+The fix: `score_recording` keeps its signature and its contract (reset, one
+probability per padded frame, the trailing context left, the partial tail
+zero-padded) and its body frames the whole recording on the host — the context
+of frame i is the trailing 64 new samples of frame i−1, zeros for the first,
+all known from the recording before any forward — uploads the framed inputs as
+one tensor, steps the network once per frame on the device with the recurrent
+state carried on the device, accumulates the probabilities on the device and
+reads them back once. `score_frame` stays the per-frame streaming entry,
+unchanged. The recurrence is stepped, never batched: the rows of
+`VoiceActivityNetwork::forward` are parallel streams under one state
+(`crates/colcheia-voice-activity/src/network.rs:148-152`), while the recording
+is a sequence under carried state — the detector's own test pins that the
+second frame's probability depends on the first frame's state
+(`streaming.rs:271-291`). Each step keeps the same one-row input shape
+`score_frame` uploads, so the probabilities are bitwise identical and bitwise
+identity is a valid oracle (the same-shape rule the stack's pitfalls carry).
+The composition is untouched: its scoring closure already calls
+`score_recording` (`crates/colcheia-whisper/src/long_form.rs:564`), and the
+instrument's detector span stays one span around it.
+
+**The second stage — the tokenizer is parsed once per process.** The defect:
+every transcription call parses the committed tokenizer —
+`WhisperTokenizer::from_config` inside the composition
+(`crates/colcheia-whisper/src/long_form.rs:696`) runs `from_json` on the
+2 710 337-byte committed JSON
+(`crates/colcheia-whisper/src/decoder/tokenizer.rs:108` → :17 and :19, the
+`include_str!` at :7) into the id table and the special-token set on every
+call; the `call_setup` stage's remaining work is the prefix and the length
+bound (`long_form.rs:679-695`). The reference does not re-read a vocabulary per
+call: it loads the tokenizer once with the model and a call wraps the loaded
+object (the record cites `faster_whisper/transcribe.py:702-706`, :507).
+
+The fix: a borrowing constructor `WhisperTokenizer::from_config_shared`
+parses the committed JSON once per process and returns a shared reference,
+running the same vocabulary-size cross-check against the caller's config on
+every call (the check is config-dependent and cheap; the parse is not).
+`from_config` keeps its signature and behaviour for its other callers. The
+composition's call site (`long_form.rs:696`) takes the shared reference; the
+segment builder already borrows the tokenizer (`long_form.rs:757`). The
+tokenizer's contents are the same parse, so the segment texts are unchanged.
+
+**The measurement form both stages carry.** The rule's stated alternative:
+the stage's base build and its fixed build are each timed against the standard
+in their own session per fixture, and the record carries both sessions' ids
+and both userspace versions. The runner as landed is two-arm — one candidate
+service beside the baseline (`main_long_form` in
+`crates/colcheia-whisper/scripts/run_rtf_measurement.py`); a three-arm session
+would extend the measurement automation that the change archiving after this
+one moves out of the repository, so the stages keep it untouched and name the
+runner and the baseline service script
+(`crates/colcheia-whisper/scripts/rtf_baseline.py`) as they stand on `main`.
+The candidate is the autotune-off release build the measurement spec requires;
+the crate README's long-form section is the invocation's source of truth. Each
+stage's fixed build runs the breakdown pass too, so its own span — `detector`
+for the first stage, `call_setup` for the second — is reported beside the base
+build's, and the record states the before and after ratios against the
+standard per fixture. The base build is the commit the stage cuts from; the
+fixed build is the stage's tip.
+
+**The markers, and their order.** The beside-the-build requirement's two
+unbuilt proofs — "the fix stage's dated record section" and "the fix stage's
+conformance guard" — are settled by a fix stage's device record and guard, not
+by its host seams. The first stage (the detector, the larger share) clears
+both markers in its own record commit; the second stage extends the same
+proofs to its own fix and clears no marker, none remaining. Each stage's record
+section and conformance guard are its own proof of the standing requirement.
+After every fix each fixture's ids, segments, texts and restored times equal
+what the path returned before it under its oracles: a fix that would change an
+output is not a fix. The first stage additionally demands the detector
+oracle's probability arrays bitwise equal between its base and fixed builds
+(the same-shape forwards make bitwise the valid oracle); a bitwise failure is
+a finding that stops the stage, never a tolerance to widen.
+
+**The autotune lever — an open question for the repository owner.** The one
+lever section 4 names is now measured on this line: the autotune-on sessions
+moved the median ratio from 1.436318 to 1.348612 on the human clip, from
+1.217069 to 1.144630 on the passage and from 1.079322 to 0.996942 on the window
+cut — 0.087706, 0.072439 and 0.082380 less, 6.1, 6.0 and 7.6 % of the
+autotune-off ratio (the record's arithmetic). The window cut's median ratio
+falls below 1.0; the other two stay above. It is therefore measured, not
+un-ruled, and (b) names no fix stage from it. Whether to adopt autotune on as
+the long-form line's posture is the repository owner's to decide, not this
+change's: it would alter the measured build the measurement spec requires
+(every timed repetition runs autotune off, the path every conformance number
+uses) and what a user of the engine gets as the validated default path. The
+question, with its numbers: keep the measured autotune-off posture, or adopt
+autotune on for the long-form line with its bounded pre-tune (88.0, 55.3 and
+14.4 s a fixture, on the record)? What is not measured and would have to be
+settled before an adoption: the autotune-on line's numerics (it was timed,
+never judged against the reference; no token identity is claimed), and the
+pre-tunes' kernel selection in a quiet window (all three ran `quiet: false`,
+and the difference from a quiet-window selection is not measured). The fix
+stages proceed on the autotune-off build whatever the answer; an adoption would
+be its own change restating the measurement requirement, never a fix stage cut
+from this amendment.
+
+**The alternatives, not taken.** Batching the detector's frames as parallel
+rows through the network: the rows share one state, so every frame after the
+first would be scored from the wrong state and the probabilities would change
+— a fix that changes an output is not a fix. A three-arm runner session: it
+edits the measurement automation the next change moves out of the repository;
+the stated alternative carries both sessions' ids and both userspace versions
+instead. Cutting the tokenizer stage only where its bound reaches parity: the
+rule cuts where the share moves the ratio, and its bound moves the ratio on
+every fixture. Ruling the autotune lever into a stage: it is measured, and its
+adoption alters the default posture, which is the owner's. A per-call clone of
+a cached tokenizer instead of a borrow: the reference wraps a loaded object,
+and a borrow removes the per-call work rather than cheapening it.
+
+**The consequence left open.** The detector's residual cost after the fix —
+the N on-device forwards remain — is measured by the stage's breakdown pass,
+not promised here. The multiplication of the per-window overhead across
+windows stays not measured, as the record carries it. The autotune adoption
+question stays open until the owner answers it; nothing in this amendment
+decides it.

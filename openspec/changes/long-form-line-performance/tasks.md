@@ -6,8 +6,9 @@ text the record must carry for a record item; run it at your tip with `HEAD` in
 `main`'s place. No number is a gate; a device run is never a gate (a device
 item's gate is its record's text). Every item clears the unbuilt-proof markers
 of the proofs it builds, in its own commit — the parenthesized phrase the deltas'
-proof lines carry; the close-out sweeps for it. The fix stages are not written
-here: they enter by the amendment (item 5).
+proof lines carry; the close-out sweeps for it. The fix stages enter by the
+amendment (item 5) and are written between the amendment point and the
+re-measure.
 
 ## 1. The breakdown instrument, the runner's operation and the contract pins — host
 
@@ -120,7 +121,7 @@ here: they enter by the amendment (item 5).
 
 ## 5. The amendment point — host, documents-only
 
-- [ ] Amend this change with the fix stages the breakdown orders. A
+- [x] Amend this change with the fix stages the breakdown orders. A
   documents-only amendment of this change, reviewed as documents and landed
   before any fix stage is cut: re-read the whole change against `main` phrase by
   phrase, and write each fix stage's files, host proof, guard, measurement and
@@ -151,6 +152,139 @@ here: they enter by the amendment (item 5).
   prints nothing today (exit 1), at the tip at least one line;
   `git cat-file -e main:crates/colcheia-whisper/scripts/tests/test_quiet_window_gate.py`
   fails today, at the tip exits 0.
+
+## The detector scores the whole recording in one upload — host and DEVICE
+
+- [ ] Fix the detector's per-frame device round trip, the breakdown's largest
+  share (0.434606 s and 0.4813 of the human clip, 0.381433 s and 0.4506 of the
+  passage, 0.108359 s and 0.2773 of the window cut; its bound is under 1.0 on
+  every fixture — the design's amendment). Files:
+  `crates/colcheia-voice-activity/src/streaming.rs`. `score_recording` keeps its
+  signature and its contract (reset, one probability per padded frame, the
+  trailing context left, the partial tail zero-padded); its body frames the
+  whole recording on the host through a private `framed_recording` helper (row
+  i is the trailing 64 context samples of frame i−1 plus its 512 new samples,
+  zeros for the first context, the partial tail zero-padded), uploads the framed
+  inputs as one tensor, steps the network once per frame on the device with the
+  recurrent state carried on the device, accumulates the probabilities on the
+  device and reads them back once. The frames are stepped, never batched: the
+  rows of `VoiceActivityNetwork::forward` are parallel streams under one state,
+  the recording a sequence under carried state. `score_frame` is unchanged; the
+  composition and the instrument's detector span are untouched. Host proof that
+  fails without it: the new test
+  `the_whole_recording_framing_matches_frame_by_frame` pins the helper's rows
+  against the per-frame inputs constructed from the samples (it fails on `main`,
+  where the helper is absent); `context_and_state_carry_across_frames` (bitwise
+  stepping equality), `a_new_recording_starts_from_zero_state`,
+  `a_partial_last_frame_is_zero_padded_to_a_whole_frame` and
+  `a_frame_count_follows_whole_frames_and_a_partial_tail` stay green. The
+  crossing count is not host-observable on the flex backend; the body's one
+  upload and one readback are the review's target and the device measurement
+  shows the cost removed. Guard (the detector crate is touched): host —
+  `cargo test -p colcheia-voice-activity` (the streaming tests and, with the
+  weights mounted, the golden tests) and `cargo test -p colcheia-speech-windowing`
+  (the windowing machine's goldens); device — the crate README's conformance
+  invocation, the autotune-off build, each run alone on the GPU under the memory
+  watchdog: `whisper-conform detector` (both weight files against their oracle
+  dumps) and `whisper-conform long-form` on each of the three fixture sets, the
+  ids, segments, texts and restored times equal to the base build's under
+  `decoder_timestamped_windows.json` and `decoder_timestamped_windows_restored.json`,
+  and the detector sub-test's probability arrays bitwise equal between the base
+  and fixed builds (a bitwise failure is a finding that stops the stage).
+  Measurement (the design's stated alternative): per fixture, the base build and
+  the fixed build each against the standard in their own session via
+  `scripts/run_rtf_measurement.py --line long-form --fixture <set>` with the
+  baseline service `scripts/rtf_baseline.py` as they stand on `main`, the
+  candidate the autotune-off release build; the record carries both sessions'
+  ids, both userspace versions, the watcher inside the bracket, the before and
+  after ratios against the standard and the `detector` span's median before and
+  after from the breakdown pass. Append the dated record section "The detector
+  scores the whole recording in one upload" to
+  `crates/colcheia-whisper/results/rtf.md`. Clears the beside-the-build
+  requirement's two unbuilt-proof markers ("the fix stage's dated record
+  section", "the fix stage's conformance guard") in this stage's record commit.
+  After the fix each fixture's ids, segments, texts and restored times equal
+  what the path returned before it under its oracles.
+  - Seam 1 (host): the `framed_recording` helper and its pinning test in
+    `streaming.rs`.
+  - Seam 2 (host): `score_recording`'s one-upload, one-readback body in
+    `streaming.rs`; the identity, state and padding tests stay green. Seams 1
+    and 2 touch one file, chained by branch.
+  - Seam 3 (DEVICE): the conformance guard — `detector` and `long-form` on the
+    three fixture sets and the bitwise probability comparison — after the host
+    seams land and the device is free, under the design's device discipline.
+  - Seam 4 (DEVICE): the base and fixed measurement sessions per fixture, the
+    dated record section appended and the two markers cleared in the record
+    commit. Follows seam 3.
+  Gate:
+  `git grep -n -F 'framed_recording' main -- crates/colcheia-voice-activity/src/streaming.rs`
+  prints nothing today (exit 1); at the tip at least one line;
+  `git grep -n -F 'the_whole_recording_framing_matches_frame_by_frame' main -- crates/colcheia-voice-activity/src/streaming.rs`
+  prints nothing today; at the tip at least one line;
+  `git grep -n 'The detector scores the whole recording in one upload' main -- crates/colcheia-whisper/results/rtf.md`
+  prints nothing today; at the tip the section heading.
+
+## The tokenizer is parsed once per process — host and DEVICE
+
+- [ ] Fix the per-call tokenizer rebuild, the `call_setup` stage (0.024404 s
+  and 0.0270 of the human clip, 0.019247 s and 0.0227 of the passage, 0.020320 s
+  and 0.0520 of the window cut; its bound stays above 1.0 but moves the ratio by
+  0.039539, 0.027543 and 0.056503 — the design's amendment). Files:
+  `crates/colcheia-whisper/src/decoder/tokenizer.rs` and
+  `crates/colcheia-whisper/src/long_form.rs`. Add
+  `WhisperTokenizer::from_config_shared`: it parses the committed JSON once per
+  process and returns a shared reference, running the same vocabulary-size
+  cross-check against the caller's config on every call, with the same error
+  text as `from_config`; `from_config` keeps its signature and behaviour for its
+  other callers. The composition's call site (`long_form.rs:696`) takes the
+  shared reference; the segment builder already borrows the tokenizer. Host
+  proof that fails without it: the new test
+  `the_committed_tokenizer_is_parsed_once` — two calls return pointer-equal
+  references, a config whose vocabulary size mismatches still errors after a
+  successful call (the check is per call, not cached away), and the decode
+  output equals `from_config`'s on the committed ids (it fails on `main`, where
+  the constructor is absent). The composition's
+  `the_instrumented_path_pins_its_boundaries` and
+  `long_form_sample_pins_its_committed_wire_line` stay green. Guard (the whisper
+  crate is touched; the detector and windowing crates are not): host —
+  `cargo test -p colcheia-whisper --no-default-features` (the tokenizer tests
+  and the composition's pins); device — the crate README's conformance
+  invocation, the autotune-off build, each run alone on the GPU under the memory
+  watchdog: `whisper-conform long-form` on each of the three fixture sets, the
+  ids, segments, texts and restored times equal to the base build's. Measurement
+  (the design's stated alternative): per fixture, the base build and the fixed
+  build each against the standard in their own session via
+  `scripts/run_rtf_measurement.py --line long-form --fixture <set>` with the
+  baseline service `scripts/rtf_baseline.py` as they stand on `main`, the
+  candidate the autotune-off release build; the record carries both sessions'
+  ids, both userspace versions, the watcher inside the bracket, the before and
+  after ratios against the standard and the `call_setup` span's median before
+  and after from the breakdown pass. Append the dated record section "The
+  tokenizer is parsed once per process" to
+  `crates/colcheia-whisper/results/rtf.md`. The beside-the-build requirement's
+  two markers are cleared by the detector stage's record commit; this stage
+  clears no marker, none remaining, and its record section and conformance guard
+  are its own proof of the same requirement. After the fix each fixture's ids,
+  segments, texts and restored times equal what the path returned before it
+  under its oracles.
+  - Seam 1 (host): `from_config_shared` and its pinning test in `tokenizer.rs`.
+  - Seam 2 (host): the composition's call site in `long_form.rs`; the boundary
+    test and the sample pin stay green. Disjoint files, but seam 2 needs seam
+    1's symbol, chained by branch.
+  - Seam 3 (DEVICE): the conformance guard — `long-form` on the three fixture
+    sets — after the host seams land and the device is free, under the design's
+    device discipline.
+  - Seam 4 (DEVICE): the base and fixed measurement sessions per fixture and the
+    dated record section appended. Follows seam 3.
+  Gate:
+  `git grep -n -F 'from_config_shared' main -- crates/colcheia-whisper/src/decoder/tokenizer.rs`
+  prints nothing today (exit 1); at the tip at least one line;
+  `git grep -n -F 'from_config_shared' main -- crates/colcheia-whisper/src/long_form.rs`
+  prints nothing today; at the tip at least one line;
+  `git grep -n -F 'the_committed_tokenizer_is_parsed_once' main -- crates/colcheia-whisper/src/decoder/tokenizer.rs`
+  prints nothing today; at the tip at least one line;
+  `git grep -n 'The tokenizer is parsed once per process' main -- crates/colcheia-whisper/results/rtf.md`
+  prints nothing today; at the tip the section heading.
 
 ## 6. The re-measure — DEVICE
 
