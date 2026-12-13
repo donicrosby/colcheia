@@ -144,10 +144,9 @@ repetition, both arms' versions, the build profile and the co-tenant ranges.
 The bounded pre-tune driver SHALL warm the autotune-on build's persistent CubeCL
 cache per batch inside a throwaway container with the CubeCL debug log on,
 driving the harness's warm-up path; each session SHALL be bounded by a wall
-cap (default 5400 s), a 10 GiB RSS abort, a 6 GiB GTT-delta abort and a 40 GiB
-host `MemAvailable` floor, and SHALL record cache size before and after,
-kernels compiled, peaks, co-tenant samples and where the log stopped. The
-autotune-off build needs no pre-tune.
+cap (default 5400 s) and SHALL record cache size before and after, kernels
+compiled, peaks, co-tenant samples and where the log stopped. The autotune-off
+build needs no pre-tune.
 
 #### Scenario: The pre-tune did not complete for batch 1
 - **WHEN** the pre-tune ran at batch 1 under the 12 GiB cgroup
@@ -510,7 +509,7 @@ with the pre-tune's own record of where it stopped.
 
 #### Scenario: The pre-tune drives the long-form warm-up under its bounds
 - **WHEN** the pre-tune runs the long-form line
-- **THEN** it drives the long-form service's warm-up under the wall cap, the RSS abort, the GTT-delta abort and the host floor, recording cache size before and after, kernels compiled, peaks and where the log stopped
+- **THEN** it drives the long-form service's warm-up under the wall cap, recording cache size before and after, kernels compiled, peaks and where the log stopped
 - Proved by: the long-form drive in the bounded pre-tune driver (`--line long-form`, the measurement host's own tooling) and its host tests there (`test_the_long_form_drive_warms_one_session_per_committed_fixture`, `test_a_long_form_session_records_the_bounds_cache_and_log_stop`)
 
 #### Scenario: Both pre-tune outcomes are written
