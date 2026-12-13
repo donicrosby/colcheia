@@ -113,11 +113,12 @@ written into this repository. No item adds a script to the repository.
 
 - [ ] 4.1 One device session driven by the moved automation from its new home, on
   a committed fixture, under the measurement discipline: one device container on
-  the accelerator at a time, the memory watchdog, the co-tenant snapshot before
-  every repetition, the quiet window, both images by digest and both userspace
-  versions, nothing live touched; the device window is cleared before the run
-  starts and the run is announced as it starts. Append a dated section to
-  `crates/colcheia-whisper/results/rtf.md` in the shape the runner writes today.
+  the accelerator at a time, the host's memory guard recording its peaks, the
+  co-tenant snapshot before every repetition, the quiet window, both images by
+  digest and both userspace versions, nothing live touched; the device window is
+  cleared before the run starts and the run is announced as it starts. Append a
+  dated section to `crates/colcheia-whisper/results/rtf.md` in the shape the runner
+  writes today.
   Gate (the record's text, not a run): the section carries the protocol, both
   arms' versions, the co-tenant snapshots per repetition, the memory peaks and the
   min and median; the run's raw per-repetition evidence sits in its own
@@ -129,12 +130,18 @@ written into this repository. No item adds a script to the repository.
 
 - [ ] 5.1 Run the store gate and the commit-time checks, then archive after
   `long-form-line-performance` archives. Sweep the unbuilt-proof markers this
-  change's delta carries (none are added; the carried-forward markers belong to
-  the long-form change's own stages). Wait for `long-form-line-performance` to be
-  archived, rehearse this change's archive on a scratch export of main with that
-  change archived first and read the folded store, then archive this change
-  through the CLI (the release `scripts/openspec-validate.sh` pins) and re-run the
-  store gate on the archived store. Gate: `bash scripts/openspec-validate.sh`
+  change's delta carries: none is added, and the one carried forward (the
+  re-measure record in the long-form speed requirement) belongs to the long-form
+  change's own stage. Wait for `long-form-line-performance` to be archived,
+  rehearse this change's archive on a scratch export of main with that change
+  archived first and read the folded store — the three removed requirements gone,
+  no repository path of the automation in any proof line, and every watchdog and
+  budget hit either the pre-tune's own session bound or a measured record's
+  statement — then archive this change through the CLI (the release
+  `scripts/openspec-validate.sh` pins) and re-run the store gate on the archived
+  store. Gate: `bash scripts/openspec-validate.sh`
   prints `openspec: OK`; `uvx --from pre-commit pre-commit run --all-files`
   passes; `git ls-tree -d --name-only HEAD openspec/changes/` no longer lists this
-  change (it is archived); the store gate prints `openspec: OK` after the archive.
+  change (it is archived); the store gate prints `openspec: OK` after the archive;
+  `git grep -n -F 'crates/colcheia-whisper/scripts/' HEAD -- openspec/specs`
+  prints nothing.

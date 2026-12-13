@@ -10,10 +10,12 @@ bench machine is written to drive one machine — it pins a container image by
 digest, starts containers through the host's docker socket with device nodes
 passed in, reads the host's available memory against a floor written into it,
 and names the device's neighbours and a models volume that exists only there.
-By the rule it is not repository code, and it leaves. The rule landed at this
-change's base; this change is the move it orders for the measurement automation,
-with every proof line in the spec store that names the automation corrected to
-name it by what it is and where it lives.
+By the rule it is not repository code, and it leaves. This change is the move it
+orders for the measurement automation, with every proof line in the spec store
+that names the automation corrected to name it by what it is and where it lives,
+and the memory-watchdog requirements removed: a watchdog is the measurement
+host's own operational guard, so its rule lives with its tooling and the store
+keeps the peaks the records carry.
 
 ## What Changes
 

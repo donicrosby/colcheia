@@ -43,8 +43,8 @@ the moved automation still measures is ASSUMED until the proof session runs.
   9, performance-gate 3), pre-tune 1 (the requirement body), ready probe 1,
   memory probe 1 (conformance-harness body), userspace reader 0.
   `test_service_failure.py` is named by one rtf-measurement proof line.
-- The host suite collects 140 tests and passes; the README's stated count is 130,
-  stale since the quiet-window build added ten. The README task re-derives it.
+- The host suite collects 140 tests and passes; the README's stated count is 130.
+  The README task re-derives it.
 - `import_helpers.py` is imported by the staying test modules
   (`test_frontend_rule_derivation.py`, `test_golden_voice.py`) as well as the
   leaving ones, so it stays. The committed samples (`candidate_*.json`,
@@ -87,7 +87,7 @@ move a session mounts two things:
 1. the repository, read-only, for the committed inputs the automation reads — the
    golden fixtures, the committed samples and coverage vectors, the tokenizer,
    the configuration records, and the candidate binary built from the crate; and
-2. the measurement host's tooling directory, at a launcher-defined mount path,
+2. the skill's `scripts/measure/` directory, at a launcher-defined mount path,
    from which the automation runs.
 
 The runner starts the baseline service script and the ready probe from the
@@ -107,8 +107,8 @@ runner writes today: raw per-repetition evidence in its own run-id-named file
 under `results/raw/rtf-host/` (git-ignored), a timing summary JSON, and a dated
 markdown section appended to `results/rtf.md` carrying the protocol, both arms'
 versions, the co-tenant snapshots per repetition, the memory peaks and the min
-and median. It is written as a task and run by nobody while this change is
-authored; the device window is cleared before it starts and the run is announced.
+and median. It is a task of this change; the device window is cleared before it
+starts and the run is announced.
 ASSUMED until that session runs — the move is byte-identical, so the session is
 expected to reproduce the runner's record shape, and the task is the proof.
 
