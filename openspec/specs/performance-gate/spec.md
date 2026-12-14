@@ -72,7 +72,7 @@ Baseline and candidate SHALL be timed by the same method: the wall clock around 
 #### Scenario: One method on the encoder line
 - **WHEN** the encoder line ran
 - **THEN** the baseline bracketed `encode()` with `torch.cuda.synchronize()` and the candidate bracketed the forward with `client.sync()`
-- Proved by: `crates/colcheia-whisper/scripts/rtf_baseline.py` and `crates/colcheia-whisper/src/bin/rtf.rs`
+- Proved by: the CTranslate2 baseline service script (the measurement host's own tooling) and `crates/colcheia-whisper/src/bin/rtf.rs`
 
 ### Requirement: Every measurement takes five timed repetitions after ten untimed warm-up calls
 Each shape × batch cell SHALL run ten untimed warm-up calls, which settle autotuning and compilation, before five timed repetitions. The warm-up MUST NOT be counted. Autotune state SHALL persist between repetitions, with no parameter reset. Min and median SHALL be reported, never a single run.
@@ -80,7 +80,7 @@ Each shape × batch cell SHALL run ten untimed warm-up calls, which settle autot
 #### Scenario: Five repetitions after ten warm-ups in every record
 - **WHEN** a record lists an arm's times
 - **THEN** it lists five repetitions taken after ten warm-up calls, with their min and median
-- Proved by: `crates/colcheia-whisper/results/rtf.md` (the repetition column of every table), `crates/colcheia-whisper/src/bin/rtf.rs` (`WARMUPS: usize = 10`), `crates/colcheia-whisper/scripts/run_rtf_measurement.py` (`warmups: 10`, `timed_repetitions: 5`), and the GEMM parity spike's baseline script (measured 2026-11-27: `WARMUP = 10`, `REPS = 5`)
+- Proved by: `crates/colcheia-whisper/results/rtf.md` (the repetition column of every table), `crates/colcheia-whisper/src/bin/rtf.rs` (`WARMUPS: usize = 10`), the interleaved measurement runner (the measurement host's own tooling; `warmups: 10`, `timed_repetitions: 5`), and the GEMM parity spike's baseline script (measured 2026-11-27: `WARMUP = 10`, `REPS = 5`)
 
 #### Scenario: The tuned configuration serves the timed repetitions
 - **WHEN** the candidate was tuned and warmed at the original pins
@@ -111,7 +111,7 @@ Before and after each shape × batch measurement the record SHALL capture a co-t
 #### Scenario: Snapshot per repetition on the encoder line
 - **WHEN** the encoder line was measured
 - **THEN** every timed repetition carried its own snapshot, and the ranges across the repetitions were tabulated
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Co-tenant snapshots per rep"; `crates/colcheia-whisper/scripts/run_rtf_measurement.py` (`snapshot()` before every timed call)
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Co-tenant snapshots per rep"; the interleaved measurement runner (the measurement host's own tooling; `snapshot()` before every timed call)
 
 ### Requirement: Numerics reference is fp32 torch shared by both sides under a content hash
 Every performance measurement SHALL record numerics against an fp32 torch reference: the same operation in fp32 for GEMM, attention, conv1d, STFT or the encoder forward. The baseline script SHALL write the reference into the mounted results directory, the candidate SHALL load it from there, and the file SHALL record shape, dtype and a content hash so the two sides cannot drift.
@@ -196,12 +196,12 @@ unbatched mel of shape determined by the configuration record.
 #### Scenario: Baseline input contract enforced
 - **WHEN** the baseline service receives its mel
 - **THEN** it refuses any array that is not `(128, 3000)` and passes it to `encode()` unbatched
-- Proved by: `crates/colcheia-whisper/scripts/rtf_baseline.py` (`encode input must be (128, 3000)`)
+- Proved by: the CTranslate2 baseline service script (the measurement host's own tooling; `encode input must be (128, 3000)`)
 
 #### Scenario: Encoder-only window
 - **WHEN** the baseline was timed
 - **THEN** the window was the `encode()` call and its return on an already prepared mel
-- Proved by: `crates/colcheia-whisper/scripts/rtf_baseline.py` (the `measure` operation); `crates/colcheia-whisper/results/rtf.md`, "Protocol"
+- Proved by: the CTranslate2 baseline service script (the measurement host's own tooling; the `measure` operation); `crates/colcheia-whisper/results/rtf.md`, "Protocol"
 
 ### Requirement: Encoder-line candidate is the checkpoint-built Burn encoder timed by a synchronised forward
 
@@ -225,7 +225,7 @@ The real-time factor SHALL be the elapsed seconds over the 30-second window. The
 #### Scenario: Above twice the baseline
 - **WHEN** the encoder line measured 0.020740 against the baseline's 0.007304, 2.840× by medians
 - **THEN** the decision was ASSESS and a performance lane preceded the decoder
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "RTF, batch 1"; `crates/colcheia-whisper/scripts/run_rtf_measurement.py` (`decision_rule`)
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "RTF, batch 1"; the interleaved measurement runner (the measurement host's own tooling; `decision_rule`)
 
 #### Scenario: Below twice the baseline
 - **WHEN** the encoder line measured 0.010894 against the baseline's 0.007489, 1.455× by medians
@@ -246,7 +246,7 @@ Every baseline and candidate SHALL run in a throwaway container started through 
 #### Scenario: Throwaway containers per arm
 - **WHEN** the encoder line ran
 - **THEN** each arm started its own throwaway container, named for the run, and closed it afterwards
-- Proved by: `crates/colcheia-whisper/scripts/run_rtf_measurement.py` (`CANDIDATE_NAME`, `BASELINE_NAME`, `Service`); `crates/colcheia-whisper/results/rtf.md`, "Protocol"
+- Proved by: the interleaved measurement runner (the measurement host's own tooling; `CANDIDATE_NAME`, `BASELINE_NAME`, `Service`); `crates/colcheia-whisper/results/rtf.md`, "Protocol"
 
 #### Scenario: Candidate built inside the measuring image
 - **WHEN** the candidate binary was built

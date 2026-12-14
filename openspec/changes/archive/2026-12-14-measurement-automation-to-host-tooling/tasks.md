@@ -221,7 +221,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 6. Close-out
 
-- [ ] 6.1 Run the store gate and the commit-time checks, then archive after
+- [x] 6.1 Run the store gate and the commit-time checks, then archive after
   `long-form-line-performance` archives. Sweep the unbuilt-proof markers this
   change's delta carries: none is added, and the one carried forward (the
   re-measure record in the long-form speed requirement) belongs to the long-form

@@ -49,7 +49,7 @@ warm-up and five repetitions.
 #### Scenario: The baseline service names its versions and contract
 - **WHEN** the baseline service reports ready
 - **THEN** its line carries the CTranslate2, faster-whisper, torch and HIP versions, the input shape `[128, 3000]`, dtype `float32` and the model snapshot, and the runner refuses to proceed on any mismatch
-- Proved by: `serve_encoder` in `crates/colcheia-whisper/scripts/rtf_baseline.py` and the contract check in `main_encoder` (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`)
+- Proved by: `serve_encoder` in the CTranslate2 baseline service script and the contract check in `main_encoder` in the interleaved measurement runner, both in the measurement host's own tooling
 
 #### Scenario: The recorded baseline versions
 - **WHEN** the recorded sessions ran
@@ -67,15 +67,13 @@ be reported as not measured, because `encode` takes one unbatched mel.
 - **WHEN** the baseline service receives a batch other than 1
 - **THEN** it emits `not_measured` with the reason and the summary records the
   baseline's batch 16 as not measured
-- Proved by: `serve_encoder` (`scripts/rtf_baseline.py`) and
-  `baseline_batch16` in `main_encoder` (`run_rtf_measurement.py`)
+- Proved by: `serve_encoder` (the CTranslate2 baseline service script) and `baseline_batch16` in `main_encoder` (the interleaved measurement runner), both in the measurement host's own tooling
 
 #### Scenario: Both arms consume the same mel bytes
 - **WHEN** the candidate and baseline load their input
 - **THEN** both read `golden/mel_input_f16.npy`, the candidate as F16 bytes
   and the baseline as the same array cast to float32 and unbatched
-- Proved by: `WHISPER_GOLDEN_INPUT` in `container_command`
-  (`run_rtf_measurement.py`) and `load_model` in `rtf_baseline.py`
+- Proved by: `WHISPER_GOLDEN_INPUT` in `container_command` (the interleaved measurement runner) and `load_model` in the CTranslate2 baseline service script, both in the measurement host's own tooling
 
 ### Requirement: Arms interleave within one session
 The runner SHALL start the candidate and baseline services, warm both, then
@@ -89,8 +87,7 @@ swap.
 - **WHEN** the encoder-line session runs
 - **THEN** the raw JSONL holds a candidate timing and a baseline timing per
   repetition, each with its own snapshot, five of each
-- Proved by: the `timing` records written in `main_encoder`
-  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`) and
+- Proved by: the `timing` records written in `main_encoder` (the interleaved measurement runner in the measurement host's own tooling) and
   `crates/colcheia-whisper/results/rtf.md`, "Protocol"
 
 ### Requirement: The decision rule reads the batch-1 ratio
@@ -135,7 +132,7 @@ each GPU-holding container.
 - **WHEN** a co-tenant grew GTT between the fourth and fifth batch-1
   repetitions with no bench of ours in between
 - **THEN** the batch-1 aggregate GTT figures are a range and the runner's own
-  per-rep GTT-delta watchdog read zero against its per-call baseline
+  per-rep GTT-delta record read zero against its per-call baseline
 - Proved by: `crates/colcheia-whisper/results/rtf.md`, "Co-tenant snapshots
   per rep"
 
@@ -167,39 +164,6 @@ The runner SHALL gate the measurement on no GPU-device-holding container other t
 - Proved by: `agent_sandbox_names`
   (the interleaved measurement runner in the measurement host's own tooling);
   the quiet-window gate host test `test_an_unreadable_own_image_leaves_the_gate_as_it_was` there
-
-### Requirement: Every candidate call runs under a memory watchdog
-During every candidate call the runner SHALL sample each second the
-container's RSS (the process status where the host PID is reachable, else
-`docker stats`) and the GTT delta against the call's baseline, track both
-peaks, kill the container when either exceeds its budget, and fail the call
-with "memory watchdog: …".
-
-#### Scenario: The watchdog peaks are attached to each call
-- **WHEN** a call completes under a budget
-- **THEN** its result carries `watchdog_peak` with the RSS and GTT-delta peaks
-- Proved by: `Service.call` and `_watch_memory`
-  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`); the batch-16
-  run's 0.467 GB per-rep RSS peak in `crates/colcheia-whisper/results/rtf.md`,
-  "Peaks"
-
-#### Scenario: A breach kills the container and fails the call
-- **WHEN** RSS or the GTT delta exceeds the call's budget
-- **THEN** the watchdog appends the reason, runs `docker kill` on the
-  container, and the call raises "memory watchdog: …"
-- Proved by: `_watch_memory` (`run_rtf_measurement.py`); no abort occurred in
-  the recorded encoder-line runs at either batch
-
-### Requirement: Watchdog budgets are set per batch
-The budgets SHALL be 10 GiB RSS and 6 GiB GTT delta at batch 1 in a 12 GiB
-cgroup, and 34 GiB RSS and 32 GiB GTT delta at batch 16 in a 36 GiB cgroup,
-both with no swap; the recorded batch-1 run used a 3 GiB RSS budget.
-
-#### Scenario: Both batches completed under their budgets
-- **WHEN** the recorded session ran batch 1 under the 12 GiB cgroup and batch
-  16 under the 36 GiB cgroup with its 34 GiB / 32 GiB budgets
-- **THEN** no watchdog abort occurred at either batch
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Protocol"
 
 ### Requirement: The breakdown is a separate instrumented pass
 
@@ -254,9 +218,8 @@ repetition, both arms' versions, the build profile and the co-tenant ranges.
 - **WHEN** the runner finishes
 - **THEN** the raw files exist under `results/raw/rtf-host/` and the crate's
   `.gitignore` excludes `results/raw/`, while `results/rtf.md` is tracked
-- Proved by: `RAW = CRATE / "results" / "raw" / "rtf-host"` in
-  `crates/colcheia-whisper/scripts/run_rtf_measurement.py`,
-  `crates/colcheia-whisper/.gitignore`, and
+- Proved by: `RAW = CRATE / "results" / "raw" / "rtf-host"` in the interleaved measurement runner
+  (the measurement host's own tooling), `crates/colcheia-whisper/.gitignore`, and
   `crates/colcheia-whisper/results/rtf.md`
 
 #### Scenario: Each run's raw file is its own
@@ -264,14 +227,20 @@ repetition, both arms' versions, the build profile and the co-tenant ranges.
 - **THEN** each writes its own run-id-named file holding only its own records, nothing is appended across runs, and a reused run id refuses rather than appends
 - Proved by: the host test driving two run starts and the append path in one tree; the crate's `.gitignore` unchanged
 
+#### Scenario: Each call's result carries its recorded memory peaks
+- **WHEN** a candidate call completes
+- **THEN** its result carries `watchdog_peak` with the RSS and GTT-delta peaks the call recorded
+- Proved by: `Service.call` and `_watch_memory` (the interleaved measurement runner in the measurement host's own tooling); the batch-16
+  run's 0.467 GB per-rep RSS peak in `crates/colcheia-whisper/results/rtf.md`,
+  "Peaks"
+
 ### Requirement: The autotune-on cache is warmed by a bounded pre-tune
-`scripts/pretune.py` SHALL warm the autotune-on build's persistent CubeCL
+The bounded pre-tune driver SHALL warm the autotune-on build's persistent CubeCL
 cache per batch inside a throwaway container with the CubeCL debug log on,
 driving the harness's warm-up path; each session SHALL be bounded by a wall
-cap (default 5400 s), a 10 GiB RSS abort, a 6 GiB GTT-delta abort and a 40 GiB
-host `MemAvailable` floor, and SHALL record cache size before and after,
-kernels compiled, peaks, co-tenant samples and where the log stopped. The
-autotune-off build needs no pre-tune.
+cap (default 5400 s) and SHALL record cache size before and after, kernels
+compiled, peaks, co-tenant samples and where the log stopped. The autotune-off
+build needs no pre-tune.
 
 #### Scenario: The pre-tune did not complete for batch 1
 - **WHEN** the pre-tune ran at batch 1 under the 12 GiB cgroup
@@ -279,7 +248,7 @@ autotune-off build needs no pre-tune.
   first attention candidate compiled, and attempt 2 ran to its 5400 s cap
   with 37 compiled and the attention tune still undecided, so no autotune-on
   RTF exists
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Pre-tune (autotune
+- Proved by: the bounded pre-tune driver in the measurement host's own tooling; `crates/colcheia-whisper/results/rtf.md`, "Pre-tune (autotune
   on)"
 
 #### Scenario: A committed tune is reused by a fresh container
@@ -299,7 +268,7 @@ one rep, on the committed golden mel at batch 1 with the production prefix and
 #### Scenario: End-to-end RTF
 - **WHEN** the interleaved decoder-line session runs its five timed reps per arm
 - **THEN** the candidate's end-to-end median is 5.993635 s (min 5.822075), RTF 0.199788, over the fixture's 444 generated tokens
-- Proved by: `scripts/run_rtf_measurement.py --line decode` driving `whisper-rtf decode-serve` (record: `crates/colcheia-whisper/results/rtf.md`, "Decoder line (greedy, autotune off)")
+- Proved by: the interleaved measurement runner's `--line decode` drive (the measurement host's own tooling) of `whisper-rtf decode-serve` (record: `crates/colcheia-whisper/results/rtf.md`, "Decoder line (greedy, autotune off)")
 
 ### Requirement: The decoder line interleaves the candidate with the CTranslate2 greedy baseline in one session
 
@@ -311,7 +280,7 @@ hits both.
 #### Scenario: Baseline and ratio
 - **WHEN** the baseline's five reps are interleaved with the candidate's
 - **THEN** the baseline median is 1.136068 s (min 1.101261), RTF 0.037869, and the candidate/baseline ratio is 5.276× by medians (5.287× by minima)
-- Proved by: `scripts/rtf_baseline.py serve --decode greedy` and the runner (record: `results/rtf.md`, decoder-line table)
+- Proved by: the CTranslate2 baseline service script's `serve --decode greedy` (the measurement host's own tooling) and the interleaved measurement runner (record: `results/rtf.md`, decoder-line table)
 
 ### Requirement: The decoder line is assessed against twice the baseline
 
@@ -396,13 +365,12 @@ protocol's rules for repetitions, the co-tenant snapshot and the quiet window.
 
 Every timed decoder-line rep MUST run the `--no-default-features` (autotune
 off) build, the path every conformance number was taken on, inside the 12 GiB
-cgroup with the runner's RSS and GTT-delta watchdogs; the whole-run peak MUST be
-recorded by the external probe under the documented budgets, and the
-autotune-on decoder line MUST be listed as not measured while the pre-tune does
-not complete.
+cgroup; the whole-run peak MUST be recorded by the external memory probe in the
+measurement host's own tooling, and the autotune-on decoder line MUST be listed
+as not measured while the pre-tune does not complete.
 
 #### Scenario: Peaks
-- **WHEN** the external probe runs the decode line under the 12 GiB cgroup with the 3 GiB RSS / 6 GiB GTT-delta budgets
+- **WHEN** the external probe runs the decode line under the 12 GiB cgroup
 - **THEN** the process-tree RSS peak is 1.084 GiB (1.164 GB) and the GTT-delta peak 1.930 GiB (2.072 GB), with the model loaded at service start so the runner's per-call GTT delta reads 0
 - Proved by: the external probe's record of the one guarded decode-line run — its process-tree RSS and GTT-delta peaks and its return code; the raw probe JSONL is not published (record: `results/rtf.md`, "Peaks", decoder line)
 
@@ -516,7 +484,7 @@ Every decoder-line record SHALL state, per repetition, each arm's generated toke
 #### Scenario: A per-step figure on a bracketed arm is an estimate
 - **WHEN** a per-step figure is derived for an arm whose timed call brackets encoder and decode together
 - **THEN** the record labels it an estimate — arithmetic over an estimated decode time — distinct from the candidate's per-step figure, which is a division of its separately timed decode
-- Proved by: the baseline's single sync bracket around `Whisper.generate` (`crates/colcheia-whisper/scripts/rtf_baseline.py`, `serve_decode`) and the runner's separate candidate decode timing (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`, `main_decode`); record: `crates/colcheia-whisper/results/rtf.md`, the fused-LayerNorm paragraph labelling the baseline per-step an estimate
+- Proved by: the baseline's single sync bracket around `Whisper.generate` (`serve_decode` in the CTranslate2 baseline service script) and the runner's separate candidate decode timing (`main_decode` in the interleaved measurement runner), both in the measurement host's own tooling; record: `crates/colcheia-whisper/results/rtf.md`, the fused-LayerNorm paragraph labelling the baseline per-step an estimate
 
 ### Requirement: The decoder line records each arm's token ids per repetition
 
@@ -530,9 +498,9 @@ generated ids only.
 - **WHEN** a decoder-line repetition completes on either arm
 - **THEN** its raw timing record carries `token_ids` (the post-prefix generated
   ids), `generated`, `last_token_id` and `stop`, beside the elapsed time
-- Proved by: the baseline sample in `scripts/rtf_baseline.py` (`serve_decode`),
+- Proved by: the baseline sample in the CTranslate2 baseline service script (`serve_decode`),
   the decode sample in `src/bin/rtf.rs`, and the timing records in
-  `scripts/run_rtf_measurement.py` (`main_decode`); a host test pins the field set
+  the interleaved measurement runner (`main_decode`), the service scripts in the measurement host's own tooling; a host test there pins the field set
 
 #### Scenario: The baseline's returned sequence is the post-prefix generated ids
 - **WHEN** the baseline's `sequences_ids[0]` is recorded
@@ -543,7 +511,7 @@ generated ids only.
   end token is already excluded by the library (`include_eos_in_hypotheses=false`,
   CTranslate2 v4.8.2 `src/models/whisper.cc:309`)
 - Proved by: the layout assertion (`assert_baseline_layout`) and its host test in
-  `scripts/run_rtf_measurement.py`; the layout observed on the synthetic fixture
+  the interleaved measurement runner (the measurement host's own tooling); the layout observed on the synthetic fixture
   (the returned sequence carried the generated ids only, neither the prompt nor
   the start token leading it) before the identity function is written
 
@@ -561,8 +529,8 @@ SHALL be stated in the record.
   `begin_suppress_tokens_len` and `begin_suppress_tokens_sha256`, and the runner
   refuses the session unless they equal the reference's lists recorded in
   `golden/PROVENANCE.json`
-- Proved by: `serve_decode` in `scripts/rtf_baseline.py` and the parity check in
-  `main_decode` (`scripts/run_rtf_measurement.py`); a host test pins the refusal
+- Proved by: `serve_decode` in the CTranslate2 baseline service script and the parity check in
+  `main_decode` (the interleaved measurement runner), both in the measurement host's own tooling; a host test there pins the refusal
   on a mismatched hash
 
 #### Scenario: The library's expressive limit is stated
@@ -590,15 +558,15 @@ not a transcription disagreement.
   the prompt at `max_length` 448 and a four-token prompt) beside the engine's 444,
   and names the mechanism (`src/models/whisper.cc:303`, CTranslate2 v4.8.2)
 - Proved by: the record's dated decoder-line subsection; the bound arithmetic in
-  `scripts/run_rtf_measurement.py` and its host test
+  the interleaved measurement runner (the measurement host's own tooling) and its host test there
 
 #### Scenario: The arm is not silently changed
 - **WHEN** the baseline arm's length cap is set
 - **THEN** it is `config.max_length`, as the interleaving requirement pins, and
   giving the baseline the engine's room is recorded as a discarded alternative
   that would restate the arm's definition, not a change made here
-- Proved by: `greedy_decode` in `scripts/rtf_baseline.py` (`max_length=MAX_LENGTH`,
-  `MAX_LENGTH` from the generation config); the design's decision list
+- Proved by: `greedy_decode` in the CTranslate2 baseline service script (`max_length=MAX_LENGTH`,
+  `MAX_LENGTH` from the generation config; the measurement host's own tooling); the design's decision list
 
 ### Requirement: The decoder line reads its fixture as an argument both arms consume
 
@@ -612,9 +580,9 @@ the golden root.
 - **THEN** it sets the candidate's and the baseline's mel input to that fixture's
   `mel_input_f16.npy` (the same path through `WHISPER_GOLDEN_INPUT`), and the
   conformance binary reads the same set through `CONFORM_GOLDEN_DIR`
-- Proved by: the `--fixture` argument in `scripts/run_rtf_measurement.py`
-  (`container_command`), `golden_path` in `src/bin/rtf.rs` and `golden_dir` in
-  `src/bin/conform.rs`; a host test pins the resolved path for each fixture
+- Proved by: the `--fixture` argument in the interleaved measurement runner
+  (`container_command`, the measurement host's own tooling), `golden_path` in `src/bin/rtf.rs` and `golden_dir` in
+  `src/bin/conform.rs`; a host test there pins the resolved path for each fixture
 
 #### Scenario: The default is unchanged
 - **WHEN** no fixture argument is given
@@ -646,7 +614,7 @@ imply disagreement.
   arm's `stop` from `transcription_ids` (candidate tail stripped, baseline ids
   already exclude it); the record's dated subsection states the result in one sentence
 - Proved by: `token_identity` and its host test in
-  `scripts/run_rtf_measurement.py`; the record's voice-fixture subsection
+  the interleaved measurement runner (the measurement host's own tooling); the record's voice-fixture subsection
 
 #### Scenario: One transcription is a proper prefix of the other
 - **WHEN** the shorter transcription agrees with the corresponding prefix of the longer sequence
@@ -681,7 +649,7 @@ arm made of it, not a benchmark score.
   word-level agreement under the stated normalization, and labels it a description
   of the fixture and the decodes, not a benchmark score
 - Proved by: the word-agreement function and its host test in
-  `scripts/run_rtf_measurement.py`; the record's voice-fixture subsection
+  the interleaved measurement runner (the measurement host's own tooling); the record's voice-fixture subsection
 
 ### Requirement: An untimed diagnostic records the leading candidates at the first difference
 
@@ -700,7 +668,7 @@ timed reps or change engine suppression, cap or numerics.
   CTranslate2 v4.8.2), while the engine uses its read-back logits. The per-step
   log-softmax shift preserves rankings and top-two gaps
 - Proved by: the diagnostic mode in `src/bin/rtf.rs` and the baseline diagnostic
-  call in `scripts/rtf_baseline.py`; the record's first-difference diagnostic
+  call in the CTranslate2 baseline service script (the measurement host's own tooling); the record's first-difference diagnostic
 
 #### Scenario: The diagnostic never enters a timed window
 - **WHEN** a timed repetition runs
@@ -720,7 +688,7 @@ lines.
 #### Scenario: A service that dies before ready is reported with its traceback
 - **WHEN** a stub process exits with a traceback on stderr before any stdout line
 - **THEN** the runner's error names the exit code, the elapsed seconds and the traceback's last lines, and does not claim a ten-minute wait
-- Proved by: the host test driving the runner's service class against a real stub process (`scripts/tests/test_service_failure.py`); no container, no device
+- Proved by: the host test driving the runner's service class against a real stub process (the service-failure host test in the measurement host's own tooling); no container, no device
 
 #### Scenario: A silent service is reported against the deadline
 - **WHEN** a stub process stays alive and silent past an injected short deadline
@@ -750,12 +718,12 @@ from a ready record.
 #### Scenario: The probe reaches the real ready record
 - **WHEN** the committed probe runs in the pinned baseline image, CPU-only
 - **THEN** it prints the baseline script's own ready record on both lines, checks every field the runner reads is present, prints the service script's sha256 and its own peak RSS and wall time, and exits nonzero on any missing field or raised error
-- Proved by: the committed CPU-only ready probe in the measurement host's own tooling, its documented invocation (the crate README's ready-probe paragraph) and the probe-captured committed samples (`baseline_ready_decode.json`, `baseline_ready_encoder.json`) with the host tests that feed them to the runner's contract checks
+- Proved by: the CPU-only ready probe in the measurement host's own tooling, its documented invocation there, and the probe-captured committed samples (`baseline_ready_decode.json`, `baseline_ready_encoder.json`) with the host tests in the measurement host's own tooling that feed them to the runner's contract checks
 
 #### Scenario: A changed script makes the probe due
 - **WHEN** a device session's service script sha256 differs from the script the last archived probe verified, or no probe is archived
 - **THEN** the probe runs to a ready record before the session's first device run, its output is archived with the session's evidence, and the session's record names the probe's result
-- Proved by: the README's ready-probe procedure and the probe-captured samples' host tests; nothing pins the ordering until a session runs it
+- Proved by: the ready-probe procedure in the measurement host's own tooling and the probe-captured samples' host tests there; nothing pins the ordering until a session runs it
 
 ### Requirement: Every reply field the runner reads is pinned by a contract test
 
@@ -772,12 +740,12 @@ its own read code. A new reply field SHALL arrive with its pin.
 #### Scenario: The runner's reads are pinned at the reader
 - **WHEN** the host tests run
 - **THEN** each committed candidate sample fed to the runner's read produces the recorded fields — including the decode sample's `encoder_seconds`, `decoder_seconds` and `total_seconds` — and the baseline's real serve code, driven with the suite's fake library objects, emits every field the runner reads from its measure and `not_measured` replies, the owed key set asserted
-- Proved by: the host tests under `scripts/tests/`
+- Proved by: the runner-reader host tests in the measurement host's own tooling
 
 #### Scenario: The baseline's real-library ready shape is pinned
 - **WHEN** the probe captures the baseline's ready records on both lines
 - **THEN** the committed CPU-captured samples carry every field the runner reads, and the host tests feed them to the runner's contract checks — the input shape and dtype, the decode line, the suppression parity against `golden/PROVENANCE.json`, the effective bound
-- Proved by: the probe-captured samples (`baseline_ready_decode.json`, `baseline_ready_encoder.json`) and their host tests; the probe's owed-key-set check is the writer-side pin at session time
+- Proved by: the probe-captured samples (`baseline_ready_decode.json`, `baseline_ready_encoder.json`, committed under `scripts/tests/`) and their host tests in the measurement host's own tooling; the CPU-only ready probe's owed-key-set check there is the writer-side pin at session time
 
 ### Requirement: The harness's host tests restore what they replace
 
@@ -826,7 +794,7 @@ voice-activity filter; no token identity is claimed between the arms.
 #### Scenario: The factor is computed from the waveform's sample count
 - **WHEN** the long-form session summarizes
 - **THEN** each arm's RTF is its elapsed seconds over the recording's audio seconds (the waveform's sample count over the sample rate), and the ratio is the candidate median over the baseline median from the same session
-- Proved by: `main_long_form` in the interleaved measurement runner (`rtf_min`, `rtf_median`, `ratio_candidate_over_baseline`, `ratio_by_minima`), the measurement host's own tooling, and the record's long-form section
+- Proved by: `main_long_form` in the interleaved measurement runner (the measurement host's own tooling; `rtf_min`, `rtf_median`, `ratio_candidate_over_baseline`, `ratio_by_minima`) and the record's long-form section
 
 #### Scenario: Both arms read the same recording
 - **WHEN** the long-form session runs
@@ -865,14 +833,14 @@ instrument SHALL be a seam that does nothing when it is not installed.
 ### Requirement: The long-form line runs autotune off and is timed autotune on only after a bounded pre-tune
 
 Every timed long-form repetition SHALL run the autotune-off build inside the
-cgroup with the runner's memory watchdogs. The autotune-on line SHALL be timed
+cgroup, its memory peaks recorded. The autotune-on line SHALL be timed
 only after a bounded pre-tune completes for the line's shapes; while the
 pre-tune does not complete the autotune-on line SHALL be listed as not measured
 with the pre-tune's own record of where it stopped.
 
 #### Scenario: The pre-tune drives the long-form warm-up under its bounds
 - **WHEN** the pre-tune runs the long-form line
-- **THEN** it drives the long-form service's warm-up under the wall cap, the RSS abort, the GTT-delta abort and the host floor, recording cache size before and after, kernels compiled, peaks and where the log stopped
+- **THEN** it drives the long-form service's warm-up under the wall cap, recording cache size before and after, kernels compiled, peaks and where the log stopped
 - Proved by: the long-form drive in the bounded pre-tune driver (`--line long-form`, the measurement host's own tooling) and its host tests there (`test_the_long_form_drive_warms_one_session_per_committed_fixture`, `test_a_long_form_session_records_the_bounds_cache_and_log_stop`)
 
 #### Scenario: Both pre-tune outcomes are written
