@@ -288,7 +288,7 @@ re-measure.
 
 ## 6. The re-measure — DEVICE
 
-- [ ] DEVICE. Under the same device discipline as item 3, after the fix stages
+- [x] DEVICE. Under the same device discipline as item 3, after the fix stages
   the amendment added have landed. Re-time the whole line on each committed voice
   fixture against the standard in one session. Append the dated re-measure
   section to `crates/colcheia-whisper/results/rtf.md`: per fixture the ratio and
