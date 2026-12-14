@@ -21,7 +21,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 1. The measurement automation leaves the repository
 
-- [ ] 1.1 Move the six measurement scripts to the colcheia skill's
+- [x] 1.1 Move the six measurement scripts to the colcheia skill's
   `scripts/measure/rtf/` directory byte for byte and remove them from
   `crates/colcheia-whisper/scripts/`:
   `run_rtf_measurement.py`, `rtf_baseline.py`, `pretune.py`, `ready_probe.py`,
