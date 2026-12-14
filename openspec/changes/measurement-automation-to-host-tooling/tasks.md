@@ -236,5 +236,5 @@ design's "The order against the long-form performance change" section states.
   prints `openspec: OK`; `uvx --from pre-commit pre-commit run --all-files`
   passes; `git ls-tree -d --name-only HEAD openspec/changes/` no longer lists this
   change (it is archived); the store gate prints `openspec: OK` after the archive;
-  `git grep -n -F 'crates/colcheia-whisper/scripts/' HEAD -- openspec/specs`
+  `git grep -h -o -E 'crates/colcheia-whisper/scripts/[A-Za-z0-9_./-]+' HEAD -- openspec/specs | sort -u | while read p; do git cat-file -e HEAD:"$p" 2>/dev/null || echo "ABSENT $p"; done`
   prints nothing.
