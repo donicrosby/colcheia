@@ -2531,13 +2531,13 @@ baseline `ff66585a97770777b1e5e59265962ba0064e4587bca34767ab6c15d254ee7b1e`.
 | `call_setup` median (s), share | 0.016510267, 0.020146 (2.01 %) | 0.000008977, 0.000010431 (0.0010 %) | −0.016501290 s |
 | `call_setup` minimum (s) | 0.014571956 | 0.000008556 | −0.014563400 |
 | instrumented total median (s) | 0.819517317 | 0.860614413 | +0.041097096 |
-| candidate median (s) | 0.826838901 | 0.857882749 | +0.031043848 (+3.76 %) |
+| candidate median (s) | 0.826838901 | 0.857882749 | +0.031043848 (+3.75 %) |
 | baseline median (s) | 0.663168530 | 0.670947751 | +0.007779221 (+1.17 %) |
 
 The movement on this fixture is adverse by medians and favourable by minima:
 the ratio rose 2.55 % by medians and fell 1.29 % by minima while the
 `call_setup` stage's median fell from 16.510 ms to 8.977 µs and its share from
-2.01 % to 0.0010 %. The candidate arm read 3.76 % slower and the standard
+2.01 % to 0.0010 %. The candidate arm read 3.75 % slower and the standard
 1.17 %, and the `detector` span's median rose 0.377392686 → 0.407756445 s in
 the same breakdown pass. Both ratio readings are stated as measured; nothing
 here assigns the movement a cause, and no session was repeated.
@@ -2579,11 +2579,11 @@ each session: candidate
 | `call_setup` median (s), share | 0.019052748, 0.052770 (5.28 %) | 0.000008466, 0.000024381 (0.0024 %) | −0.019044282 s |
 | `call_setup` minimum (s) | 0.016982959 | 0.000008045 | −0.016974914 |
 | instrumented total median (s) | 0.361052818 | 0.347240417 | −0.013812401 |
-| candidate median (s) | 0.362828863 | 0.351526773 | −0.011302090 (−3.12 %) |
+| candidate median (s) | 0.362828863 | 0.351526773 | −0.011302090 (−3.11 %) |
 | baseline median (s) | 0.368357716 | 0.352894376 | −0.015463340 (−4.20 %) |
 
 The `call_setup` stage's median fell from 19.053 ms to 8.466 µs and its share
-from 5.28 % to 0.0024 %. The candidate arm read 3.12 % faster and the standard
+from 5.28 % to 0.0024 %. The candidate arm read 3.11 % faster and the standard
 4.20 % faster — a session-level drift both arms share — so the ratio fell 4.57 %
 by minima and rose 1.13 % by medians; the two ratio readings move in opposite
 directions and both are stated as measured. Recorded as measured, and never a
@@ -2631,7 +2631,7 @@ above the amendment's bounds by medians (0.109333 and 0.022457 by minima): the
 ratio rose while the stage's cost fell, and the `detector` span's median rose in
 both fixed sessions' breakdown passes. On the window cut the measured ratio
 sits 0.026695 below its bound by medians and 0.069030 below by minima; its
-fixed session read both arms faster than the base session did (−3.12 % and
+fixed session read both arms faster than the base session did (−3.11 % and
 −4.20 %). The differences are stated as measured; nothing here assigns them a
 cause.
 
@@ -2713,8 +2713,8 @@ containers of every session).
   gating tenants were below 10 % CPU and the idle reads were 0/0; the repeats
   are the ones compared.
 - Session drift, per fixture, is visible in both arms' medians: the human clip
-  +1.76 % candidate and +0.02 % standard, the passage +3.76 % and +1.17 %, the
-  window cut −3.12 % and −4.20 %. No condition changed between a pair's two
+  +1.76 % candidate and +0.02 % standard, the passage +3.75 % and +1.17 %, the
+  window cut −3.11 % and −4.20 %. No condition changed between a pair's two
   sessions, and each pair's ratio is read beside that drift.
 - No timing session was repeated beyond the whole-card re-runs the two faults
   forced, none of the six completed sessions printed a stop reason line, and no
