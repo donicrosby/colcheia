@@ -19,7 +19,7 @@ meeting the standard's speed.
 #### Scenario: The floor is faster than real time
 - **WHEN** the long-form line's real-time factor is read
 - **THEN** RTF is elapsed time over the recording's audio seconds and the floor is RTF under 1.0; a ratio of the engine's time to the standard's above 1.0 is the speed multiple by which the line is slower
-- Proved by: the runner's factor computation (`main_long_form` in `crates/colcheia-whisper/scripts/run_rtf_measurement.py`, RTF over `audio_seconds`) and the record's RTF columns
+- Proved by: the runner's factor computation (`main_long_form` in the interleaved measurement runner, the measurement host's own tooling, RTF over `audio_seconds`) and the record's RTF columns
 
 #### Scenario: Parity is every ratio at or below 1.0
 - **WHEN** every committed fixture's same-session ratio is at or below 1.0

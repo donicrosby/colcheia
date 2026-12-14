@@ -148,7 +148,7 @@ The runner SHALL gate the measurement on no GPU-device-holding container other t
 - **THEN** the runner writes a `snapshot_refused` record and raises
   "quiet-window gate refused measurement"
 - Proved by: `snapshot` and `_snapshot_once`
-  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`); every rep in the
+  (the interleaved measurement runner in the measurement host's own tooling); every rep in the
   record passed (`co_tenant_cpu_violations` empty)
 
 #### Scenario: A busy agent sandbox does not block the measurement
@@ -157,16 +157,16 @@ The runner SHALL gate the measurement on no GPU-device-holding container other t
 - **THEN** every snapshot record is `quiet`, the measurement proceeds, and each record carries the
   sandbox's CPU under `agent_sandbox_cpu` with `co_tenant_cpu_violations` empty
 - Proved by: `agent_sandbox_names` and `_snapshot_once`
-  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`);
-  `crates/colcheia-whisper/scripts/tests/test_quiet_window_gate.py` (`test_a_busy_sandbox_does_not_block_the_measurement`)
+  (the interleaved measurement runner in the measurement host's own tooling);
+  the quiet-window gate host test `test_a_busy_sandbox_does_not_block_the_measurement` there
 
 #### Scenario: An unreadable own image leaves the gate as it was
 - **WHEN** the image of the container the runner runs in cannot be read
 - **THEN** no container is an agent sandbox, `agent_sandbox_cpu` is empty in every record, and a busy
   device-holding container is a violation as in the first scenario
 - Proved by: `agent_sandbox_names`
-  (`crates/colcheia-whisper/scripts/run_rtf_measurement.py`);
-  `crates/colcheia-whisper/scripts/tests/test_quiet_window_gate.py` (`test_an_unreadable_own_image_leaves_the_gate_as_it_was`)
+  (the interleaved measurement runner in the measurement host's own tooling);
+  the quiet-window gate host test `test_an_unreadable_own_image_leaves_the_gate_as_it_was` there
 
 ### Requirement: Every candidate call runs under a memory watchdog
 During every candidate call the runner SHALL sample each second the
@@ -750,7 +750,7 @@ from a ready record.
 #### Scenario: The probe reaches the real ready record
 - **WHEN** the committed probe runs in the pinned baseline image, CPU-only
 - **THEN** it prints the baseline script's own ready record on both lines, checks every field the runner reads is present, prints the service script's sha256 and its own peak RSS and wall time, and exits nonzero on any missing field or raised error
-- Proved by: the committed probe (`scripts/ready_probe.py`), its documented invocation (the crate README's ready-probe paragraph) and the probe-captured committed samples (`baseline_ready_decode.json`, `baseline_ready_encoder.json`) with the host tests that feed them to the runner's contract checks
+- Proved by: the committed CPU-only ready probe in the measurement host's own tooling, its documented invocation (the crate README's ready-probe paragraph) and the probe-captured committed samples (`baseline_ready_decode.json`, `baseline_ready_encoder.json`) with the host tests that feed them to the runner's contract checks
 
 #### Scenario: A changed script makes the probe due
 - **WHEN** a device session's service script sha256 differs from the script the last archived probe verified, or no probe is archived
@@ -826,12 +826,12 @@ voice-activity filter; no token identity is claimed between the arms.
 #### Scenario: The factor is computed from the waveform's sample count
 - **WHEN** the long-form session summarizes
 - **THEN** each arm's RTF is its elapsed seconds over the recording's audio seconds (the waveform's sample count over the sample rate), and the ratio is the candidate median over the baseline median from the same session
-- Proved by: `main_long_form` in `crates/colcheia-whisper/scripts/run_rtf_measurement.py` (`rtf_min`, `rtf_median`, `ratio_candidate_over_baseline`, `ratio_by_minima`) and the record's long-form section
+- Proved by: `main_long_form` in the interleaved measurement runner (`rtf_min`, `rtf_median`, `ratio_candidate_over_baseline`, `ratio_by_minima`), the measurement host's own tooling, and the record's long-form section
 
 #### Scenario: Both arms read the same recording
 - **WHEN** the long-form session runs
 - **THEN** both arms read the fixture's waveform — the baseline image's own reader decodes the committed audio, and the window set's committed waveform is asserted byte for byte — and the standard's call is `WhisperModel.transcribe` with language `en` and the voice-activity filter
-- Proved by: `main_long_form`'s waveform decode and committed-sha check, and `serve_long_form` in `crates/colcheia-whisper/scripts/rtf_baseline.py`
+- Proved by: `main_long_form`'s waveform decode and committed-sha check in the interleaved measurement runner, and `serve_long_form` in the CTranslate2 baseline service script, both in the measurement host's own tooling
 
 ### Requirement: The long-form breakdown is a separate instrumented pass at the composition's boundaries
 
@@ -855,7 +855,7 @@ instrument SHALL be a seam that does nothing when it is not installed.
 #### Scenario: The uninstrumented reply is byte-identical
 - **WHEN** the instrument lands
 - **THEN** the uninstrumented `measure` reply and its committed sample line are byte-identical before and after
-- Proved by: `long_form_sample_pins_its_committed_wire_line` in `crates/colcheia-whisper/src/bin/rtf.rs` and `scripts/tests/candidate_long_form_sample.json`
+- Proved by: `long_form_sample_pins_its_committed_wire_line` in `crates/colcheia-whisper/src/bin/rtf.rs` and `crates/colcheia-whisper/scripts/tests/candidate_long_form_sample.json`
 
 #### Scenario: The per-window overhead is reported and the multiplication is not measured
 - **WHEN** the breakdown is recorded on the committed fixtures
@@ -873,7 +873,7 @@ with the pre-tune's own record of where it stopped.
 #### Scenario: The pre-tune drives the long-form warm-up under its bounds
 - **WHEN** the pre-tune runs the long-form line
 - **THEN** it drives the long-form service's warm-up under the wall cap, the RSS abort, the GTT-delta abort and the host floor, recording cache size before and after, kernels compiled, peaks and where the log stopped
-- Proved by: the long-form drive in `crates/colcheia-whisper/scripts/pretune.py` (`--line long-form`) and its host tests (`test_the_long_form_drive_warms_one_session_per_committed_fixture`, `test_a_long_form_session_records_the_bounds_cache_and_log_stop`)
+- Proved by: the long-form drive in the bounded pre-tune driver (`--line long-form`, the measurement host's own tooling) and its host tests there (`test_the_long_form_drive_warms_one_session_per_committed_fixture`, `test_a_long_form_session_records_the_bounds_cache_and_log_stop`)
 
 #### Scenario: Both pre-tune outcomes are written
 - **WHEN** a fixture's pre-tune completes
