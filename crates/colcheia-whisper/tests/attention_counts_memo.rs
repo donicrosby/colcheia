@@ -135,7 +135,9 @@ fn bytes_of(client: &Client, tensor: &PlainTensor) -> Vec<u8> {
 /// reused tensor carries the same bytes `PlainTensor::of_u32s` uploads for
 /// the same (batch, seq_kv), a hit reuses the held buffer, and a memo miss
 /// rebuilds byte-identically. The command is the README's container
-/// invocation for a device test, with this binary and test name:
+/// invocation for a device test, with this binary and test name; the memory
+/// probe is started from the measurement tooling mounted read-only at
+/// `/tooling`:
 ///
 /// ```sh
 /// docker run --rm \
@@ -146,11 +148,12 @@ fn bytes_of(client: &Client, tensor: &PlainTensor) -> Vec<u8> {
 ///   -e XDG_CACHE_HOME=/cache \
 ///   -e LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib \
 ///   -v "${XDG_CACHE_HOME_HOST}:/cache" \
-///   -v "${WHISPER_REPO}:/repo:ro" \
+///   -v "${WHISPER_REPO_HOST}:/repo:ro" \
+///   -v "${WHISPER_TOOLING_HOST}:/tooling:ro" \
 ///   -v "${WHISPER_TARGET}/debug/deps:/test-bin:ro" \
 ///   "${WHISPER_IMAGE}" sh -c '
 ///     mkdir -p /cache/cubecl
-///     python3 scripts/whisper_memory_probe.py \
+///     python3 /tooling/whisper_memory_probe.py \
 ///       /tmp/whisper-memory.jsonl -- \
 ///       /test-bin/attention_counts_memo-<test-hash> \
 ///       hoisted_counts_are_byte_identical \

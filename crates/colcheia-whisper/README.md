@@ -16,7 +16,9 @@ Run the ignored encoder smoke test in a throwaway ROCm container. Set
 `config.json`, `generation_config.json` and `preprocessor_config.json`,
 `XDG_CACHE_HOME` to a persistent host cache directory,
 `WHISPER_IMAGE` to the pinned ROCm image. `WHISPER_GPU_GID` is the host group
-that can access `/dev/kfd` and `/dev/dri`.
+that can access `/dev/kfd` and `/dev/dri`; `WHISPER_REPO_HOST` is the engine
+repository's checkout and `WHISPER_TOOLING_HOST` the measurement tooling
+directory, and the measurement commands below read both.
 
 `whisper-conform` refuses a checkpoint whose `config.json` sha256 is not the one
 `golden/PROVENANCE.json` records: the expected shapes it reads from the record
@@ -97,11 +99,12 @@ docker run --rm \
   -e WHISPER_PROBE_MAX_SYSTEM_MEM_USED=0.90 \
   -v "${WHISPER_CHECKPOINT}:/checkpoint:ro" \
   -v "${XDG_CACHE_HOME_HOST}:/cache" \
-  -v "${WHISPER_REPO}:/repo:ro" \
+  -v "${WHISPER_REPO_HOST}:/repo:ro" \
+  -v "${WHISPER_TOOLING_HOST}:/tooling:ro" \
   -v "${WHISPER_TARGET}/debug/deps:/test-bin:ro" \
   "${WHISPER_IMAGE}" sh -c '
     mkdir -p /cache/cubecl
-    python3 scripts/whisper_memory_probe.py \
+    python3 /tooling/whisper_memory_probe.py \
       /tmp/whisper-memory.jsonl -- \
       /test-bin/device_smoke-<test-hash> \
       zero_mel_forward_produces_finite_encoder_output \
@@ -230,10 +233,10 @@ golden-directory variable selects and the files the variable names:
 ## Pre-tuning the autotuner
 
 The autotuner keys on shapes, so its persistent cache is warmed once per shape
-before a measurement run: `scripts/pretune.py` starts the autotune-on build in
-its `serve` mode inside a throwaway container with the cache mounted and
-`CUBECL_DEBUG_LOG` on, and drives the harness's warm-up path at each batch. The
-autotune-off build needs no pre-tune. The cache lives under
+before a measurement run: the pre-tune drive in the measurement tooling starts
+the autotune-on build in its `serve` mode inside a throwaway container with the
+cache mounted and `CUBECL_DEBUG_LOG` on, and drives the harness's warm-up path
+at each batch. The autotune-off build needs no pre-tune. The cache lives under
 `$XDG_CACHE_HOME/cubecl` (`burn.toml` sets `cache = true` and the container
 mounts the cache directory at `/cache`), so a mounted host cache directory
 makes a warm cache the normal case.
@@ -259,32 +262,36 @@ size before and after, the kernels compiled, the peaks and where the log
 stopped. No measurement is taken.
 
 ```sh
+WHISPER_REPO_HOST=<repository checkout> \
+WHISPER_TOOLING_HOST=<measurement tooling directory> \
 WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
 WHISPER_CACHE_HOST=<persistent cache dir> \
 WHISPER_TARGET_HOST=<cargo target dir with release/whisper-rtf> \
 WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
 WHISPER_PRETUNE_BATCHES=1,16 \
-python3 scripts/pretune.py
+python3 "<measurement tooling directory>/pretune.py"
 ```
 
 ```sh
+WHISPER_REPO_HOST=<repository checkout> \
+WHISPER_TOOLING_HOST=<measurement tooling directory> \
 WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
 WHISPER_CACHE_HOST=<persistent cache dir> \
 WHISPER_TARGET_HOST=<cargo target dir with the autotune-on release/whisper-rtf> \
 WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
 WHISPER_DETECTOR_WEIGHTS_HOST=<detector weights file> \
-python3 scripts/pretune.py --line long-form
+python3 "<measurement tooling directory>/pretune.py" --line long-form
 ```
 
 ## Encoder-line RTF
 
 `whisper-rtf` times a full encoder forward and produces the instrumented
-breakdown; `scripts/run_rtf_measurement.py` drives it against the CTranslate2
-baseline in a throwaway container and writes the raw per-rep evidence under
-`results/raw/rtf-host/`. The measured record is `results/rtf.md`; the stem
-runs as an F32 unfold + GEMM (spec §4.2) and the record carries the batch-1
-and batch-16 tables, the breakdown and the peaks. The record's older sections
-are the composed fallback's figures; the "Direct-launch attention" section is
+breakdown; the guarded runner in the measurement tooling drives it against the
+CTranslate2 baseline in a throwaway container and writes the raw per-rep
+evidence under `results/raw/rtf-host/`. The measured record is `results/rtf.md`;
+the stem runs as an F32 unfold + GEMM (spec §4.2) and the record carries the
+batch-1 and batch-16 tables, the breakdown and the peaks. The record's older
+sections are the composed fallback's figures; the "Direct-launch attention" section is
 the current build's — on every build the attention call launches the fused
 routine directly through cubek's selection, and a call the routines decline
 runs burn's attention for that call and is counted
@@ -311,10 +318,10 @@ still `total_launches` over `forwards`), and the timed decode sample names
 `num_beams` and the top beam's generated length. Without `--beams` both JSON
 lines are unchanged; `decode-serve` does not take `--beams`.
 
-`whisper-rtf long-form-serve` and `scripts/run_rtf_measurement.py --line
-long-form --fixture <set>` measure the long-form entry point — the detector,
-the windowing machine, the frontend, the encoder and the timestamped greedy
-loop in one composition — against the standard's own chunked transcription
+`whisper-rtf long-form-serve` and the measurement tooling's runner with
+`--line long-form --fixture <set>` measure the long-form entry point — the
+detector, the windowing machine, the frontend, the encoder and the timestamped
+greedy loop in one composition — against the standard's own chunked transcription
 (`WhisperModel.transcribe` with `language="en"`, `vad_filter=True` and the
 library's VAD defaults), on the same fixture recording in one interleaved
 session: ten warm-ups per arm, five timed repetitions, the quiet window, the
@@ -339,22 +346,26 @@ Build the candidate binary inside the pinned ROCm image as a release build with
 cargo build --locked --no-default-features --release --bin whisper-rtf
 ```
 
-Then run the guarded host runner with the same host variables the smoke test
-uses plus the checkpoint's sha256 sidecar; it starts the candidate and the
-baseline container in turn, interleaves the arms, applies the quiet-window
-predicate and the memory watchdog to every rep, and writes each run's raw
-per-rep evidence to its own run-id-named file under `results/raw/rtf-host/`
-plus a summary JSON — `timing-summary.json`
+Then run the guarded host runner from the measurement tooling with the same
+host variables the smoke test uses plus the checkpoint's sha256 sidecar; it
+mounts the tooling directory read-only at `/tooling` and starts the baseline
+service script from there, starts the candidate and the baseline container in
+turn, interleaves the arms, applies the quiet-window predicate and the memory
+watchdog to every rep, and writes each run's raw per-rep evidence to its own
+run-id-named file under `results/raw/rtf-host/` plus a summary JSON —
+`timing-summary.json`
 on the encoder line, `decode-timing-summary.json` on the decode line:
 
 ```sh
+WHISPER_REPO_HOST=<repository checkout> \
+WHISPER_TOOLING_HOST=<measurement tooling directory> \
 WHISPER_CHECKPOINT_HOST=<checkpoint dir> \
 WHISPER_CHECKPOINT_SHA=<checkpoint dir>/<name>.sha256 \
 WHISPER_CACHE_HOST=<persistent cache dir> \
 WHISPER_TARGET_HOST=<cargo target dir> \
 WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
 WHISPER_RTF_BINARY=/target/release/whisper-rtf \
-python3 scripts/run_rtf_measurement.py
+python3 "<measurement tooling directory>/run_rtf_measurement.py"
 ```
 
 The runner records RSS and GTT delta in its per-call `watchdog_peak`, while
@@ -364,18 +375,23 @@ watchdogs abort when host memory use exceeds 90 percent of the system's or a
 reading cannot be taken, including during warm-ups and breakdowns.
 
 Before a device session whose baseline service script changed, the CPU-only
-ready probe exercises the script's ready path against the real library — no
-device flag, no GPU group, no network — and prints one JSON line per fact,
-including the script's sha256, its own peak RSS and wall time. It exits
-nonzero unless both ready records are produced and every field the runner
-reads from them is present:
+ready probe in the measurement tooling exercises the script's ready path
+against the real library — no device flag, no GPU group, no network — and
+prints one JSON line per fact, including the script's sha256, its own peak RSS
+and wall time. It exits nonzero unless both ready records are produced and
+every field the runner reads from them is present. The probe runs from the
+tooling mount, with the repository and the tooling mounted read-only and the
+launcher variables naming the mounts:
 
 ```sh
 docker run --rm --network none --memory 8g --memory-swap 8g \
   -v speakeasy_speakeasy_models:/models:ro \
-  -v <the repository root>:/repo:ro \
+  -v "${WHISPER_REPO_HOST}:/repo:ro" \
+  -v "${WHISPER_TOOLING_HOST}:/tooling:ro" \
+  -e WHISPER_REPO_HOST=/repo \
+  -e WHISPER_TOOLING_HOST=/tooling \
   ghcr.io/donicrosby/speakeasy:rocm@sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e \
-  /app/.venv/bin/python3 /repo/crates/colcheia-whisper/scripts/ready_probe.py
+  /app/.venv/bin/python3 /tooling/ready_probe.py
 ```
 
 The ready probe is development tooling and is not part of the crate's shipped
@@ -385,5 +401,14 @@ The scripts' host suite runs by discovery and needs `numpy` for one module,
 `test_frontend_rule_derivation.py`, which this image's `python3` does not
 carry; run it as
 `uvx --with numpy python -m unittest discover -s crates/colcheia-whisper/scripts/tests`
-(169 tests at this revision). The plain interpreter's error at that module's
+(46 tests at this revision). The plain interpreter's error at that module's
 import is the missing dependency, not a failing test.
+
+The measurement automation's own suite runs from the measurement tooling
+against a repository checkout and collects 123 tests:
+
+```sh
+WHISPER_REPO_HOST=<repository checkout> \
+WHISPER_TOOLING_HOST=<measurement tooling directory> \
+  uvx --with numpy python -m unittest discover -s "<measurement tooling directory>/tests"
+```

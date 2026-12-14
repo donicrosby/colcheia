@@ -21,7 +21,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 1. The measurement automation leaves the repository
 
-- [ ] 1.1 Move the six measurement scripts to the colcheia skill's
+- [x] 1.1 Move the six measurement scripts to the colcheia skill's
   `scripts/measure/rtf/` directory byte for byte and remove them from
   `crates/colcheia-whisper/scripts/`:
   `run_rtf_measurement.py`, `rtf_baseline.py`, `pretune.py`, `ready_probe.py`,
@@ -37,7 +37,7 @@ design's "The order against the long-form performance change" section states.
   `git cat-file -e HEAD:crates/colcheia-whisper/scripts/<name>` exits nonzero;
   the file exists in `scripts/measure/rtf/` and its README row carries that sha256
   and byte count.
-- [ ] 1.2 Move the host test modules that load the leaving scripts to the colcheia
+- [x] 1.2 Move the host test modules that load the leaving scripts to the colcheia
   skill's `scripts/measure/rtf/tests/` directory byte for byte and remove them from
   `crates/colcheia-whisper/scripts/tests/`. The rule: a test module under that
   directory leaves with the scripts it loads — by import or by path — and stays
@@ -59,7 +59,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 2. The staying decode-identity module is split
 
-- [ ] 2.1 Split `crates/colcheia-whisper/scripts/tests/test_decode_identity.py`:
+- [x] 2.1 Split `crates/colcheia-whisper/scripts/tests/test_decode_identity.py`:
   the thirty-five tests that call the runner or load the baseline service, and the
   helpers only they use (the baseline loader, the fakes, the owed-key assertion),
   leave with the automation — copied as they stand, with the runner and baseline
@@ -117,7 +117,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 3. The moved automation is adapted at its new home
 
-- [ ] 3.1 Adapt the moved automation where it then lives, in the colcheia skill's
+- [x] 3.1 Adapt the moved automation where it then lives, in the colcheia skill's
   `scripts/measure/rtf/` directory, and nowhere else; the repository changes only
   by this item's tick. The move left the files byte for byte with the repository's
   anchors, which do not resolve at the new home (VERIFIED at main `3d5bdaba`): the
@@ -174,7 +174,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 4. The repository's documents name the automation by role and home
 
-- [ ] 4.1 Rewrite the crate README's measurement sections so they name the
+- [x] 4.1 Rewrite the crate README's measurement sections so they name the
   automation by role and its home in the measurement host's own tooling and mount
   the tooling: the pre-tune section, the encoder-line runner invocation, the
   ready-probe paragraph and command, and the smoke-test command's memory-probe
@@ -192,7 +192,7 @@ design's "The order against the long-form performance change" section states.
   collected count; the device commands mount the tooling and the repository by
   their launcher variables and run the memory probe and the ready probe from the
   tooling mount; the moved suite's command is given with its count.
-- [ ] 4.2 Update the device-test comments in
+- [x] 4.2 Update the device-test comments in
   `crates/colcheia-whisper/tests/attention_counts_memo.rs` and
   `tests/layernorm_direct.rs` and `scripts/tests/README.md` to name the memory
   probe and the ready probe by role and home and to mount the tooling; comment and
