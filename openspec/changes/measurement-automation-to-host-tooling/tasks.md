@@ -117,7 +117,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 3. The moved automation is adapted at its new home
 
-- [ ] 3.1 Adapt the moved automation where it then lives, in the colcheia skill's
+- [x] 3.1 Adapt the moved automation where it then lives, in the colcheia skill's
   `scripts/measure/rtf/` directory, and nowhere else; the repository changes only
   by this item's tick. The move left the files byte for byte with the repository's
   anchors, which do not resolve at the new home (VERIFIED at main `3d5bdaba`): the
