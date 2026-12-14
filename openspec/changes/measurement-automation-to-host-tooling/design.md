@@ -254,12 +254,44 @@ change's archive); the gate still prints `openspec: OK`. The close-out rehearses
 the archive on a scratch export of main with `long-form-line-performance` archived
 first, reads the folded store, and only then archives for real.
 
-No task of this change that moves, removes or edits a repository path runs before
-the long-form change's remaining stages have landed on `main`. Its remaining
-measurement stages still drive the runner and the baseline service from those
+The host half — items 1.1, 1.2, 2.1, 3.1, 4.1 and 4.2 — lands while the
+long-form change's remaining measurement stages are suspended. Every gate of
+those six items is a host command (VERIFIED — the six items' gates in this
+change's `tasks.md` at main `7a3a823a`): the move's byte proofs, the split's
+discovery run, the adaptation's documented suite and fail-closed refusals, and
+the documents' greps and format check touch no device. The condition is that
+the long-form change's `tasks.md` on `main` carries its device stages unticked
+(VERIFIED — the long-form change's `tasks.md` at main `7a3a823a`: the tokenizer
+stage's device half, the re-measure and the close-out are unticked), a
+suspension this design records with its date and what hung.
+
+The suspension, 2026-12-13. The long-form change's tokenizer measurement hung
+on the device twice: the human clip's base session in its first warm-up call,
+and the synthesized passage's fixed session in its third timed repetition.
+Each hang ended in the driver's own reset of the device. Both the base build
+and the fixed build hang, so the tokenizer change is not the cause; the hang's
+cause is under a device-level investigation. Until it is settled the long-form
+change's remaining device stages do not run, and the host half lands in that
+window.
+
+No item that moves, removes or edits a repository path runs while those stages
+are pending and able to run. The reason stands for that case: the remaining
+measurement stages drive the runner and the baseline service from those
 repository paths as they stand on `main`, so a move landed while that chain is
-mid-flight would remove the paths they invoke and race its device stages. This
-change's build starts then, and only its documents may land earlier.
+able to run would remove the paths they invoke and race its device stages.
+Suspension removes the race — the stages are not running — so the host half may
+land; if the stages become able to run while still pending, the path-moving
+items wait again. Once the move has landed, the stages resume driving the
+automation from its new home, as the long-form change's design records and the
+crate README then documents.
+
+The device item (5.1) and the close-out (6.1) keep their order. The device
+session runs after the long-form change's remaining stages have landed: it is a
+device run, and the long-form chain's remaining device stages share the one
+accelerator — one device container at a time — so the session waits for them to
+land rather than racing them. The close-out archives after the long-form change
+archives: this change's MODIFIED blocks of that change's added requirements need
+those headers in the store first, a fold order the suspension does not change.
 
 ### The split of test_decode_identity.py
 

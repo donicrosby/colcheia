@@ -553,8 +553,11 @@ one moves out of the repository, so the stages keep it untouched and name the
 runner and the baseline service script
 (`crates/colcheia-whisper/scripts/rtf_baseline.py`) as they stand on `main`.
 The candidate is the autotune-off release build the measurement spec requires;
-the crate README's long-form section is the invocation's source of truth. Each
-stage's fixed build runs the breakdown pass too, so its own span — `detector`
+the crate README's long-form section is the invocation's source of truth. When
+the remaining measurement stages resume after the move has landed, they drive
+the automation from its new home as the crate README then documents, and their
+record cites the invocation it ran. Each stage's fixed build runs the breakdown
+pass too, so its own span — `detector`
 for the first stage, `call_setup` for the second — is reported beside the base
 build's, and the record states the before and after ratios against the
 standard per fixture. The base build is the commit the stage cuts from; the
