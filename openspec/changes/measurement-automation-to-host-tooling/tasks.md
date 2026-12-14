@@ -174,7 +174,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 4. The repository's documents name the automation by role and home
 
-- [ ] 4.1 Rewrite the crate README's measurement sections so they name the
+- [x] 4.1 Rewrite the crate README's measurement sections so they name the
   automation by role and its home in the measurement host's own tooling and mount
   the tooling: the pre-tune section, the encoder-line runner invocation, the
   ready-probe paragraph and command, and the smoke-test command's memory-probe
@@ -192,7 +192,7 @@ design's "The order against the long-form performance change" section states.
   collected count; the device commands mount the tooling and the repository by
   their launcher variables and run the memory probe and the ready probe from the
   tooling mount; the moved suite's command is given with its count.
-- [ ] 4.2 Update the device-test comments in
+- [x] 4.2 Update the device-test comments in
   `crates/colcheia-whisper/tests/attention_counts_memo.rs` and
   `tests/layernorm_direct.rs` and `scripts/tests/README.md` to name the memory
   probe and the ready probe by role and home and to mount the tooling; comment and
