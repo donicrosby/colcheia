@@ -192,7 +192,7 @@ design's "The order against the long-form performance change" section states.
   collected count; the device commands mount the tooling and the repository by
   their launcher variables and run the memory probe and the ready probe from the
   tooling mount; the moved suite's command is given with its count.
-- [ ] 4.2 Update the device-test comments in
+- [x] 4.2 Update the device-test comments in
   `crates/colcheia-whisper/tests/attention_counts_memo.rs` and
   `tests/layernorm_direct.rs` and `scripts/tests/README.md` to name the memory
   probe and the ready probe by role and home and to mount the tooling; comment and
