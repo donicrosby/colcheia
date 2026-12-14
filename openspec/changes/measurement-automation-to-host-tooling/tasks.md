@@ -203,7 +203,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 5. The moved automation still measures (device)
 
-- [ ] 5.1 One device session driven by the moved automation from its new home, as
+- [x] 5.1 One device session driven by the moved automation from its new home, as
   adapted by item 3.1, on a committed fixture, under the measurement discipline:
   one device container on the accelerator at a time, the host's memory guard
   recording its peaks, the co-tenant snapshot before every repetition, the quiet
