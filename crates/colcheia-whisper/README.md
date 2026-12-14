@@ -269,7 +269,7 @@ WHISPER_CACHE_HOST=<persistent cache dir> \
 WHISPER_TARGET_HOST=<cargo target dir with release/whisper-rtf> \
 WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
 WHISPER_PRETUNE_BATCHES=1,16 \
-python3 "$WHISPER_TOOLING_HOST/pretune.py"
+python3 "<measurement tooling directory>/pretune.py"
 ```
 
 ```sh
@@ -280,7 +280,7 @@ WHISPER_CACHE_HOST=<persistent cache dir> \
 WHISPER_TARGET_HOST=<cargo target dir with the autotune-on release/whisper-rtf> \
 WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
 WHISPER_DETECTOR_WEIGHTS_HOST=<detector weights file> \
-python3 "$WHISPER_TOOLING_HOST/pretune.py" --line long-form
+python3 "<measurement tooling directory>/pretune.py" --line long-form
 ```
 
 ## Encoder-line RTF
@@ -365,7 +365,7 @@ WHISPER_CACHE_HOST=<persistent cache dir> \
 WHISPER_TARGET_HOST=<cargo target dir> \
 WHISPER_GPU_GID=<host group for /dev/kfd and /dev/dri> \
 WHISPER_RTF_BINARY=/target/release/whisper-rtf \
-python3 "$WHISPER_TOOLING_HOST/run_rtf_measurement.py"
+python3 "<measurement tooling directory>/run_rtf_measurement.py"
 ```
 
 The runner records RSS and GTT delta in its per-call `watchdog_peak`, while
