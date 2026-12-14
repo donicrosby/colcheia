@@ -59,7 +59,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 2. The staying decode-identity module is split
 
-- [ ] 2.1 Split `crates/colcheia-whisper/scripts/tests/test_decode_identity.py`:
+- [x] 2.1 Split `crates/colcheia-whisper/scripts/tests/test_decode_identity.py`:
   the thirty-five tests that call the runner or load the baseline service, and the
   helpers only they use (the baseline loader, the fakes, the owed-key assertion),
   leave with the automation — copied as they stand, with the runner and baseline
