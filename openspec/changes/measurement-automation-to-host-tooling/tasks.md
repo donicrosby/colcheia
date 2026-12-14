@@ -21,7 +21,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 1. The measurement automation leaves the repository
 
-- [ ] 1.1 Move the six measurement scripts to the colcheia skill's
+- [x] 1.1 Move the six measurement scripts to the colcheia skill's
   `scripts/measure/rtf/` directory byte for byte and remove them from
   `crates/colcheia-whisper/scripts/`:
   `run_rtf_measurement.py`, `rtf_baseline.py`, `pretune.py`, `ready_probe.py`,
@@ -37,7 +37,7 @@ design's "The order against the long-form performance change" section states.
   `git cat-file -e HEAD:crates/colcheia-whisper/scripts/<name>` exits nonzero;
   the file exists in `scripts/measure/rtf/` and its README row carries that sha256
   and byte count.
-- [ ] 1.2 Move the host test modules that load the leaving scripts to the colcheia
+- [x] 1.2 Move the host test modules that load the leaving scripts to the colcheia
   skill's `scripts/measure/rtf/tests/` directory byte for byte and remove them from
   `crates/colcheia-whisper/scripts/tests/`. The rule: a test module under that
   directory leaves with the scripts it loads — by import or by path — and stays
@@ -59,7 +59,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 2. The staying decode-identity module is split
 
-- [ ] 2.1 Split `crates/colcheia-whisper/scripts/tests/test_decode_identity.py`:
+- [x] 2.1 Split `crates/colcheia-whisper/scripts/tests/test_decode_identity.py`:
   the thirty-five tests that call the runner or load the baseline service, and the
   helpers only they use (the baseline loader, the fakes, the owed-key assertion),
   leave with the automation — copied as they stand, with the runner and baseline
