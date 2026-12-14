@@ -226,7 +226,7 @@ re-measure.
 
 ## The tokenizer is parsed once per process — host and DEVICE
 
-- [ ] Fix the per-call tokenizer rebuild, the `call_setup` stage (0.024404 s
+- [x] Fix the per-call tokenizer rebuild, the `call_setup` stage (0.024404 s
   and 0.0270 of the human clip, 0.019247 s and 0.0227 of the passage, 0.020320 s
   and 0.0520 of the window cut; its bound stays above 1.0 but moves the ratio by
   0.039539, 0.027543 and 0.056503 — the design's amendment). Files:

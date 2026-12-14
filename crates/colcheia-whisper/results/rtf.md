@@ -2409,3 +2409,313 @@ running containers of every session).
   the kept first run's.
 - No timing session was repeated and no stop or device fault occurred in the
   timing sessions; none of the six printed a stop reason line.
+
+## The tokenizer is parsed once per process (2026-12-14)
+
+The tokenizer fix measured on the three committed voice fixtures — the base
+build and the fixed build each against the standard in its own session, the
+base first and the fixed second — under the measurement spec: ten warm-up calls
+per arm, five interleaved timed repetitions against the standard's own chunked
+transcription, the co-tenant snapshot before every repetition, the runner's
+memory watchdog, and one instrumented breakdown pass per session. Six completed
+sessions in all, the human clip's on 2026-12-13 and the passage's and the
+window cut's on 2026-12-14. The conformance guard ran the two builds'
+`whisper-conform` binaries in the README's conformance container, each run alone
+on the GPU. These figures sit beside the earlier sections' and replace none of
+them.
+
+The base build is
+`86c66aac551f796b7c432c3549235c0609b7ed47b81454e2276e532b401f4866` (release
+`whisper-rtf`, its Rust sources at `6175f4762b7347437177500ad6c6509d37c47ce1`,
+the detector stage's fixed build); the fixed build is
+`751d37875b497e8b589eccf894f5ab92d985e0df89990a79998b367136777c98` (its
+sources at `3d5bdabaffb881de401d8485a6a1f138d849764b`). Both are release
+binaries built with `cargo build --locked --release -p colcheia-whisper
+--no-default-features --bin whisper-rtf`, the autotune-off build the measurement
+spec requires; the fixed build's feature read-back is
+`burn-cubecl v0.23.0-pre.3 [fft,hip,persistence,std]` with autotune absent. The
+guard's two `whisper-conform` binaries are
+`49dbac1660ac6ecce0d7ce310edad4b350e4851ad50ab8a9ee068686814ab780` (base
+sources `6175f4762b7347437177500ad6c6509d37c47ce1`) and
+`6cde1f4bb5d0577b092d3407068b8451231fb4ea0fbf7ac18c25ab40ec77677b` (fixed
+sources `3d5bdabaffb881de401d8485a6a1f138d849764b`).
+
+The candidate image is
+`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697`,
+its loader-path HIP `7.13.99004-3309c6114a` (`7.13.99004` as the runner reports
+the session's userspace); the baseline is CTranslate2 4.8.2 (faster-whisper
+1.2.1, torch 2.14.0+rocm10.1.0, HIP `7.16.26385`) in
+`ghcr.io/donicrosby/speakeasy:rocm@sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e`.
+The two arms ran in different containers on one kernel driver (`7.3.0-1007-oem`,
+`amdgpu`) and one GPU (`1002:1586`). The human clip's two sessions ran the
+runner at `7a3a823a188f4427d14c0bc85a72e550c768f04e` and the passage's and the
+window cut's at `99be1510828aa4fc2502bfc60ea59d8e994ad1cb`; the two trees
+differ in the change's documents only and the runner script is identical
+between them. Each of the six sessions ran the landed quiet-window gate and
+nothing else: the runner names agent sandboxes and does not gate them, and it
+was unmodified at every session's base. The baseline service script's sha256
+`c77a296b9482be5fb6bb001a31355385cc72ded503f9e8df49fc776f8174b411` equals the
+archived ready probe's verified script, so no probe was re-run.
+
+### librispeech-scarlet-letter
+
+The human fixture (LibriSpeech clip `1221-135767-0000`, 24.85 s, 397 600
+samples). The base session is `run-1797204782-7535`; the fixed session
+`run-1797205046-44212`. The fixture carries no committed waveform, so the
+decoded waveform's sha256
+`9fafbf7b5b19e4b4b1737db6f1cfa39b7bc1499c9bf150b330a0f988c082fd39` is
+recorded in both sessions and no byte assertion applies. The candidate
+generated 87 ids ending `eos` in each session, and all ten timed rows of both
+arms carry one text hash,
+`1db3065dc8bbc58e713d80187f35d285bf75624372c40728c24e52090886492f`.
+
+| session | arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---|---|---|---|
+| `run-1797204782-7535` (base) | candidate | 0.889016066, 0.917948911, 0.919692682, 0.954792042, 0.960877519 | 0.889016066 | 0.919692682 | 0.035775 | 0.037010 |
+| `run-1797204782-7535` (base) | baseline | 0.605597889, 0.614189651, 0.619132048, 0.610965716, 0.615175129 | 0.605597889 | 0.614189651 | 0.024370 | 0.024716 |
+| `run-1797205046-44212` (fixed) | candidate | 0.910977958, 0.923498530, 0.935916590, 0.944318223, 0.946068541 | 0.910977958 | 0.935916590 | 0.036659 | 0.037663 |
+| `run-1797205046-44212` (fixed) | baseline | 0.623005045, 0.604854205, 0.644360845, 0.614308993, 0.609410258 | 0.604854205 | 0.614308993 | 0.024340 | 0.024721 |
+
+**Movement.**
+
+| quantity | base session | fixed session | movement |
+|---|---|---|---|
+| ratio by medians | 1.497408301 | 1.523527412 | +0.026119110 (+1.74 %) |
+| ratio by minima | 1.467997300 | 1.506111639 | +0.038114339 (+2.60 %) |
+| `call_setup` median (s), share | 0.018248711, 0.019363 (1.94 %) | 0.000009287, 0.000009731 (0.0010 %) | −0.018239424 s |
+| `call_setup` minimum (s) | 0.017458198 | 0.000008756 | −0.017449442 |
+| instrumented total median (s) | 0.942470193 | 0.954405865 | +0.011935672 |
+| candidate median (s) | 0.919692682 | 0.935916590 | +0.016223908 (+1.76 %) |
+| baseline median (s) | 0.614189651 | 0.614308993 | +0.000119342 (+0.02 %) |
+
+The movement on this fixture is adverse: the ratio against the standard rose
+1.74 % by medians and 2.60 % by minima while the `call_setup` stage's median
+fell from 18.249 ms to 9.287 µs and its share from 1.94 % to 0.0010 %. The
+candidate arm read 1.76 % slower and the standard 0.02 %, and the `detector`
+span's median rose 0.486346049 → 0.508000643 s in the same breakdown pass.
+Recorded as measured; nothing here assigns the movement a cause, and no session
+was repeated.
+
+**Conformance guard.** For this fixture the guard's long-form runs wrote 87 ids
+per build; the fixed build's and the base build's `ids_window_00.npy` are
+byte-identical (sha256
+`27b50f7d11feb3cc380a0cb6c55ec91ab1c8849eccb6adbda0ddae5a3d0bd0d1`), and
+their summaries agree key by key except `run_id` — segments, texts and restored
+times identical, both `pass: true`.
+
+### kokoro-pride-and-prejudice
+
+The synthesized fixture (21.5423125 s, 344 677 samples). The base session is
+`run-1797213838-6859`; the fixed session `run-1797214067-42655` — attempt 2 of
+both, the pair the first attempt's device fault left unused (Deviations). No
+committed waveform (`committed_waveform_sha256: null`); the decoded waveform's
+sha256 `75759610cc1db2508dd577d47db1eb7536b0a72705d4643238e30c0c8f67dca7` is
+recorded in both sessions. The candidate generated 87 ids ending `eos` in each
+session, and the text hashes are stable on all ten timed rows of each session:
+candidate `119a7afe4129d4a0b0c183448bfbe9998a5feba79e61112c97935d7c73f8aeb1`,
+baseline `ff66585a97770777b1e5e59265962ba0064e4587bca34767ab6c15d254ee7b1e`.
+
+| session | arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---|---|---|---|
+| `run-1797213838-6859` (base) | candidate | 0.842875579, 0.840935580, 0.817794735, 0.813560202, 0.826838901 | 0.813560202 | 0.826838901 | 0.037766 | 0.038382 |
+| `run-1797213838-6859` (base) | baseline | 0.750003235, 0.662853207, 0.663168530, 0.674630249, 0.662635547 | 0.662635547 | 0.663168530 | 0.030760 | 0.030784 |
+| `run-1797214067-42655` (fixed) | candidate | 0.805809103, 0.867069945, 0.857882749, 0.877034804, 0.813788475 | 0.805809103 | 0.857882749 | 0.037406 | 0.039823 |
+| `run-1797214067-42655` (fixed) | baseline | 0.690327757, 0.664867690, 0.667584742, 0.689116271, 0.670947751 | 0.664867690 | 0.670947751 | 0.030863 | 0.031146 |
+
+**Movement.**
+
+| quantity | base session | fixed session | movement |
+|---|---|---|---|
+| ratio by medians | 1.246800570 | 1.278613346 | +0.031812776 (+2.55 %) |
+| ratio by minima | 1.227764200 | 1.211984151 | −0.015780048 (−1.29 %) |
+| `call_setup` median (s), share | 0.016510267, 0.020146 (2.01 %) | 0.000008977, 0.000010431 (0.0010 %) | −0.016501290 s |
+| `call_setup` minimum (s) | 0.014571956 | 0.000008556 | −0.014563400 |
+| instrumented total median (s) | 0.819517317 | 0.860614413 | +0.041097096 |
+| candidate median (s) | 0.826838901 | 0.857882749 | +0.031043848 (+3.75 %) |
+| baseline median (s) | 0.663168530 | 0.670947751 | +0.007779221 (+1.17 %) |
+
+The movement on this fixture is adverse by medians and favourable by minima:
+the ratio rose 2.55 % by medians and fell 1.29 % by minima while the
+`call_setup` stage's median fell from 16.510 ms to 8.977 µs and its share from
+2.01 % to 0.0010 %. The candidate arm read 3.75 % slower and the standard
+1.17 %, and the `detector` span's median rose 0.377392686 → 0.407756445 s in
+the same breakdown pass. Both ratio readings are stated as measured; nothing
+here assigns the movement a cause, and no session was repeated.
+
+**Conformance guard.** For this fixture the guard's long-form runs wrote 87 ids
+per build; the fixed build's and the base build's `ids_window_00.npy` are
+byte-identical (sha256
+`29c99c3f13824f203515f649bfe9d621d057e5a4da067448d6dcbfdee0975737`), and
+their summaries agree key by key except `run_id`. Both builds' summaries carry
+the same library-reference offset — first differing id at index 18, 50636
+against the reference's 50613, restored end 5.42 against 4.96 — so the offset
+is no difference between the two builds.
+
+### librispeech-scarlet-letter-window
+
+The window cut (6.0 s, 96 000 samples). The base session is
+`run-1797214879-9117`; the fixed session `run-1797215106-37793`. The committed
+`waveform_f32.npy` (sha256
+`5b03945edc7711d1630c2443d359578022d4e2e95a85af32ccef5d8eb0118592`) is
+asserted byte for byte by both sessions. The candidate generated 25 ids ending
+`eos` in each session, and the text hashes are stable on all ten timed rows of
+each session: candidate
+`4195703107a10d410f9ebeaffed446a93dcab5a405c584e0b60f5dbfb085863d`, baseline
+`dac1c07c33044dbd2eddf679c11565eaf2402b6734ba37d250e7a1eb55daac25`.
+
+| session | arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---|---|---|---|
+| `run-1797214879-9117` (base) | candidate | 0.384085514, 0.356025763, 0.367246738, 0.361545318, 0.362828863 | 0.356025763 | 0.362828863 | 0.059338 | 0.060471 |
+| `run-1797214879-9117` (base) | baseline | 0.368357716, 0.367721294, 0.356201344, 0.388739424, 0.377211188 | 0.356201344 | 0.368357716 | 0.059367 | 0.061393 |
+| `run-1797215106-37793` (fixed) | candidate | 0.351526773, 0.335406093, 0.352355148, 0.345080477, 0.353291496 | 0.335406093 | 0.351526773 | 0.055901 | 0.058588 |
+| `run-1797215106-37793` (fixed) | baseline | 0.352479623, 0.352894376, 0.353066031, 0.351656448, 0.362221584 | 0.351656448 | 0.352894376 | 0.058609 | 0.058816 |
+
+**Movement.**
+
+| quantity | base session | fixed session | movement |
+|---|---|---|---|
+| ratio by medians | 0.984990533 | 0.996124611 | +0.011134078 (+1.13 %) |
+| ratio by minima | 0.999507074 | 0.953789117 | −0.045717957 (−4.57 %) |
+| `call_setup` median (s), share | 0.019052748, 0.052770 (5.28 %) | 0.000008466, 0.000024381 (0.0024 %) | −0.019044282 s |
+| `call_setup` minimum (s) | 0.016982959 | 0.000008045 | −0.016974914 |
+| instrumented total median (s) | 0.361052818 | 0.347240417 | −0.013812401 |
+| candidate median (s) | 0.362828863 | 0.351526773 | −0.011302090 (−3.11 %) |
+| baseline median (s) | 0.368357716 | 0.352894376 | −0.015463340 (−4.20 %) |
+
+The `call_setup` stage's median fell from 19.053 ms to 8.466 µs and its share
+from 5.28 % to 0.0024 %. The candidate arm read 3.11 % faster and the standard
+4.20 % faster — a session-level drift both arms share — so the ratio fell 4.57 %
+by minima and rose 1.13 % by medians; the two ratio readings move in opposite
+directions and both are stated as measured. Recorded as measured, and never a
+reason to re-run.
+
+**Conformance guard.** For this fixture the guard's long-form runs wrote 25 ids
+per build; the fixed build's and the base build's `ids_window_00.npy` are
+byte-identical (sha256
+`0b942392b82dd85c02e5d4d03b063532b868e4ae535223cc90b566e6975bf707`), and
+their summaries agree key by key except `run_id` — segments, texts and restored
+times identical, both `pass: true`.
+
+### The conformance guard
+
+The guard ran the fixed `whisper-conform` first and the base one second, each
+run alone on the GPU in the README's conformance container (`--memory=6g
+--memory-swap=6g`, `--rm`) with the container's own watchdog sampling at 0.25 s.
+Eight runs completed — three long-form runs per build, plus a second base run of
+the passage and of the window cut — and each exited 0 with its probe summary
+reading `pass: true` and `abort_reason: null`. The runs compared are the fixed
+build's `run-1797197611-9` against the base build's `run-1797198044-9` on the
+human clip, the fixed `run-1797197884-9` against the base `run-1797198568-9` on
+the passage, and the fixed `run-1797197972-9` against the base
+`run-1797198742-9` on the window cut.
+
+- **Long-form.** Per fixture the ids and the summaries are equal as each
+  fixture's block above states: three `cmp` comparisons, exit 0 each, and no
+  summary key differs except `run_id`.
+
+### The bound, checked
+
+The amendment sets, for this stage, the ratio a fixture would carry if the
+`call_setup` span's whole measured cost vanished — the engine's median less the
+span's median over the standard's median, an upper bound on the gain. Beside
+it, per fixture, the ratio the fixed build measured:
+
+| fixture | the amendment's bound (arithmetic on the pre-fix record) | fixed build's ratio by medians / minima | measured less the bound (medians / minima) |
+|---|---|---|---|
+| human clip | (0.886504994 − 0.024404) / 0.617206693 = 1.396778 | 1.523527412 / 1.506111639 | +0.126749 / +0.109333 |
+| synthesized passage | (0.850501237 − 0.019247) / 0.698810793 = 1.189527 | 1.278613346 / 1.211984151 | +0.089086 / +0.022457 |
+| six-second window cut | (0.388153987 − 0.020320) / 0.359627596 = 1.022819 | 0.996124611 / 0.953789117 | −0.026695 / −0.069030 |
+
+On the human clip and the passage the measured ratios sit 0.126749 and 0.089086
+above the amendment's bounds by medians (0.109333 and 0.022457 by minima): the
+ratio rose while the stage's cost fell, and the `detector` span's median rose in
+both fixed sessions' breakdown passes. On the window cut the measured ratio
+sits 0.026695 below its bound by medians and 0.069030 below by minima; its
+fixed session read both arms faster than the base session did (−3.11 % and
+−4.20 %). The differences are stated as measured; nothing here assigns them a
+cause.
+
+### The quiet window and the co-tenants
+
+All six sessions ran the landed gate, and each of the 66 snapshot rows carries
+`agent_sandbox_cpu` beside an empty `co_tenant_cpu_violations`; the 60 timed
+rows carry a snapshot of their own with the same property, and every one reads
+`co_tenants_quiet: true`. GPU-device-holding tenants other than the arm's own
+read 0.00–6.10 % CPU across the sessions; agent sandboxes read 0.00–209.40 %
+and are recorded, never gated. Host `MemAvailable` ranged 86.65–97.91 GiB,
+above the 40 GiB floor in every session. `gpu_busy_percent` read 100 in every
+in-session snapshot except one of the passage's fixed session, which read 96 —
+a resident ROCm context holds it at its maximum; recorded, never gated.
+Nothing live was stopped, restarted or reconfigured, and no model was unloaded.
+
+**Peaks.** The watchdog inside every timed bracket sampled at 1.0 s — the
+`docker stats` fallback, because neither service container's host PID resolves
+where the runner ran. All sixty timed calls' `watchdog_peak` cells read zero or
+null: not measured, never a small peak. Each service ran under a 12 GiB cgroup
+with no swap (`Memory=MemorySwap=12884901888` read back on the running
+containers of every session).
+
+### Not measured (tokenizer fix)
+
+- Process RSS and GTT peaks at a finer granularity than the watchdog's 1.0 s
+  sample: the zero and null cells above are not measured, never a small peak.
+- The baseline arms' generated-token counts: the reply carries segment records
+  only.
+- The human clip's and the passage's waveform bytes: neither carries a
+  committed `waveform_f32.npy`, so no byte-for-byte assertion applies; their
+  decoded waveform sha256s are recorded above.
+
+### Deviations (tokenizer fix)
+
+- The watcher inside every timed bracket was the `docker stats` fallback at a
+  1.0 s interval, because neither service container's host PID resolves where
+  the runner ran; these absolute factors are comparable only with figures taken
+  under the same watcher, and the base and fixed sessions of every fixture share
+  it.
+- `gpu_busy_percent` read 100 in every in-session snapshot except one of the
+  passage's fixed session at 96; recorded, never gated. The prelaunch idle pairs
+  were 0/0 in every session.
+- The human clip's first attempt stopped in a GPU hang during its warm-up: the
+  candidate container exited 139 after 1231.8 s, and the runner's reason line,
+  verbatim, is `measurement stopped: colcheia-rtf-candidate-9633 exited with
+  code 139 after 1231.8s during the warmup operation; stderr tail (last 1
+  lines): ['HW Exception by GPU node-1 (Agent handle: 0x7cd624082370) reason :GPU
+  Hang']`. No warm-up reply was ever received, so the attempt produced no timed
+  repetition, no snapshot row and no breakdown pass. Its first launch also did
+  not reach a container: the runner was invoked from the wrong directory and
+  exited 2 before any device work started. The ring timeout named the local
+  model server's process, not the session's own containers; the driver reset
+  itself and reported the device wedged. No recovery action was attempted from
+  the run — no reset, unbind, bind or driver reload — and the evidence taken was
+  read-only. After an investigation the device was reset and the fixture's two
+  sessions ran again from the start: the pair above.
+- The passage's first attempt is not used. Its base session completed (5/5 timed
+  repetitions, clean window) but the device was reset again after it, and a
+  comparison's baseline belongs to the same session as its candidate; its fixed
+  session then stopped in a GPU hang during the measure operation, the candidate
+  container exiting 139 after 72.0 s with ten warm-ups and two timed repetitions
+  per arm returned, and the runner's reason line, verbatim, is `measurement
+  stopped: colcheia-rtf-candidate-33174 exited with code 139 after 72.0s during
+  the measure operation; stderr tail (last 1 lines): ['HW Exception by GPU
+  node-1 (Agent handle: 0x779d18082370) reason :GPU Hang']`. Both service
+  containers' logs carry the same exception at the same instant, and the driver
+  reset itself again. No recovery action was attempted from the run. After the
+  investigation and the reset the fixture's whole card ran again from the start:
+  the pair above is attempt 2's, and the stopped attempt's partial rows, its raw
+  records and its fault records are kept beside the sessions'.
+- The passage's fixed session first watcher read named the invoking shell's pid;
+  the corrected read names the runner's pid (42655) and is the one recorded; the
+  first read's `no such object` lines are kept in the same file.
+- The guard's first base passage launch read `gpu_busy_percent` 97 then 7 with a
+  live tenant above 10 % CPU, and its first base window launch read 13 then 0;
+  both runs completed successfully but did not satisfy the two-consecutive-idle
+  launch predicate. Their outputs are kept, and each was repeated only when the
+  gating tenants were below 10 % CPU and the idle reads were 0/0; the repeats
+  are the ones compared.
+- Session drift, per fixture, is visible in both arms' medians: the human clip
+  +1.76 % candidate and +0.02 % standard, the passage +3.75 % and +1.17 %, the
+  window cut −3.11 % and −4.20 %. No condition changed between a pair's two
+  sessions, and each pair's ratio is read beside that drift.
+- No timing session was repeated beyond the whole-card re-runs the two faults
+  forced, none of the six completed sessions printed a stop reason line, and no
+  device fault occurred in them.
