@@ -101,12 +101,12 @@ token.
 #### Scenario: The remainder is stated per fixture
 - **WHEN** the re-measure record is written
 - **THEN** each fixture's ratio and the seconds remaining to parity are stated
-- Proved by: the re-measure record (planned; not built)
+- Proved by: the dated section "Long-form re-measure" of `crates/colcheia-whisper/results/rtf.md` (2026-12-14)
 
 #### Scenario: The beyond-stock list carries numbers
 - **WHEN** the record lists what lies beyond the stock levers
 - **THEN** each entry carries its number, measured or labelled arithmetic
-- Proved by: the re-measure record (planned; not built)
+- Proved by: the dated section "Long-form re-measure" of `crates/colcheia-whisper/results/rtf.md` (2026-12-14)
 
 ## MODIFIED Requirements
 
