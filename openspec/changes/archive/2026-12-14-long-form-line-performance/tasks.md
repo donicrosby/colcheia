@@ -305,7 +305,7 @@ re-measure.
 
 ## 7. The close-out — host
 
-- [ ] Sweep the unbuilt-proof markers, validate, run the commit-time checks and
+- [x] Sweep the unbuilt-proof markers, validate, run the commit-time checks and
   archive through the CLI. Every preceding item clears its own markers; this
   item verifies none remains on any proof line, runs the store gate and the
   commit-time checks, archives the change
