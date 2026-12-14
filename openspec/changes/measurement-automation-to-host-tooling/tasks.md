@@ -174,7 +174,7 @@ design's "The order against the long-form performance change" section states.
 
 ## 4. The repository's documents name the automation by role and home
 
-- [ ] 4.1 Rewrite the crate README's measurement sections so they name the
+- [x] 4.1 Rewrite the crate README's measurement sections so they name the
   automation by role and its home in the measurement host's own tooling and mount
   the tooling: the pre-tune section, the encoder-line runner invocation, the
   ready-probe paragraph and command, and the smoke-test command's memory-probe
