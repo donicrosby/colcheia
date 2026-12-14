@@ -37,7 +37,7 @@ design's "The order against the long-form performance change" section states.
   `git cat-file -e HEAD:crates/colcheia-whisper/scripts/<name>` exits nonzero;
   the file exists in `scripts/measure/rtf/` and its README row carries that sha256
   and byte count.
-- [ ] 1.2 Move the host test modules that load the leaving scripts to the colcheia
+- [x] 1.2 Move the host test modules that load the leaving scripts to the colcheia
   skill's `scripts/measure/rtf/tests/` directory byte for byte and remove them from
   `crates/colcheia-whisper/scripts/tests/`. The rule: a test module under that
   directory leaves with the scripts it loads — by import or by path — and stays
