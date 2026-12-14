@@ -2719,3 +2719,381 @@ containers of every session).
 - No timing session was repeated beyond the whole-card re-runs the two faults
   forced, none of the six completed sessions printed a stop reason line, and no
   device fault occurred in them.
+
+## Long-form re-measure (2026-12-14)
+
+The re-measure of the long-form line after both fix stages — the detector
+scoring the whole recording in one upload and the tokenizer parsed once per
+process — on the three committed voice fixtures. The figures are the
+tokenizer stage's fixed sessions: one session per fixture, each against the
+standard's own chunked transcription with the voice-activity filter in the
+same session, under the measurement spec — ten warm-up calls per arm, five
+interleaved timed repetitions, the co-tenant snapshot before every
+repetition, the runner's memory watchdog, and one instrumented breakdown
+pass per session. The human clip's fixed session ran at 23:38:33Z–
+23:39:58Z on 2026-12-13 UTC and the passage's and the window cut's at
+02:08:31Z–02:10:10Z and 02:25:31Z–02:26:47Z on 2026-12-14 UTC.
+No further device session was run for this section: those sessions already
+timed the final engine, both fix stages in it, against a same-session
+standard, and a further session would measure the same engine on the same
+fixtures again. These figures sit beside the earlier sections' and replace
+none of them.
+
+The fixed candidate binary is the release `whisper-rtf`
+`751d37875b497e8b589eccf894f5ab92d985e0df89990a79998b367136777c98`, built
+from engine commit `3d5bdabaffb881de401d8485a6a1f138d849764b` with `cargo
+build --locked --release -p colcheia-whisper --no-default-features --bin
+whisper-rtf` (`burn-cubecl` features `[fft,hip,persistence,std]`, autotune
+absent). The tokenizer stage's base binary — the detector stage's fixed
+build, sources at `6175f4762b7347437177500ad6c6509d37c47ce1` — is
+`86c66aac551f796b7c432c3549235c0609b7ed47b81454e2276e532b401f4866`. The
+candidate image is
+`ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697`,
+its loader-path HIP `7.13.99004-3309c6114a` (`7.13.99004` as the runner
+reports the session's userspace); the baseline is CTranslate2 4.8.2
+(faster-whisper 1.2.1, torch 2.14.0+rocm10.1.0, HIP `7.16.26385`) in
+`ghcr.io/donicrosby/speakeasy:rocm@sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e`.
+The two arms ran in different containers on one kernel driver
+(`7.3.0-1007-oem`, `amdgpu`) and one GPU (`1002:1586`, `gfx1151`). The
+human clip's session ran the runner at `7a3a823a188f4427d14c0bc85a72e550c768f04e`
+and the passage's and window cut's at `99be1510828aa4fc2502bfc60ea59d8e994ad1cb`;
+the runner script is identical between them. Every session ran the landed
+quiet-window gate and nothing else: the runner names agent sandboxes and
+does not gate them, and it was unmodified at every session's base.
+
+### librispeech-scarlet-letter
+
+The human fixture (LibriSpeech clip `1221-135767-0000`, 24.85 s, 397 600 samples, 777 detector frames).
+
+Fixed session `run-1797205046-44212` (the stage's base session was
+`run-1797204782-7535`). The fixture carries no committed waveform; the decoded
+waveform's sha256
+`9fafbf7b5b19e4b4b1737db6f1cfa39b7bc1499c9bf150b330a0f988c082fd39` is recorded
+in the session and no byte assertion applies. The candidate generated 87 ids
+ending `eos` in one window on every repetition; the standard returned 2
+segments on every repetition, its token count not measured. The two arms'
+segment texts agree exactly on this fixture.
+
+**Times.**
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---:|---:|---:|
+| candidate | 0.910977958, 0.923498530, 0.935916590, 0.944318223, 0.946068541 | 0.910977958 | 0.935916590 | 0.036659 | 0.037663 |
+| baseline | 0.623005045, 0.604854205, 0.644360845, 0.614308993, 0.609410258 | 0.604854205 | 0.614308993 | 0.024340 | 0.024721 |
+
+The candidate's total is 1.523527412× the baseline's at the median and
+1.506111639× at the minima — above the 1.0 line: +52.35 % by medians and
++50.61 % by minima (52.35 % and 50.61 % slower; arithmetic: `(candidate −
+baseline) / baseline`). The stage's base build read 1.497408301× by medians
+and 1.467997300× by minima in its own session (`run-1797204782-7535`). The
+seconds remaining to parity — the candidate's median less the standard's
+median — are `0.935916590 − 0.614308993 = +0.321607597` s, **+0.322 s** to
+three decimals; by minima, `0.910977958 − 0.604854205 = +0.306123753` s,
+**+0.306 s**.
+
+**Breakdown (instrumented pass).** Instrumented total, marked `instrumented:
+true`: min 0.913586175 s, median 0.954405865 s (repetitions 0.913586175,
+0.926479416, 0.954405865, 0.974063944, 0.979451308), one window. The
+uninstrumented candidate median was 0.935916590 s, so the instrumented total
+ran 0.018489275 s (1.98 %) above it.
+
+| stage | min (s) | median (s) | share of instrumented total |
+|---|---:|---:|---:|
+| `detector` | 0.475447351 | 0.508000643 | 0.532269 |
+| `decode` (loop total) | 0.265530002 | 0.270614030 | 0.283542 |
+| `decode_step_device` (inside `decode`) | 0.236502977 | 0.240890454 | 0.252398 |
+| `encoder` | 0.161980632 | 0.164178418 | 0.172022 |
+| `decode_step_host` (inside `decode`) | 0.022071244 | 0.022633139 | 0.023714 |
+| `frontend` | 0.009075150 | 0.009369494 | 0.009817 |
+| `decode_prefix` (inside `decode`) | 0.005102398 | 0.005607600 | 0.005875 |
+| `decode_cache` (inside `decode`) | 0.000147568 | 0.000298402 | 0.000313 |
+| `window_audio` | 0.000207802 | 0.000232037 | 0.000243 |
+| `segments` | 0.000058240 | 0.000058450 | 0.000061 |
+| `silence_map` | 0.000011431 | 0.000012393 | 0.000013 |
+| `windowing` | 0.000010370 | 0.000011411 | 0.000012 |
+| `call_setup` | 0.000008756 | 0.000009287 | 0.000010 |
+
+The thirteen stages nest: `decode`'s four children sit inside it, so a flat list of shares sums above 1; read the tree, not the flat list.
+
+### kokoro-pride-and-prejudice
+
+The synthesized fixture (21.5423125 s, 344 677 samples, 674 detector frames).
+
+Fixed session `run-1797214067-42655` (the stage's base session was
+`run-1797213838-6859`). No committed waveform (`committed_waveform_sha256:
+null`); the decoded waveform's sha256
+`75759610cc1db2508dd577d47db1eb7536b0a72705d4643238e30c0c8f67dca7` is recorded
+in the session. The candidate generated 87 ids ending `eos` in one window on
+every repetition; the standard returned 5 segments on every repetition, its
+token count not measured. The two arms' segment texts differ; the decoders are
+not shared and no token identity is claimed.
+
+**Times.**
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---:|---:|---:|
+| candidate | 0.805809103, 0.867069945, 0.857882749, 0.877034804, 0.813788475 | 0.805809103 | 0.857882749 | 0.037406 | 0.039823 |
+| baseline | 0.690327757, 0.664867690, 0.667584742, 0.689116271, 0.670947751 | 0.664867690 | 0.670947751 | 0.030863 | 0.031146 |
+
+The candidate's total is 1.278613346× the baseline's at the median and
+1.211984151× at the minima — above the 1.0 line: +27.86 % by medians and
++21.20 % by minima (27.86 % and 21.20 % slower; arithmetic: `(candidate −
+baseline) / baseline`). The stage's base build read 1.246800570× by medians
+and 1.227764200× by minima in its own session (`run-1797213838-6859`). The
+seconds remaining to parity — the candidate's median less the standard's
+median — are `0.857882749 − 0.670947751 = +0.186934998` s, **+0.187 s** to
+three decimals; by minima, `0.805809103 − 0.664867690 = +0.140941413` s,
+**+0.141 s**.
+
+**Breakdown (instrumented pass).** Instrumented total, marked `instrumented:
+true`: min 0.841544432 s, median 0.860614413 s (repetitions 0.841544432,
+0.848383279, 0.860614413, 0.890489345, 0.893771984), one window. The
+uninstrumented candidate median was 0.857882749 s, so the instrumented total
+ran 0.002731664 s (0.32 %) above it.
+
+| stage | min (s) | median (s) | share of instrumented total |
+|---|---:|---:|---:|
+| `detector` | 0.392808380 | 0.407756445 | 0.473797 |
+| `decode` (loop total) | 0.271750242 | 0.273057671 | 0.317282 |
+| `decode_step_device` (inside `decode`) | 0.239597188 | 0.241317706 | 0.280402 |
+| `encoder` | 0.167289144 | 0.170714033 | 0.198363 |
+| `decode_step_host` (inside `decode`) | 0.022477645 | 0.024342959 | 0.028286 |
+| `frontend` | 0.009187164 | 0.009327188 | 0.010838 |
+| `decode_prefix` (inside `decode`) | 0.005664640 | 0.006052293 | 0.007033 |
+| `decode_cache` (inside `decode`) | 0.000281903 | 0.000312551 | 0.000363 |
+| `window_audio` | 0.000198535 | 0.000209796 | 0.000244 |
+| `segments` | 0.000053301 | 0.000054593 | 0.000063 |
+| `silence_map` | 0.000011391 | 0.000011582 | 0.000013 |
+| `windowing` | 0.000009828 | 0.000010500 | 0.000012 |
+| `call_setup` | 0.000008556 | 0.000008977 | 0.000010 |
+
+The thirteen stages nest: `decode`'s four children sit inside it, so a flat list of shares sums above 1; read the tree, not the flat list.
+
+### librispeech-scarlet-letter-window
+
+The window cut (6.0 s, 96 000 samples, 188 detector frames).
+
+Fixed session `run-1797215106-37793` (the stage's base session was
+`run-1797214879-9117`). The committed `waveform_f32.npy` (sha256
+`5b03945edc7711d1630c2443d359578022d4e2e95a85af32ccef5d8eb0118592`) is
+asserted byte for byte by the session. The candidate generated 25 ids ending
+`eos` in one window on every repetition; the standard returned 1 segment on
+every repetition, its token count not measured. The two arms' segment texts
+differ; the decoders are not shared and no token identity is claimed.
+
+**Times.**
+
+| arm | repetition times (s) | min (s) | median (s) | RTF min | RTF median |
+|---|---|---|---:|---:|---:|
+| candidate | 0.351526773, 0.335406093, 0.352355148, 0.345080477, 0.353291496 | 0.335406093 | 0.351526773 | 0.055901 | 0.058588 |
+| baseline | 0.352479623, 0.352894376, 0.353066031, 0.351656448, 0.362221584 | 0.351656448 | 0.352894376 | 0.058609 | 0.058816 |
+
+The candidate's total is 0.996124611× the baseline's at the median and
+0.953789117× at the minima — at or below the 1.0 line: −0.39 % by medians and
+−4.62 % by minima (0.39 % and 4.62 % faster; arithmetic: `(candidate −
+baseline) / baseline`). The stage's base build read 0.984990533× by medians
+and 0.999507074× by minima in its own session (`run-1797214879-9117`). The
+seconds remaining to parity — the candidate's median less the standard's
+median — are `0.351526773 − 0.352894376 = −0.001367603` s, **−0.001 s** to
+three decimals (0.001 s ahead of the standard); by minima, `0.335406093 −
+0.351656448 = −0.016250355` s, **−0.016 s** (0.016 s ahead).
+
+**Breakdown (instrumented pass).** Instrumented total, marked `instrumented:
+true`: min 0.343598477 s, median 0.347240417 s (repetitions 0.343598477,
+0.343978706, 0.347240417, 0.347488354, 0.349751119), one window. The
+uninstrumented candidate median was 0.351526773 s, so the instrumented total
+ran 0.004286356 s (1.22 %) below it.
+
+| stage | min (s) | median (s) | share of instrumented total |
+|---|---:|---:|---:|
+| `encoder` | 0.164891857 | 0.165777219 | 0.477413 |
+| `detector` | 0.088933843 | 0.090064559 | 0.259372 |
+| `decode` (loop total) | 0.078077487 | 0.079335112 | 0.228473 |
+| `decode_step_device` (inside `decode`) | 0.064702512 | 0.065875509 | 0.189712 |
+| `frontend` | 0.009024566 | 0.009156876 | 0.026370 |
+| `decode_step_host` (inside `decode`) | 0.006302010 | 0.006512680 | 0.018756 |
+| `decode_prefix` (inside `decode`) | 0.005314188 | 0.005837766 | 0.016812 |
+| `decode_cache` (inside `decode`) | 0.000196912 | 0.000317971 | 0.000916 |
+| `window_audio` | 0.000092995 | 0.000095280 | 0.000274 |
+| `segments` | 0.000020078 | 0.000021631 | 0.000062 |
+| `silence_map` | 0.000011652 | 0.000012854 | 0.000037 |
+| `windowing` | 0.000008776 | 0.000009037 | 0.000026 |
+| `call_setup` | 0.000008045 | 0.000008466 | 0.000024 |
+
+The thirteen stages nest: `decode`'s four children sit inside it, so a flat list of shares sums above 1; read the tree, not the flat list.
+
+### The verdict under the acceptance rule
+
+The acceptance rule judges the long-form path by its same-session ratio to
+the standard on each committed voice fixture: it meets the standard's speed
+when every ratio is at or below 1.0, and faster than real time (RTF under
+1.0) is the floor. All three real-time factors are far under 1.0, so the
+floor is met. Of the three ratios:
+
+- **At or below 1.0:** the six-second window cut — 0.996124611 by medians and
+  0.953789117 by minima (0.39 % faster by medians, 4.62 % faster by minima).
+- **Above 1.0:** the human clip — 1.523527412 by medians and 1.506111639 by
+  minima (52.35 % slower by medians, 50.61 % slower by minima), with 0.322 s
+  remaining to parity by medians; and the synthesized passage — 1.278613346 by
+  medians and 1.211984151 by minima (27.86 % slower by medians, 21.20 % slower
+  by minima), with 0.187 s remaining to parity by medians.
+
+Not every committed fixture's ratio is at or below 1.0, so the long-form
+path does not meet the standard's speed across the three fixtures: one
+fixture is at or below 1.0 and two are above it. The lane ends after this
+one re-measure whatever the ratio is; nothing here waits for parity, queues
+an item from the beyond-stock list, or decides a gate's token.
+
+### The stock levers and what lies beyond them
+
+The three levers the line has now measured — the autotune, the parse-once
+tokenizer and the detector's whole-recording framing — each carry their
+measured figure from the record; what remains beyond the stock levers
+follows, each entry with the number that sizes it. Every percentage below
+is computed from the unrounded figures in one step.
+
+**The autotune (stock lever, measured on the pre-fix build).** In the
+2026-12-13 breakdown section, the autotune-on sessions moved the median
+ratio from 1.436318 to 1.348612 on the human clip (−0.087706, −6.11 % of
+the autotune-off ratio), from 1.217069 to 1.144630 on the passage
+(−0.072439, −5.95 %) and from 1.079322 to 0.996942 on the window cut
+(−0.082380, −7.63 %), after bounded pre-tunes of 88.0, 55.3 and 14.4 s.
+On the final engine with both fixes the autotune-on line is not measured:
+every fix-stage session ran autotune off. Its numerics on this line were
+never judged, and the pre-tunes ran outside the quiet predicate
+(`quiet: false`); adopting autotune on is not decided here and would be a
+change to the measured default posture, not a stage of this lane.
+
+**The parse-once tokenizer (measured).** Between the tokenizer stage's base
+and fixed breakdown passes, the `call_setup` median fell from 0.018248711 s
+(share 0.019363) to 0.000009287 s (0.000010) on the human clip, from
+0.016510267 s (share 0.020146) to 0.000008977 s (0.000010) on the passage, and
+from 0.019052748 s (share 0.052770) to 0.000008466 s (0.000024) on the window
+cut — reductions of 0.018239424, 0.016501290 and 0.019044282 s a call (−99.95
+%, −99.95 % and −99.96 %). In the final engine `call_setup` is the prefix and
+the length-bound check alone: 8.466–9.287 µs a call at the median across the
+three fixtures, 0.000010, 0.000010 and 0.000024 of the instrumented totals
+(0.000992, 0.001046 and 0.002408 % of the uninstrumented medians, arithmetic).
+
+**The detector's whole-recording framing (measured).** In the final engine's
+three fixed sessions the `detector` span's median is 0.508000643 s (share
+0.532269) on the human clip, 0.407756445 s (share 0.473797) on the passage and
+0.090064559 s (share 0.259372) on the window cut. Arithmetic over the padded
+frame counts (777, 674 and 188 at the 512-sample stride): 0.508000643 / 777 =
+0.653797 ms a frame, 0.407756445 / 674 = 0.604980 ms a frame and 0.090064559 /
+188 = 0.479067 ms a frame, against 0.434606 / 777 = 0.559338, 0.381433 / 674 =
+0.565924 and 0.108359 / 188 = 0.576378 ms a frame in the pre-fix breakdown.
+The per-frame device round trip is gone — one upload and one readback per
+recording — and the residual cost is the 777, 674 and 188 on-device recurrent
+steps themselves. Batching the frames as parallel rows is ruled out because
+the rows would share one carried state and change the probabilities; on the
+human clip and the passage the span read higher after the fix than in the
+pre-fix breakdown while on the window cut it read lower, and nothing here
+assigns that difference a cause. Scoring on the processor, as the reference
+does, or a hand-written recurrent kernel is beyond the stock levers and is not
+measured.
+
+**Beyond the stock levers.** Not built here; each entry carries the number
+that sizes it, measured in the final engine's fixed sessions or labelled
+arithmetic with its inputs named.
+
+- A kernel written by hand, fusing the decode step. Measured
+  `decode_step_device` medians: 0.240890454 s (share 0.252398) of the human
+  clip, 0.241317706 s (0.280402) of the passage and 0.065875509 s (0.189712)
+  of the window cut. Labelled arithmetic on those medians and the generated
+  ids (87, 87 and 25): 2.768856, 2.773767 and 2.635020 ms an id; at the
+  record's 132.0 kernel dispatches a forward, 20.976180, 21.013384 and
+  19.962275 µs a dispatch. A step fused into a handful of dispatches is the
+  hand-written kernel this share sizes.
+- An on-device logits filter and selection — a mechanism the pins do not
+  carry: the suppression lists, the timestamp rules and the argmax run on the
+  host over the read-back logits, with one device-to-host readback and two
+  host-to-device uploads a step. Measured `decode_step_host` medians:
+  0.022633139 s (share 0.023714) of the human clip, 0.024342959 s (0.028286)
+  of the passage and 0.006512680 s (0.018756) of the window cut — 0.260151,
+  0.279804 and 0.260507 ms an id (arithmetic over 87, 87 and 25 ids).
+- Graph capture and replay, banned on this device. It targets the same launch
+  path as the hand-written kernel — 132.0 dispatches a forward, 2.768856 ms an
+  id on the human clip by the arithmetic above — and no figure for it on this
+  line is measured.
+- Batch decoding across windows, a mechanism the line does not carry: every
+  window pays the window-independent frontend and encoder again. Measured
+  per-window overhead in the final engine: the window cut's frontend
+  0.009156876 s plus encoder 0.165777219 s is **0.174934095 s a window**; the
+  passage reads 0.009327188 + 0.170714033 = 0.180041221 s; the human clip
+  reads 0.009369494 + 0.164178418 = 0.173547912 s, its encoder −0.001598801 s
+  (−0.96 %) against the six-second cut and its frontend +0.000212618 s (+2.32
+  %). A recording cut into W windows pays that fixed part W times and a pass
+  that encodes the windows together pays it once: the fixed cost beyond the
+  first window is **(W − 1) × 0.174934095 s** — labelled arithmetic on the
+  measured per-window overhead, the multiplication itself not measured.
+
+### The quiet window and the co-tenants
+
+All three fixed sessions ran the landed gate, and each of their 33 snapshot
+rows carries `agent_sandbox_cpu` beside an empty `co_tenant_cpu_violations`;
+the 30 timed rows carry a snapshot of their own with the same property, and
+every one reads `quiet: true` and `co_tenants_quiet: true`. GPU-device-holding
+tenants other than the arm's own read 0.00–5.82 % CPU across the three
+sessions (the whisper server's container and the speech-service container
+included); agent sandboxes read 0.00–207.56 % CPU and are recorded, never
+gated. Host `MemAvailable` ranged 86.65–97.91 GiB across the three sessions,
+above the 40 GiB floor throughout. `gpu_busy_percent` read 100 in every
+snapshot except one of the passage's fixed session, which read 96 — a
+resident ROCm context holds it at its maximum; recorded, never gated. The
+prelaunch idle pairs read 0/0 before every session. Nothing live was
+stopped, restarted or reconfigured, and no model was unloaded.
+
+**Peaks.** The watchdog inside every timed bracket sampled at 1.0 s — the
+`docker stats` fallback, because neither service container's host PID
+resolves where the runner ran. All thirty timed calls' `watchdog_peak` cells
+read RSS 0 B, GTT delta 0 B and system-memory fraction null: not measured,
+never a small peak. Each service ran under a 12 GiB cgroup with no swap
+(`Memory=MemorySwap=12884901888` read back on the running containers of
+every session).
+
+### Not measured (long-form re-measure)
+
+- Process RSS and GTT peaks at a finer granularity than the watchdog's 1.0 s
+  sample: the zero and null cells above are not measured, never a small peak.
+- The baseline arms' generated-token counts: the reply carries segment records
+  only.
+- The autotune-on line on the final engine with both fixes: every fix-stage
+  session ran autotune off, and the pre-fix pre-tunes ran `quiet: false`.
+- The multiplication of the per-window overhead across windows: every
+  committed fixture yields one window, and no constructed multi-window
+  recording is measured.
+- The host-to-device crossings inside the fixed `score_recording`: not
+  host-observable on this backend, and no figure for them is written.
+- The human clip's and the passage's waveform bytes: neither carries a
+  committed `waveform_f32.npy`, so no byte-for-byte assertion applies; their
+  decoded waveform sha256s are recorded above.
+- Token identity between the arms: the decoders differ, and no identity is
+  claimed.
+
+### Deviations (long-form re-measure)
+
+- One session per fixture rather than one session for the whole re-measure:
+  the tokenizer stage's fixed sessions already measured the final engine, both
+  fix stages in it, each against a standard measured in the same session, so a
+  further device session would measure the same engine on the same fixtures
+  again and adds nothing. The human clip's fixed session ran at
+  23:38:33Z–23:39:58Z on 2026-12-13 UTC and the passage's and window cut's at
+  02:08:31Z–02:10:10Z and 02:25:31Z–02:26:47Z on 2026-12-14 UTC.
+- Within each fixture the candidate and the standard ran interleaved in one
+  session, while the stage's base build ran in its own preceding session (the
+  stated alternative to a three-arm session). Session drift between the base
+  and fixed sessions' medians, computed from the two sessions' figures: human
+  clip (+1.76 % candidate, +0.02 % standard), passage (+3.75 % candidate,
+  +1.17 % standard) and window cut (−3.11 % candidate, −4.20 % standard).
+- The watcher inside every timed bracket was the `docker stats` fallback at a
+  1.0 s interval, because neither service container's host PID resolves where
+  the runner ran; these absolute factors are comparable only with figures
+  taken under the same watcher.
+- The human clip's first attempt and the passage's first attempt stopped on
+  device faults (GPU hangs) and are not sources here; the passage's figures
+  are attempt 2's (`run-1797214067-42655`). On this device the GPU firmware
+  scheduler stops answering mid-call under this workload at a low, bursty rate
+  whatever the build (five reproductions on 2026-12-14, the base build
+  included); no recovery action was attempted from any run, and no completed
+  session of this re-measure printed a stop reason line or was repeated.
