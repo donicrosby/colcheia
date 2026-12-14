@@ -305,16 +305,18 @@ re-measure.
 
 ## 7. The close-out — host
 
-- [ ] Sweep the unbuilt-proof markers, validate, run the commit-time checks and
+- [x] Sweep the unbuilt-proof markers, validate, run the commit-time checks and
   archive through the CLI. Every preceding item clears its own markers; this
   item verifies none remains on any proof line, runs the store gate and the
   commit-time checks, archives the change
   (with the CLI release `scripts/openspec-validate.sh` pins, in the form `npx -y @fission-ai/openspec@RELEASE archive long-form-line-performance --yes` with RELEASE that release, its result read with `--json`),
   and re-runs the store gate on the archived store. The sweep is written with a
   character-class space so its own text does not match it. Gate:
-  `git grep -n -i -E 'planned; not[ ]built' HEAD -- openspec/specs 'openspec/changes/*/specs' 'openspec/changes/archive/*/specs'`
+  `git grep -n -i -E 'planned; not[ ]built' HEAD -- openspec/specs openspec/changes/*/specs openspec/changes/archive/*/specs`
   prints nothing (no proof line holds the marker, in any wording);
   `bash scripts/openspec-validate.sh` prints `openspec: OK`;
   `uvx --from pre-commit pre-commit run --all-files` passes;
   `git ls-tree -d --name-only HEAD openspec/changes/` prints
-  `openspec/changes/archive` and nothing else (the change is archived).
+  `openspec/changes/archive`, and `openspec/changes/measurement-automation-to-host-tooling`
+  while that change is open, and nothing else (this change is archived; the
+  automation exit's host half archives after it).
