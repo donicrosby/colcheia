@@ -121,7 +121,7 @@ and batch invariance.
 - Proved by: the `deterministic && …` pass expression in `property` (`crates/colcheia-whisper/src/bin/conform.rs`)
 
 ### Requirement: Device runs execute under the memory probe
-Each device run SHALL execute under `scripts/whisper_memory_probe.py` inside a
+Each device run SHALL execute under the external memory probe in the measurement host's own tooling inside a
 throwaway container with a memory limit and no swap. The probe SHALL sample the
 process tree's RSS, the GTT delta against its start and the host
 `MemAvailable` every 0.25 s and record every sample and a summary as JSONL
@@ -129,23 +129,11 @@ under `/tmp`, never committed.
 
 #### Scenario: The guarded runs stayed inside their budgets
 - **WHEN** the golden, frontend and property runs executed with the 12 GiB
-  limit and the 3 GiB / 6 GiB budgets
+  limit
 - **THEN** they peaked at 1.70–1.79 GB RSS and 1.56–1.80 GB GTT delta and
   completed; the frontend at 0.46 GB / 0.29 GB
 - Proved by: the run table in `crates/colcheia-whisper/results/conformance.md`,
   "Memory and run evidence"
-
-### Requirement: The probe aborts a run that breaches its budgets
-The probe SHALL abort the run with SIGTERM and exit code 124 when the RSS
-exceeds its budget (default 3 GiB), the GTT delta exceeds 6 GiB or
-`MemAvailable` falls below 40 GiB. The GTT counter is box-wide, so a
-co-tenant's own swing can abort a run that is nowhere near its budget.
-
-#### Scenario: A budget breach aborts the run
-- **WHEN** a single batch-16 forward ran under the 6 GiB GTT-delta budget, and
-  again with the limit raised to 18 GB
-- **THEN** the probe aborted at a GTT delta of 6.875 GB and again at 18.758 GB
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Peaks" (two probe runs, each recording its abort point and its budget; the raw probe records are not published)
 
 ### Requirement: Host and device tests are isolated per process
 The checkpoint-dependent tests SHALL be split so that no two share a process:
