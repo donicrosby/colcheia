@@ -83,12 +83,12 @@ userspace versions.
 #### Scenario: Three arms in one session
 - **WHEN** a fix stage measures
 - **THEN** the base build, the fixed build and the standard run in one session and the record states the before and after ratios against the standard
-- Proved by: the fix stage's dated record section (record: `crates/colcheia-whisper/results/rtf.md`, "The detector scores the whole recording in one upload (2026-12-13)")
+- Proved by: the fix stage's dated record section (record: `crates/colcheia-whisper/results/rtf.md`, "The detector scores the whole recording in one upload (2026-12-13)"); and the tokenizer stage's dated record section (same record, "The tokenizer is parsed once per process (2026-12-14)")
 
 #### Scenario: After every fix the outputs are unchanged
 - **WHEN** a fix lands
 - **THEN** each fixture's ids, segments, texts and restored times equal what the path returned before it under its oracles
-- Proved by: the fix stage's conformance guard (record: `crates/colcheia-whisper/results/rtf.md`, "The detector scores the whole recording in one upload (2026-12-13)")
+- Proved by: the fix stage's conformance guard (record: `crates/colcheia-whisper/results/rtf.md`, "The detector scores the whole recording in one upload (2026-12-13)"); and the tokenizer stage's conformance guard (record: `crates/colcheia-whisper/results/rtf.md`, "The tokenizer is parsed once per process (2026-12-14)")
 
 ### Requirement: A long-form speed record states what remains to parity and lists what lies beyond the stock levers
 
