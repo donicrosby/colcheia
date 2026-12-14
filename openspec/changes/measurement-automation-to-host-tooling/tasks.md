@@ -6,9 +6,17 @@ at your tip with `HEAD` in the base's place), or the text a record must carry fo
 a device item — a device run is never itself a gate. The destination of every
 move is the colcheia skill's own `scripts/measure/` directory, outside every
 repository; its literal path on the machine is the skill's own and is never
-written into this repository. No item adds a script to the repository. No item
-that moves, removes or edits a repository path runs before the long-form
-performance change's remaining stages have landed on `main` — the order the
+written into this repository. No item adds a script to the repository. The
+host half — items 1.1, 1.2, 2.1, 3.1, 4.1 and 4.2, each gated by a host command
+and touching no device — lands while the long-form performance change's
+remaining measurement stages are suspended: the condition is that the
+long-form change's `tasks.md` on `main` carries its device stages unticked, a
+suspension the design records with its date and what hung. No item that moves,
+removes or edits a repository path runs while those stages are pending and able
+to run. The device item (5.1) and the close-out (6.1) keep their order — the
+device session after the long-form change's remaining stages have landed, so it
+does not race them on the one accelerator, and the archive after the long-form
+change's, so its added requirements are in the store first — the order the
 design's "The order against the long-form performance change" section states.
 
 ## 1. The measurement automation leaves the repository
