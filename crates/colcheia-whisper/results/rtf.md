@@ -3097,3 +3097,82 @@ every session).
   whatever the build (five reproductions on 2026-12-14, the base build
   included); no recovery action was attempted from any run, and no completed
   session of this re-measure printed a stop reason line or was repeated.
+
+## Automation exit proof: long-form measurement from the moved runner (`librispeech-scarlet-letter`, 2026-12-14)
+
+This section is the automation's exit proof: moving the measurement runner, ready probe and baseline server into the `colcheia` skill's `scripts/measure/` directory, outside every repository, and adapting them to take the engine checkout and tooling directory from environment variables left the long-form measurement working end to end. The run used the skill's `scripts/measure/rtf/run_rtf_measurement.py` (sha256 `6581ea91a281d443f3f52c750dd8f2d2ba7390a9f684c9877e86cd31c06d6b49`, matching that directory's `README.md` as-adapted row), after the repository's own copy was removed in `99be1510828aa4fc2502bfc60ea59d8e994ad1cb`. The tooling directory was supplied through `WHISPER_TOOLING_HOST` and mounted read-only at `/tooling` by the runner; the engine checkout root was supplied through `WHISPER_REPO_HOST` (read by the candidate from `/workspace` and mounted into the baseline container); and the crate's README runner invocation was run with `run_rtf_measurement.py --line long-form --fixture librispeech-scarlet-letter`.
+
+### Identity
+
+- **Run id:** `run-1797288197-22665` (2026-12-14 22:43:05 UTC to 22:45:55 UTC), launched from the worktree on the quiet window recorded below.
+- **Candidate image:** `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697` (resolved from `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main`).
+- **Candidate binary:** kept release `whisper-rtf` (autotune off), sha256 `751d37875b497e8b589eccf894f5ab92d985e0df89990a79998b367136777c98`, built 2026-12-13 21:14:30 UTC with the tokenizer fix.
+- **Candidate userspace:** PyTorch `2.10.0+rocm7.13.0a20260513` (`torch.version.hip` `7.13.26183`); loader-path `libamdhip64.so.7.13.99004-3309c6114a` read in a CPU-only container without a device before the session; runtime-reported userspace `7.13.99004`.
+- **Baseline image:** `ghcr.io/donicrosby/speakeasy:rocm@sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e` (the baseline's own tag resolved to this digest).
+- **Baseline userspace:** CTranslate2 `4.8.2`, faster-whisper `1.2.1`, PyTorch `2.14.0+rocm10.1.0`, HIP `7.16.26385`, checkpoint snapshot `0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf`, `vad_filter=true`.
+- **Fixture:** `librispeech-scarlet-letter`, 24.85 s (397,600 samples at 16 kHz), waveform file sha256 `9fafbf7b5b19e4b4b1737db6f1cfa39b7bc1499c9bf150b330a0f988c082fd39` (raw float32 payload sha256 `385b7e864d55662632a089328df6cf78b8b1b79607f957187ceb4a9e3c8b40c1`, matching both arms' ready metadata).
+- **Detector weights:** sha256 `4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2`, mounted read-only.
+- **Protocol:** the runner's own, unchanged — 10 warm-ups per arm, 5 interleaved timed repetitions, a co-tenant snapshot before every repetition and before the instrumented breakdown pass, the runner's memory watchdog on every call in both arms, then one untimed instrumented breakdown pass (`kind: "breakdown"` in the raw record and `breakdown` in the summary). The runner ran as landed, with no edited copy.
+- **Raw records:** `crates/colcheia-whisper/results/raw/rtf-host/run-1797288197-22665.jsonl` (regenerable, git-ignored) with `long-form-timing-summary.json` beside it.
+
+### Whole-clip times (lower is faster)
+
+| Arm | Repetition | Elapsed (s) | Stop reason | Output segment-text sha256 |
+|---|---:|---:|---|---|
+| Baseline (CTranslate2) | 1 | 0.618266142 | — | `1db3065dc8bb…` |
+| Baseline (CTranslate2) | 2 | 0.602939204 | — | `1db3065dc8bb…` |
+| Baseline (CTranslate2) | 3 | 0.608005871 | — | `1db3065dc8bb…` |
+| Baseline (CTranslate2) | 4 | 0.605188107 | — | `1db3065dc8bb…` |
+| Baseline (CTranslate2) | 5 | 0.615065882 | — | `1db3065dc8bb…` |
+| Candidate (`whisper-rtf`) | 1 | 0.931922746 | `eos` | `1db3065dc8bb…` |
+| Candidate (`whisper-rtf`) | 2 | 0.908969265 | `eos` | `1db3065dc8bb…` |
+| Candidate (`whisper-rtf`) | 3 | 2.312580402 | `eos` | `1db3065dc8bb…` |
+| Candidate (`whisper-rtf`) | 4 | 0.903170107 | `eos` | `1db3065dc8bb…` |
+| Candidate (`whisper-rtf`) | 5 | 0.966010644 | `eos` | `1db3065dc8bb…` |
+
+| Arm | Minimum (s) | Median (s) | RTF (min) | RTF (median) | Ratio vs baseline (median / min) |
+|---|---:|---:|---:|---:|---:|
+| Baseline (CTranslate2) | 0.602939204 | 0.608005871 | 0.024263 | 0.024467 | 1.000000 |
+| Candidate (`whisper-rtf`) | 0.903170107 | 0.931922746 | 0.036345 | 0.037502 | 1.532753 / 1.497946 |
+
+RTF is elapsed seconds divided by the fixture's 24.85 s duration; the ratio is candidate over baseline in the same session on the same GPU. Candidate repetition 3 took 2.312580402 s while its pre-call snapshot was quiet (zero co-tenant CPU violations, `gpu_busy_percent` 100 % from resident ROCm contexts, `pp_dpm_sclk` 2900 MHz) and its output matched every other repetition; it is kept as measured. Both arms' five timed repetitions produced identical segment text (`1db3065dc8bbc58e713d80187f35d285bf75624372c40728c24e52090886492f`, matching the tokenizer-fix record's human clip above); every candidate repetition generated 87 tokens in 1 window with `stop: ["eos"]`, and the breakdown pass recorded 1 window.
+
+### Instrumented breakdown (untimed pass)
+
+Instrumented total: median 0.940045826 s, minimum 0.928766363 s. The `call_setup` span's median is 0.000009288 s (0.0010 % of the instrumented total), confirming the tokenizer fix remains in place. The dominant stage is the Silero voice-activity detector on the CPU (~51.8 % of the instrumented total), followed by the autoregressive decode loop (~29.2 %), the encoder (~18.1 %) and frontend feature extraction (~1.0 %).
+
+| Stage | Median (s) | Minimum (s) | Share of instrumented total |
+|---|---:|---:|---:|
+| `call_setup` | 0.000009288 | 0.000009158 | 0.0010 % |
+| `decode` | 0.274395964 | 0.269844458 | 29.1896 % |
+| `decode_cache` | 0.000298885 | 0.000274288 | 0.0318 % |
+| `decode_prefix` | 0.006368457 | 0.005922945 | 0.6775 % |
+| `decode_step_device` | 0.242784300 | 0.239136686 | 25.8269 % |
+| `decode_step_host` | 0.023112529 | 0.022724438 | 2.4587 % |
+| `detector` | 0.486582772 | 0.480284798 | 51.7616 % |
+| `encoder` | 0.170442993 | 0.167756639 | 18.1313 % |
+| `frontend` | 0.009436752 | 0.009313349 | 1.0039 % |
+| `segments` | 0.000058481 | 0.000058140 | 0.0062 % |
+| `silence_map` | 0.000011231 | 0.000011181 | 0.0012 % |
+| `window_audio` | 0.000230426 | 0.000209756 | 0.0245 % |
+| `windowing` | 0.000010610 | 0.000010009 | 0.0011 % |
+
+### Co-tenant snapshots and memory watchdog
+
+Both services ran under the runner's 12 GiB cgroup with no swap. Because the services' host PIDs are not readable from the worker's command container, the runner used its `docker stats` fallback at a 1 s sampling interval; the process tree's resident memory and GTT growth were recorded on every timed call (the breakdown pass ran under the same watchdog, but its peak is not attached to the breakdown record). A 1 s sampler sees nothing inside a call shorter than 1 s: the zero cells on the nine sub-second calls below mean **not measured**, never a small peak. The one call longer than 1 s (candidate repetition 3, 2.313 s) recorded one sample: 599,051,468 bytes (0.558 GiB) resident, 0 bytes GTT delta, and 28.70 % system memory in use — far below the watchdog's 90 % trip line. Host `MemAvailable` stayed between 84.78 GiB and 87.44 GiB across all 11 snapshots, well above the 40 GiB floor.
+
+The session ran the runner's landed quiet-window gate unchanged. All 11 snapshots (10 timed repetitions plus the breakdown pass) were quiet, with zero co-tenant CPU violations. Every other container holding the GPU device is named below by its role: the image-generation container (0.51–0.86 % CPU), the local model server's container (0.15–0.20 % CPU), the embedding server's container (0.24–0.60 % CPU), the speech server's container (0.11–4.54 % CPU), and the local model server's container-orchestration sidecar (0.00–5.84 % CPU). No resident model was unloaded or touched. `gpu_busy_percent` read 100 in every snapshot because of resident ROCm contexts; it is recorded and never gated on, and `pp_dpm_sclk` was 2895–2900 MHz. Agent sandboxes (containers running the worker's own image) held the device by default and were recorded and excluded from the gate: the runner's `agent_sandbox_cpu` field ranged 0.00–201.01 % across snapshots (0.00–206.23 % in `docker stats`).
+
+| Arm / pass | Repetition | Quiet | `MemAvailable` (GiB) | System mem used | `gpu_busy_percent` | Co-tenant violations | Watchdog RSS (bytes) | Watchdog GTT delta (bytes) | Watchdog system mem fraction | Agent sandbox CPU (max %) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Candidate | 1 | `true` | 86.17 | 29.85 % | 100 | 0 | 0 | 0 | not measured | 197.95 |
+| Baseline | 1 | `true` | 85.78 | 30.16 % | 100 | 0 | 0 | 0 | not measured | 195.31 |
+| Candidate | 2 | `true` | 85.70 | 30.23 % | 100 | 0 | 0 | 0 | not measured | 198.45 |
+| Baseline | 2 | `true` | 86.70 | 29.42 % | 100 | 0 | 0 | 0 | not measured | 132.44 |
+| Candidate | 3 | `true` | 87.25 | 28.96 % | 100 | 0 | 599051468 | 0 | 0.2870 | 114.78 |
+| Baseline | 3 | `true` | 87.44 | 28.81 % | 100 | 0 | 0 | 0 | not measured | 120.99 |
+| Candidate | 4 | `true` | 85.97 | 30.01 % | 100 | 0 | 0 | 0 | not measured | 109.88 |
+| Baseline | 4 | `true` | 87.00 | 29.18 % | 100 | 0 | 0 | 0 | not measured | 120.92 |
+| Candidate | 5 | `true` | 86.43 | 29.63 % | 100 | 0 | 0 | 0 | not measured | 198.73 |
+| Baseline | 5 | `true` | 84.78 | 30.98 % | 100 | 0 | 0 | 0 | not measured | 201.01 |
+| Candidate (breakdown) | — | `true` | 85.53 | 30.37 % | 100 | 0 | not recorded | not recorded | not recorded | 198.25 |
