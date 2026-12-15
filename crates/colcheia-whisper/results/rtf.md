@@ -3333,6 +3333,8 @@ Cost model (fitted across the three fixtures from `untraced.e2e_ms.median` `W_f`
 - Lever option: Cheaper recurrence (3-gate GRU) — expected untimed detector wall 331.134 ms (human clip), 271.601 ms (synthesized passage), 64.061 ms (window cut); human-clip long-form ratio 1.5112× baseline (RTF 0.037357)
 - Lever option: Removing the per-frame copy — expected untimed detector wall 335.086 ms (human clip), 274.933 ms (synthesized passage), 65.004 ms (window cut); human-clip long-form ratio 1.5176× baseline (RTF 0.037517)
 - Lever option: Fused recurrent cell + cheaper recurrence — expected untimed detector wall 225.824 ms (human clip), 180.250 ms (synthesized passage), 38.577 ms (window cut); human-clip long-form ratio 1.3398× baseline (RTF 0.033120)
+- Lever option: Batched convolutional stack and head — expected untimed detector wall 251.675 ms (human clip), 202.594 ms (synthesized passage), 44.903 ms (window cut); human-clip long-form ratio 1.3818× baseline (RTF 0.034160)
+- Lever option: Fused recurrent cell + batched convolutional stack and head — expected untimed detector wall 146.364 ms (human clip), 111.243 ms (synthesized passage), 19.419 ms (window cut); human-clip long-form ratio 1.2104× baseline (RTF 0.029922)
 
 #### Fused recurrent cell (fewer launches per step)
 
@@ -3381,6 +3383,30 @@ Combines the fused cell's launch reduction (`ΔL = L_rec - frames` = `22,534 / 1
 | `librispeech-scarlet-letter-window` | 5,453 | 25.484 | 1.822 | 27.306 | 65.882 → 38.577 | 61.978 → 34.672 |
 
 Human clip long-form: `T' = 0.935916590 - 0.112894 = 0.823023 s`; ratio `0.823023 / 0.614308993 = 1.3398×` baseline; RTF `0.823023 / 24.85 = 0.033120`. Even with the recurrence fused and narrowed, the convolutional stack's 17.00 launches/frame (13,209 / 11,458 / 3,196 launches, holding 26.22 % / 25.37 % / 20.88 % of untimed stage wall time) become the largest remaining per-frame launch source; the summaries' per-stage kernel lists name only the top five kernels per stage, so the convolutional stack's exact non-convolution launch count is `not measured`.
+
+#### Batched convolutional stack and head
+
+Whether the recurrence is left as-is (`30.00` kernels/frame) or fused into one per-frame kernel (`1.00` kernel/frame), the convolutional stack (`17.00` kernels/frame, `13,209 / 11,458 / 3,196` launches) and the head (`7.00` kernels/frame, `5,440 / 4,719 / 1,317` launches) remain the largest per-frame launch source: together `24.00` kernels/frame (`18,649 / 16,177 / 4,513` launches, `39,339` across the three fixtures), holding `147.707 / 117.950 / 19.333 ms` of untimed stage wall time (`41.92 % / 40.90 % / 31.19 %`). Batching both over the whole recording replaces the per-frame launches with `24` one-time launches per fixture (`24 × F + 1 → 24`), so `ΔL = [18,625, 16,153, 4,489]` (`23.97 / 23.97 / 23.88` fewer launches/frame). The head's `8 B/frame` probability/flag transfer (`6,216 / 5,392 / 1,504 B`) moves in one whole-recording transfer instead of `777 / 674 / 188` per-frame transfers, so net copied bytes do not change (`ΔB = 0`). With `ΔG = 0` (`not measured`: whole-recording convolution and head kernels still perform the same arithmetic, and their device duration is unmeasured until built) and `c = 4.673404 µs/launch`, `W' = W − ΔL × c` and `S' = S − ΔL × c` give:
+
+| fixture | ΔL (launches) | ΔL × c (ms) | ΔG (ms) | untimed wall W → W' (ms) | untimed staged S → S' (ms) |
+|---|---|---|---|---|---|
+| human clip | −18,625 | −87.042 | `0` (`not measured`) | 338.717 → 251.675 | 352.393 → 265.351 |
+| passage | −16,153 | −75.490 | `0` (`not measured`) | 278.083 → 202.594 | 288.387 → 212.898 |
+| window cut | −4,489 | −20.979 | `0` (`not measured`) | 65.882 → 44.903 | 61.978 → 40.999 |
+
+Human clip long-form: `T' = 0.935916590 - 0.087042 = 0.848874 s`; ratio `0.848874 / 0.614308993 = 1.3818×` baseline; RTF `0.848874 / 24.85 = 0.034160`. On the window cut, the projected `44.903 ms` stays above that fixture's traced GPU-busy floor (`G = 24.811 ms`, exact `24.810949 ms`).
+
+#### Fused recurrent cell + batched convolutional stack and head
+
+Combines the fused recurrent cell (`ΔL_rec = L_rec − F = [22,534, 19,547, 5,453]`, leaving `1.00` recurrence kernel/frame) with batched whole-recording convolutional stack and head (`ΔL_conv+head = (L_conv + L_head) − 24 = [18,625, 16,153, 4,489]`, leaving `24` one-time launches per fixture). Total `ΔL = [41,159, 35,700, 9,942]` (`52.97 / 52.97 / 52.88` fewer launches/frame), leaving `15.03 / 15.04 / 15.13` kernels/frame (`11,679 / 10,134 / 2,844` launches: `14.00/frame` frontend, norm and output kernels, `1.00/frame` fused recurrence, and `24` one-time convolutional-stack and head launches per fixture), with `ΔB = 0` net copied bytes. With `ΔG = 0` (`not measured`: neither the fused recurrent cell's nor the batched convolution/head kernels' device duration is measured) and `c = 4.673404 µs/launch`, `W' = W − ΔL × c` and `S' = S − ΔL × c` give:
+
+| fixture | ΔL (launches) | ΔL × c (ms) | ΔG (ms) | untimed wall W → W' (ms) | untimed staged S → S' (ms) |
+|---|---|---|---|---|---|
+| human clip | −41,159 | −192.353 | `0` (`not measured`) | 338.717 → 146.364 | 352.393 → 160.041 |
+| passage | −35,700 | −166.841 | `0` (`not measured`) | 278.083 → 111.243 | 288.387 → 121.547 |
+| window cut | −9,942 | −46.463 | `0` (`not measured`) | 65.882 → 19.419 | 61.978 → 15.515 |
+
+Human clip long-form: `T' = 0.935916590 - 0.192353 = 0.743564 s`; ratio `0.743564 / 0.614308993 = 1.2104×` baseline; RTF `0.743564 / 24.85 = 0.029922`. On the window cut, the raw projection `19.419 ms` falls below that fixture's traced GPU-busy floor (`G = 24.811 ms`, exact `24.810949 ms`): the shared-intercept fit (`r = −18.683 ms`) credits removed host launches linearly even as `W'` approaches `G`, so `24.811 ms` is the GPU-busy floor bound on the window cut unless GPU-busy work itself shrinks (`ΔG < 0`, unmeasured) or host time overlaps device execution.
 
 ### Fixture conditions and summary files
 
