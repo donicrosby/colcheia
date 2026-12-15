@@ -488,8 +488,11 @@ mod fused {
 #[cfg(test)]
 mod tests {
     use super::forward;
+    use burn::module::{Module, ModuleMapper, ModuleVisitor, Param};
     use burn::nn::{Initializer, LstmConfig};
     use burn::tensor::{DType, Device, Tensor, TensorData};
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
 
     fn constructed_values(count: usize, seed: u32) -> Vec<f32> {
         (0..count)
@@ -590,6 +593,254 @@ mod tests {
             bits(second_state.hidden),
             bits(burn_second_state.hidden),
             "the second call's hidden state"
+        );
+    }
+
+    const PARITY_BOUND: f64 = 1e-5;
+
+    /// The detector's LSTM parameters, keyed by the gate path beneath `lstm.`.
+    #[derive(Default)]
+    struct LstmParameters {
+        path: Vec<String>,
+        values: BTreeMap<String, (Vec<usize>, TensorData)>,
+    }
+
+    impl ModuleVisitor for LstmParameters {
+        fn enter_module(&mut self, name: &str, container_type: &str) {
+            if !container_type.starts_with("Enum:") {
+                self.path.push(name.to_owned());
+            }
+        }
+
+        fn exit_module(&mut self, _name: &str, container_type: &str) {
+            if !container_type.starts_with("Enum:") {
+                self.path.pop();
+            }
+        }
+
+        fn visit_float<const D: usize>(&mut self, param: &Param<Tensor<D>>) {
+            if self.path.first().map(String::as_str) != Some("lstm") {
+                return;
+            }
+            let key = self.path[1..].join(".");
+            let value = param.val();
+            let shape = value.dims().to_vec();
+            self.values.insert(key, (shape, value.to_data()));
+        }
+    }
+
+    struct LstmParameterLoader {
+        path: Vec<String>,
+        values: BTreeMap<String, (Vec<usize>, TensorData)>,
+        device: Device,
+    }
+
+    impl ModuleMapper for LstmParameterLoader {
+        fn enter_module(&mut self, name: &str, container_type: &str) {
+            if !container_type.starts_with("Enum:") {
+                self.path.push(name.to_owned());
+            }
+        }
+
+        fn exit_module(&mut self, _name: &str, container_type: &str) {
+            if !container_type.starts_with("Enum:") {
+                self.path.pop();
+            }
+        }
+
+        fn map_float<const D: usize>(&mut self, param: Param<Tensor<D>>) -> Param<Tensor<D>> {
+            let key = self.path.join(".");
+            let Some((shape, data)) = self.values.remove(&key) else {
+                return param;
+            };
+            assert_eq!(param.dims().as_slice(), shape.as_slice(), "{key} shape");
+            param.map(|_| Tensor::from_data(data, (&self.device, DType::F32)))
+        }
+    }
+
+    /// Load the detector from a weights file and lift its LSTM out through the
+    /// module's parameter visitor so the test runs the file's real gate weights.
+    fn loaded_lstm(
+        path: &std::path::Path,
+        device: &Device,
+        file: crate::WeightsFile,
+    ) -> burn::nn::Lstm {
+        let config = crate::DetectorConfig::for_file(file);
+        let (network, _) = crate::loader::load_network(path, device, &config)
+            .unwrap_or_else(|error| panic!("load {}: {error}", path.display()));
+        let mut parameters = LstmParameters::default();
+        network.visit(&mut parameters);
+        assert_eq!(
+            parameters.values.len(),
+            16,
+            "the detector's LSTM holds four gates times two transforms times weight and bias"
+        );
+
+        let mut loader = LstmParameterLoader {
+            path: Vec::new(),
+            values: parameters.values,
+            device: device.clone(),
+        };
+        let lstm = LstmConfig::new(128, 128, true)
+            .with_batch_first(false)
+            .init(device)
+            .map(&mut loader);
+        assert!(
+            loader.values.is_empty(),
+            "every LSTM parameter was replaced from the weights file"
+        );
+        lstm
+    }
+
+    fn run_candidate(
+        lstm: &burn::nn::Lstm,
+        input: &Tensor<3>,
+        state: Option<&burn::nn::LstmState<2>>,
+    ) -> (Tensor<3>, burn::nn::LstmState<2>) {
+        #[cfg(feature = "rocm")]
+        {
+            super::fused::forward(lstm, input, state)
+                .expect("F32 tensors on the HIP runtime must take the fused step")
+        }
+        #[cfg(not(feature = "rocm"))]
+        {
+            super::forward(lstm, input.clone(), state.cloned())
+        }
+    }
+
+    fn flat<const D: usize>(tensor: Tensor<D>) -> Vec<f32> {
+        tensor
+            .into_data()
+            .try_to_vec::<f32>()
+            .expect("an F32 tensor")
+    }
+
+    fn max_abs_diff(actual: &[f32], reference: &[f32]) -> f64 {
+        assert_eq!(
+            actual.len(),
+            reference.len(),
+            "compared tensors have equal length"
+        );
+        actual
+            .iter()
+            .zip(reference)
+            .map(|(actual, reference)| {
+                let diff = (*actual as f64 - *reference as f64).abs();
+                assert!(
+                    diff.is_finite(),
+                    "non-finite parity value: actual {actual}, reference {reference}"
+                );
+                diff
+            })
+            .fold(0.0, f64::max)
+    }
+
+    fn joined(output: Tensor<3>, state: burn::nn::LstmState<2>) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+        (flat(output), flat(state.cell), flat(state.hidden))
+    }
+
+    #[test]
+    fn the_fused_cell_matches_burn_s_step_within_bound() {
+        #[cfg(feature = "rocm")]
+        let device = Device::rocm(0);
+        #[cfg(not(feature = "rocm"))]
+        let device = Device::flex();
+
+        let mut executed = 0usize;
+        for (file, label, variable) in [
+            (
+                crate::WeightsFile::ReleaseSafetensors,
+                "release-safetensors",
+                "VOICE_ACTIVITY_RELEASE_WEIGHTS",
+            ),
+            (
+                crate::WeightsFile::BaselineOnnx,
+                "baseline-onnx",
+                "VOICE_ACTIVITY_BASELINE_WEIGHTS",
+            ),
+        ] {
+            let Some(path) = std::env::var_os(variable).map(PathBuf::from) else {
+                println!(
+                    "skipping the_fused_cell_matches_burn_s_step_within_bound ({label}): set {variable} to the weights file"
+                );
+                continue;
+            };
+            let lstm = loaded_lstm(&path, &device, file);
+            let cases = [
+                (
+                    "zero-state",
+                    constructed_input(7, 2, 128, 17, &device),
+                    None,
+                ),
+                (
+                    "carried-state",
+                    constructed_input(9, 2, 128, 23, &device).mul_scalar(8.0),
+                    Some(burn::nn::LstmState::new(
+                        constructed_input(1, 2, 128, 29, &device)
+                            .squeeze_dim::<2>(0)
+                            .mul_scalar(4.0),
+                        constructed_input(1, 2, 128, 31, &device)
+                            .squeeze_dim::<2>(0)
+                            .mul_scalar(2.0),
+                    )),
+                ),
+                (
+                    "single-frame-carried-state",
+                    constructed_input(1, 1, 128, 37, &device).mul_scalar(4.0),
+                    Some(burn::nn::LstmState::new(
+                        Tensor::zeros([1, 128], (&device, DType::F32)),
+                        Tensor::zeros([1, 128], (&device, DType::F32)),
+                    )),
+                ),
+            ];
+
+            let mut file_max_per_step = 0.0f64;
+            let mut file_max_burn = 0.0f64;
+            for (case, input, state) in cases {
+                let (candidate_output, candidate_state) =
+                    run_candidate(&lstm, &input, state.as_ref());
+                let (step_output, step_state) =
+                    super::forward_per_step(&lstm, input.clone(), state.clone());
+                let (burn_output, burn_state) = lstm.forward(input, state);
+
+                let (candidate_out, candidate_cell, candidate_hidden) =
+                    joined(candidate_output, candidate_state);
+                let (step_out, step_cell, step_hidden) = joined(step_output, step_state);
+                let (burn_out, burn_cell, burn_hidden) = joined(burn_output, burn_state);
+
+                let per_step = [
+                    max_abs_diff(&candidate_out, &step_out),
+                    max_abs_diff(&candidate_cell, &step_cell),
+                    max_abs_diff(&candidate_hidden, &step_hidden),
+                ]
+                .into_iter()
+                .fold(0.0, f64::max);
+                let burn_step = [
+                    max_abs_diff(&candidate_out, &burn_out),
+                    max_abs_diff(&candidate_cell, &burn_cell),
+                    max_abs_diff(&candidate_hidden, &burn_hidden),
+                ]
+                .into_iter()
+                .fold(0.0, f64::max);
+
+                assert!(
+                    per_step <= PARITY_BOUND,
+                    "{label} / {case}: fused vs per-step max abs diff {per_step:e} exceeds {PARITY_BOUND:e}"
+                );
+                assert!(
+                    burn_step <= PARITY_BOUND,
+                    "{label} / {case}: fused vs burn LSTM step max abs diff {burn_step:e} exceeds {PARITY_BOUND:e}"
+                );
+                file_max_per_step = file_max_per_step.max(per_step);
+                file_max_burn = file_max_burn.max(burn_step);
+            }
+            executed += 1;
+            println!(
+                "the_fused_cell_matches_burn_s_step_within_bound [{label}]: max_abs_diff vs per-step = {file_max_per_step:.6e}, vs burn LSTM step = {file_max_burn:.6e} (bound {PARITY_BOUND:.1e})"
+            );
+        }
+        println!(
+            "the_fused_cell_matches_burn_s_step_within_bound: {executed} weights files checked"
         );
     }
 }

@@ -34,7 +34,7 @@ The detector's recurrence SHALL launch at most one kernel per layer per frame, a
 #### Scenario: The recurrence launches at most one kernel per layer per frame
 - **WHEN** a recording is scored frame by frame
 - **THEN** the recurrent cell launches at most one kernel per layer per frame
-- Proved by: the fused recurrent cell's host parity test (planned; not built)
+- Proved by: the fused recurrent cell's host parity test (`crates/colcheia-voice-activity/src/recurrent.rs`, `the_fused_cell_matches_burn_s_step_within_bound`)
 - Proved by: the device re-measure's per-fixture launches-per-frame record (planned; not built)
 
 #### Scenario: The convolutional stack's launch count is independent of the frame count
@@ -52,4 +52,4 @@ The detector SHALL load its weights and compute its probabilities in F32 on a de
 #### Scenario: An F16-configured device scores as the default device does
 - **WHEN** the detector is constructed on a device whose default float dtype was set to F16 before any tensor of the detector's existed
 - **THEN** its weights load, its parameters are F32, and its per-frame probabilities equal the default-configured device's bit for bit on both committed inputs
-- Proved by: the host tests `the_fused_cell_matches_burn_s_step_within_bound` (the fused recurrent step equals burn's own step within the stated max-abs-diff bound) (planned; not built), `the_default_device_probabilities_are_recorded` (the default-configured device's arrays) and `the_detector_is_the_same_on_a_device_configured_for_f16` (the F16-configured device's arrays equal the default device's bit for bit); the device proof is the conformance record's "Detector on an F16-configured device" subsection (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")
+- Proved by: the host tests `the_fused_cell_matches_burn_s_step_within_bound` (the fused recurrent step equals burn's own step within the stated max-abs-diff bound, `crates/colcheia-voice-activity/src/recurrent.rs`), `the_default_device_probabilities_are_recorded` (the default-configured device's arrays) and `the_detector_is_the_same_on_a_device_configured_for_f16` (the F16-configured device's arrays equal the default device's bit for bit); the device proof is the conformance record's "Detector on an F16-configured device" subsection (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")
