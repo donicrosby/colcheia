@@ -3229,7 +3229,7 @@ The untimed sub-stage passes insert a CubeCL `client.sync()` stream barrier at e
 - Untimed `score_recording`: min 335.072 ms, median 338.717 ms (0.436 ms/frame).
 - Untimed stage-split total: min 349.825 ms, median 352.393 ms (median of per-pass stage sums 352.243 ms; sum of stage medians 352.378 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
 - Traced `score_recording` span (structure only): 812.508 ms; kernel-time sum 105.942 ms.
-- Memory (untimed run): host watchdog (1.0 s interval) peak container RSS 189.60 MiB, peak host memory used 13.32 %; in-container probe (0.25 s interval) peak process-tree RSS 341.21 MiB, peak GTT delta 162.59 MiB. Traced run (host watchdog 1.0 s / probe 0.25 s): peak container RSS 531.90 MiB / probe RSS 685.71 MiB.
+- Memory (untimed run): host watchdog (achieved sample_interval_seconds 1.438 s in results/detector-profile-2026-12-15/librispeech-scarlet-letter.json, qualifying the untimed peaks) peak container RSS 189.60 MiB, peak host memory used 13.32 %; in-container probe (0.25 s interval) peak process-tree RSS 341.21 MiB, peak GTT delta 162.59 MiB. Traced run (host watchdog achieved sample_interval_seconds 0.01 s in the same summary, qualifying the traced peaks; probe 0.25 s): peak container RSS 531.90 MiB / probe RSS 685.71 MiB.
 
 | stage | min (ms) | median (ms) | share of staged median | kernels in traced stage pass | kernel time (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -3262,7 +3262,7 @@ Copy log (librispeech-scarlet-letter): 780 HIP copy calls moving 1796936 bytes t
 - Untimed `score_recording`: min 273.182 ms, median 278.083 ms (0.413 ms/frame).
 - Untimed stage-split total: min 286.764 ms, median 288.387 ms (median of per-pass stage sums 288.254 ms; sum of stage medians 288.025 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
 - Traced `score_recording` span (structure only): 785.715 ms; kernel-time sum 90.740 ms.
-- Memory (untimed run): host watchdog (1.0 s interval) peak container RSS 189.30 MiB, peak host memory used 13.12 %; in-container probe (0.25 s interval) peak process-tree RSS 340.81 MiB, peak GTT delta 160.59 MiB. Traced run (host watchdog 1.0 s / probe 0.25 s): peak container RSS 485.60 MiB / probe RSS 657.09 MiB.
+- Memory (untimed run): host watchdog (achieved sample_interval_seconds 0.747 s in results/detector-profile-2026-12-15/kokoro-pride-and-prejudice.json, qualifying the untimed peaks) peak container RSS 189.30 MiB, peak host memory used 13.12 %; in-container probe (0.25 s interval) peak process-tree RSS 340.81 MiB, peak GTT delta 160.59 MiB. Traced run (host watchdog achieved sample_interval_seconds 0.01 s in the same summary, qualifying the traced peaks; probe 0.25 s): peak container RSS 485.60 MiB / probe RSS 657.09 MiB.
 
 | stage | min (ms) | median (ms) | share of staged median | kernels in traced stage pass | kernel time (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -3295,7 +3295,7 @@ Copy log (kokoro-pride-and-prejudice): 677 HIP copy calls moving 1558800 bytes t
 - Untimed `score_recording`: min 64.159 ms, median 65.882 ms (0.350 ms/frame).
 - Untimed stage-split total: min 60.975 ms, median 61.978 ms (median of per-pass stage sums 61.936 ms; sum of stage medians 61.750 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
 - Traced `score_recording` span (structure only): 222.361 ms; kernel-time sum 24.811 ms.
-- Memory (untimed run): host watchdog (1.0 s interval) peak container RSS 185.20 MiB, peak host memory used 13.28 %; in-container probe (0.25 s interval) peak process-tree RSS 335.47 MiB, peak GTT delta 160.59 MiB. Traced run (host watchdog 1.0 s / probe 0.25 s): peak container RSS 286.70 MiB / probe RSS 466.15 MiB.
+- Memory (untimed run): host watchdog (achieved sample_interval_seconds 0.183 s in results/detector-profile-2026-12-15/librispeech-scarlet-letter-window.json, qualifying the untimed peaks) peak container RSS 185.20 MiB, peak host memory used 13.28 %; in-container probe (0.25 s interval) peak process-tree RSS 335.47 MiB, peak GTT delta 160.59 MiB. Traced run (host watchdog achieved sample_interval_seconds 0.01 s in the same summary, qualifying the traced peaks; probe 0.25 s): peak container RSS 286.70 MiB / probe RSS 466.15 MiB.
 
 | stage | min (ms) | median (ms) | share of staged median | kernels in traced stage pass | kernel time (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
