@@ -209,9 +209,10 @@ The session runs under section 5 of the archived long-form change's design
 (`openspec/changes/archive/2026-12-14-long-form-line-performance/design.md`),
 read whole: one container with the GPU at a time, nothing live touched; the
 quiet-window predicate and the memory watchdog as the harness runs them (the
-watchdog is the crate's process-tree probe,
-`crates/colcheia-whisper/scripts/whisper_memory_probe.py`, its interval stated
-beside every peak); autotune off (`--no-default-features`); co-tenant state
+watchdog is the measurement tooling's process-tree memory probe, run as the
+container's entry point around the session — the crate README's "Running on
+the GPU" names its invocation — its interval stated beside every peak);
+autotune off (`--no-default-features`); co-tenant state
 recorded with every number (`docker stats --no-stream` for the GPU-using
 containers, `mem_info_vram_used`, `mem_info_gtt_used`, `gpu_busy_percent` from
 the amdgpu sysfs directory, and the container's ROCm version); the pinned
