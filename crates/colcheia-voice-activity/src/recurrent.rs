@@ -131,7 +131,9 @@ fn forward_per_step(
 /// pre-activation is `input @ weight + input_bias + hidden @ weight + hidden_bias`
 /// with each weight stored `[d_input, d_output]`; the gate activations are
 /// sigmoid, tanh and tanh; `cell = forget * cell + input * candidate` and
-/// `hidden = output * tanh(cell)`.
+/// `hidden = output * tanh(cell)`. Output unit `unit` therefore reads
+/// `weight[k * weight.stride(0) + unit * weight.stride(1)]` for input
+/// feature `k`.
 ///
 /// VERIFIED (burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
 /// `crates/burn-cubecl/src/kernel/unary_float.rs:212-227`): F32 sigmoid is
@@ -188,18 +190,18 @@ mod fused {
         let mut sum =
             input_bias[unit * input_bias.stride(0)] + hidden_bias[unit * hidden_bias.stride(0)];
         let input_stride = input.stride(2);
-        let weight_row = unit * input_weight.stride(0);
-        let weight_stride = input_weight.stride(1);
+        let weight_col = unit * input_weight.stride(1);
+        let weight_stride = input_weight.stride(0);
         for k in 0..input_size {
             sum += input[input_offset + k * input_stride]
-                * input_weight[weight_row + k * weight_stride];
+                * input_weight[weight_col + k * weight_stride];
         }
         let hidden_stride = hidden_prev.stride(1);
-        let hidden_weight_row = unit * hidden_weight.stride(0);
-        let hidden_weight_stride = hidden_weight.stride(1);
+        let hidden_weight_col = unit * hidden_weight.stride(1);
+        let hidden_weight_stride = hidden_weight.stride(0);
         for k in 0..hidden_size {
             sum += hidden_prev[hidden_offset + k * hidden_stride]
-                * hidden_weight[hidden_weight_row + k * hidden_weight_stride];
+                * hidden_weight[hidden_weight_col + k * hidden_weight_stride];
         }
         sum
     }
