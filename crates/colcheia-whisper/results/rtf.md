@@ -3189,9 +3189,9 @@ JSON summaries under `detector-profile-2026-12-15/`
 
 ### Identity and method
 
-- **Engine commit:** `98abfdf4755ffda29ffaa2ed4460bf4b8f43c83c` (2026-12-14, `feat(voice-activity): read the record's detector from the explicit frame-major path`).
+- **Engine commit:** `98abfdf4755ffda29ffaa2ed4460bf4b8f43c83c` (2026-12-15, `Merge the detector-cost-profiling change: profile the Silero port's per-frame cost on the device with rocprofv3 and the port's own sub-stage timers, attribute it under a rule written before the data, the lever decided from the profile`).
 - **Detector weights:** `silero_vad_v6.onnx` (the baseline asset, F32 compute), sha256 `4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2`.
-- **Image:** `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697` (the candidate row of the crate README's "Running on the GPU"), ROCm userspace `hipconfig --version` `7.13.99004-3309c6114a`.
+- **Image:** `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697` (resolved from `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main`; also pinned as `IMAGE_DIGEST` in `scripts/make_golden.py` and in `results/conformance.md`), ROCm userspace `hipconfig --version` `7.13.99004-3309c6114a`.
 - **Build:** release, `--no-default-features` (autotune off); device default float dtype locked to F16 before any tensor exists, as the engine's long-form loader does; every detector parameter and activation stays F32.
 - **Harness (spike code, never committed):** a detector-only binary outside the repository. It loads the weights through `colcheia-voice-activity`'s public loader, builds a stage-split twin from the loaded network's own parameters by module path, and proves on every pass that its probabilities are bit-for-bit identical to `VoiceActivityDetector::score_recording`. Each stage is bracketed by `std::time::Instant` around a CubeCL `client.sync()` barrier, with ROCTx ranges marking the four stages for the traced pass. The throwaway harness and the reduction script live with this session's host-side evidence and are never committed.
 - **Two builds, never mixed:** absolute timings come from the untraced run (one warm-up pass, then seven interleaved timed passes per fixture, warm-up excluded). Structure — kernel counts, names, durations, HIP API calls and copy bytes — comes from one warm-up plus one traced pass per fixture under `rocprofv3` 1.3.0 (`--hip-trace --kernel-trace --marker-trace --memory-copy-trace --stats`). A traced pass carries tracer overhead and never mixes with untraced figures.
@@ -3227,7 +3227,7 @@ The untimed sub-stage passes insert a CubeCL `client.sync()` stream barrier at e
 #### librispeech-scarlet-letter (human clip, 777 frames, 7 timed passes + 1 warm-up)
 
 - Untimed `score_recording`: min 335.072 ms, median 338.717 ms (0.436 ms/frame).
-- Untimed stage-split total: min 349.825 ms, median 352.393 ms (sum of stage medians 352.243 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
+- Untimed stage-split total: min 349.825 ms, median 352.393 ms (median of per-pass stage sums 352.243 ms; sum of stage medians 352.378 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
 - Traced `score_recording` span (structure only): 812.508 ms; kernel-time sum 105.942 ms.
 - Memory (untimed run): host watchdog (1.0 s interval) peak container RSS 189.60 MiB, peak host memory used 13.32 %; in-container probe (0.25 s interval) peak process-tree RSS 341.21 MiB, peak GTT delta 162.59 MiB. Traced run (host watchdog 1.0 s / probe 0.25 s): peak container RSS 531.90 MiB / probe RSS 685.71 MiB.
 
@@ -3260,7 +3260,7 @@ Copy log (librispeech-scarlet-letter): 780 HIP copy calls moving 1796936 bytes t
 #### kokoro-pride-and-prejudice (synthesized passage, 674 frames, 7 timed passes + 1 warm-up)
 
 - Untimed `score_recording`: min 273.182 ms, median 278.083 ms (0.413 ms/frame).
-- Untimed stage-split total: min 286.764 ms, median 288.387 ms (sum of stage medians 288.254 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
+- Untimed stage-split total: min 286.764 ms, median 288.387 ms (median of per-pass stage sums 288.254 ms; sum of stage medians 288.025 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
 - Traced `score_recording` span (structure only): 785.715 ms; kernel-time sum 90.740 ms.
 - Memory (untimed run): host watchdog (1.0 s interval) peak container RSS 189.30 MiB, peak host memory used 13.12 %; in-container probe (0.25 s interval) peak process-tree RSS 340.81 MiB, peak GTT delta 160.59 MiB. Traced run (host watchdog 1.0 s / probe 0.25 s): peak container RSS 485.60 MiB / probe RSS 657.09 MiB.
 
@@ -3293,7 +3293,7 @@ Copy log (kokoro-pride-and-prejudice): 677 HIP copy calls moving 1558800 bytes t
 #### librispeech-scarlet-letter-window (six-second window cut, 188 frames, 7 timed passes + 1 warm-up)
 
 - Untimed `score_recording`: min 64.159 ms, median 65.882 ms (0.350 ms/frame).
-- Untimed stage-split total: min 60.975 ms, median 61.978 ms (sum of stage medians 61.936 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
+- Untimed stage-split total: min 60.975 ms, median 61.978 ms (median of per-pass stage sums 61.936 ms; sum of stage medians 61.750 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
 - Traced `score_recording` span (structure only): 222.361 ms; kernel-time sum 24.811 ms.
 - Memory (untimed run): host watchdog (1.0 s interval) peak container RSS 185.20 MiB, peak host memory used 13.28 %; in-container probe (0.25 s interval) peak process-tree RSS 335.47 MiB, peak GTT delta 160.59 MiB. Traced run (host watchdog 1.0 s / probe 0.25 s): peak container RSS 286.70 MiB / probe RSS 466.15 MiB.
 
