@@ -26,7 +26,7 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
 
 ## 1. Profile and record
 
-- [ ] 1.1 The device profiling session (cap 7200 s). Build the throwaway
+- [x] 1.1 The device profiling session (cap 7200 s). Build the throwaway
   detector-only harness of design section 2 in the measurement tooling's
   scratch area — spike code, never landed — from an export of the engine
   crates at a commit named by date and subject: the uninstrumented trace

@@ -15,7 +15,7 @@ runs.
 #### Scenario: A profile record exists with the figures for all three fixtures
 - **WHEN** the profiling session completes
 - **THEN** a dated record section under `crates/colcheia-whisper/results/` carries, for each of `librispeech-scarlet-letter`, `kokoro-pride-and-prejudice` and `librispeech-scarlet-letter-window`: the kernel count and names; launches per frame; mean and p50 launch duration; the GPU-busy fraction over the detector's span; HIP API call counts (launches, memcopies) and bytes copied per frame; and the ten largest kernels by total time — beside the sub-stage medians and the session's conditions
-- Proved by: the record's detector cost profile section (planned; not built)
+- Proved by: the record's detector cost profile section (`crates/colcheia-whisper/results/rtf.md`, "Detector cost profile (2026-12-15)", with the committed per-fixture JSON summaries under `crates/colcheia-whisper/results/detector-profile-2026-12-15/`)
 
 #### Scenario: The verdict names its evidence
 - **WHEN** the analysis applies the design's decision rule to the attribution table
