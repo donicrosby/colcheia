@@ -86,10 +86,15 @@ Two builds from the one export:
 - The sub-stage build inserts a device sync at each stage boundary — feature
   extraction, the convolutional stack, the recurrence, the head — and times
   each stage per pass: at least five measured passes after one warm-up, min
-  and median reported (the record's precision rule). The syncs serialize what
-  the production path overlaps, so the sub-stage medians are attribution, not
-  the production wall clock; the trace is the primary evidence, and the record
-  reconciles the two.
+  and median reported (the record's precision rule). It also logs every copy
+  it issues across the host–device boundary — direction, byte count, and the
+  frame it belongs to — because the documented memory-copy trace output
+  carries no size column (VERIFIED: the AMD ROCprofiler-SDK "Application
+  tracing and profiling using rocprofv3" memory-copy fields, read
+  2026-12-15); that copy log is the profile's source for bytes copied per
+  frame. The syncs serialize what the production path overlaps, so the
+  sub-stage medians are attribution, not the production wall clock; the trace
+  is the primary evidence, and the record reconciles the two.
 
 ## 3. The trace and what it yields
 
@@ -116,8 +121,12 @@ Per fixture the reduced trace yields:
 - mean and p50 launch duration (from the dispatch timestamps);
 - GPU-busy fraction over the detector's span — the union of dispatch intervals
   over the traced window, not the sum of durations;
-- HIP API call counts (launches, memcopies) and bytes copied per frame, split
-  by direction (the API and memory-copy traces);
+- HIP API call counts (launches, memcopies) from the API and memory-copy
+  traces, and bytes copied per frame, split by direction, from the
+  instrumented build's copy log — the documented memory-copy CSV carries no
+  size column (VERIFIED: the AMD ROCprofiler-SDK "Application tracing and
+  profiling using rocprofv3" memory-copy fields, read 2026-12-15), so the
+  trace supplies the counts and the copy log the sizes;
 - the ten largest kernels by total time.
 
 Tracer overhead: the 2026-12-08 record measured 7–8% on the decode line; the
@@ -158,16 +167,16 @@ fixed before any trace exists:
   time). The lever it implies: a cheaper recurrence — or the dominant kernel
   the trace names.
 - **copy-bound**: bytes copied per frame grow with recording length (the
-  per-frame bytes on the 777-frame clip exceed those on the 188-frame cut
-  beyond the trace's own rounding). The lever it implies: removing the
-  per-frame copy.
+  per-frame bytes on the 777-frame clip exceed those on the 188-frame cut;
+  the copy log's byte counts are exact, so no tolerance applies). The lever
+  it implies: removing the per-frame copy.
 
 A mixed picture is named as such — the conditions are reported per fixture
 with their figures, and a verdict may carry more than one condition (a
 dispatch-bound span with a compute-heavy recurrence, for instance). The
 analysis writes the verdict and the lever options, each option with its
-expected number from the trace (the launches it would remove, the kernel time
-it would cut, the bytes it would stop moving).
+expected number from the profile's figures (the trace's launches and kernel
+time, the copy log's bytes it would stop moving).
 
 The lever is chosen through a decision recorded before any implementation item
 runs; the decision carries the profile's figures and the option it selects,

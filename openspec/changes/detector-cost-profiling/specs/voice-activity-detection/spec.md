@@ -4,11 +4,13 @@
 
 ### Requirement: The detector's cost is attributed by a device profile on the committed fixtures
 
-The detector's cost SHALL be attributed by a kernel-and-API device profile of
-one detector pass on each committed voice fixture, and the profile SHALL yield
-a verdict under the design's decision rule naming the lever it implies. The
-lever SHALL be chosen through a decision recorded before any implementation
-item runs.
+The detector's cost SHALL be attributed by a device profile of one detector
+pass on each committed voice fixture — a kernel-and-API trace for the
+dispatches and their durations, and an instrumented sub-stage build whose
+copy log records the bytes moved — and the profile SHALL yield a verdict
+under the design's decision rule naming the lever it implies. The lever
+SHALL be chosen through a decision recorded before any implementation item
+runs.
 
 #### Scenario: A profile record exists with the figures for all three fixtures
 - **WHEN** the profiling session completes
@@ -17,7 +19,7 @@ item runs.
 
 #### Scenario: The verdict names its evidence
 - **WHEN** the analysis applies the design's decision rule to the attribution table
-- **THEN** the verdict — dispatch-bound, compute-bound or copy-bound — cites the per-fixture figures that satisfy the rule's conditions, and each lever option carries its expected number from the trace
+- **THEN** the verdict — dispatch-bound, compute-bound or copy-bound — cites the per-fixture figures that satisfy the rule's conditions, and each lever option carries its expected number from the profile's figures
 - Proved by: the record's verdict and lever-option lines (planned; not built)
 
 #### Scenario: The lever decision is recorded before any implementation item runs

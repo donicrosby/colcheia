@@ -43,8 +43,8 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   `linux-tools-7.3.0-1007-oem` is present on the host (`--cap-add PERFMON`,
   the host's `perf` bind-mounted read-only) and is recorded as not run
   otherwise; the optional gdb session runs only on design section 3's
-  trigger. Raw traces are kept with the session's evidence and attached to
-  the completion; the reduced summaries and the attribution table are
+  trigger. Raw traces and copy logs are kept with the session's evidence and
+  attached to the completion; the reduced summaries and the attribution table are
   committed as the dated record section. This item clears the profile-record
   proof's marker. Gate:
   `grep -c '^## Detector cost profile' crates/colcheia-whisper/results/rtf.md`
@@ -89,8 +89,8 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   `Verdict: <dispatch-bound|compute-bound|copy-bound>` (a mixed picture is
   named in the prose beside it, with each condition's figures), and the lever
   options as lines `- Lever option: <name> — expected <number with unit>`,
-  each option's expected number taken from the trace (the launches it would
-  remove, the kernel time it would cut, the bytes it would stop moving). The
+  each option's expected number taken from the profile's figures (the trace's
+  launches and kernel time, the copy log's bytes it would stop moving). The
   verdict and the options are raised as a decision; the decision is recorded
   before any implementation item runs. This item clears the verdict proof's
   marker. Gate:
