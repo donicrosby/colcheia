@@ -25,4 +25,31 @@ runs.
 #### Scenario: The lever decision is recorded before any implementation item runs
 - **WHEN** an implementation item of this change is wired
 - **THEN** a decision selecting the lever is already recorded with the profile's figures, its outcome is written into the record section, and no implementation item runs before it
-- Proved by: the record's lever-decision line and the task list's decision gate (planned; not built)
+- Proved by: the record's lever-decision line and the task list's decision gate
+
+### Requirement: The detector's per-frame dispatch count is bounded
+
+The detector's recurrence SHALL launch at most one kernel per layer per frame, and the convolutional stack's launch count SHALL be independent of the frame count, so that scoring a longer recording does not multiply the per-frame dispatch cost.
+
+#### Scenario: The recurrence launches at most one kernel per layer per frame
+- **WHEN** a recording is scored frame by frame
+- **THEN** the recurrent cell launches at most one kernel per layer per frame
+- Proved by: the fused recurrent cell's host parity test (planned; not built)
+- Proved by: the device re-measure's per-fixture launches-per-frame record (planned; not built)
+
+#### Scenario: The convolutional stack's launch count is independent of the frame count
+- **WHEN** recordings of different frame counts are scored
+- **THEN** the convolutional stack's launch count is the same for both
+- Proved by: the batched stack's host framing test (planned; not built)
+- Proved by: the device re-measure's per-fixture launches-per-frame record (planned; not built)
+
+## MODIFIED Requirements
+
+### Requirement: The detector is independent of the device's default float dtype
+
+The detector SHALL load its weights and compute its probabilities in F32 on a device whatever default float dtype that device is configured with, so that it can share a device configured for another model.
+
+#### Scenario: An F16-configured device scores as the default device does
+- **WHEN** the detector is constructed on a device whose default float dtype was set to F16 before any tensor of the detector's existed
+- **THEN** its weights load, its parameters are F32, and its per-frame probabilities equal the default-configured device's bit for bit on both committed inputs
+- Proved by: the host tests `the_fused_cell_matches_burn_s_step_within_bound` (the fused recurrent step equals burn's own step within the stated max-abs-diff bound) (planned; not built), `the_default_device_probabilities_are_recorded` (the default-configured device's arrays) and `the_detector_is_the_same_on_a_device_configured_for_f16` (the F16-configured device's arrays equal the default device's bit for bit); the device proof is the conformance record's "Detector on an F16-configured device" subsection (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")
