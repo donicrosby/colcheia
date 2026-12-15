@@ -3176,3 +3176,170 @@ The session ran the runner's landed quiet-window gate unchanged. All 11 snapshot
 | Candidate | 5 | `true` | 86.43 | 29.63 % | 100 | 0 | 0 | 0 | not measured | 198.73 |
 | Baseline | 5 | `true` | 84.78 | 30.98 % | 100 | 0 | 0 | 0 | not measured | 201.01 |
 | Candidate (breakdown) | — | `true` | 85.53 | 30.37 % | 100 | 0 | not recorded | not recorded | not recorded | 198.25 |
+
+
+
+## Detector cost profile (2026-12-15)
+
+Attribution of the Silero detector's cost on the three committed voice
+fixtures, measured on the local Strix Halo (`gfx1151`) under the session
+conditions below. Every figure in this section is read from the committed
+JSON summaries under `detector-profile-2026-12-15/`
+(`crates/colcheia-whisper/results/detector-profile-2026-12-15/session.json` and one `<fixture>.json` per fixture).
+
+### Identity and method
+
+- **Engine commit:** `98abfdf4755ffda29ffaa2ed4460bf4b8f43c83c` (2026-12-15, `Merge the detector-cost-profiling change: profile the Silero port's per-frame cost on the device with rocprofv3 and the port's own sub-stage timers, attribute it under a rule written before the data, the lever decided from the profile`).
+- **Detector weights:** `silero_vad_v6.onnx` (the baseline asset, F32 compute), sha256 `4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2`.
+- **Image:** `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697` (resolved from `ghcr.io/beecave-homelab/insanely-fast-whisper-rocm:main`; also pinned as `IMAGE_DIGEST` in `scripts/make_golden.py` and in `results/conformance.md`), ROCm userspace `hipconfig --version` `7.13.99004-3309c6114a`.
+- **Build:** release, `--no-default-features` (autotune off); device default float dtype locked to F16 before any tensor exists, as the engine's long-form loader does; every detector parameter and activation stays F32.
+- **Harness (spike code, never committed):** a detector-only binary outside the repository. It loads the weights through `colcheia-voice-activity`'s public loader, builds a stage-split twin from the loaded network's own parameters by module path, and proves on every pass that its probabilities are bit-for-bit identical to `VoiceActivityDetector::score_recording`. Each stage is bracketed by `std::time::Instant` around a CubeCL `client.sync()` barrier, with ROCTx ranges marking the four stages for the traced pass. The throwaway harness and the reduction script live with this session's host-side evidence and are never committed.
+- **Two builds, never mixed:** absolute timings come from the untraced run (one warm-up pass, then seven interleaved timed passes per fixture, warm-up excluded). Structure — kernel counts, names, durations, HIP API calls and copy bytes — comes from one warm-up plus one traced pass per fixture under `rocprofv3` 1.3.0 (`--hip-trace --kernel-trace --marker-trace --memory-copy-trace --stats`). A traced pass carries tracer overhead and never mixes with untraced figures.
+- **GPU-busy fraction:** sum of GPU kernel durations in the traced `score_recording` pass divided by that pass's ROCTx span; the table also gives the same kernel-time sum divided by the untimed `score_recording` median, which removes the profiler's queue-backpressure inflation.
+- **Flamegraph:** not run: the host lacks the kernel-matched perf (host kernel `7.3.0-1007-oem`; the host's `linux-tools` only carries `7.0.0-48-generic`).
+- **Retained source:** the raw traces and the throwaway harness directory were deleted after the session; the committed JSON summaries under `detector-profile-2026-12-15/` are the retained source of every figure in this section.
+- **Precision rule:** raw nanosecond/millisecond/byte figures are kept in the JSON summaries; every figure here is rounded once from the raw value — three decimals for durations (ms) and kernel times, two decimals for percentages and microsecond launch durations — and no figure is a timing gate.
+
+### Quiet window and co-tenant state
+
+- **Pre-session quiet window (2026-12-15T02:30:58.367880Z):** `MemAvailable` 97.21 GiB (floor 40 GiB); `gpu_busy_percent` read 0 and 0 five seconds apart; no other build or measurement container running.
+- the local model server's container-orchestration sidecar: 0.02 % CPU before the session (gate: <= 10 %).
+- the speech server's container: 0.09 % CPU before the session (gate: <= 10 %).
+- the local model server's container: 0.64 % CPU before the session (gate: <= 10 %).
+- the image-generation container: 0.48 % CPU before the session (gate: <= 10 %).
+- the whisper server's container: 0.12 % CPU before the session (gate: <= 10 %).
+- `gpu_busy_percent` reads 100 while any ROCm context is resident on this APU; it is recorded in every snapshot and never gated on. Per-run snapshots (before and after each container) are in the JSON summaries.
+
+### Attribution table
+
+| fixture | frames | kernels | launches per frame | mean launch (us) | p50 launch (us) | GPU-busy fraction | HIP launches | HIP memcopies | bytes copied per frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| librispeech-scarlet-letter | 777 | 52838 | 68.00 | 2.01 | 1.12 | 0.130 | 52059 | 780 | 2312.66 |
+| kokoro-pride-and-prejudice | 674 | 45834 | 68.00 | 1.98 | 1.11 | 0.115 | 45158 | 677 | 2312.76 |
+| librispeech-scarlet-letter-window | 188 | 12786 | 68.01 | 1.94 | 1.09 | 0.112 | 12596 | 191 | 2314.72 |
+
+Each row's kernel count is the GPU dispatch count of the traced `score_recording` pass; on every fixture it equals the traced stage-split pass's count and the sum of its four stage counts exactly. `GPU-busy fraction` divides the traced pass's GPU kernel-time sum by its traced ROCTx span; dividing the same kernel-time sum by the untimed `score_recording` median (removing tracer overhead) gives: librispeech-scarlet-letter 0.313, kokoro-pride-and-prejudice 0.326, librispeech-scarlet-letter-window 0.377. `HIP launches` counts `hipModuleLaunchKernel` / `hipLaunchKernel` API calls; the remaining dispatches are the driver's internal copy kernels (`__amd_rocclr_copyBuffer`) backing small host-to-device uploads.
+
+### Untimed end-to-end and sub-stage timings
+
+The untimed sub-stage passes insert a CubeCL `client.sync()` stream barrier at each of the three internal stage boundaries (after feature extraction, after the convolutional stack and after the recurrence) plus one before the head's readback, so each stage's wall time includes draining the device queue at its boundary. `score_recording` runs without those internal barriers, letting the host enqueue later stages while the device still executes earlier ones; the four stage medians therefore sum to slightly more than the uninstrumented `score_recording` median on the longer recordings, and both are reported.
+
+#### librispeech-scarlet-letter (human clip, 777 frames, 7 timed passes + 1 warm-up)
+
+- Untimed `score_recording`: min 335.072 ms, median 338.717 ms (0.436 ms/frame).
+- Untimed stage-split total: min 349.825 ms, median 352.393 ms (median of per-pass stage sums 352.243 ms; sum of stage medians 352.378 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
+- Traced `score_recording` span (structure only): 812.508 ms; kernel-time sum 105.942 ms.
+- Memory (untimed run): host watchdog (achieved sample_interval_seconds 1.438 s in results/detector-profile-2026-12-15/librispeech-scarlet-letter.json, qualifying the untimed peaks) peak container RSS 189.60 MiB, peak host memory used 13.32 %; in-container probe (0.25 s interval) peak process-tree RSS 341.21 MiB, peak GTT delta 162.59 MiB. Traced run (host watchdog achieved sample_interval_seconds 0.01 s in the same summary, qualifying the traced peaks; probe 0.25 s): peak container RSS 531.90 MiB / probe RSS 685.71 MiB.
+
+| stage | min (ms) | median (ms) | share of staged median | kernels in traced stage pass | kernel time (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| feature extraction | 66.022 | 67.200 | 19.07 % | 10878 | 24.411 |
+| convolutional stack | 90.545 | 92.390 | 26.22 % | 13209 | 38.833 |
+| recurrence | 136.928 | 137.471 | 39.01 % | 23311 | 30.332 |
+| head | 54.271 | 55.317 | 15.70 % | 5440 | 8.184 |
+
+Distinct kernel names (librispeech-scarlet-letter, 37 distinct): `__amd_rocclr_copyBuffer`, `copy_kernel_pack_t_f32_n_2_72026a34`, `copy_kernel_pack_t_f32_n_4_9c4e3d5b`, `copy_kernel_t_f32_n_1_a6f6c19c`, `copy_kernel_t_f32_n_1_c464e847`, `cube_staged_reduce_kernel_in_f32_acc_f32_out_f32_idx_f32_n_1_k_1_ad38b069`, `direct_conv2d_kernel_e_f32_nin_1_nout_1_573efd11`, `direct_conv2d_kernel_e_f32_nin_1_nout_2_1490a94e`, `direct_conv2d_kernel_e_f32_nin_1_nout_4_3a4fa75c`, `direct_conv2d_kernel_e_f32_nin_4_nout_4_318b7f9f`, `flip_kernel_e_f32_bool_u8_06261284`, `full_kernel_c_f32_n_4_cab93e66`, `kernel_binop_c_f32_n_4_08d83ff4`, `kernel_binop_c_f32_n_4_11303dc5`, `kernel_binop_c_f32_n_4_28707a0a`, `kernel_binop_c_f32_n_4_fe1d7e99`, `kernel_scalar_cmp_t_f32_bool_u8_n_1_2c9b281b`, `kernel_scalar_cmp_t_f32_bool_u8_n_1_7266deb3`, `kernel_scalar_cmp_t_f32_bool_u8_n_4_464a85ba`, `kernel_scalar_cmp_t_f32_bool_u8_n_4_a632eccd`, `mask_fill_kernel_t_f32_b_u8_n_1_050d7e41`, `mask_fill_kernel_t_f32_b_u8_n_1_6b9fcda1`, `mask_fill_kernel_t_f32_b_u8_n_4_10b2059e`, `mask_fill_kernel_t_f32_b_u8_n_4_7ffab2ad`, `mask_fill_kernel_t_f32_b_u8_n_4_a1ea536a`, `plane_shuffle_matmul_kernel_ea_f32_e_f32_vo_4_5fc744d1`, `slice_assign_kernel_e_f32_n_1_882fafb3`, `slice_assign_kernel_e_f32_n_4_4cab9544`, `slice_assign_kernel_e_f32_n_4_ad953d51`, `slice_assign_kernel_e_f32_n_4_d635fa32`, `slice_kernel_e_f32_4dc45abe`, `slice_kernel_e_f32_eb07e7ff`, `unary_float_f_f32_n_1_14203e43`, `unary_float_f_f32_n_4_1495d606`, `unary_float_f_f32_n_4_65417d5e`, `unary_float_f_f32_n_4_a687180b`, `unary_float_f_f32_n_4_d2ae0688`.
+
+The ten largest kernels by total time (librispeech-scarlet-letter, traced `score_recording` pass):
+
+| # | kernel name | count | total (us) | mean (us) | share of kernel time |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | `direct_conv2d_kernel_e_f32_nin_1_nout_2_1490a94e` | 777 | 15054.224 | 19.375 | 14.21 % |
+| 2 | `direct_conv2d_kernel_e_f32_nin_1_nout_4_3a4fa75c` | 777 | 14234.502 | 18.320 | 13.44 % |
+| 3 | `kernel_binop_c_f32_n_4_08d83ff4` | 10101 | 12191.360 | 1.207 | 11.51 % |
+| 4 | `plane_shuffle_matmul_kernel_ea_f32_e_f32_vo_4_5fc744d1` | 6216 | 10709.782 | 1.723 | 10.11 % |
+| 5 | `direct_conv2d_kernel_e_f32_nin_4_nout_4_318b7f9f` | 2331 | 9828.109 | 4.216 | 9.28 % |
+| 6 | `copy_kernel_pack_t_f32_n_4_9c4e3d5b` | 1554 | 3296.080 | 2.121 | 3.11 % |
+| 7 | `copy_kernel_t_f32_n_1_c464e847` | 1554 | 3067.199 | 1.974 | 2.90 % |
+| 8 | `copy_kernel_t_f32_n_1_a6f6c19c` | 1554 | 2967.301 | 1.909 | 2.80 % |
+| 9 | `kernel_binop_c_f32_n_4_fe1d7e99` | 2331 | 2857.032 | 1.226 | 2.70 % |
+| 10 | `unary_float_f_f32_n_4_65417d5e` | 2331 | 2484.177 | 1.066 | 2.34 % |
+
+Copy log (librispeech-scarlet-letter): 780 HIP copy calls moving 1796936 bytes total (1793828 B host-to-device in 779 calls — one 1,790,208 B waveform upload, one 512 B zero-state upload and 777 4 B scalar uploads — plus 3108 B device-to-host in 1 call).
+
+#### kokoro-pride-and-prejudice (synthesized passage, 674 frames, 7 timed passes + 1 warm-up)
+
+- Untimed `score_recording`: min 273.182 ms, median 278.083 ms (0.413 ms/frame).
+- Untimed stage-split total: min 286.764 ms, median 288.387 ms (median of per-pass stage sums 288.254 ms; sum of stage medians 288.025 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
+- Traced `score_recording` span (structure only): 785.715 ms; kernel-time sum 90.740 ms.
+- Memory (untimed run): host watchdog (achieved sample_interval_seconds 0.747 s in results/detector-profile-2026-12-15/kokoro-pride-and-prejudice.json, qualifying the untimed peaks) peak container RSS 189.30 MiB, peak host memory used 13.12 %; in-container probe (0.25 s interval) peak process-tree RSS 340.81 MiB, peak GTT delta 160.59 MiB. Traced run (host watchdog achieved sample_interval_seconds 0.01 s in the same summary, qualifying the traced peaks; probe 0.25 s): peak container RSS 485.60 MiB / probe RSS 657.09 MiB.
+
+| stage | min (ms) | median (ms) | share of staged median | kernels in traced stage pass | kernel time (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| feature extraction | 52.591 | 52.947 | 18.36 % | 9436 | 21.230 |
+| convolutional stack | 72.947 | 73.171 | 25.37 % | 11458 | 33.576 |
+| recurrence | 116.304 | 117.128 | 40.61 % | 20221 | 25.927 |
+| head | 43.929 | 44.779 | 15.53 % | 4719 | 6.588 |
+
+Distinct kernel names (kokoro-pride-and-prejudice, 37 distinct): `__amd_rocclr_copyBuffer`, `copy_kernel_pack_t_f32_n_2_72026a34`, `copy_kernel_pack_t_f32_n_4_9c4e3d5b`, `copy_kernel_t_f32_n_1_a6f6c19c`, `copy_kernel_t_f32_n_1_c464e847`, `cube_staged_reduce_kernel_in_f32_acc_f32_out_f32_idx_f32_n_1_k_1_ad38b069`, `direct_conv2d_kernel_e_f32_nin_1_nout_1_573efd11`, `direct_conv2d_kernel_e_f32_nin_1_nout_2_1490a94e`, `direct_conv2d_kernel_e_f32_nin_1_nout_4_3a4fa75c`, `direct_conv2d_kernel_e_f32_nin_4_nout_4_318b7f9f`, `flip_kernel_e_f32_bool_u8_06261284`, `full_kernel_c_f32_n_4_cab93e66`, `kernel_binop_c_f32_n_4_08d83ff4`, `kernel_binop_c_f32_n_4_11303dc5`, `kernel_binop_c_f32_n_4_28707a0a`, `kernel_binop_c_f32_n_4_fe1d7e99`, `kernel_scalar_cmp_t_f32_bool_u8_n_1_2c9b281b`, `kernel_scalar_cmp_t_f32_bool_u8_n_1_7266deb3`, `kernel_scalar_cmp_t_f32_bool_u8_n_4_464a85ba`, `kernel_scalar_cmp_t_f32_bool_u8_n_4_a632eccd`, `mask_fill_kernel_t_f32_b_u8_n_1_050d7e41`, `mask_fill_kernel_t_f32_b_u8_n_1_6b9fcda1`, `mask_fill_kernel_t_f32_b_u8_n_4_10b2059e`, `mask_fill_kernel_t_f32_b_u8_n_4_7ffab2ad`, `mask_fill_kernel_t_f32_b_u8_n_4_a1ea536a`, `plane_shuffle_matmul_kernel_ea_f32_e_f32_vo_4_5fc744d1`, `slice_assign_kernel_e_f32_n_1_882fafb3`, `slice_assign_kernel_e_f32_n_4_4cab9544`, `slice_assign_kernel_e_f32_n_4_ad953d51`, `slice_assign_kernel_e_f32_n_4_d635fa32`, `slice_kernel_e_f32_4dc45abe`, `slice_kernel_e_f32_eb07e7ff`, `unary_float_f_f32_n_1_14203e43`, `unary_float_f_f32_n_4_1495d606`, `unary_float_f_f32_n_4_65417d5e`, `unary_float_f_f32_n_4_a687180b`, `unary_float_f_f32_n_4_d2ae0688`.
+
+The ten largest kernels by total time (kokoro-pride-and-prejudice, traced `score_recording` pass):
+
+| # | kernel name | count | total (us) | mean (us) | share of kernel time |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | `direct_conv2d_kernel_e_f32_nin_1_nout_2_1490a94e` | 674 | 13008.520 | 19.300 | 14.34 % |
+| 2 | `direct_conv2d_kernel_e_f32_nin_1_nout_4_3a4fa75c` | 674 | 12340.499 | 18.309 | 13.60 % |
+| 3 | `kernel_binop_c_f32_n_4_08d83ff4` | 8762 | 10297.028 | 1.175 | 11.35 % |
+| 4 | `plane_shuffle_matmul_kernel_ea_f32_e_f32_vo_4_5fc744d1` | 5392 | 9051.127 | 1.679 | 9.97 % |
+| 5 | `direct_conv2d_kernel_e_f32_nin_4_nout_4_318b7f9f` | 2022 | 8538.149 | 4.223 | 9.41 % |
+| 6 | `copy_kernel_pack_t_f32_n_4_9c4e3d5b` | 1348 | 2828.687 | 2.098 | 3.12 % |
+| 7 | `copy_kernel_t_f32_n_1_c464e847` | 1348 | 2595.772 | 1.926 | 2.86 % |
+| 8 | `copy_kernel_t_f32_n_1_a6f6c19c` | 1348 | 2519.209 | 1.869 | 2.78 % |
+| 9 | `kernel_binop_c_f32_n_4_fe1d7e99` | 2022 | 2373.258 | 1.174 | 2.62 % |
+| 10 | `unary_float_f_f32_n_4_65417d5e` | 2022 | 2150.183 | 1.063 | 2.37 % |
+
+Copy log (kokoro-pride-and-prejudice): 677 HIP copy calls moving 1558800 bytes total (1556104 B host-to-device in 676 calls — one 1,552,896 B waveform upload, one 512 B zero-state upload and 674 4 B scalar uploads — plus 2696 B device-to-host in 1 call).
+
+#### librispeech-scarlet-letter-window (six-second window cut, 188 frames, 7 timed passes + 1 warm-up)
+
+- Untimed `score_recording`: min 64.159 ms, median 65.882 ms (0.350 ms/frame).
+- Untimed stage-split total: min 60.975 ms, median 61.978 ms (median of per-pass stage sums 61.936 ms; sum of stage medians 61.750 ms; the staged total brackets each stage with a `client.sync()` barrier, so the barrier cost is included in each stage).
+- Traced `score_recording` span (structure only): 222.361 ms; kernel-time sum 24.811 ms.
+- Memory (untimed run): host watchdog (achieved sample_interval_seconds 0.183 s in results/detector-profile-2026-12-15/librispeech-scarlet-letter-window.json, qualifying the untimed peaks) peak container RSS 185.20 MiB, peak host memory used 13.28 %; in-container probe (0.25 s interval) peak process-tree RSS 335.47 MiB, peak GTT delta 160.59 MiB. Traced run (host watchdog achieved sample_interval_seconds 0.01 s in the same summary, qualifying the traced peaks; probe 0.25 s): peak container RSS 286.70 MiB / probe RSS 466.15 MiB.
+
+| stage | min (ms) | median (ms) | share of staged median | kernels in traced stage pass | kernel time (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| feature extraction | 9.692 | 9.888 | 15.95 % | 2632 | 5.940 |
+| convolutional stack | 12.724 | 12.943 | 20.88 % | 3196 | 9.868 |
+| recurrence | 32.246 | 32.530 | 52.49 % | 5641 | 7.286 |
+| head | 6.173 | 6.390 | 10.31 % | 1317 | 1.861 |
+
+Distinct kernel names (librispeech-scarlet-letter-window, 37 distinct): `__amd_rocclr_copyBuffer`, `copy_kernel_pack_t_f32_n_2_72026a34`, `copy_kernel_pack_t_f32_n_4_9c4e3d5b`, `copy_kernel_t_f32_n_1_a6f6c19c`, `copy_kernel_t_f32_n_1_c464e847`, `cube_staged_reduce_kernel_in_f32_acc_f32_out_f32_idx_f32_n_1_k_1_ad38b069`, `direct_conv2d_kernel_e_f32_nin_1_nout_1_573efd11`, `direct_conv2d_kernel_e_f32_nin_1_nout_2_1490a94e`, `direct_conv2d_kernel_e_f32_nin_1_nout_4_3a4fa75c`, `direct_conv2d_kernel_e_f32_nin_4_nout_4_318b7f9f`, `flip_kernel_e_f32_bool_u8_06261284`, `full_kernel_c_f32_n_4_cab93e66`, `kernel_binop_c_f32_n_4_08d83ff4`, `kernel_binop_c_f32_n_4_11303dc5`, `kernel_binop_c_f32_n_4_28707a0a`, `kernel_binop_c_f32_n_4_fe1d7e99`, `kernel_scalar_cmp_t_f32_bool_u8_n_1_2c9b281b`, `kernel_scalar_cmp_t_f32_bool_u8_n_1_7266deb3`, `kernel_scalar_cmp_t_f32_bool_u8_n_4_464a85ba`, `kernel_scalar_cmp_t_f32_bool_u8_n_4_a632eccd`, `mask_fill_kernel_t_f32_b_u8_n_1_050d7e41`, `mask_fill_kernel_t_f32_b_u8_n_1_6b9fcda1`, `mask_fill_kernel_t_f32_b_u8_n_4_10b2059e`, `mask_fill_kernel_t_f32_b_u8_n_4_7ffab2ad`, `mask_fill_kernel_t_f32_b_u8_n_4_a1ea536a`, `plane_shuffle_matmul_kernel_ea_f32_e_f32_vo_4_5fc744d1`, `slice_assign_kernel_e_f32_n_1_882fafb3`, `slice_assign_kernel_e_f32_n_4_4cab9544`, `slice_assign_kernel_e_f32_n_4_ad953d51`, `slice_assign_kernel_e_f32_n_4_d635fa32`, `slice_kernel_e_f32_4dc45abe`, `slice_kernel_e_f32_eb07e7ff`, `unary_float_f_f32_n_1_14203e43`, `unary_float_f_f32_n_4_1495d606`, `unary_float_f_f32_n_4_65417d5e`, `unary_float_f_f32_n_4_a687180b`, `unary_float_f_f32_n_4_d2ae0688`.
+
+The ten largest kernels by total time (librispeech-scarlet-letter-window, traced `score_recording` pass):
+
+| # | kernel name | count | total (us) | mean (us) | share of kernel time |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | `direct_conv2d_kernel_e_f32_nin_1_nout_2_1490a94e` | 188 | 3640.626 | 19.365 | 14.67 % |
+| 2 | `direct_conv2d_kernel_e_f32_nin_1_nout_4_3a4fa75c` | 188 | 3375.160 | 17.953 | 13.60 % |
+| 3 | `kernel_binop_c_f32_n_4_08d83ff4` | 2444 | 2894.152 | 1.184 | 11.66 % |
+| 4 | `plane_shuffle_matmul_kernel_ea_f32_e_f32_vo_4_5fc744d1` | 1504 | 2510.413 | 1.669 | 10.12 % |
+| 5 | `direct_conv2d_kernel_e_f32_nin_4_nout_4_318b7f9f` | 564 | 2387.531 | 4.233 | 9.62 % |
+| 6 | `copy_kernel_pack_t_f32_n_4_9c4e3d5b` | 376 | 776.184 | 2.064 | 3.13 % |
+| 7 | `kernel_binop_c_f32_n_4_fe1d7e99` | 564 | 654.086 | 1.160 | 2.64 % |
+| 8 | `copy_kernel_t_f32_n_1_a6f6c19c` | 376 | 646.115 | 1.718 | 2.60 % |
+| 9 | `copy_kernel_t_f32_n_1_c464e847` | 376 | 644.508 | 1.714 | 2.60 % |
+| 10 | `unary_float_f_f32_n_4_65417d5e` | 564 | 634.505 | 1.125 | 2.56 % |
+
+Copy log (librispeech-scarlet-letter-window): 191 HIP copy calls moving 435168 bytes total (434416 B host-to-device in 190 calls — one 433,152 B waveform upload, one 512 B zero-state upload and 188 4 B scalar uploads — plus 752 B device-to-host in 1 call).
+
+### Attribution and lever options
+
+**Attribution (design section 4's decision rule): dispatch-bound on all three fixtures.** librispeech-scarlet-letter: 68.00 kernels/frame (52838 kernels over 777 frames), GPU-busy fraction 0.130 over the traced span and 0.313 against the untimed median, p50 launch 1.12 us, 2312.66 B copied/frame, and the recurrence's 30.00 kernels/frame holding 39.01 % of the untimed wall time (137.471 ms of 352.393 ms); kokoro-pride-and-prejudice: 68.00 kernels/frame (45834 kernels over 674 frames), GPU-busy fraction 0.115 over the traced span and 0.326 against the untimed median, p50 launch 1.11 us, 2312.76 B copied/frame, and the recurrence's 30.00 kernels/frame holding 40.61 % of the untimed wall time (117.128 ms of 288.387 ms); librispeech-scarlet-letter-window: 68.01 kernels/frame (12786 kernels over 188 frames), GPU-busy fraction 0.112 over the traced span and 0.377 against the untimed median, p50 launch 1.09 us, 2314.72 B copied/frame, and the recurrence's 30.01 kernels/frame holding 52.49 % of the untimed wall time (32.530 ms of 61.978 ms). Every fixture launches more than 4 kernels per frame (68.00–68.01) while the GPU is busy for less than half of the detector's span (0.112–0.130 traced; 0.313–0.377 untimed), and copying is a single batched upload plus a single readback (2312.66–2314.72 B/frame, flat with recording length), ruling out copy-bound; the GPU-busy fractions also sit below 0.5, ruling out compute-bound. The recurrent cell alone issues 30.00–30.01 kernels per frame on `[1, 1, 128]` / `[1, 128]` tensors, accounting for 39.01–52.49 % of untimed wall time.
+
+Lever options under the design's decision rule (the lever is chosen through a decision recorded before any implementation item runs):
+
+- **Fuse or batch the recurrent cell step:** the recurrence issues 30.00 kernels/frame (49173 kernels across the three fixtures) and holds 39.01–52.49 % of untimed wall time (32.530–137.471 ms median across the fixtures) while consuming only 28.69 % of total GPU kernel time (63.545 ms of 221.493 ms) — cutting per-step kernel count or batching frames across windows attacks the dominant host-dispatch share.
+- **Batch or fuse the per-frame convolution and head launches:** the convolutional stack and head together issue 24.00 kernels/frame on average (39339 kernels across the three fixtures), holding 31.19–41.92 % of untimed wall time on tensors of 128–512 elements where per-launch host cost dominates.
+
+### Fixture conditions and summary files
+
+Only the six-second window cut ships a committed `waveform_f32.npy`; the human clip and the synthesized passage were decoded from their committed audio (`1221-135767-0000.flac` and `speech.wav`) at 16 kHz through `faster_whisper.audio.decode_audio`, byte-identical to the measurement runner's decode. The synthesized passage's decoded sha256 (`75759610cc1db2508dd577d47db1eb7536b0a72705d4643238e30c0c8f67dca7`) matches the three session records in `rtf.md`; `design.md` section 2 quotes a digest with the same eight-hex prefix (`75759610f66d...`) that differs after the prefix — a transcription typo in the design prose, recorded here rather than silently substituted.
+
+| fixture | frames | samples | waveform sha256 | summary JSON |
+| --- | ---: | ---: | --- | --- |
+| `librispeech-scarlet-letter` | 777 | 397600 | `9fafbf7b5b19e4b4b1737db6f1cfa39b7bc1499c9bf150b330a0f988c082fd39` | `crates/colcheia-whisper/results/detector-profile-2026-12-15/librispeech-scarlet-letter.json` |
+| `kokoro-pride-and-prejudice` | 674 | 344677 | `75759610cc1db2508dd577d47db1eb7536b0a72705d4643238e30c0c8f67dca7` | `crates/colcheia-whisper/results/detector-profile-2026-12-15/kokoro-pride-and-prejudice.json` |
+| `librispeech-scarlet-letter-window` | 188 | 96000 | `5b03945edc7711d1630c2443d359578022d4e2e95a85af32ccef5d8eb0118592` | `crates/colcheia-whisper/results/detector-profile-2026-12-15/librispeech-scarlet-letter-window.json` |
+
+Session summary: `crates/colcheia-whisper/results/detector-profile-2026-12-15/session.json` (identity, quiet-window pair, co-tenant roles, watchdog peaks and intervals, and the attribution table).

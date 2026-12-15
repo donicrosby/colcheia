@@ -1,0 +1,112 @@
+{
+  "record_date": "2026-12-15",
+  "engine_commit": "98abfdf4755ffda29ffaa2ed4460bf4b8f43c83c",
+  "engine_commit_date": "2026-12-14",
+  "image": "ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697",
+  "image_digest": "sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697",
+  "rocm_hipconfig_version": "7.13.99004-3309c6114a",
+  "rocprofv3_version": "1.3.0 (ROCm 7.13.0)",
+  "gpu": "AMD Strix Halo iGPU (gfx1151)",
+  "weights_file": "silero_vad_v6.onnx",
+  "weights_sha256": "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",
+  "harness": {
+    "kind": "throwaway spike binary, never committed",
+    "binary_sha256": "67457bfe8ce7dc2d6882adc29591f242a8bb410e3bbd0850924c48ef1ab3dc83",
+    "build": "cargo build --release --offline --no-default-features",
+    "source_export_commit": "98abfdf4755ffda29ffaa2ed4460bf4b8f43c83c",
+    "bit_exact_proof": "every timed pass of the stage-split twin matched VoiceActivityDetector::score_recording bit-for-bit on all three fixtures"
+  },
+  "flamegraph": "not run: the host lacks the kernel-matched perf (host kernel 7.3.0-1007-oem; linux-tools only has 7.0.0-48-generic)",
+  "precision_rule": "raw figures in JSON; one rounding step in the record (three decimals for durations in ms, two for percentages and microsecond launch durations)",
+  "preflight": {
+    "utc": "2026-12-15T02:30:58.367880Z",
+    "mem_available_gib": 97.214,
+    "mem_available_floor_gib": 40,
+    "gpu_busy_pair": [
+      "0",
+      "0"
+    ],
+    "gpu_tenants": [
+      {
+        "role": "the local model server's container-orchestration sidecar",
+        "cpu_percent": 0.02
+      },
+      {
+        "role": "the speech server's container",
+        "cpu_percent": 0.09
+      },
+      {
+        "role": "the local model server's container",
+        "cpu_percent": 0.64
+      },
+      {
+        "role": "the image-generation container",
+        "cpu_percent": 0.48
+      },
+      {
+        "role": "the whisper server's container",
+        "cpu_percent": 0.12
+      }
+    ]
+  },
+  "fixture_decode_condition": "human clip and synthesized passage decoded from committed audio at 16 kHz via faster_whisper.audio.decode_audio (the measurement runner's WAVEFORM_READER); passage sha256 matches rtf.md's recorded 75759610cc1db2508dd577d47db1eb7536b0a72705d4643238e30c0c8f67dca7 (design.md section 2's 75759610f66d... digest is a prose typo after the shared 8-hex prefix)",
+  "attribution": "dispatch-bound",
+  "attribution_sentence": "**Attribution (design section 4's decision rule): dispatch-bound on all three fixtures.** librispeech-scarlet-letter: 68.00 kernels/frame (52838 kernels over 777 frames), GPU-busy fraction 0.130 over the traced span and 0.313 against the untimed median, p50 launch 1.12 us, 2312.66 B copied/frame, and the recurrence's 30.00 kernels/frame holding 39.01 % of the untimed wall time (137.471 ms of 352.393 ms); kokoro-pride-and-prejudice: 68.00 kernels/frame (45834 kernels over 674 frames), GPU-busy fraction 0.115 over the traced span and 0.326 against the untimed median, p50 launch 1.11 us, 2312.76 B copied/frame, and the recurrence's 30.00 kernels/frame holding 40.62 % of the untimed wall time (117.128 ms of 288.387 ms); librispeech-scarlet-letter-window: 68.01 kernels/frame (12786 kernels over 188 frames), GPU-busy fraction 0.112 over the traced span and 0.377 against the untimed median, p50 launch 1.09 us, 2314.72 B copied/frame, and the recurrence's 30.01 kernels/frame holding 52.49 % of the untimed wall time (32.530 ms of 61.978 ms). Every fixture launches more than 4 kernels per frame (68.00\u201368.01) while the GPU is busy for less than half of the detector's span (0.112\u20130.130 traced; 0.313\u20130.377 untimed), and copying is a single batched upload plus a single readback (2312.66\u20132314.72 B/frame, flat with recording length), ruling out copy-bound; the GPU-busy fractions also sit below 0.5, ruling out compute-bound. The recurrent cell alone issues 30.00\u201330.01 kernels per frame on `[1, 1, 128]` / `[1, 128]` tensors, accounting for 39.01\u201352.49 % of untimed wall time.",
+  "lever_options": [
+    {
+      "name": "Fuse or batch the recurrent cell step",
+      "detail": "the recurrence issues 30.00 kernels/frame (49173 kernels across the three fixtures) and holds 39.01\u201352.49 % of untimed wall time (32.530\u2013137.471 ms median across the fixtures) while consuming only 28.69 % of total GPU kernel time (63.545 ms of 221.493 ms) \u2014 cutting per-step kernel count or batching frames across windows attacks the dominant host-dispatch share."
+    },
+    {
+      "name": "Batch or fuse the per-frame convolution and head launches",
+      "detail": "the convolutional stack and head together issue 24.00 kernels/frame on average (39339 kernels across the three fixtures), holding 31.19\u201341.92 % of untimed wall time on tensors of 128\u2013512 elements where per-launch host cost dominates."
+    }
+  ],
+  "attribution_table": [
+    {
+      "fixture": "librispeech-scarlet-letter",
+      "frames": 777,
+      "kernel_count": 52838,
+      "launches_per_frame": 68.002574,
+      "mean_launch_us": 2.005036,
+      "p50_launch_us": 1.119,
+      "gpu_busy_fraction": 0.130389,
+      "gpu_busy_fraction_of_untraced_e2e_median": 0.312775,
+      "hip_launches": 52059,
+      "hip_memcopies": 780,
+      "bytes_copied_per_frame": 2312.658945
+    },
+    {
+      "fixture": "kokoro-pride-and-prejudice",
+      "frames": 674,
+      "kernel_count": 45834,
+      "launches_per_frame": 68.002967,
+      "mean_launch_us": 1.979759,
+      "p50_launch_us": 1.113,
+      "gpu_busy_fraction": 0.115488,
+      "gpu_busy_fraction_of_untraced_e2e_median": 0.326306,
+      "hip_launches": 45158,
+      "hip_memcopies": 677,
+      "bytes_copied_per_frame": 2312.759644
+    },
+    {
+      "fixture": "librispeech-scarlet-letter-window",
+      "frames": 188,
+      "kernel_count": 12786,
+      "launches_per_frame": 68.010638,
+      "mean_launch_us": 1.940478,
+      "p50_launch_us": 1.089,
+      "gpu_busy_fraction": 0.11158,
+      "gpu_busy_fraction_of_untraced_e2e_median": 0.376596,
+      "hip_launches": 12596,
+      "hip_memcopies": 191,
+      "bytes_copied_per_frame": 2314.723404
+    }
+  ],
+  "fixture_files": [
+    "librispeech-scarlet-letter.json",
+    "kokoro-pride-and-prejudice.json",
+    "librispeech-scarlet-letter-window.json"
+  ],
+  "retained_evidence": "raw rocprofv3 traces and the throwaway harness directory were deleted after the session per the session's cleanup rule; the four committed JSON summaries in this directory are the retained source of every figure in the record"
+}

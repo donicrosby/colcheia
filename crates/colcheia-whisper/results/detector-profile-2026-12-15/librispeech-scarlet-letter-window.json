@@ -1,0 +1,544 @@
+{
+  "record_date": "2026-12-15",
+  "engine_commit": "98abfdf4755ffda29ffaa2ed4460bf4b8f43c83c",
+  "image_digest": "sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697",
+  "rocm_hipconfig_version": "7.13.99004-3309c6114a",
+  "fixture": "librispeech-scarlet-letter-window",
+  "fixture_role": "six-second window cut",
+  "frames": 188,
+  "samples": 96000,
+  "waveform_sha256": "5b03945edc7711d1630c2443d359578022d4e2e95a85af32ccef5d8eb0118592",
+  "weights_file": "silero_vad_v6.onnx",
+  "weights_sha256": "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2",
+  "warmup_passes": 1,
+  "timed_passes": 7,
+  "bit_exact_vs_score_recording_all_passes": true,
+  "untraced": {
+    "stage_ms": {
+      "feature_extraction": {
+        "stage": "feature extraction",
+        "min_ms": 9.69235,
+        "median_ms": 9.887528,
+        "share_of_staged_median": 0.159533
+      },
+      "conv_stack": {
+        "stage": "convolutional stack",
+        "min_ms": 12.72388,
+        "median_ms": 12.942953,
+        "share_of_staged_median": 0.208831
+      },
+      "recurrence": {
+        "stage": "recurrence",
+        "min_ms": 32.246359,
+        "median_ms": 32.529894,
+        "share_of_staged_median": 0.524862
+      },
+      "head": {
+        "stage": "head",
+        "min_ms": 6.172548,
+        "median_ms": 6.389948,
+        "share_of_staged_median": 0.1031
+      }
+    },
+    "staged_total_ms": {
+      "min": 60.97512,
+      "median": 61.977982
+    },
+    "sum_of_stages_ms": {
+      "min": 60.931719,
+      "median": 61.935843
+    },
+    "e2e_ms": {
+      "min": 64.159008,
+      "median": 65.882129
+    },
+    "e2e_ms_per_frame_median": 0.350437,
+    "timed_runs_host_watchdog": {
+      "sample_interval_seconds": 0.183,
+      "peak_container_rss_bytes": 194196275,
+      "peak_system_mem_used_fraction": 0.1328284685547884
+    },
+    "timed_runs_in_container_probe": {
+      "sample_interval_seconds": 0.25,
+      "peak_process_tree_rss_bytes": 351768576,
+      "peak_gtt_delta_bytes": 168386560,
+      "peak_system_mem_used_fraction": 0.13366186625244922
+    },
+    "co_tenant_state_before": [
+      {
+        "role": "the image-generation container",
+        "cpu_percent": 0.44,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the local model server's container",
+        "cpu_percent": 0.84,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the local model server's container-orchestration sidecar",
+        "cpu_percent": 0.02,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the speech server's container",
+        "cpu_percent": 0.11,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the whisper server's container",
+        "cpu_percent": 0.15,
+        "holds_gpu_device": true
+      }
+    ],
+    "co_tenant_state_after": [
+      {
+        "role": "the image-generation container",
+        "cpu_percent": 0.48,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the local model server's container",
+        "cpu_percent": 0.01,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the local model server's container-orchestration sidecar",
+        "cpu_percent": 5.56,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the speech server's container",
+        "cpu_percent": 0.13,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the whisper server's container",
+        "cpu_percent": 0.17,
+        "holds_gpu_device": true
+      }
+    ]
+  },
+  "traced": {
+    "e2e_pass": {
+      "roctx_marker": "pass_1_e2e",
+      "traced_span_ms": 222.36069,
+      "kernel_count": 12786,
+      "distinct_kernel_names": 37,
+      "kernel_names": [
+        "__amd_rocclr_copyBuffer",
+        "copy_kernel_pack_t_f32_n_2_72026a34",
+        "copy_kernel_pack_t_f32_n_4_9c4e3d5b",
+        "copy_kernel_t_f32_n_1_a6f6c19c",
+        "copy_kernel_t_f32_n_1_c464e847",
+        "cube_staged_reduce_kernel_in_f32_acc_f32_out_f32_idx_f32_n_1_k_1_ad38b069",
+        "direct_conv2d_kernel_e_f32_nin_1_nout_1_573efd11",
+        "direct_conv2d_kernel_e_f32_nin_1_nout_2_1490a94e",
+        "direct_conv2d_kernel_e_f32_nin_1_nout_4_3a4fa75c",
+        "direct_conv2d_kernel_e_f32_nin_4_nout_4_318b7f9f",
+        "flip_kernel_e_f32_bool_u8_06261284",
+        "full_kernel_c_f32_n_4_cab93e66",
+        "kernel_binop_c_f32_n_4_08d83ff4",
+        "kernel_binop_c_f32_n_4_11303dc5",
+        "kernel_binop_c_f32_n_4_28707a0a",
+        "kernel_binop_c_f32_n_4_fe1d7e99",
+        "kernel_scalar_cmp_t_f32_bool_u8_n_1_2c9b281b",
+        "kernel_scalar_cmp_t_f32_bool_u8_n_1_7266deb3",
+        "kernel_scalar_cmp_t_f32_bool_u8_n_4_464a85ba",
+        "kernel_scalar_cmp_t_f32_bool_u8_n_4_a632eccd",
+        "mask_fill_kernel_t_f32_b_u8_n_1_050d7e41",
+        "mask_fill_kernel_t_f32_b_u8_n_1_6b9fcda1",
+        "mask_fill_kernel_t_f32_b_u8_n_4_10b2059e",
+        "mask_fill_kernel_t_f32_b_u8_n_4_7ffab2ad",
+        "mask_fill_kernel_t_f32_b_u8_n_4_a1ea536a",
+        "plane_shuffle_matmul_kernel_ea_f32_e_f32_vo_4_5fc744d1",
+        "slice_assign_kernel_e_f32_n_1_882fafb3",
+        "slice_assign_kernel_e_f32_n_4_4cab9544",
+        "slice_assign_kernel_e_f32_n_4_ad953d51",
+        "slice_assign_kernel_e_f32_n_4_d635fa32",
+        "slice_kernel_e_f32_4dc45abe",
+        "slice_kernel_e_f32_eb07e7ff",
+        "unary_float_f_f32_n_1_14203e43",
+        "unary_float_f_f32_n_4_1495d606",
+        "unary_float_f_f32_n_4_65417d5e",
+        "unary_float_f_f32_n_4_a687180b",
+        "unary_float_f_f32_n_4_d2ae0688"
+      ],
+      "launches_per_frame": 68.010638,
+      "mean_launch_us": 1.940478,
+      "p50_launch_us": 1.089,
+      "kernel_time_sum_ms": 24.810949,
+      "gpu_busy_fraction": 0.11158,
+      "hip_api_calls": 12847,
+      "hip_launches": 12596,
+      "hip_memcopies": 191,
+      "bytes_copied": 435168,
+      "bytes_copied_per_frame": 2314.723404,
+      "copy_bytes_by_direction": {
+        "host_to_device": 434416,
+        "device_to_host": 752
+      },
+      "copy_calls_by_direction": {
+        "host_to_device": 190,
+        "device_to_host": 1
+      },
+      "hip_function_counts": {
+        "hipModuleLaunchKernel": 12596,
+        "hipMemcpyHtoDAsync": 190,
+        "hipEventCreateWithFlags": 15,
+        "hipEventRecord": 15,
+        "hipEventSynchronize": 15,
+        "hipEventDestroy": 15,
+        "hipMemcpyDtoHAsync": 1
+      },
+      "ten_largest_kernels": [
+        {
+          "kernel_name": "direct_conv2d_kernel_e_f32_nin_1_nout_2_1490a94e",
+          "count": 188,
+          "total_us": 3640.626,
+          "mean_us": 19.365,
+          "share_of_kernel_time": 0.146735
+        },
+        {
+          "kernel_name": "direct_conv2d_kernel_e_f32_nin_1_nout_4_3a4fa75c",
+          "count": 188,
+          "total_us": 3375.16,
+          "mean_us": 17.953,
+          "share_of_kernel_time": 0.136035
+        },
+        {
+          "kernel_name": "kernel_binop_c_f32_n_4_08d83ff4",
+          "count": 2444,
+          "total_us": 2894.152,
+          "mean_us": 1.184,
+          "share_of_kernel_time": 0.116648
+        },
+        {
+          "kernel_name": "plane_shuffle_matmul_kernel_ea_f32_e_f32_vo_4_5fc744d1",
+          "count": 1504,
+          "total_us": 2510.413,
+          "mean_us": 1.669,
+          "share_of_kernel_time": 0.101182
+        },
+        {
+          "kernel_name": "direct_conv2d_kernel_e_f32_nin_4_nout_4_318b7f9f",
+          "count": 564,
+          "total_us": 2387.531,
+          "mean_us": 4.233,
+          "share_of_kernel_time": 0.096229
+        },
+        {
+          "kernel_name": "copy_kernel_pack_t_f32_n_4_9c4e3d5b",
+          "count": 376,
+          "total_us": 776.184,
+          "mean_us": 2.064,
+          "share_of_kernel_time": 0.031284
+        },
+        {
+          "kernel_name": "kernel_binop_c_f32_n_4_fe1d7e99",
+          "count": 564,
+          "total_us": 654.086,
+          "mean_us": 1.16,
+          "share_of_kernel_time": 0.026363
+        },
+        {
+          "kernel_name": "copy_kernel_t_f32_n_1_a6f6c19c",
+          "count": 376,
+          "total_us": 646.115,
+          "mean_us": 1.718,
+          "share_of_kernel_time": 0.026042
+        },
+        {
+          "kernel_name": "copy_kernel_t_f32_n_1_c464e847",
+          "count": 376,
+          "total_us": 644.508,
+          "mean_us": 1.714,
+          "share_of_kernel_time": 0.025977
+        },
+        {
+          "kernel_name": "unary_float_f_f32_n_4_65417d5e",
+          "count": 564,
+          "total_us": 634.505,
+          "mean_us": 1.125,
+          "share_of_kernel_time": 0.025574
+        }
+      ],
+      "gpu_busy_fraction_of_untraced_e2e_median": 0.376596
+    },
+    "staged_pass": {
+      "roctx_marker": "pass_1_staged",
+      "traced_span_ms": 205.265491,
+      "kernel_count": 12786,
+      "distinct_kernel_names": 36,
+      "kernel_names": [
+        "__amd_rocclr_copyBuffer",
+        "copy_kernel_pack_t_f32_n_2_72026a34",
+        "copy_kernel_pack_t_f32_n_4_9c4e3d5b",
+        "copy_kernel_t_f32_n_1_a6f6c19c",
+        "copy_kernel_t_f32_n_1_c464e847",
+        "cube_staged_reduce_kernel_in_f32_acc_f32_out_f32_idx_f32_n_1_k_1_ad38b069",
+        "direct_conv2d_kernel_e_f32_nin_1_nout_1_573efd11",
+        "direct_conv2d_kernel_e_f32_nin_1_nout_2_1490a94e",
+        "direct_conv2d_kernel_e_f32_nin_1_nout_4_3a4fa75c",
+        "direct_conv2d_kernel_e_f32_nin_4_nout_4_318b7f9f",
+        "flip_kernel_e_f32_bool_u8_06261284",
+        "full_kernel_c_f32_n_4_cab93e66",
+        "kernel_binop_c_f32_n_4_08d83ff4",
+        "kernel_binop_c_f32_n_4_11303dc5",
+        "kernel_binop_c_f32_n_4_28707a0a",
+        "kernel_binop_c_f32_n_4_fe1d7e99",
+        "kernel_scalar_cmp_t_f32_bool_u8_n_1_2c9b281b",
+        "kernel_scalar_cmp_t_f32_bool_u8_n_1_7266deb3",
+        "kernel_scalar_cmp_t_f32_bool_u8_n_4_464a85ba",
+        "kernel_scalar_cmp_t_f32_bool_u8_n_4_a632eccd",
+        "mask_fill_kernel_t_f32_b_u8_n_1_050d7e41",
+        "mask_fill_kernel_t_f32_b_u8_n_1_6b9fcda1",
+        "mask_fill_kernel_t_f32_b_u8_n_4_7ffab2ad",
+        "mask_fill_kernel_t_f32_b_u8_n_4_a1ea536a",
+        "plane_shuffle_matmul_kernel_ea_f32_e_f32_vo_4_5fc744d1",
+        "slice_assign_kernel_e_f32_n_1_882fafb3",
+        "slice_assign_kernel_e_f32_n_4_4cab9544",
+        "slice_assign_kernel_e_f32_n_4_ad953d51",
+        "slice_assign_kernel_e_f32_n_4_d635fa32",
+        "slice_kernel_e_f32_4dc45abe",
+        "slice_kernel_e_f32_eb07e7ff",
+        "unary_float_f_f32_n_1_ddbbdc84",
+        "unary_float_f_f32_n_4_1495d606",
+        "unary_float_f_f32_n_4_65417d5e",
+        "unary_float_f_f32_n_4_a687180b",
+        "unary_float_f_f32_n_4_d2ae0688"
+      ],
+      "launches_per_frame": 68.010638,
+      "mean_launch_us": 1.951762,
+      "p50_launch_us": 1.086,
+      "kernel_time_sum_ms": 24.955231,
+      "gpu_busy_fraction": 0.121575,
+      "hip_api_calls": 12855,
+      "hip_launches": 12596,
+      "hip_memcopies": 191,
+      "bytes_copied": 435168,
+      "bytes_copied_per_frame": 2314.723404,
+      "copy_bytes_by_direction": {
+        "host_to_device": 434416,
+        "device_to_host": 752
+      },
+      "copy_calls_by_direction": {
+        "host_to_device": 190,
+        "device_to_host": 1
+      },
+      "hip_function_counts": {
+        "hipModuleLaunchKernel": 12596,
+        "hipMemcpyHtoDAsync": 190,
+        "hipEventCreateWithFlags": 17,
+        "hipEventRecord": 17,
+        "hipEventSynchronize": 17,
+        "hipEventDestroy": 17,
+        "hipMemcpyDtoHAsync": 1
+      },
+      "ten_largest_kernels": [
+        {
+          "kernel_name": "direct_conv2d_kernel_e_f32_nin_1_nout_4_3a4fa75c",
+          "count": 188,
+          "total_us": 3705.72,
+          "mean_us": 19.711,
+          "share_of_kernel_time": 0.148495
+        },
+        {
+          "kernel_name": "direct_conv2d_kernel_e_f32_nin_1_nout_2_1490a94e",
+          "count": 188,
+          "total_us": 3630.955,
+          "mean_us": 19.314,
+          "share_of_kernel_time": 0.145499
+        },
+        {
+          "kernel_name": "kernel_binop_c_f32_n_4_08d83ff4",
+          "count": 2444,
+          "total_us": 2986.33,
+          "mean_us": 1.222,
+          "share_of_kernel_time": 0.119667
+        },
+        {
+          "kernel_name": "direct_conv2d_kernel_e_f32_nin_4_nout_4_318b7f9f",
+          "count": 564,
+          "total_us": 2550.506,
+          "mean_us": 4.522,
+          "share_of_kernel_time": 0.102203
+        },
+        {
+          "kernel_name": "plane_shuffle_matmul_kernel_ea_f32_e_f32_vo_4_5fc744d1",
+          "count": 1504,
+          "total_us": 2334.226,
+          "mean_us": 1.552,
+          "share_of_kernel_time": 0.093537
+        },
+        {
+          "kernel_name": "copy_kernel_pack_t_f32_n_4_9c4e3d5b",
+          "count": 376,
+          "total_us": 807.021,
+          "mean_us": 2.146,
+          "share_of_kernel_time": 0.032339
+        },
+        {
+          "kernel_name": "copy_kernel_t_f32_n_1_a6f6c19c",
+          "count": 376,
+          "total_us": 728.759,
+          "mean_us": 1.938,
+          "share_of_kernel_time": 0.029203
+        },
+        {
+          "kernel_name": "kernel_binop_c_f32_n_4_fe1d7e99",
+          "count": 564,
+          "total_us": 661.597,
+          "mean_us": 1.173,
+          "share_of_kernel_time": 0.026511
+        },
+        {
+          "kernel_name": "unary_float_f_f32_n_4_65417d5e",
+          "count": 564,
+          "total_us": 605.842,
+          "mean_us": 1.074,
+          "share_of_kernel_time": 0.024277
+        },
+        {
+          "kernel_name": "direct_conv2d_kernel_e_f32_nin_1_nout_1_573efd11",
+          "count": 188,
+          "total_us": 545.217,
+          "mean_us": 2.9,
+          "share_of_kernel_time": 0.021848
+        }
+      ]
+    },
+    "stage_attribution": {
+      "feature_extraction": {
+        "stage": "feature extraction",
+        "kernel_count": 2632,
+        "kernels_per_frame": 14.0,
+        "kernel_time_sum_ms": 5.94016,
+        "hip_launches": 2632,
+        "hip_memcopies": 1,
+        "bytes_copied": 433152,
+        "top_kernel_names": [
+          "direct_conv2d_kernel_e_f32_nin_1_nout_2_1490a94e",
+          "copy_kernel_t_f32_n_1_c464e847",
+          "slice_kernel_e_f32_eb07e7ff",
+          "kernel_binop_c_f32_n_4_11303dc5",
+          "flip_kernel_e_f32_bool_u8_06261284"
+        ]
+      },
+      "conv_stack": {
+        "stage": "convolutional stack",
+        "kernel_count": 3196,
+        "kernels_per_frame": 17.0,
+        "kernel_time_sum_ms": 9.867611,
+        "hip_launches": 3196,
+        "hip_memcopies": 0,
+        "bytes_copied": 0,
+        "top_kernel_names": [
+          "direct_conv2d_kernel_e_f32_nin_1_nout_4_3a4fa75c",
+          "direct_conv2d_kernel_e_f32_nin_4_nout_4_318b7f9f",
+          "copy_kernel_pack_t_f32_n_4_9c4e3d5b",
+          "copy_kernel_t_f32_n_1_a6f6c19c",
+          "copy_kernel_pack_t_f32_n_2_72026a34"
+        ]
+      },
+      "recurrence": {
+        "stage": "recurrence",
+        "kernel_count": 5641,
+        "kernels_per_frame": 30.005319,
+        "kernel_time_sum_ms": 7.286106,
+        "hip_launches": 5640,
+        "hip_memcopies": 1,
+        "bytes_copied": 512,
+        "top_kernel_names": [
+          "kernel_binop_c_f32_n_4_08d83ff4",
+          "plane_shuffle_matmul_kernel_ea_f32_e_f32_vo_4_5fc744d1",
+          "kernel_binop_c_f32_n_4_fe1d7e99",
+          "unary_float_f_f32_n_4_65417d5e",
+          "unary_float_f_f32_n_4_d2ae0688"
+        ]
+      },
+      "head": {
+        "stage": "head",
+        "kernel_count": 1317,
+        "kernels_per_frame": 7.005319,
+        "kernel_time_sum_ms": 1.861354,
+        "hip_launches": 1128,
+        "hip_memcopies": 189,
+        "bytes_copied": 1504,
+        "top_kernel_names": [
+          "direct_conv2d_kernel_e_f32_nin_1_nout_1_573efd11",
+          "__amd_rocclr_copyBuffer",
+          "slice_assign_kernel_e_f32_n_1_882fafb3",
+          "kernel_scalar_cmp_t_f32_bool_u8_n_4_a632eccd",
+          "unary_float_f_f32_n_1_ddbbdc84"
+        ]
+      }
+    },
+    "kernel_count_matches_staged_and_sum": true,
+    "traced_run_host_watchdog": {
+      "sample_interval_seconds": 0.01,
+      "peak_container_rss_bytes": 300626739,
+      "peak_system_mem_used_fraction": 0.13274107592869494
+    },
+    "traced_run_in_container_probe": {
+      "sample_interval_seconds": 0.25,
+      "peak_process_tree_rss_bytes": 488796160,
+      "peak_gtt_delta_bytes": 180969472,
+      "peak_system_mem_used_fraction": 0.13303868912551567
+    },
+    "co_tenant_state_before": [
+      {
+        "role": "the image-generation container",
+        "cpu_percent": 0.49,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the local model server's container",
+        "cpu_percent": 0.57,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the local model server's container-orchestration sidecar",
+        "cpu_percent": 0.01,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the speech server's container",
+        "cpu_percent": 0.12,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the whisper server's container",
+        "cpu_percent": 0.11,
+        "holds_gpu_device": true
+      }
+    ],
+    "co_tenant_state_after": [
+      {
+        "role": "the image-generation container",
+        "cpu_percent": 0.5,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the local model server's container",
+        "cpu_percent": 0.59,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the local model server's container-orchestration sidecar",
+        "cpu_percent": 5.7,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the speech server's container",
+        "cpu_percent": 0.12,
+        "holds_gpu_device": true
+      },
+      {
+        "role": "the whisper server's container",
+        "cpu_percent": 0.15,
+        "holds_gpu_device": true
+      }
+    ]
+  }
+}

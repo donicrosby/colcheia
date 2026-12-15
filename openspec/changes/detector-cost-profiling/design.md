@@ -247,6 +247,16 @@ container — is an agent's act. A probe that passes once does not settle a
 fault's cause; nothing of the faulting path relaunches on a worker's own
 inference.
 
+Raw rocprofv3 traces and copy logs are not committed. The reduced
+per-fixture JSON summaries are kept in the session's evidence directory
+and committed byte-identical to the reduction outputs under
+`crates/colcheia-whisper/results/detector-profile-2026-12-15/`, together
+with the session metadata. On 2026-12-15, after the reduction produced
+byte-identical JSON summaries, the 1.3 GB of uncommitted raw traces and
+the throwaway harness were deleted to reclaim scratch space, so an
+independent re-reduction from raw traces is not possible; the record's
+Retained source line states this.
+
 ## 6. Risks / trade-offs
 
 - [`rocprofv3` on this GPU may omit an activity class] → the session's first

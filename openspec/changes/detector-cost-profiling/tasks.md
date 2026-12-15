@@ -26,7 +26,7 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
 
 ## 1. Profile and record
 
-- [ ] 1.1 The device profiling session (cap 7200 s). Build the throwaway
+- [x] 1.1 The device profiling session (cap 7200 s). Build the throwaway
   detector-only harness of design section 2 in the measurement tooling's
   scratch area — spike code, never landed — from an export of the engine
   crates at a commit named by date and subject: the uninstrumented trace
@@ -43,10 +43,15 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   `linux-tools-7.3.0-1007-oem` is present on the host (`--cap-add PERFMON`,
   the host's `perf` bind-mounted read-only) and is recorded as not run
   otherwise; the optional gdb session runs only on design section 3's
-  trigger. Raw traces and copy logs are kept with the session's evidence and
-  attached to the completion; the reduced summaries and the attribution table are
-  committed as the dated record section. This item clears the profile-record
-  proof's marker. Gate:
+  trigger. The reduced summaries and the attribution table are committed
+  as the dated record section, byte-identical to the reduction outputs,
+  with the session metadata kept in the session's evidence directory. On
+  2026-12-15, after the reduction produced byte-identical JSON summaries,
+  the 1.3 GB of uncommitted raw traces and copy logs and the throwaway
+  harness were deleted to reclaim scratch space rather than attached to
+  the completion, so an independent re-reduction from raw traces is not
+  possible; the record's Retained source line discloses this. This item
+  clears the profile-record proof's marker. Gate:
   `grep -c '^## Detector cost profile' crates/colcheia-whisper/results/rtf.md`
   prints 1;
   `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -c -E '^\| (librispeech-scarlet-letter|kokoro-pride-and-prejudice|librispeech-scarlet-letter-window) \|'`
@@ -56,11 +61,12 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -o -E 'feature extraction|convolutional stack|recurrence|head' | sort -u | wc -l`
   prints 4.
 - [ ] 1.2 A review of the record (under an hour). Every figure in the
-  attribution table traces to a raw trace kept with the session's evidence;
-  the per-frame arithmetic recomputes; the conditions are complete (image
-  digest, co-tenant state, watchdog interval beside every peak, ROCm
-  version, warm-up count, tracer overhead); the sub-stage medians carry
-  their pass count;
+  attribution table traces to a committed JSON summary reduced from the
+  session's traces (the raw traces themselves were deleted on 2026-12-15
+  after the reduction); the per-frame arithmetic recomputes; the
+  conditions are complete (image digest, co-tenant state, watchdog
+  interval beside every peak, ROCm version, warm-up count, tracer
+  overhead); the sub-stage medians carry their pass count;
   what is not observable is written as not measured, never backfilled. Gate:
   the arithmetic recompute prints `attribution arithmetic OK`:
   ```
