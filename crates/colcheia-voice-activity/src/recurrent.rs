@@ -11,6 +11,13 @@
 //! over the public gate controllers, with exactly two differences: the initial
 //! state, when none is passed, is built from F32 data, and the per-step
 //! outputs are collected and joined instead of written into burn's buffer.
+//!
+//! On the HIP runtime with F32 tensors and the detector's activations, one
+//! fused kernel computes a step instead: one thread owns one hidden unit end
+//! to end (all four gates' input and hidden products, biases, activations,
+//! the cell update and the hidden update), so no cross-thread synchronization
+//! is needed and no per-step slice or join launches. Every other backend and
+//! configuration keeps the portable per-step expression.
 
 use burn::nn::{Lstm, LstmState};
 use burn::tensor::{DType, Tensor, TensorData};
@@ -32,6 +39,15 @@ pub(crate) fn forward(
     input: Tensor<3>,
     state: Option<LstmState<2>>,
 ) -> (Tensor<3>, LstmState<2>) {
+    assert_supported(lstm);
+    #[cfg(feature = "rocm")]
+    if let Ok(output) = fused::forward(lstm, &input, state.as_ref()) {
+        return output;
+    }
+    forward_per_step(lstm, input, state)
+}
+
+fn assert_supported(lstm: &Lstm) {
     assert!(
         !lstm.batch_first,
         "the crate's recurrent step takes `[sequence, batch, input]`; the module is batch-first"
@@ -48,7 +64,13 @@ pub(crate) fn forward(
         !lstm.reverse,
         "the crate's recurrent step does not process the module's reversed sequence"
     );
+}
 
+fn forward_per_step(
+    lstm: &Lstm,
+    input: Tensor<3>,
+    state: Option<LstmState<2>>,
+) -> (Tensor<3>, LstmState<2>) {
     let [sequence, batch_size, _] = input.dims();
     let device = input.device();
 
@@ -99,6 +121,368 @@ pub(crate) fn forward(
     };
 
     (output, LstmState::new(cell_state, hidden_state))
+}
+
+/// The fused step on the CubeCL HIP runtime.
+///
+/// VERIFIED (burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
+/// `crates/burn-backend/src/backend/ops/modules/base.rs:258-282` and
+/// `crates/burn-nn/src/modules/rnn/lstm/lstm_module.rs:244-287`): a gate's
+/// pre-activation is `input @ weight + input_bias + hidden @ weight + hidden_bias`
+/// with each weight stored `[d_input, d_output]`; the gate activations are
+/// sigmoid, tanh and tanh; `cell = forget * cell + input * candidate` and
+/// `hidden = output * tanh(cell)`.
+///
+/// VERIFIED (burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
+/// `crates/burn-cubecl/src/kernel/unary_float.rs:212-227`): F32 sigmoid is
+/// `1.0 / (1.0 + exp(-x))` and tanh lowers through `TanhOp`.
+///
+/// VERIFIED (cubecl `1f933c32852973c052e2eac3ae08eb62235aa725`,
+/// `crates/cubecl-core/src/frontend/container/tensor/base.rs:120-160`):
+/// `Tensor` indexing reads the flat buffer and `stride` reads the tensor's
+/// strides, so weights are read in place in whatever layout they are stored.
+#[cfg(feature = "rocm")]
+mod fused {
+    // The `#[cube]` expansion names frontend traits unqualified and roots
+    // absolute paths at `cubecl`.
+    use burn::module::Param;
+    use burn::nn::activation::Activation;
+    use burn::nn::{GateController, Lstm, LstmState};
+    use burn::tensor::{DType, Device, Tensor as BurnTensor};
+    use burn_cubecl::cubecl;
+    use burn_cubecl::cubecl::calculate_cube_count_elemwise;
+    use burn_cubecl::cubecl::prelude::*;
+    use burn_cubecl::tensor::CubeTensor;
+    use burn_cubecl::{CubeBackend, CubeDevice};
+
+    /// Why a call stays on the portable per-step expression.
+    #[derive(Debug)]
+    pub(super) enum Decline {
+        NotAccelerator,
+        UnsupportedDType,
+        DeviceMismatch,
+        UnsupportedShape,
+        MissingBias,
+        UnsupportedActivation,
+    }
+
+    #[cube]
+    fn sigmoid_f32(value: f32) -> f32 {
+        1.0f32 / (1.0f32 + (-value).exp())
+    }
+
+    #[cube]
+    fn gate_pre_activation(
+        input: &Tensor<f32>,
+        hidden_prev: &Tensor<f32>,
+        input_weight: &Tensor<f32>,
+        input_bias: &Tensor<f32>,
+        hidden_weight: &Tensor<f32>,
+        hidden_bias: &Tensor<f32>,
+        input_offset: usize,
+        hidden_offset: usize,
+        unit: usize,
+        input_size: usize,
+        hidden_size: usize,
+    ) -> f32 {
+        let mut sum =
+            input_bias[unit * input_bias.stride(0)] + hidden_bias[unit * hidden_bias.stride(0)];
+        let input_stride = input.stride(2);
+        let weight_row = unit * input_weight.stride(0);
+        let weight_stride = input_weight.stride(1);
+        for k in 0..input_size {
+            sum += input[input_offset + k * input_stride]
+                * input_weight[weight_row + k * weight_stride];
+        }
+        let hidden_stride = hidden_prev.stride(1);
+        let hidden_weight_row = unit * hidden_weight.stride(0);
+        let hidden_weight_stride = hidden_weight.stride(1);
+        for k in 0..hidden_size {
+            sum += hidden_prev[hidden_offset + k * hidden_stride]
+                * hidden_weight[hidden_weight_row + k * hidden_weight_stride];
+        }
+        sum
+    }
+
+    /// One thread per `(batch, hidden unit)`; the whole step runs in registers.
+    #[cube(launch)]
+    fn lstm_step_f32(
+        input: &Tensor<f32>,
+        hidden_prev: &Tensor<f32>,
+        cell_prev: &Tensor<f32>,
+        input_weight_i: &Tensor<f32>,
+        input_bias_i: &Tensor<f32>,
+        hidden_weight_i: &Tensor<f32>,
+        hidden_bias_i: &Tensor<f32>,
+        input_weight_f: &Tensor<f32>,
+        input_bias_f: &Tensor<f32>,
+        hidden_weight_f: &Tensor<f32>,
+        hidden_bias_f: &Tensor<f32>,
+        input_weight_c: &Tensor<f32>,
+        input_bias_c: &Tensor<f32>,
+        hidden_weight_c: &Tensor<f32>,
+        hidden_bias_c: &Tensor<f32>,
+        input_weight_o: &Tensor<f32>,
+        input_bias_o: &Tensor<f32>,
+        hidden_weight_o: &Tensor<f32>,
+        hidden_bias_o: &Tensor<f32>,
+        output: &mut Tensor<f32>,
+        hidden_next: &mut Tensor<f32>,
+        cell_next: &mut Tensor<f32>,
+        step: usize,
+        batch_size: usize,
+        hidden_size: usize,
+        input_size: usize,
+    ) {
+        let pos = ABSOLUTE_POS;
+        if pos >= batch_size * hidden_size {
+            terminate!();
+        }
+        let batch = pos / hidden_size;
+        let unit = pos % hidden_size;
+        let input_offset = step * input.stride(0) + batch * input.stride(1);
+        let hidden_offset = batch * hidden_prev.stride(0);
+
+        let input_gate = gate_pre_activation(
+            input,
+            hidden_prev,
+            input_weight_i,
+            input_bias_i,
+            hidden_weight_i,
+            hidden_bias_i,
+            input_offset,
+            hidden_offset,
+            unit,
+            input_size,
+            hidden_size,
+        );
+        let forget_gate = gate_pre_activation(
+            input,
+            hidden_prev,
+            input_weight_f,
+            input_bias_f,
+            hidden_weight_f,
+            hidden_bias_f,
+            input_offset,
+            hidden_offset,
+            unit,
+            input_size,
+            hidden_size,
+        );
+        let cell_gate = gate_pre_activation(
+            input,
+            hidden_prev,
+            input_weight_c,
+            input_bias_c,
+            hidden_weight_c,
+            hidden_bias_c,
+            input_offset,
+            hidden_offset,
+            unit,
+            input_size,
+            hidden_size,
+        );
+        let output_gate = gate_pre_activation(
+            input,
+            hidden_prev,
+            input_weight_o,
+            input_bias_o,
+            hidden_weight_o,
+            hidden_bias_o,
+            input_offset,
+            hidden_offset,
+            unit,
+            input_size,
+            hidden_size,
+        );
+
+        let input_value = sigmoid_f32(input_gate);
+        let forget_value = sigmoid_f32(forget_gate);
+        let candidate = cell_gate.tanh();
+        let output_value = sigmoid_f32(output_gate);
+
+        let state_index = batch * cell_prev.stride(0) + unit * cell_prev.stride(1);
+        let next_cell = forget_value * cell_prev[state_index] + input_value * candidate;
+        let next_hidden = output_value * next_cell.tanh();
+
+        let cell_next_index = batch * cell_next.stride(0) + unit * cell_next.stride(1);
+        let hidden_next_index = batch * hidden_next.stride(0) + unit * hidden_next.stride(1);
+        let output_index =
+            step * output.stride(0) + batch * output.stride(1) + unit * output.stride(2);
+        cell_next[cell_next_index] = next_cell;
+        hidden_next[hidden_next_index] = next_hidden;
+        output[output_index] = next_hidden;
+    }
+
+    fn matrix(param: &Param<BurnTensor<2>>, device: &Device) -> Result<CubeTensor, Decline> {
+        let tensor = param.val();
+        if tensor.dtype() != DType::F32 {
+            return Err(Decline::UnsupportedDType);
+        }
+        if &tensor.device() != device {
+            return Err(Decline::DeviceMismatch);
+        }
+        tensor
+            .try_into_primitive::<CubeBackend>()
+            .map_err(|_| Decline::NotAccelerator)
+    }
+
+    fn bias(param: &Option<Param<BurnTensor<1>>>, device: &Device) -> Result<CubeTensor, Decline> {
+        let param = param.as_ref().ok_or(Decline::MissingBias)?;
+        let tensor = param.val();
+        if tensor.dtype() != DType::F32 {
+            return Err(Decline::UnsupportedDType);
+        }
+        if &tensor.device() != device {
+            return Err(Decline::DeviceMismatch);
+        }
+        tensor
+            .try_into_primitive::<CubeBackend>()
+            .map_err(|_| Decline::NotAccelerator)
+    }
+
+    fn gate(gate: &GateController, device: &Device) -> Result<[CubeTensor; 4], Decline> {
+        Ok([
+            matrix(&gate.input_transform.weight, device)?,
+            bias(&gate.input_transform.bias, device)?,
+            matrix(&gate.hidden_transform.weight, device)?,
+            bias(&gate.hidden_transform.bias, device)?,
+        ])
+    }
+
+    /// Run one step of `lstm` in one kernel launch, or report why the call
+    /// belongs on the portable per-step expression. Nothing is copied or
+    /// launched on the decline path.
+    pub(super) fn forward(
+        lstm: &Lstm,
+        input: &BurnTensor<3>,
+        state: Option<&LstmState<2>>,
+    ) -> Result<(BurnTensor<3>, LstmState<2>), Decline> {
+        if !matches!(&lstm.gate_activation, Activation::Sigmoid(_))
+            || !matches!(&lstm.cell_activation, Activation::Tanh(_))
+            || !matches!(&lstm.hidden_activation, Activation::Tanh(_))
+        {
+            return Err(Decline::UnsupportedActivation);
+        }
+        let [steps, batch_size, input_size] = input.dims();
+        if steps == 0 || batch_size == 0 {
+            return Err(Decline::UnsupportedShape);
+        }
+        if input.dtype() != DType::F32 {
+            return Err(Decline::UnsupportedDType);
+        }
+        let device = input.device();
+        let input_prim = input
+            .clone()
+            .try_into_primitive::<CubeBackend>()
+            .map_err(|_| Decline::NotAccelerator)?;
+        if !matches!(input_prim.device, CubeDevice::Hip(_)) {
+            return Err(Decline::NotAccelerator);
+        }
+
+        let hidden_size = lstm.d_hidden;
+        let (mut hidden_prev, mut cell_prev) = match state {
+            Some(state) => {
+                if state.hidden.dtype() != DType::F32 || state.cell.dtype() != DType::F32 {
+                    return Err(Decline::UnsupportedDType);
+                }
+                if state.hidden.device() != device || state.cell.device() != device {
+                    return Err(Decline::DeviceMismatch);
+                }
+                let hidden = state
+                    .hidden
+                    .clone()
+                    .try_into_primitive::<CubeBackend>()
+                    .map_err(|_| Decline::NotAccelerator)?;
+                let cell = state
+                    .cell
+                    .clone()
+                    .try_into_primitive::<CubeBackend>()
+                    .map_err(|_| Decline::NotAccelerator)?;
+                (hidden, cell)
+            }
+            None => {
+                let hidden =
+                    BurnTensor::<2>::zeros([batch_size, hidden_size], (&device, DType::F32))
+                        .try_into_primitive::<CubeBackend>()
+                        .map_err(|_| Decline::NotAccelerator)?;
+                let cell = BurnTensor::<2>::zeros([batch_size, hidden_size], (&device, DType::F32))
+                    .try_into_primitive::<CubeBackend>()
+                    .map_err(|_| Decline::NotAccelerator)?;
+                (hidden, cell)
+            }
+        };
+        let mut hidden_next =
+            BurnTensor::<2>::empty([batch_size, hidden_size], (&device, DType::F32))
+                .try_into_primitive::<CubeBackend>()
+                .map_err(|_| Decline::NotAccelerator)?;
+        let mut cell_next =
+            BurnTensor::<2>::empty([batch_size, hidden_size], (&device, DType::F32))
+                .try_into_primitive::<CubeBackend>()
+                .map_err(|_| Decline::NotAccelerator)?;
+        let output_prim =
+            BurnTensor::<3>::empty([steps, batch_size, hidden_size], (&device, DType::F32))
+                .try_into_primitive::<CubeBackend>()
+                .map_err(|_| Decline::NotAccelerator)?;
+
+        let forget_gate = lstm
+            .forget_gate
+            .as_ref()
+            .ok_or(Decline::UnsupportedActivation)?;
+        let [input_weight_i, input_bias_i, hidden_weight_i, hidden_bias_i] =
+            gate(&lstm.input_gate, &device)?;
+        let [input_weight_f, input_bias_f, hidden_weight_f, hidden_bias_f] =
+            gate(forget_gate, &device)?;
+        let [input_weight_c, input_bias_c, hidden_weight_c, hidden_bias_c] =
+            gate(&lstm.cell_gate, &device)?;
+        let [input_weight_o, input_bias_o, hidden_weight_o, hidden_bias_o] =
+            gate(&lstm.output_gate, &device)?;
+
+        let client = input_prim.client.clone();
+        let cube_dim = CubeDim::new(&client, batch_size * hidden_size);
+        let cube_count = calculate_cube_count_elemwise(&client, batch_size * hidden_size, cube_dim);
+
+        for step in 0..steps {
+            lstm_step_f32::launch(
+                &client,
+                cube_count.clone(),
+                cube_dim,
+                input_prim.clone().into_tensor_arg(),
+                hidden_prev.clone().into_tensor_arg(),
+                cell_prev.clone().into_tensor_arg(),
+                input_weight_i.clone().into_tensor_arg(),
+                input_bias_i.clone().into_tensor_arg(),
+                hidden_weight_i.clone().into_tensor_arg(),
+                hidden_bias_i.clone().into_tensor_arg(),
+                input_weight_f.clone().into_tensor_arg(),
+                input_bias_f.clone().into_tensor_arg(),
+                hidden_weight_f.clone().into_tensor_arg(),
+                hidden_bias_f.clone().into_tensor_arg(),
+                input_weight_c.clone().into_tensor_arg(),
+                input_bias_c.clone().into_tensor_arg(),
+                hidden_weight_c.clone().into_tensor_arg(),
+                hidden_bias_c.clone().into_tensor_arg(),
+                input_weight_o.clone().into_tensor_arg(),
+                input_bias_o.clone().into_tensor_arg(),
+                hidden_weight_o.clone().into_tensor_arg(),
+                hidden_bias_o.clone().into_tensor_arg(),
+                output_prim.clone().into_tensor_arg(),
+                hidden_next.clone().into_tensor_arg(),
+                cell_next.clone().into_tensor_arg(),
+                step,
+                batch_size,
+                hidden_size,
+                input_size,
+            );
+            core::mem::swap(&mut hidden_prev, &mut hidden_next);
+            core::mem::swap(&mut cell_prev, &mut cell_next);
+        }
+
+        let output = BurnTensor::from_primitive::<CubeBackend>(output_prim);
+        let hidden = BurnTensor::from_primitive::<CubeBackend>(hidden_prev);
+        let cell = BurnTensor::from_primitive::<CubeBackend>(cell_prev);
+        Ok((output, LstmState::new(cell, hidden)))
+    }
 }
 
 #[cfg(test)]
