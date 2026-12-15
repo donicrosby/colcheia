@@ -7,7 +7,8 @@ re-measure (2026-12-14)") attributes the human clip's fixed session (24.85 s of
 audio, 397,600 samples, 777 detector frames) as detector 0.508000643 s — 53.2%
 of the candidate's wall clock — decode 0.270614030 s and encoder 0.164178418 s.
 Encoder and decode together are the single-window path, which already beats the
-standard (0.43 s against 0.51 s). The long-form line sits at 1.5235x the
+standard (0.43 s against 0.51 s — the same file, "Decoder line on the voice
+fixtures (2026-12-09)"). The long-form line sits at 1.5235x the
 standard because the detector alone costs more than the whole gap to parity:
 0.508 s against a gap of 0.321607597 s.
 
