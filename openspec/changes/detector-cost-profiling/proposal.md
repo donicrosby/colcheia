@@ -34,13 +34,16 @@ change finds out.
   committed voice fixtures (`librispeech-scarlet-letter`,
   `kokoro-pride-and-prejudice`, `librispeech-scarlet-letter-window`), taken
   with `rocprofv3` in the pinned candidate image under the measurement
-  session's container discipline. Per fixture the trace yields: kernel count
-  and names; launches per frame; mean and p50 launch duration; GPU-busy
-  fraction over the detector's span; HIP API call counts (launches, memcopies)
-  and bytes copied per frame; the ten largest kernels by total time.
+  session's container discipline. Per fixture the profile yields — the trace
+  for every family except the bytes, which come from the instrumented build's
+  copy log: kernel count and names; launches per frame; mean and p50 launch
+  duration; GPU-busy fraction over the detector's span; HIP API call counts
+  (launches, memcopies) and bytes copied per frame; the ten largest kernels by
+  total time.
 - A throwaway instrumented build (spike code in a scratch area, never landed)
   times the detector's own sub-stages — feature extraction, the convolutional
-  stack, the recurrence, the head — per fixture, medians over passes.
+  stack, the recurrence, the head — per fixture, medians over passes, and logs
+  every host–device copy it issues: the source of the bytes-per-frame figures.
 - An optional host-side perf flamegraph, run only when the host's perf tools
   package is present and recorded as not run otherwise; an optional gdb
   session in a derived image only when a trace shows behaviour a trace cannot
@@ -51,9 +54,9 @@ change finds out.
 - The analysis applies a decision rule written before the data (design
   section 4) and produces a verdict — dispatch-bound, compute-bound or
   copy-bound — with the lever options each verdict implies and each option's
-  expected number from the trace. The lever is chosen through a decision
-  recorded before any implementation item runs; the implementation items are
-  placeholders the decision fills.
+  expected number from the profile's figures. The lever is chosen through a
+  decision recorded before any implementation item runs; the implementation
+  items are placeholders the decision fills.
 
 ## Impact
 
