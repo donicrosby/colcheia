@@ -20,7 +20,7 @@ runs.
 #### Scenario: The verdict names its evidence
 - **WHEN** the analysis applies the design's decision rule to the attribution table
 - **THEN** the verdict — dispatch-bound, compute-bound or copy-bound — cites the per-fixture figures that satisfy the rule's conditions, and each lever option carries its expected number from the profile's figures
-- Proved by: the record's verdict and lever-option lines (planned; not built)
+- Proved by: the record's verdict and lever-option lines (crates/colcheia-whisper/results/rtf.md, "Detector cost profile (2026-12-15)")
 
 #### Scenario: The lever decision is recorded before any implementation item runs
 - **WHEN** an implementation item of this change is wired

@@ -81,7 +81,7 @@ each one's committed audio through the engine's frontend and records the
 decoded waveform's sha256 in the profile's conditions beside the digest the
 record's sessions recorded
 (`9fafbf7b5b19e4b4b1737db6f1cfa39b7bc1499c9bf150b330a0f988c082fd39` human
-clip, `75759610f66d885c3b662a1079990819637c2227523a460743893812e8628588`
+clip, `75759610cc1db2508dd577d47db1eb7536b0a72705d4643238e30c0c8f67dca7`
 passage); a mismatch stops the session before tracing. Every input is the
 same `(1, N)` little-endian f32 array the long-form line reads. Before any
 trace is reduced the harness asserts the probability count equals the record's

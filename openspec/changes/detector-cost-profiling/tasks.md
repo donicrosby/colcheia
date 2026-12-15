@@ -60,7 +60,7 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   prints 6;
   `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -o -E 'feature extraction|convolutional stack|recurrence|head' | sort -u | wc -l`
   prints 4.
-- [ ] 1.2 A review of the record (under an hour). Every figure in the
+- [x] 1.2 A review of the record (under an hour). Every figure in the
   attribution table traces to a committed JSON summary reduced from the
   session's traces (the raw traces themselves were deleted on 2026-12-15
   after the reduction); the per-frame arithmetic recomputes; the
@@ -91,7 +91,7 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
 
 ## 2. Attribute and decide
 
-- [ ] 2.1 The analysis (under an hour). Apply design section 4's decision
+- [x] 2.1 The analysis (under an hour). Apply design section 4's decision
   rule to the attribution table: write the verdict line
   `Verdict: <dispatch-bound|compute-bound|copy-bound>` (a mixed picture is
   named in the prose beside it, with each condition's figures), and the lever
