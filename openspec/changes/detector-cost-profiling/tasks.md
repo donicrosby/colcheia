@@ -59,7 +59,8 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   attribution table traces to a raw trace kept with the session's evidence;
   the per-frame arithmetic recomputes; the conditions are complete (image
   digest, co-tenant state, watchdog interval beside every peak, ROCm
-  version, tracer overhead); the sub-stage medians carry their pass count;
+  version, warm-up count, tracer overhead); the sub-stage medians carry
+  their pass count;
   what is not observable is written as not measured, never backfilled. Gate:
   the arithmetic recompute prints `attribution arithmetic OK`:
   ```
@@ -79,8 +80,8 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   PY
   ```
   `bash scripts/openspec-validate.sh` prints `openspec: OK`;
-  `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -o -E 'digest|co-tenant|watchdog|ROCm|tracer overhead' | sort -u | wc -l`
-  prints 5.
+  `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -o -E 'digest|co-tenant|watchdog|ROCm|tracer overhead|warm-up' | sort -u | wc -l`
+  prints 6.
 
 ## 2. Attribute and decide
 
