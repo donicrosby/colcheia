@@ -107,7 +107,7 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   prints at least 1;
   `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep '^- Lever option:' | grep -vc -E '[0-9]'`
   prints 0 (every option line carries its number).
-- [ ] 2.2 The decision gate (under an hour). The lever decision is recorded
+- [x] 2.2 The decision gate (under an hour). The lever decision is recorded
   before any implementation item runs; its outcome is written into the record
   section as a line
   `Lever decision (<YYYY-MM-DD>): <chosen lever>; <the figures that chose it>`,
@@ -121,35 +121,128 @@ awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -E '^Lever decision' | grep -c -E 'fused launches|cheaper recurrence|per-frame copy'`
   prints 1.
 
-## 3. The chosen lever — placeholders the decision fills
+## 3. The chosen lever — the implementation items
 
-Each item below is a placeholder: the recorded decision fills its scope,
-files, acceptance and gate (or strikes it), and no placeholder is wired until
-the decision has done so. The decision may split the chosen lever into several
-items; the placeholders are its to fill, strike or split. Any implementation
-preserves the detector's numeric contract (the frame-by-frame equality and the
-window-set conformance) and re-measures the long-form line in the same session
-as its baseline.
+The recorded decision (item 2.2) fills these items: the fused recurrent cell
+together with the batched convolutional stack and head over the whole
+recording; the cheaper recurrence and the per-frame copy lever are declined.
+Each item carries its scope, files, acceptance and gate; the gate is a host
+command that fails on `main` before the item builds and passes once it does.
+Any implementation preserves the detector's numeric contract (the
+frame-by-frame equality and the window-set conformance) and re-measures the
+long-form line in the same session as its baseline.
 
-- [ ] 3.1 (placeholder) Fewer, fused launches per detector step — the
-  dispatch-bound lever. Gate:
-  `grep -c 'placeholde[r]' openspec/changes/detector-cost-profiling/tasks.md`
-  prints 0;
-  `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -c -E '^Lever decision \([0-9]{4}-[0-9]{2}-[0-9]{2}\):'`
-  prints 1.
-- [ ] 3.2 (placeholder) A cheaper recurrence — the compute-bound lever. An
-  option beyond the stock levers waits for its recorded go (design section
-  4). Gate:
-  `grep -c 'placeholde[r]' openspec/changes/detector-cost-profiling/tasks.md`
-  prints 0;
-  `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -c -E '^Lever decision \([0-9]{4}-[0-9]{2}-[0-9]{2}\):'`
-  prints 1.
-- [ ] 3.3 (placeholder) Removing the per-frame copy — the copy-bound lever.
-  Gate:
-  `grep -c 'placeholde[r]' openspec/changes/detector-cost-profiling/tasks.md`
-  prints 0;
-  `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -c -E '^Lever decision \([0-9]{4}-[0-9]{2}-[0-9]{2}\):'`
-  prints 1.
+- [ ] 3.1a The fused recurrent cell: the kernel and its parity test.
+  Scope: one kernel computes a layer's whole recurrent step — all four gate
+  pre-activations, their activations, and the cell and hidden update. The
+  shape built is one thread owning one hidden unit end to end (the four gate
+  values for that unit are the thread's own, so no cross-thread sync is
+  needed), at one launch per layer per step; accumulation stays f32 as today.
+  The cell computes in F32 on every backend the crate supports: the portable
+  path is the default and the accelerator expression is the single CubeCL
+  kernel behind a runtime check (the store's runtime-agnostic rule). A
+  workgroup barrier between layers (one launch per step) and a kernel that
+  also loops over time (one launch per recording) are later items only if the
+  re-measure calls for them.
+  Files: `crates/colcheia-voice-activity/src/recurrent.rs` (the fused step and
+  its parity test), the kernel module it launches, and the crate manifest for
+  the pinned `burn::cubecl` the accelerator expression uses (burn
+  `b4c723732f2819c5952df1a54b9f587b6a3e477a`, cubecl
+  `1f933c32852973c052e2eac3ae08eb62235aa725`).
+  Acceptance: the direct parity test
+  `the_fused_cell_matches_burn_s_step_within_bound` compares the fused step
+  against burn's own LSTM step on the same inputs and passes at a stated
+  max-abs-diff bound of 1e-5; the crate's golden conformance suite is the
+  oracle, unchanged; the fused step is F32 on the portable path and on the
+  accelerator.
+  Gate: `grep -rq 'the_fused_cell_matches_burn_s_step_within_bound' crates/colcheia-voice-activity/`
+  (fails on `main` today; passes once the test exists).
+  Build rules: no clone unless absolutely unavoidable — a large buffer is
+  owned once behind a backing handle that stays alive for the computation's
+  life and is passed by reference or handle, so memory is reaped by the
+  handle's last drop and never memcpy'd per call or per frame; a clone that
+  cannot be avoided is justified in the commit body beside its line (the
+  per-step recurrence, the network forward and the streaming loop carry
+  thirty `.clone()` calls between them today). A replacement removes what it
+  replaces in the same change; each removal's commit body states what was
+  removed.
+- [ ] 3.1b Wire the fused cell as the only recurrence and remove the old path.
+  Scope: the network's recurrence calls the fused cell; the per-step
+  `Linear`/activation/`cat` path is removed in the same change — one
+  implementation, no flag, no fallback, no retained old path. The launch count
+  accepted per frame is at most one kernel per layer.
+  Files: `crates/colcheia-voice-activity/src/recurrent.rs` (the old per-step
+  forward removed), `crates/colcheia-voice-activity/src/network.rs` (the
+  recurrence wired to the fused cell).
+  Acceptance: the golden conformance suite passes unchanged; the per-step
+  gate-product path is gone; the recurrence launches at most one kernel per
+  layer per frame.
+  Gate: `! grep -rq 'gate_product' crates/colcheia-voice-activity/src/`
+  (fails on `main` today; passes once the per-step path is removed).
+  Build rules: as 3.1a.
+- [ ] 3.2 The batched convolutional stack and head.
+  Scope: the stack is a time-convolution and is frame-independent given its
+  context, so compute it over the whole recording in one pass per layer, then
+  run the recurrence over the precomputed encoder outputs, then the head over
+  all outputs. Edges: each frame keeps its own row — 64 context samples + 512
+  new samples, reflect-padded 64 on the right — so the batched path reproduces
+  the per-frame framing by construction; the first row's context is zeros and
+  a partial last row is zero-padded to a whole frame before the pad, exactly
+  as the per-frame path frames them. The precomputed encoder outputs are one
+  allocation owned once and read by the recurrence step by step. The
+  per-frame windowed encoder path is removed in the same change; the golden
+  suite is the oracle, no flag, no fallback.
+  Files: `crates/colcheia-voice-activity/src/network.rs` (the stack split into
+  encoder / recurrence / head and run batched),
+  `crates/colcheia-voice-activity/src/streaming.rs` (`score_recording` runs the
+  stack once over all rows), `crates/colcheia-voice-activity/src/framing.rs`
+  (the framing the batched rows keep), and the framing parity test beside the
+  three committed fixtures in `crates/colcheia-whisper/`.
+  Acceptance: the framing test
+  `the_batched_detector_reproduces_the_per_frame_framing` scores every frame of
+  the three committed fixtures (`librispeech-scarlet-letter`,
+  `kokoro-pride-and-prejudice`, `librispeech-scarlet-letter-window`) with the
+  batched path and with the per-frame streaming path and agrees within a
+  stated max-abs-diff bound of 1e-5, preserving the frame-by-frame equality
+  the voice-activity-detection spec requires; the golden suite passes
+  unchanged; the stack's launch count is independent of the frame count.
+  Gate: `grep -rq 'the_batched_detector_reproduces_the_per_frame_framing' crates/colcheia-whisper/`
+  (fails on `main` today; passes once the test exists).
+  Build rules: as 3.1a — no clone unless unavoidable (a large buffer owned
+  once behind a backing handle, passed by reference or handle, never memcpy'd
+  per call or per frame; an unavoidable clone justified in the commit body);
+  a replacement removes what it replaces in the same change, each removal's
+  commit body stating what was removed.
+- [x] 3.3 The per-frame copy lever is declined.
+  Scope: record the decline so the list reads true at archive. The batched
+  stack removes the per-frame copy by construction, so there is nothing to
+  build.
+  Files: `openspec/changes/detector-cost-profiling/tasks.md` (this item).
+  Acceptance: the decline and its reason are recorded; no build is queued for
+  the per-frame copy lever.
+  Gate: `grep -c '^- \[x\] 3.3' openspec/changes/detector-cost-profiling/tasks.md`
+  prints 1 (fails on `main` today; passes once recorded).
+- [ ] 3.4 The device re-measure after the levers build.
+  Scope: one session, cap 7200, under the archived long-form design's device
+  discipline (section 5 of
+  `openspec/changes/archive/2026-12-14-long-form-line-performance/design.md`):
+  one GPU container at a time; the quiet-window predicate; the memory watchdog
+  as the container entrypoint with its interval stated beside every peak;
+  co-tenant state with every number; the image by digest; autotune off; one
+  warm-up and the precision rule's passes; no graph capture; the session
+  announced as it starts. It records, per fixture, launches per frame after
+  the levers (recurrence at most one per layer per frame; the stack a count
+  independent of the frame count), the detector median and min, and the human
+  clip's long-form ratio against the record's baseline, each as a
+  `Measured (2026-12-15): …` companion beside the record's `Lever option`
+  lines, and clears the implementation proofs' markers.
+  Files: `crates/colcheia-whisper/results/rtf.md` (the measured companions),
+  the measurement runner, and the change's delta spec (the cleared markers).
+  Acceptance: the measured companions are present with co-tenant state and the
+  watchdog interval beside every peak; the implementation proofs' markers are
+  cleared; the session ran under its device authority.
+  Gate: `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -c '^Measured (2026-12-15):'`
+  prints 1 (fails on `main` today; passes once the re-measure records).
 
 ## 4. Close-out
 
