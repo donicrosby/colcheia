@@ -112,7 +112,7 @@ Two builds from the one export:
   sub-stage medians are attribution, not the production wall clock; the trace
   is the primary evidence, and the record reconciles the two.
 
-## 3. The trace and what it yields
+## 3. The trace, and what the profile yields
 
 Primary, GPU side: `rocprofv3`, present in the pinned candidate image at
 `/usr/local/bin/rocprofv3` (ASSUMED: the session's first step runs the binary
@@ -137,7 +137,8 @@ child of the root. The crate README's documented invocation starts the
 container in the crate directory, where the committed file sits; the session
 directory reproduces that placement with a copy.
 
-Per fixture the reduced trace yields:
+Per fixture the profile yields — the reduced trace for every family except
+the bytes, which come from the instrumented build's copy log:
 
 - kernel count and names (the dispatch trace's distinct kernels);
 - launches per frame (kernel dispatches over the frame count);
