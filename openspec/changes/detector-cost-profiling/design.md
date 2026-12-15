@@ -50,12 +50,21 @@ Decision — a throwaway detector-only harness in the measurement tooling's
 scratch area (spike code, never landed), consuming an export of the engine
 crates at a commit named by date and subject, mounted read-only in the build
 container and depended on by that container path with
-`default-features = false`. The harness loads the release detector exactly as
-the engine does — the same weights file named by
-`VOICE_ACTIVITY_BASELINE_WEIGHTS` (the release safetensors, sha256
-`4fd544af857d8c9ce09277cbd14dc8096189e548f44e6fe77522d7002d33de38`, VERIFIED:
-`golden/PROVENANCE.json` and the detector-fix record at main `b9a99eb`), the
-same `DetectorConfig::for_file`, `Device::rocm(0)`, autotune off — and calls
+`default-features = false`. The harness loads the detector exactly as the
+engine does — `VOICE_ACTIVITY_BASELINE_WEIGHTS` pointing at the baseline ONNX
+asset `silero_vad_v6.onnx`, sha256
+`4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2` (VERIFIED:
+the record's "Decoder line on the voice fixtures (2026-12-09)" and "The
+golden's f16 reference is generated at the runtime dtype (2026-12-10)"
+sections both name this file and digest as the candidate's detector weights).
+That the long-form sessions pointed the variable at exactly this file is
+ASSUMED — the re-measure section names no weights file — so the session's
+first step hashes whatever the variable names, records the digest in the
+profile's conditions, and stops before tracing if it differs from the
+baseline asset's digest: the frame-count assertion cannot catch wrong
+weights, because frames depend on the audio, not the weights. The harness
+uses the same `DetectorConfig::for_file`, `Device::rocm(0)`, autotune off —
+and calls
 `score_recording`, the production path, unchanged, on each fixture's waveform
 (the same `(1, N)` little-endian f32 `.npy` the long-form line reads, prepared
 from the committed audio by the measurement host's own tooling). Before any
@@ -216,8 +225,10 @@ inference.
   the instrumented medians are attribution, reconciled against the trace, and
   never quoted as the production wall clock.
 - [the harness drifts from the production configuration] → the export at a
-  named commit, the same weights, config and device, and the frame-count
-  assertion before any reduction.
+  named commit, the same weights, config and device, the weights digest check
+  at session start, and the frame-count assertion before any reduction — the
+  assertion alone cannot catch a wrong weights file, since frames depend on
+  the audio, not the weights.
 - [a mixed verdict] → the rule's conditions are reported per fixture with
   their figures; the decision selects among the levers the figures support,
   and an option beyond the stock levers waits for its recorded go.
