@@ -35,9 +35,11 @@ facts this design rests on, each marked as the repository's rules require:
   <delay>:<seconds>:0` over the release binary under the crate's process-tree
   probe; the tracer added 7–8% to the traced decodes there (14–21% in the
   earlier decode-step profile), so absolute times come from untraced runs and
-  the traced run supplies structure. The same section records the binary
-  finding `burn.toml` from the working directory, and the tracer writing its
-  scratch under the working directory.
+  the traced run supplies structure. The runtime config is found by walking up
+  from the process's working directory (VERIFIED:
+  `cubecl-environment/src/config/mod.rs`, `get`/`from_current_dir`, at the
+  cubecl pin the rule file names), so the run's working directory must hold
+  `burn.toml` or sit under the directory that does.
 
 The question this change answers: inside the detector's span, is the per-frame
 cost dispatch (many small launches, the GPU idle between them), compute (a few
@@ -125,8 +127,15 @@ all three flags are explicit). The image's own version is confirmed by
 `rocprofv3 --help` at the session's first step; where its CSV output is
 deprecated (the documentation warns newer releases may omit data in CSV), the
 default `rocpd` output is collected and converted with `rocpd convert`. The
-tracer's scratch is written under a writable working directory, and
-`burn.toml` is copied beside the binary.
+run's working directory is a writable session directory holding a copy of
+the exported crate's `burn.toml`, and the tracer's output directory is set
+explicitly to that same directory (`-d`, VERIFIED: the AMD ROCprofiler-SDK
+"rocprofv3 command-line options" page, read 2026-12-15). The config loader
+walks up from the working directory, so a run started at the export root
+would find no config — the committed file sits in the crate directory, a
+child of the root. The crate README's documented invocation starts the
+container in the crate directory, where the committed file sits; the session
+directory reproduces that placement with a copy.
 
 Per fixture the reduced trace yields:
 
