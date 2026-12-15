@@ -25,9 +25,9 @@ facts this design rests on, each marked as the repository's rules require:
   clip's detector share is 53.2% of the candidate's wall clock; the gap to
   parity is 0.321607597 s.
 - What the host cannot observe (VERIFIED: the same file, "The detector scores
-  the whole recording in one upload (2026-12-13)", Deviations): "the
-  host-to-device crossings inside the fixed score_recording: not observable
-  from the host on this backend, and no number is written for them." A
+  the whole recording in one upload (2026-12-13)", "Not measured (detector
+  fix)"): "The host-to-device crossings inside the fixed `score_recording`:
+  not host-observable on this backend, and no figure for them is written." A
   device-side API trace is exactly the instrument that observes them.
 - The trace method already proved on this box (VERIFIED: the same file,
   "Decoder line with the fused LayerNorm (2026-12-08)", "The per-step upload
@@ -207,9 +207,10 @@ runs; the decision carries the profile's figures and the option it selects,
 and its outcome — the chosen lever, its date, the figures that chose it — is
 written into the record section. An option beyond the stock levers — a
 hand-written recurrent kernel, or scoring on the processor as the reference
-does, both named as outside the stock levers by the detector-fix record
-(VERIFIED: its "What this lever is" section at main `b9a99eb`) — is queued
-only on a recorded go that carries the profile's numbers. The implementation
+does, both named as beyond the stock levers by the long-form re-measure
+(VERIFIED: its "The stock levers and what lies beyond them" subsection at
+main `b9a99eb`) — is queued only on a recorded go that carries the profile's
+numbers. The implementation
 items are placeholders the decision fills; nothing after the decision gate
 runs until the decision is recorded.
 

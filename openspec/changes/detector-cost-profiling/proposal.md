@@ -22,11 +22,11 @@ removed the per-frame upload and readback — the recording is framed on the
 host, uploaded once, the state stays on the device between frames, the
 probabilities are read back once — and its fixed session measured the same
 shape (window cut 0.094353429 s, passage 0.376661512 s, human clip
-0.472479682 s). Its Deviations name what is left unobserved: "the
-host-to-device crossings inside the fixed score_recording: not observable from
-the host on this backend, and no number is written for them." Nothing in the
-repository says where the remaining per-frame time goes. This change finds
-out.
+0.472479682 s). Its "Not measured (detector fix)" list names what is left
+unobserved: "The host-to-device crossings inside the fixed `score_recording`:
+not host-observable on this backend, and no figure for them is written."
+Nothing in the repository says where the remaining per-frame time goes. This
+change finds out.
 
 ## What Changes
 
