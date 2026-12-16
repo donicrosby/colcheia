@@ -221,6 +221,14 @@ backend; the fused parity per cube runtime; the interim arrangement's removal;
 the README and the boundary's documentation; the suite's device run and its
 record; the close-out archive. Each item's gate fails on today's `main`.
 
+Reason: the order is forced by what each stage consumes. The rebase runs
+first because the blocks are provisional until the detector-cost change
+archives (decision 8); the shared crate, the manifest declaration and the
+macro precede every migration that stamps tests through them; the interim
+arrangement's removal follows the migrations, because it deletes what they
+replaced; the device run follows the suite it runs; the archive closes the
+change once every proof is built.
+
 ## Discarded alternatives
 
 - Keeping `required-features` with a documented `--features` invocation:
