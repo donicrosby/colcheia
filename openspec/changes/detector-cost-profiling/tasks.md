@@ -180,7 +180,7 @@ long-form line in the same session as its baseline.
   Gate: `! grep -rq 'gate_product' crates/colcheia-voice-activity/src/`
   (fails on `main` today; passes once the per-step path is removed).
   Build rules: as 3.1a.
-- [ ] 3.2 The batched convolutional stack and head.
+- [x] 3.2 The batched convolutional stack and head.
   Scope: the stack is a time-convolution and is frame-independent given its
   context, so compute it over the whole recording in one pass per layer, then
   run the recurrence over the precomputed encoder outputs, then the head over
@@ -196,8 +196,9 @@ long-form line in the same session as its baseline.
   encoder / recurrence / head and run batched),
   `crates/colcheia-voice-activity/src/streaming.rs` (`score_recording` runs the
   stack once over all rows), `crates/colcheia-voice-activity/src/framing.rs`
-  (the framing the batched rows keep), and the framing parity test beside the
-  three committed fixtures in `crates/colcheia-whisper/`.
+  (the framing the batched rows keep), and the framing parity test
+  `crates/colcheia-voice-activity/tests/batched_encoder_framing.rs`, beside
+  the three committed fixtures in `crates/colcheia-speech-windowing/golden/inputs`.
   Acceptance: the framing test
   `the_batched_detector_reproduces_the_per_frame_framing` scores every frame of
   the three committed fixtures (`librispeech-scarlet-letter`,
@@ -206,7 +207,7 @@ long-form line in the same session as its baseline.
   stated max-abs-diff bound of 1e-5, preserving the frame-by-frame equality
   the voice-activity-detection spec requires; the golden suite passes
   unchanged; the stack's launch count is independent of the frame count.
-  Gate: `grep -rq 'the_batched_detector_reproduces_the_per_frame_framing' crates/colcheia-whisper/`
+  Gate: `grep -rq 'the_batched_detector_reproduces_the_per_frame_framing' crates/colcheia-voice-activity/`
   (fails on `main` today; passes once the test exists).
   Build rules: as 3.1a — no clone unless unavoidable (a large buffer owned
   once behind a backing handle, passed by reference or handle, never memcpy'd
