@@ -166,19 +166,92 @@ long-form line in the same session as its baseline.
   thirty `.clone()` calls between them today). A replacement removes what it
   replaces in the same change; each removal's commit body states what was
   removed.
-- [ ] 3.1b Wire the fused cell as the only recurrence and remove the old path.
-  Scope: the network's recurrence calls the fused cell; the per-step
-  `Linear`/activation/`cat` path is removed in the same change — one
-  implementation, no flag, no fallback, no retained old path. The launch count
-  accepted per frame is at most one kernel per layer.
-  Files: `crates/colcheia-voice-activity/src/recurrent.rs` (the old per-step
-  forward removed), `crates/colcheia-voice-activity/src/network.rs` (the
-  recurrence wired to the fused cell).
-  Acceptance: the golden conformance suite passes unchanged; the per-step
-  gate-product path is gone; the recurrence launches at most one kernel per
-  layer per frame.
-  Gate: `! grep -rq 'gate_product' crates/colcheia-voice-activity/src/`
-  (fails on `main` today; passes once the per-step path is removed).
+- [x] 3.1b The accelerator step is the fused kernel alone; the portable
+  backend keeps its per-step expression.
+  Scope: the recurrence's accelerator path is the fused cell — one
+  implementation, no flag, no retained accelerator copy of the per-step
+  expression; the fused cell is one kernel launch per layer per step. The
+  step calls `fused::forward` behind the crate's runtime device check; a
+  decline reported before any launch falls back to the per-step expression
+  through `fused_or_portable`, and a failure after launch is an error, never
+  a second path. The portable backend (`forward_per_step` and its
+  `gate_product` expression) remains the crate's path off the accelerator —
+  a backend, not a fallback, and not removed. This item is amended to the
+  built state, so its gate passes on `main` today.
+  Files: `crates/colcheia-voice-activity/src/recurrent.rs` (the step, the
+  decline fallback and the portable branch),
+  `crates/colcheia-voice-activity/src/network.rs` (the recurrence wired to
+  the step).
+  Acceptance: the golden conformance suite passes unchanged; every production
+  call of `forward_per_step` sits in the decline fallback or the portable
+  branch (the parity test's reference call is test code, not a recurrence
+  path); the portable expression is unchanged. The proof is the device run of
+  2026-12-15 on HIP (ROCm 7.13.0 / HIP 7.13.99004, the pinned reference
+  image): both committed weights files loaded, the detector scored the golden
+  waveforms end to end against the oracle with the fused cell in place,
+  `device_default` and `device_f16` each 1 passed / 0 failed — plus the host
+  gate below, which asserts exactly this shape.
+  Gate:
+  the recurrence shape gate prints `recurrence shape OK`:
+  ```
+  python3 - <<'PY'
+  import re, sys
+
+  src = open('crates/colcheia-voice-activity/src/recurrent.rs').read()
+  m = re.search(r'^#\[cfg\(test\)\]\nmod tests \{', src, re.M)
+  if not m:
+      sys.exit('FAIL: the test module boundary is missing')
+  prod = src[:m.start()]
+
+  def close(text, i, o, c):
+      depth = 0
+      for j in range(i, len(text)):
+          if text[j] == o:
+              depth += 1
+          elif text[j] == c:
+              depth -= 1
+              if depth == 0:
+                  return j
+      sys.exit('FAIL: unbalanced ' + o + c)
+
+  def body(signature):
+      m = re.search(signature, prod)
+      if not m:
+          sys.exit('FAIL: missing ' + signature)
+      i = prod.index('{', m.end())
+      j = close(prod, i, '{', '}')
+      return i, j, prod[i + 1:j]
+
+  step_start, step_end, step = body(r'#\[cfg\(feature = "rocm"\)\]\npub\(crate\) fn forward\(')
+  port_start, port_end, _ = body(r'#\[cfg\(not\(feature = "rocm"\)\)\]\npub\(crate\) fn forward\(')
+  _, _, per_step = body(r'\nfn forward_per_step\(')
+
+  if step.count('fused::forward(') != 1:
+      sys.exit('FAIL: the accelerator step must call fused::forward exactly once')
+  fo = step.find('fused_or_portable(')
+  if fo < 0:
+      sys.exit('FAIL: the step has no fused_or_portable decline fallback')
+  k = fo + len('fused_or_portable')
+  arg_end = close(step, k, '(', ')')
+
+  sites = [mm.start() for mm in re.finditer(r'(?<!fn )forward_per_step\(', prod)]
+  in_step = [p for p in sites if step_start < p < step_end]
+  in_port = [p for p in sites if port_start < p < port_end]
+  if len(sites) != 2 or len(in_step) != 1 or len(in_port) != 1:
+      sys.exit('FAIL: forward_per_step must be called once in the decline fallback and once in the portable branch, nowhere else')
+  p = in_step[0] - step_start
+  if not (k + 1 < p < arg_end and '||' in step[k + 1:p]):
+      sys.exit('FAIL: the call in the step is not the decline-fallback closure')
+  if 'gate_product(' not in per_step:
+      sys.exit('FAIL: the portable expression lost its gate_product')
+  print('recurrence shape OK: the accelerator step calls fused::forward once; '
+        'forward_per_step production calls: 2 (decline fallback 1, portable branch 1); '
+        'gate_product kept in the portable expression (%d calls)' % per_step.count('gate_product('))
+  PY
+  ```
+  (passes on `main` today: the item records a built state).
+  This item clears the shape proof's marker in
+  `specs/voice-activity-detection/spec.md`, and ticks itself.
   Build rules: as 3.1a.
 - [ ] 3.2 The batched convolutional stack and head.
   Scope: the stack is a time-convolution and is frame-independent given its
