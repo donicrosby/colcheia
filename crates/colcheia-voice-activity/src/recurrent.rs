@@ -454,6 +454,18 @@ mod fused {
         let cube_count = calculate_cube_count_elemwise(&client, batch_size * hidden_size, cube_dim);
 
         for step in 0..steps {
+            if step == 1 {
+                // Step zero reads the caller's state. Use owned output buffers
+                // from here so later swaps never write into that state.
+                hidden_next =
+                    BurnTensor::<2>::empty([batch_size, hidden_size], (&device, DType::F32))
+                        .try_into_primitive::<CubeBackend>()
+                        .map_err(|_| Decline::NotAccelerator)?;
+                cell_next =
+                    BurnTensor::<2>::empty([batch_size, hidden_size], (&device, DType::F32))
+                        .try_into_primitive::<CubeBackend>()
+                        .map_err(|_| Decline::NotAccelerator)?;
+            }
             lstm_step_f32::launch(
                 &client,
                 cube_count.clone(),
@@ -726,6 +738,10 @@ mod tests {
             .expect("an F32 tensor")
     }
 
+    fn flat_ref<const D: usize>(tensor: &Tensor<D>) -> Vec<f32> {
+        tensor.to_data().try_to_vec::<f32>().expect("an F32 tensor")
+    }
+
     fn max_abs_diff(actual: &[f32], reference: &[f32]) -> f64 {
         assert_eq!(
             actual.len(),
@@ -808,10 +824,27 @@ mod tests {
             let mut file_max_per_step = 0.0f64;
             let mut file_max_burn = 0.0f64;
             for (case, input, state) in cases {
-                let (candidate_output, candidate_state) =
-                    run_candidate(&lstm, &input, state.as_ref());
+                let state_before = state
+                    .as_ref()
+                    .map(|s| (flat_ref(&s.cell), flat_ref(&s.hidden)));
                 let (step_output, step_state) =
                     super::forward_per_step(&lstm, input.clone(), state.clone());
+                let (candidate_output, candidate_state) =
+                    run_candidate(&lstm, &input, state.as_ref());
+                if let (Some(s), Some((before_cell, before_hidden))) =
+                    (state.as_ref(), state_before)
+                {
+                    assert_eq!(
+                        flat_ref(&s.cell),
+                        before_cell,
+                        "{label} / {case}: candidate step mutated the input cell state"
+                    );
+                    assert_eq!(
+                        flat_ref(&s.hidden),
+                        before_hidden,
+                        "{label} / {case}: candidate step mutated the input hidden state"
+                    );
+                }
                 let (burn_output, burn_state) = lstm.forward(input, state);
 
                 let (candidate_out, candidate_cell, candidate_hidden) =
