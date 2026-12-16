@@ -200,12 +200,11 @@ impl VoiceActivityNetwork {
         self.encode(rows).recurrent_input
     }
 
-    /// Run the recurrence and the head over one row's precomputed encoder
-    /// output.
+    /// Run the recurrence over one row's precomputed encoder output.
     ///
     /// `encoded` is `[positions, 1, width]`, one row of what
-    /// [`encode_rows`](Self::encode_rows) returns. One probability is returned
-    /// with the state the next row carries.
+    /// [`encode_rows`](Self::encode_rows) returns. The row's recurrent output
+    /// sequence is returned with the state the next row carries.
     ///
     /// # Errors
     ///
@@ -215,10 +214,18 @@ impl VoiceActivityNetwork {
         &self,
         encoded: Tensor<3>,
         state: Option<LstmState<2>>,
-    ) -> Result<(Tensor<2>, LstmState<2>), RecurrentError> {
-        let (recurrent_output, next_state) = self.recurrence(encoded, state)?;
-        let head = self.head(recurrent_output);
-        Ok((head.probabilities, next_state))
+    ) -> Result<(Tensor<3>, LstmState<2>), RecurrentError> {
+        self.recurrence(encoded, state)
+    }
+
+    /// Project every row's recurrence output to one speech probability.
+    ///
+    /// The rows are joined into one `[positions, rows, width]` sequence and the
+    /// head runs over all of them in one pass; one probability per row is
+    /// returned, in row order.
+    pub(crate) fn head_rows(&self, recurrent_outputs: Vec<Tensor<3>>) -> Tensor<2> {
+        let recurrent_output = Tensor::cat(recurrent_outputs, 1);
+        self.head(recurrent_output).probabilities
     }
 
     /// The forward's stages in order, with each intermediate tensor kept

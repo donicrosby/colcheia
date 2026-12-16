@@ -2,9 +2,10 @@
 //!
 //! Three committed fixtures stand in for real recordings: a LibriSpeech clip,
 //! a synthesized passage and a six-second window cut from the clip. Each is
-//! scored twice on the portable host backend — once by the per-frame streaming
-//! path, once by the path whose encoder runs over every row in one pass — and
-//! the two must agree frame for frame within the crate's golden rule.
+//! scored twice on the portable host backend — once by a per-frame reference
+//! composed in this test from the network's single-row forward, once by the
+//! detector's recording path, whose encoder runs over every row in one pass —
+//! and the two must agree frame for frame within the crate's golden rule.
 //!
 //! The waveform files are the speech-windowing goldens' inputs, written from
 //! the fixtures' committed audio. `VOICE_ACTIVITY_RELEASE_WEIGHTS` and
@@ -15,10 +16,12 @@ mod support;
 
 use std::path::{Path, PathBuf};
 
-use burn::tensor::Device;
-use colcheia_voice_activity::{DetectorConfig, VoiceActivityDetector};
+use burn::tensor::{DType, Device, Tensor, TensorData};
+use colcheia_voice_activity::{
+    load_network, DetectorConfig, FramingConfig, VoiceActivityDetector, VoiceActivityNetwork,
+};
 
-use support::{sha256_hex, ORACLES, RULE};
+use support::{sha256_hex, Agreement, ORACLES};
 
 /// One committed fixture and the waveform file its audio was decoded into.
 struct Fixture {
@@ -83,13 +86,51 @@ fn read_fixture(fixture: &Fixture) -> Vec<f32> {
     samples
 }
 
-/// The largest absolute difference between two score vectors.
-fn max_abs_diff(left: &[f32], right: &[f32]) -> f32 {
-    assert_eq!(left.len(), right.len(), "the paths score every frame");
-    left.iter()
-        .zip(right)
-        .map(|(left, right)| (left - right).abs())
-        .fold(0.0f32, f32::max)
+/// Score `samples` frame by frame: one row per frame through the network's
+/// single-row forward.
+///
+/// Each row is the previous frame's trailing context samples followed by the
+/// frame's new samples, with zeros for the first row's context and for a
+/// partial last frame's tail. The recurrent state is carried from one row's
+/// call to the next.
+fn frame_by_frame_probabilities(
+    network: &VoiceActivityNetwork,
+    framing: FramingConfig,
+    samples: &[f32],
+    device: &Device,
+) -> Vec<f32> {
+    let context_samples = framing.context_samples();
+    let new_samples = framing.new_samples();
+    let frame_samples = framing.frame_samples();
+    let frames = samples.len().div_ceil(new_samples);
+    let mut context = vec![0.0f32; context_samples];
+    let mut state = None;
+    let mut probabilities = Vec::with_capacity(frames);
+    let mut offset = 0;
+    while offset < samples.len() {
+        let new = (samples.len() - offset).min(new_samples);
+        let mut row = vec![0.0f32; frame_samples];
+        row[..context_samples].copy_from_slice(&context);
+        row[context_samples..context_samples + new].copy_from_slice(&samples[offset..offset + new]);
+        context.copy_from_slice(&row[frame_samples - context_samples..]);
+        offset += new;
+
+        let input = Tensor::<2>::from_data(
+            TensorData::new(row, [1, frame_samples]),
+            (device, DType::F32),
+        );
+        let (probability, next_state) = network
+            .forward(input, state.take())
+            .unwrap_or_else(|error| panic!("score a frame on its own: {error}"));
+        let values = probability
+            .reshape([1])
+            .into_data()
+            .try_to_vec::<f32>()
+            .expect("the probability reads back");
+        probabilities.push(values[0]);
+        state = Some(next_state);
+    }
+    probabilities
 }
 
 #[test]
@@ -107,29 +148,26 @@ fn the_batched_detector_reproduces_the_per_frame_framing() {
         };
         scored_any = true;
         let config = DetectorConfig::for_file(oracle.file);
-        let mut detector = VoiceActivityDetector::from_file(&weights, &device, &config)
+        let (network, _proof) = load_network(&weights, &device, &config)
             .unwrap_or_else(|error| panic!("load the {} oracle: {error}", oracle.label));
+        let mut detector = VoiceActivityDetector::from_file(&weights, &device, &config)
+            .unwrap_or_else(|error| panic!("load the {} detector: {error}", oracle.label));
 
         for fixture in &FIXTURES {
             let samples = read_fixture(fixture);
-            let per_frame = detector
-                .score_recording(&samples)
-                .unwrap_or_else(|error| panic!("score {} per frame: {error}", fixture.name));
+            let per_frame =
+                frame_by_frame_probabilities(&network, config.framing(), &samples, &device);
             let batched = detector
-                .score_recording_batched(&samples)
+                .score_recording(&samples)
                 .unwrap_or_else(|error| panic!("score {} batched: {error}", fixture.name));
-            let difference = max_abs_diff(&per_frame, &batched);
+            let agreement = Agreement::between(&batched, &per_frame);
             println!(
-                "{} {}: frames = {}, max_abs_diff = {difference:e}",
-                oracle.label,
-                fixture.name,
-                per_frame.len()
+                "{} {}: frames = {}, max_abs_diff = {:e}",
+                oracle.label, fixture.name, agreement.frames, agreement.max_abs_diff
             );
-            assert!(
-                difference <= RULE,
-                "{} {}: max_abs_diff {difference:e} exceeds {RULE:e}",
-                oracle.label,
-                fixture.name
+            agreement.assert_within_rule(
+                "the_batched_detector_reproduces_the_per_frame_framing",
+                &format!("{} {}", oracle.label, fixture.name),
             );
         }
     }
