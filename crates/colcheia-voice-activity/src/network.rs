@@ -6,7 +6,9 @@
 //! strides, pads and ReLUs, a recurrent step over the positions the
 //! convolutions leave with the cell state carried across calls, a ReLU on the
 //! recurrent output, and the projection with its sigmoid and mean over the
-//! position count.
+//! position count. The forward runs three stages in order: the encoder
+//! (padding through the four convolutions), the recurrence, and the head
+//! (the projection, sigmoid and mean).
 
 use burn::module::{Module, ModuleMapper, ModuleVisitor, Param};
 use burn::nn::conv::{Conv1d, Conv1dConfig};
@@ -48,6 +50,28 @@ struct ForwardStages {
     conv3: Tensor<3>,
     conv4: Tensor<3>,
     recurrent_input: Tensor<3>,
+    recurrent_output: Tensor<3>,
+    projection: Tensor<3>,
+    probabilities: Tensor<2>,
+}
+
+/// The encoder's outputs, in operation order.
+///
+/// `recurrent_input` is `[positions, batch, hidden]`; the remaining tensors
+/// are the intermediate handles the shape trace reads.
+struct EncoderStages {
+    padded: Tensor<3>,
+    spectrum: Tensor<3>,
+    magnitude: Tensor<3>,
+    conv1: Tensor<3>,
+    conv2: Tensor<3>,
+    conv3: Tensor<3>,
+    conv4: Tensor<3>,
+    recurrent_input: Tensor<3>,
+}
+
+/// The head's outputs, in operation order.
+struct HeadStages {
     recurrent_output: Tensor<3>,
     projection: Tensor<3>,
     probabilities: Tensor<2>,
@@ -165,13 +189,39 @@ impl VoiceActivityNetwork {
         Ok((stages.probabilities, state))
     }
 
-    /// The forward's operations in order, with each intermediate tensor kept
+    /// The forward's stages in order, with each intermediate tensor kept
     /// for the shape trace.
     fn stages(
         &self,
         input: Tensor<2>,
         state: Option<LstmState<2>>,
     ) -> Result<(ForwardStages, LstmState<2>), RecurrentError> {
+        let encoded = self.encode(input);
+        let (recurrent_output, next_state) =
+            self.recurrence(encoded.recurrent_input.clone(), state)?;
+        let head = self.head(recurrent_output);
+        Ok((
+            ForwardStages {
+                padded: encoded.padded,
+                spectrum: encoded.spectrum,
+                magnitude: encoded.magnitude,
+                conv1: encoded.conv1,
+                conv2: encoded.conv2,
+                conv3: encoded.conv3,
+                conv4: encoded.conv4,
+                recurrent_input: encoded.recurrent_input,
+                recurrent_output: head.recurrent_output,
+                projection: head.projection,
+                probabilities: head.probabilities,
+            },
+            next_state,
+        ))
+    }
+
+    /// Run the encoder over framed inputs: reflect padding, the spectral
+    /// convolution, the magnitude step and the four convolutions with their
+    /// ReLUs, returning the sequence the recurrence consumes.
+    fn encode(&self, input: Tensor<2>) -> EncoderStages {
         let (left, right) = self.framing.sample_pad();
         let padded = input
             .pad([(0, 0), (left, right)], PadMode::Reflect)
@@ -185,30 +235,46 @@ impl VoiceActivityNetwork {
         let conv3 = relu(self.conv3.forward(conv2.clone()));
         let conv4 = relu(self.conv4.forward(conv3.clone()));
         let recurrent_input = conv4.clone().swap_dims(0, 2).swap_dims(1, 2);
-        let (recurrent_output, next_state) =
-            crate::recurrent::forward(&self.lstm, recurrent_input.clone(), state)?;
+        EncoderStages {
+            padded,
+            spectrum,
+            magnitude,
+            conv1,
+            conv2,
+            conv3,
+            conv4,
+            recurrent_input,
+        }
+    }
+
+    /// Run the recurrent cell over `[positions, batch, input]`, returning its
+    /// output sequence and the state the next call carries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecurrentError::StepAllocation`] when the fused path fails to
+    /// allocate a buffer after launching its first step.
+    fn recurrence(
+        &self,
+        recurrent_input: Tensor<3>,
+        state: Option<LstmState<2>>,
+    ) -> Result<(Tensor<3>, LstmState<2>), RecurrentError> {
+        crate::recurrent::forward(&self.lstm, recurrent_input, state)
+    }
+
+    /// Project the recurrence's output sequence to one speech probability per
+    /// batch row.
+    fn head(&self, recurrent_output: Tensor<3>) -> HeadStages {
         let recurrent_activation = relu(recurrent_output.clone());
         let projection = self
             .final_conv
             .forward(recurrent_activation.swap_dims(0, 1).swap_dims(1, 2));
         let probabilities = sigmoid(projection.clone()).mean_dim(2).squeeze_dim::<2>(2);
-
-        Ok((
-            ForwardStages {
-                padded,
-                spectrum,
-                magnitude,
-                conv1,
-                conv2,
-                conv3,
-                conv4,
-                recurrent_input,
-                recurrent_output,
-                projection,
-                probabilities,
-            },
-            next_state,
-        ))
+        HeadStages {
+            recurrent_output,
+            projection,
+            probabilities,
+        }
     }
 
     /// The module's parameters, in path order, with their shapes and dtypes.
