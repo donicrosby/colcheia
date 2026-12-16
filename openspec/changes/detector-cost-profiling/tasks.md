@@ -222,8 +222,8 @@ long-form line in the same session as its baseline.
       j = close(prod, i, '{', '}')
       return i, j, prod[i + 1:j]
 
-  step_start, step_end, step = body(r'#\[cfg\(feature = "rocm"\)\]\npub\(crate\) fn forward\(')
-  port_start, port_end, _ = body(r'#\[cfg\(not\(feature = "rocm"\)\)\]\npub\(crate\) fn forward\(')
+  step_start, step_end, step = body(r'#\[cfg\(feature = "accel"\)\]\npub\(crate\) fn forward\(')
+  port_start, port_end, _ = body(r'#\[cfg\(not\(feature = "accel"\)\)\]\npub\(crate\) fn forward\(')
   _, _, per_step = body(r'\nfn forward_per_step\(')
 
   if step.count('fused::forward(') != 1:

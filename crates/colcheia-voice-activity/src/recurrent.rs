@@ -52,7 +52,7 @@ impl std::fmt::Display for RecurrentError {
 
 impl std::error::Error for RecurrentError {}
 
-#[cfg(feature = "rocm")]
+#[cfg(feature = "accel")]
 #[derive(Debug)]
 enum Decline {
     NotAccelerator,
@@ -62,7 +62,7 @@ enum Decline {
     UnsupportedActivation,
 }
 
-#[cfg(feature = "rocm")]
+#[cfg(feature = "accel")]
 #[derive(Debug)]
 enum FusedFailure {
     Declined(Decline),
@@ -70,14 +70,14 @@ enum FusedFailure {
     StepAllocation,
 }
 
-#[cfg(feature = "rocm")]
+#[cfg(feature = "accel")]
 impl From<Decline> for FusedFailure {
     fn from(decline: Decline) -> Self {
         Self::Declined(decline)
     }
 }
 
-#[cfg(any(feature = "rocm", test))]
+#[cfg(any(feature = "accel", test))]
 fn fused_or_portable<T>(
     fused_result: Result<T, FusedStepFailure>,
     portable: impl FnOnce() -> T,
@@ -90,7 +90,7 @@ fn fused_or_portable<T>(
     }
 }
 
-#[cfg(any(feature = "rocm", test))]
+#[cfg(any(feature = "accel", test))]
 #[derive(Debug)]
 enum FusedStepFailure {
     BeforeLaunch,
@@ -117,7 +117,7 @@ enum FusedStepFailure {
 /// Panics when the module was built with `batch_first` true, a cell clip,
 /// input-forget coupling or reversal, any of which this step does not
 /// implement.
-#[cfg(feature = "rocm")]
+#[cfg(feature = "accel")]
 pub(crate) fn forward(
     lstm: &Lstm,
     input: Tensor<3>,
@@ -135,7 +135,7 @@ pub(crate) fn forward(
     fused_or_portable(fused, || forward_per_step(lstm, input, state))
 }
 
-#[cfg(not(feature = "rocm"))]
+#[cfg(not(feature = "accel"))]
 pub(crate) fn forward(
     lstm: &Lstm,
     input: Tensor<3>,
@@ -221,7 +221,7 @@ fn forward_per_step(
     (output, LstmState::new(cell_state, hidden_state))
 }
 
-/// The fused step on the CubeCL HIP runtime.
+/// The fused step, compiled for the runtime supplied by the consumer.
 ///
 /// VERIFIED (burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
 /// `crates/burn-backend/src/backend/ops/modules/base.rs:258-282` and
@@ -241,7 +241,7 @@ fn forward_per_step(
 /// `crates/cubecl-core/src/frontend/container/tensor/base.rs:120-160`):
 /// `Tensor` indexing reads the flat buffer and `stride` reads the tensor's
 /// strides, so weights are read in place in whatever layout they are stored.
-#[cfg(feature = "rocm")]
+#[cfg(feature = "accel")]
 mod fused {
     // The `#[cube]` expansion names frontend traits unqualified and roots
     // absolute paths at `cubecl`.
@@ -600,10 +600,14 @@ mod fused {
 
 #[cfg(test)]
 mod tests {
+    //! Device tests run on ROCm, the runtime `device-tests` enables
+    //! (`burn/rocm`); CUDA, Metal, wgpu, and CPU are not measured.
+
     use super::forward;
     use super::{fused_or_portable, FusedStepFailure};
     use burn::module::{Module, ModuleMapper, ModuleVisitor, Param};
-    use burn::nn::{Initializer, LstmConfig};
+    use burn::nn::Initializer;
+    use burn::nn::LstmConfig;
     use burn::tensor::{DType, Device, Tensor, TensorData};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
@@ -813,12 +817,12 @@ mod tests {
         input: &Tensor<3>,
         state: Option<&burn::nn::LstmState<2>>,
     ) -> (Tensor<3>, burn::nn::LstmState<2>) {
-        #[cfg(feature = "rocm")]
+        #[cfg(feature = "device-tests")]
         {
             super::fused::forward(lstm, input, state)
-                .expect("F32 tensors on the HIP runtime must take the fused step")
+                .expect("F32 tensors on the device runtime must take the fused step")
         }
-        #[cfg(not(feature = "rocm"))]
+        #[cfg(not(feature = "device-tests"))]
         {
             super::forward(lstm, input.clone(), state.cloned())
                 .expect("the portable recurrent step succeeds")
@@ -881,9 +885,9 @@ mod tests {
 
     #[test]
     fn the_fused_cell_matches_burn_s_step_within_bound() {
-        #[cfg(feature = "rocm")]
+        #[cfg(feature = "device-tests")]
         let device = Device::rocm(0);
-        #[cfg(not(feature = "rocm"))]
+        #[cfg(not(feature = "device-tests"))]
         let device = Device::flex();
 
         let mut executed = 0usize;
