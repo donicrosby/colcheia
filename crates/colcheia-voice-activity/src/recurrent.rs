@@ -819,28 +819,81 @@ mod tests {
                 let (step_out, step_cell, step_hidden) = joined(step_output, step_state);
                 let (burn_out, burn_cell, burn_hidden) = joined(burn_output, burn_state);
 
-                let per_step = [
+                let per_step_parts = [
                     max_abs_diff(&candidate_out, &step_out),
                     max_abs_diff(&candidate_cell, &step_cell),
                     max_abs_diff(&candidate_hidden, &step_hidden),
-                ]
-                .into_iter()
-                .fold(0.0, f64::max);
-                let burn_step = [
+                ];
+                let burn_parts = [
                     max_abs_diff(&candidate_out, &burn_out),
                     max_abs_diff(&candidate_cell, &burn_cell),
                     max_abs_diff(&candidate_hidden, &burn_hidden),
-                ]
-                .into_iter()
-                .fold(0.0, f64::max);
+                ];
+                let step_vs_burn_parts = [
+                    max_abs_diff(&step_out, &burn_out),
+                    max_abs_diff(&step_cell, &burn_cell),
+                    max_abs_diff(&step_hidden, &burn_hidden),
+                ];
+                let per_step = per_step_parts.into_iter().fold(0.0, f64::max);
+                let burn_step = burn_parts.into_iter().fold(0.0, f64::max);
+                let step_vs_burn = step_vs_burn_parts.into_iter().fold(0.0, f64::max);
+
+                println!(
+                    "the_fused_cell_matches_burn_s_step_within_bound [{label} / {case}]: \
+                     fused vs per-step (output, cell, hidden) = ({:e}, {:e}, {:e}); \
+                     fused vs burn = ({:e}, {:e}, {:e}); burn vs per-step = ({:e}, {:e}, {:e})",
+                    per_step_parts[0],
+                    per_step_parts[1],
+                    per_step_parts[2],
+                    burn_parts[0],
+                    burn_parts[1],
+                    burn_parts[2],
+                    step_vs_burn_parts[0],
+                    step_vs_burn_parts[1],
+                    step_vs_burn_parts[2],
+                );
 
                 assert!(
                     per_step <= PARITY_BOUND,
-                    "{label} / {case}: fused vs per-step max abs diff {per_step:e} exceeds {PARITY_BOUND:e}"
+                    "{label} / {case}: fused vs per-step max abs diff {per_step:e} (output, cell, hidden = ({:e}, {:e}, {:e})) exceeds {PARITY_BOUND:e}; \
+                     fused vs burn = ({:e}, {:e}, {:e}); burn vs per-step = ({:e}, {:e}, {:e})",
+                    per_step_parts[0],
+                    per_step_parts[1],
+                    per_step_parts[2],
+                    burn_parts[0],
+                    burn_parts[1],
+                    burn_parts[2],
+                    step_vs_burn_parts[0],
+                    step_vs_burn_parts[1],
+                    step_vs_burn_parts[2],
                 );
                 assert!(
                     burn_step <= PARITY_BOUND,
-                    "{label} / {case}: fused vs burn LSTM step max abs diff {burn_step:e} exceeds {PARITY_BOUND:e}"
+                    "{label} / {case}: fused vs burn LSTM step max abs diff {burn_step:e} (output, cell, hidden = ({:e}, {:e}, {:e})) exceeds {PARITY_BOUND:e}; \
+                     fused vs per-step = ({:e}, {:e}, {:e}); burn vs per-step = ({:e}, {:e}, {:e})",
+                    burn_parts[0],
+                    burn_parts[1],
+                    burn_parts[2],
+                    per_step_parts[0],
+                    per_step_parts[1],
+                    per_step_parts[2],
+                    step_vs_burn_parts[0],
+                    step_vs_burn_parts[1],
+                    step_vs_burn_parts[2],
+                );
+                assert!(
+                    step_vs_burn <= PARITY_BOUND,
+                    "{label} / {case}: portable per-step vs burn LSTM step max abs diff {step_vs_burn:e} (output, cell, hidden = ({:e}, {:e}, {:e})) exceeds {PARITY_BOUND:e}; \
+                     fused vs per-step = ({:e}, {:e}, {:e}); fused vs burn = ({:e}, {:e}, {:e})",
+                    step_vs_burn_parts[0],
+                    step_vs_burn_parts[1],
+                    step_vs_burn_parts[2],
+                    per_step_parts[0],
+                    per_step_parts[1],
+                    per_step_parts[2],
+                    burn_parts[0],
+                    burn_parts[1],
+                    burn_parts[2],
                 );
                 file_max_per_step = file_max_per_step.max(per_step);
                 file_max_burn = file_max_burn.max(burn_step);
