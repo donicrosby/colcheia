@@ -8,7 +8,11 @@
 //! its state, and a projection. Two weights files are supported, each with its
 //! declared input framing and recurrent cell-row order; the default is the
 //! speed baseline's bundled file. The portable CPU path is always built; the
-//! accelerator backend sits behind the `rocm` feature.
+//! accelerator code sits behind the `accel` feature. Burn also requires a
+//! runtime feature from the consumer to compile that path; this crate enables
+//! no runtime by default. The accelerator code is backend-agnostic by
+//! construction; which runtimes it has been measured on is a record, not a
+//! gate.
 //!
 //! Weights are an operator-supplied input: the repository bundles none, and
 //! the loader proves every source tensor's key before any tensor loads. The
