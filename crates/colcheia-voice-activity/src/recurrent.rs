@@ -391,6 +391,15 @@ mod fused {
                 if state.hidden.device() != device || state.cell.device() != device {
                     return Err(Decline::DeviceMismatch);
                 }
+                let [state_batch, state_hidden] = state.hidden.dims();
+                let [cell_batch, cell_hidden] = state.cell.dims();
+                if state_batch != batch_size
+                    || cell_batch != batch_size
+                    || state_hidden != hidden_size
+                    || cell_hidden != hidden_size
+                {
+                    return Err(Decline::UnsupportedShape);
+                }
                 let hidden = state
                     .hidden
                     .clone()
