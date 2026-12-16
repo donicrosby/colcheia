@@ -22,8 +22,12 @@ landed.
   `openspec/changes/test-backends/specs/voice-activity-detection/spec.md` from
   the folded `voice-activity-detection` spec (the store after the detector-cost
   change's archive), keeping only the intended proof-line changes — the
-  per-runtime test names — and carrying every scenario word for word. The
-  blocks as authored carry the detector-cost delta's wording and its unbuilt
+  per-runtime test names — and carrying every scenario word for word, with
+  one named exception: the recurrence proof line's pointer into the
+  detector-cost task list is dropped, its parenthetical gate content kept
+  word for word — a main spec carries no pointer into a task list the earlier
+  archive moves (decision 8). The blocks as authored carry the detector-cost
+  delta's wording and its unbuilt
   markers; the folded store is the truth, and the earlier archive has cleared
   those markers and re-pointed its proof lines. Validate `--strict`. Clears the
   unbuilt markers the as-authored MODIFIED blocks copied from the detector-cost

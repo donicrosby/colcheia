@@ -207,7 +207,11 @@ MODIFIED for their proof lines only (the renamed tests), every scenario
 carried forward word for word. The blocks are composed against the
 detector-cost change's delta as it stands today: they are provisional until
 that change archives, and the first stage regenerates them from the folded
-store, keeping only the intended proof-line changes. One modified requirement
+store, keeping only the intended proof-line changes, with one named
+exception: the recurrence proof line's pointer into the detector-cost task
+list is dropped, its parenthetical gate content kept word for word — a main
+spec carries no pointer into a task list the earlier archive moves. One
+modified requirement
 ("The detector's per-frame dispatch count is bounded") is added by the
 detector-cost change and exists in the store only after its archive — this
 change lands ACTIVE after that archive, so its own archive folds a block whose
