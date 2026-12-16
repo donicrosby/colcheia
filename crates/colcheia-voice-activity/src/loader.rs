@@ -434,7 +434,9 @@ mod tests {
         assert_eq!(proof.destinations, 27);
         assert_eq!(network.framing(), FramingConfig::release());
 
-        let (probabilities, state) = network.forward(Tensor::<2>::zeros([1, 576], &device), None);
+        let (probabilities, state) = network
+            .forward(Tensor::<2>::zeros([1, 576], &device), None)
+            .expect("the recurrent step succeeds");
         assert_eq!(probabilities.dims().to_vec(), vec![1, 1]);
         assert_eq!(state.hidden.dims().to_vec(), vec![1, 128]);
         let value = probabilities
@@ -462,7 +464,9 @@ mod tests {
         assert_eq!(proof.destinations, 27);
         assert_eq!(network.framing(), FramingConfig::baseline());
 
-        let (probabilities, _state) = network.forward(Tensor::<2>::zeros([1, 576], &device), None);
+        let (probabilities, _state) = network
+            .forward(Tensor::<2>::zeros([1, 576], &device), None)
+            .expect("the recurrent step succeeds");
         assert_eq!(probabilities.dims().to_vec(), vec![1, 1]);
     }
 

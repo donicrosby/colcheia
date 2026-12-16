@@ -16,6 +16,7 @@ use burn::tensor::ops::PadMode;
 use burn::tensor::{DType, Device, Tensor, TensorData};
 
 use crate::framing::FramingConfig;
+use crate::recurrent::RecurrentError;
 
 /// The spectral convolution's filter count: 129 real and 129 imaginary bins.
 const SPECTRAL_FILTERS: usize = 258;
@@ -150,13 +151,18 @@ impl VoiceActivityNetwork {
     /// Each row is `context_samples + new_samples` samples. The state is the
     /// recurrent cell state the previous call returned; `None` starts from
     /// zeros. One probability per row is returned with the next state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecurrentError::StepAllocation`] when the fused path fails to
+    /// allocate a buffer after launching its first step.
     pub fn forward(
         &self,
         input: Tensor<2>,
         state: Option<LstmState<2>>,
-    ) -> (Tensor<2>, LstmState<2>) {
-        let (stages, state) = self.stages(input, state);
-        (stages.probabilities, state)
+    ) -> Result<(Tensor<2>, LstmState<2>), RecurrentError> {
+        let (stages, state) = self.stages(input, state)?;
+        Ok((stages.probabilities, state))
     }
 
     /// The forward's operations in order, with each intermediate tensor kept
@@ -165,7 +171,7 @@ impl VoiceActivityNetwork {
         &self,
         input: Tensor<2>,
         state: Option<LstmState<2>>,
-    ) -> (ForwardStages, LstmState<2>) {
+    ) -> Result<(ForwardStages, LstmState<2>), RecurrentError> {
         let (left, right) = self.framing.sample_pad();
         let padded = input
             .pad([(0, 0), (left, right)], PadMode::Reflect)
@@ -180,14 +186,14 @@ impl VoiceActivityNetwork {
         let conv4 = relu(self.conv4.forward(conv3.clone()));
         let recurrent_input = conv4.clone().swap_dims(0, 2).swap_dims(1, 2);
         let (recurrent_output, next_state) =
-            crate::recurrent::forward(&self.lstm, recurrent_input.clone(), state);
+            crate::recurrent::forward(&self.lstm, recurrent_input.clone(), state)?;
         let recurrent_activation = relu(recurrent_output.clone());
         let projection = self
             .final_conv
             .forward(recurrent_activation.swap_dims(0, 1).swap_dims(1, 2));
         let probabilities = sigmoid(projection.clone()).mean_dim(2).squeeze_dim::<2>(2);
 
-        (
+        Ok((
             ForwardStages {
                 padded,
                 spectrum,
@@ -202,7 +208,7 @@ impl VoiceActivityNetwork {
                 probabilities,
             },
             next_state,
-        )
+        ))
     }
 
     /// The module's parameters, in path order, with their shapes and dtypes.
@@ -270,7 +276,9 @@ mod tests {
         let framing = FramingConfig::release();
         let network = VoiceActivityNetwork::new(&device, framing);
         let input = Tensor::<2>::zeros([1, framing.frame_samples()], &device);
-        let (stages, _state) = network.stages(input, None);
+        let (stages, _state) = network
+            .stages(input, None)
+            .expect("the recurrent step succeeds");
 
         assert_eq!(stages.padded.dims().to_vec(), vec![1, 1, 640]);
         assert_eq!(stages.spectrum.dims().to_vec(), vec![1, 258, 4]);
@@ -291,7 +299,9 @@ mod tests {
         let framing = FramingConfig::baseline_candidates()[1];
         let network = VoiceActivityNetwork::new(&device, framing);
         let input = Tensor::<2>::zeros([1, framing.frame_samples()], &device);
-        let (stages, _state) = network.stages(input, None);
+        let (stages, _state) = network
+            .stages(input, None)
+            .expect("the recurrent step succeeds");
 
         assert_eq!(stages.padded.dims().to_vec(), vec![1, 1, 704]);
         assert_eq!(stages.spectrum.dims().to_vec(), vec![1, 258, 4]);

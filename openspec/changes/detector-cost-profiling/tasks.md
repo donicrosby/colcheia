@@ -132,7 +132,7 @@ Any implementation preserves the detector's numeric contract (the
 frame-by-frame equality and the window-set conformance) and re-measures the
 long-form line in the same session as its baseline.
 
-- [ ] 3.1a The fused recurrent cell: the kernel and its parity test.
+- [x] 3.1a The fused recurrent cell: the kernel and its parity test.
   Scope: one kernel computes a layer's whole recurrent step — all four gate
   pre-activations, their activations, and the cell and hidden update. The
   shape built is one thread owning one hidden unit end to end (the four gate
