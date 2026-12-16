@@ -235,7 +235,7 @@ process-wide count across the repetition.
 #### Scenario: Each repetition carries its own count
 - **WHEN** a timed repetition runs
 - **THEN** its sample records the difference of the process-wide decline count across the repetition
-- Proved by: the decode sample JSON (`crates/colcheia-whisper/benches/rtf.rs`, planned) (planned; not built)
+- Proved by: the decode sample JSON (`crates/colcheia-whisper/benches/rtf.rs`) (planned; not built)
 
 ### Requirement: The direct-launch record carries zero-decline repetitions and the routine's launch count
 
@@ -258,7 +258,7 @@ execution observer outside the timed reps.
 #### Scenario: The routine's launch count
 - **WHEN** one production decode runs with the execution observer installed on the direct-launch build, after the warm-up and outside the timed reps
 - **THEN** the record carries the total dispatches and the per-forward mean beside the fallback's 169 877 and 380.0, the per-launch cost labelled arithmetic
-- Proved by: the timing harness decoder line's launch-count mode (record: `crates/colcheia-whisper/results/rtf.md`, planned)
+- Proved by: the timing harness decoder line's launch-count mode (record: `crates/colcheia-whisper/results/rtf.md`) (planned; not built)
 
 ### Requirement: Every summary names the LayerNorm path and carries its decline count
 
@@ -281,7 +281,7 @@ process-wide count across the repetition.
 #### Scenario: Each repetition carries its own count
 - **WHEN** a timed repetition runs
 - **THEN** its sample records the difference of the process-wide LayerNorm decline count across the repetition
-- Proved by: the decode sample JSON (`crates/colcheia-whisper/benches/rtf.rs`, planned) (planned; not built)
+- Proved by: the decode sample JSON (`crates/colcheia-whisper/benches/rtf.rs`) (planned; not built)
 
 ### Requirement: The fewer-launch record carries the step's launch and upload counts and zero-decline repetitions
 
@@ -295,7 +295,7 @@ figures.
 #### Scenario: Launch and upload accounting
 - **WHEN** one production decode runs with the execution observer and a trace, after the warm-up and outside the timed reps
 - **THEN** the record carries the new per-forward launch count and the per-step upload count beside the landed 288 and 35, the per-launch cost labelled arithmetic
-- Proved by: the timing harness decoder line's launch-count mode and the trace (record: `crates/colcheia-whisper/results/rtf.md`, planned)
+- Proved by: the timing harness decoder line's launch-count mode and the trace (record: `crates/colcheia-whisper/results/rtf.md`) (planned; not built)
 
 #### Scenario: Zero declines in every timed repetition
 - **WHEN** the session runs its five timed repetitions per arm
