@@ -115,4 +115,4 @@ repetitions for the co-tenant snapshot and the reference interleave.
   `(planned; not built)` marker scoped to `spec.md` and clear it; then archive
   through the CLI (`openspec archive bench-harness --yes`) once every item
   above is ticked and the implementation has landed.
-  Gate: `bash scripts/openspec-validate.sh`
+  Gate: `bash scripts/openspec-validate.sh && ! grep -rn -F '(planned; not built)' --include='spec.md' openspec/specs openspec/changes`
