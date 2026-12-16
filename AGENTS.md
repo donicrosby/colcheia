@@ -55,6 +55,13 @@
   is returned to its author, and lands only once it is justified, changed or
   removed.
 
+## Backends
+
+- Unless someone working on the project asks for a specific backend, code is
+  agnostic: it names no backend, matches on no runtime, and never excludes
+  another backend. A runtime the code has not been measured on is recorded
+  as not measured, never excluded.
+
 ## Benchmarks
 
 - Benchmarks run on the local Strix Halo inside a ROCm container, started through
