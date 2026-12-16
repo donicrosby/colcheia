@@ -12,12 +12,16 @@
 //! state, when none is passed, is built from F32 data, and the per-step
 //! outputs are collected and joined instead of written into burn's buffer.
 //!
-//! On the HIP runtime with F32 tensors and the detector's activations, one
-//! fused kernel computes a step instead: one thread owns one hidden unit end
-//! to end (all four gates' input and hidden products, biases, activations,
-//! the cell update and the hidden update), so no cross-thread synchronization
-//! is needed and no per-step slice or join launches. Every other backend and
-//! configuration keeps the portable per-step expression.
+//! With F32 tensors and the detector's activations, one fused kernel computes
+//! a step instead: one thread owns one hidden unit end to end (all four gates'
+//! input and hidden products, biases, activations, the cell update and the
+//! hidden update), so no cross-thread synchronization is needed and no
+//! per-step slice or join launches. The path is backend-agnostic by
+//! construction — its `#[cube]` kernel is compiled for every CubeCL runtime —
+//! so it runs on every CubeCL device; the runtimes it has been measured on
+//! (HIP, by the parity proof; CUDA, Metal and wgpu not measured) are a
+//! measurement record, not a gate. A configuration outside the kernel's F32,
+//! four-gate, sigmoid/tanh form keeps the portable per-step expression.
 
 use burn::nn::{Lstm, LstmState};
 use burn::tensor::{DType, Tensor, TensorData};
@@ -27,6 +31,8 @@ use burn::tensor::{DType, Tensor, TensorData};
 pub enum RecurrentError {
     /// A buffer allocation failed after the fused path launched its first step.
     StepAllocation,
+    /// The fused path's input, state and weights are not all on one device.
+    DeviceMismatch,
 }
 
 impl std::fmt::Display for RecurrentError {
@@ -35,6 +41,10 @@ impl std::fmt::Display for RecurrentError {
             Self::StepAllocation => write!(
                 formatter,
                 "the fused recurrent step could not allocate a buffer after launching"
+            ),
+            Self::DeviceMismatch => write!(
+                formatter,
+                "the fused recurrent step needs its input, state and weights on one device"
             ),
         }
     }
@@ -47,7 +57,6 @@ impl std::error::Error for RecurrentError {}
 enum Decline {
     NotAccelerator,
     UnsupportedDType,
-    DeviceMismatch,
     UnsupportedShape,
     MissingBias,
     UnsupportedActivation,
@@ -57,6 +66,7 @@ enum Decline {
 #[derive(Debug)]
 enum FusedFailure {
     Declined(Decline),
+    DeviceMismatch,
     StepAllocation,
 }
 
@@ -69,20 +79,22 @@ impl From<Decline> for FusedFailure {
 
 #[cfg(any(feature = "rocm", test))]
 fn fused_or_portable<T>(
-    fused_result: Result<T, PostLaunchFailure>,
+    fused_result: Result<T, FusedStepFailure>,
     portable: impl FnOnce() -> T,
 ) -> Result<T, RecurrentError> {
     match fused_result {
         Ok(output) => Ok(output),
-        Err(PostLaunchFailure::StepAllocation) => Err(RecurrentError::StepAllocation),
-        Err(PostLaunchFailure::BeforeLaunch) => Ok(portable()),
+        Err(FusedStepFailure::StepAllocation) => Err(RecurrentError::StepAllocation),
+        Err(FusedStepFailure::DeviceMismatch) => Err(RecurrentError::DeviceMismatch),
+        Err(FusedStepFailure::BeforeLaunch) => Ok(portable()),
     }
 }
 
 #[cfg(any(feature = "rocm", test))]
 #[derive(Debug)]
-enum PostLaunchFailure {
+enum FusedStepFailure {
     BeforeLaunch,
+    DeviceMismatch,
     StepAllocation,
 }
 
@@ -96,7 +108,9 @@ enum PostLaunchFailure {
 /// # Errors
 ///
 /// Returns [`RecurrentError::StepAllocation`] when the fused path fails to
-/// allocate a buffer after launching its first step.
+/// allocate a buffer after launching its first step, and
+/// [`RecurrentError::DeviceMismatch`] when its input, state and weights are
+/// not all on one device.
 ///
 /// # Panics
 ///
@@ -111,10 +125,11 @@ pub(crate) fn forward(
 ) -> Result<(Tensor<3>, LstmState<2>), RecurrentError> {
     assert_supported(lstm);
     let fused = fused::forward(lstm, &input, state.as_ref()).map_err(|failure| match failure {
-        FusedFailure::StepAllocation => PostLaunchFailure::StepAllocation,
+        FusedFailure::StepAllocation => FusedStepFailure::StepAllocation,
+        FusedFailure::DeviceMismatch => FusedStepFailure::DeviceMismatch,
         FusedFailure::Declined(decline) => {
             let _ = decline;
-            PostLaunchFailure::BeforeLaunch
+            FusedStepFailure::BeforeLaunch
         }
     });
     fused_or_portable(fused, || forward_per_step(lstm, input, state))
@@ -238,7 +253,7 @@ mod fused {
     use burn_cubecl::cubecl::calculate_cube_count_elemwise;
     use burn_cubecl::cubecl::prelude::*;
     use burn_cubecl::tensor::CubeTensor;
-    use burn_cubecl::{CubeBackend, CubeDevice};
+    use burn_cubecl::CubeBackend;
 
     use super::{Decline, FusedFailure};
 
@@ -390,34 +405,37 @@ mod fused {
         output[output_index] = next_hidden;
     }
 
-    fn matrix(param: &Param<BurnTensor<2>>, device: &Device) -> Result<CubeTensor, Decline> {
+    fn matrix(param: &Param<BurnTensor<2>>, device: &Device) -> Result<CubeTensor, FusedFailure> {
         let tensor = param.val();
         if tensor.dtype() != DType::F32 {
-            return Err(Decline::UnsupportedDType);
+            return Err(FusedFailure::Declined(Decline::UnsupportedDType));
         }
         if &tensor.device() != device {
-            return Err(Decline::DeviceMismatch);
+            return Err(FusedFailure::DeviceMismatch);
         }
         tensor
             .try_into_primitive::<CubeBackend>()
-            .map_err(|_| Decline::NotAccelerator)
+            .map_err(|_| FusedFailure::Declined(Decline::NotAccelerator))
     }
 
-    fn bias(param: &Option<Param<BurnTensor<1>>>, device: &Device) -> Result<CubeTensor, Decline> {
+    fn bias(
+        param: &Option<Param<BurnTensor<1>>>,
+        device: &Device,
+    ) -> Result<CubeTensor, FusedFailure> {
         let param = param.as_ref().ok_or(Decline::MissingBias)?;
         let tensor = param.val();
         if tensor.dtype() != DType::F32 {
-            return Err(Decline::UnsupportedDType);
+            return Err(FusedFailure::Declined(Decline::UnsupportedDType));
         }
         if &tensor.device() != device {
-            return Err(Decline::DeviceMismatch);
+            return Err(FusedFailure::DeviceMismatch);
         }
         tensor
             .try_into_primitive::<CubeBackend>()
-            .map_err(|_| Decline::NotAccelerator)
+            .map_err(|_| FusedFailure::Declined(Decline::NotAccelerator))
     }
 
-    fn gate(gate: &GateController, device: &Device) -> Result<[CubeTensor; 4], Decline> {
+    fn gate(gate: &GateController, device: &Device) -> Result<[CubeTensor; 4], FusedFailure> {
         Ok([
             matrix(&gate.input_transform.weight, device)?,
             bias(&gate.input_transform.bias, device)?,
@@ -426,8 +444,9 @@ mod fused {
         ])
     }
 
-    /// Run one step of `lstm` in one kernel launch, or report why the call
-    /// belongs on the portable per-step expression. Nothing is copied or
+    /// Run one step of `lstm` in one kernel launch: a configuration this path
+    /// does not implement is declined to the portable per-step expression, and
+    /// tensors on more than one device are an error. Nothing is copied or
     /// launched on the decline path.
     pub(super) fn forward(
         lstm: &Lstm,
@@ -452,9 +471,6 @@ mod fused {
             .clone()
             .try_into_primitive::<CubeBackend>()
             .map_err(|_| Decline::NotAccelerator)?;
-        if !matches!(input_prim.device, CubeDevice::Hip(_)) {
-            return Err(FusedFailure::Declined(Decline::NotAccelerator));
-        }
 
         let hidden_size = lstm.d_hidden;
         let (mut hidden_prev, mut cell_prev) = match state {
@@ -463,7 +479,7 @@ mod fused {
                     return Err(FusedFailure::Declined(Decline::UnsupportedDType));
                 }
                 if state.hidden.device() != device || state.cell.device() != device {
-                    return Err(FusedFailure::Declined(Decline::DeviceMismatch));
+                    return Err(FusedFailure::DeviceMismatch);
                 }
                 let [state_batch, state_hidden] = state.hidden.dims();
                 let [cell_batch, cell_hidden] = state.cell.dims();
@@ -585,7 +601,7 @@ mod fused {
 #[cfg(test)]
 mod tests {
     use super::forward;
-    use super::{fused_or_portable, PostLaunchFailure};
+    use super::{fused_or_portable, FusedStepFailure};
     use burn::module::{Module, ModuleMapper, ModuleVisitor, Param};
     use burn::nn::{Initializer, LstmConfig};
     use burn::tensor::{DType, Device, Tensor, TensorData};
@@ -810,17 +826,20 @@ mod tests {
     }
 
     #[test]
-    fn a_post_launch_allocation_failure_returns_an_error_instead_of_declining() {
+    fn a_fused_failure_returns_an_error_instead_of_declining() {
         let portable_calls = std::cell::Cell::new(0);
         let portable = || {
             portable_calls.set(portable_calls.get() + 1);
             7
         };
-        let result = fused_or_portable::<u8>(Err(PostLaunchFailure::StepAllocation), portable);
+        let result = fused_or_portable::<u8>(Err(FusedStepFailure::StepAllocation), portable);
 
         assert_eq!(result, Err(super::RecurrentError::StepAllocation));
 
-        let declined = fused_or_portable::<u8>(Err(PostLaunchFailure::BeforeLaunch), portable);
+        let mismatch = fused_or_portable::<u8>(Err(FusedStepFailure::DeviceMismatch), portable);
+        assert_eq!(mismatch, Err(super::RecurrentError::DeviceMismatch));
+
+        let declined = fused_or_portable::<u8>(Err(FusedStepFailure::BeforeLaunch), portable);
         assert_eq!(declined, Ok(7));
         assert_eq!(portable_calls.get(), 1);
     }
