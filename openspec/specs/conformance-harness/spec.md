@@ -594,6 +594,16 @@ pass line.
   re-derived (2026-12-11)", printed by
   `crates/colcheia-whisper/scripts/frontend_rule_derivation.py`
 
+#### Scenario: The six-second passage reads 12 dB lower at the peak
+- **WHEN** the two committed clips' peaks are read on the normalized log-mel
+  scale, the scale being `(log10(mel power) + 4) / 4` over the squared
+  magnitudes, so one unit is 40 dB
+- **THEN** the six-second passage's peak reads 1.168948 against the
+  thirty-second waveform's 1.472989, which is
+  40 × (1.472989 − 1.168948) = 12.2 dB lower — the observation the line's cap
+  rests on
+- Proved by: `crates/colcheia-whisper/results/conformance.md`, "The rule's peak difference in dB (2026-12-12)"
+
 ### Requirement: The timestamped decode sub-test runs against each voice fixture set
 
 The decoder-timestamped sub-test SHALL run against each voice fixture set
