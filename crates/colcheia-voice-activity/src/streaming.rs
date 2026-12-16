@@ -255,6 +255,65 @@ impl VoiceActivityDetector {
         self.state = state;
         Ok(values)
     }
+
+    /// Score a whole recording with the encoder run once over every row.
+    ///
+    /// The recording is framed on the host as one input and uploaded once; the
+    /// encoder's layers each pass over every frame's row once, and the
+    /// recurrence then steps row by row over the precomputed encoder outputs,
+    /// carrying its state. The probabilities are read back once. This is
+    /// [`score_recording`](Self::score_recording) with the encoder batched: the
+    /// per-frame path stays live and the two agree frame for frame.
+    ///
+    /// The path is backend-agnostic by construction: it composes the same
+    /// tensor operations on the device the detector was built on, with no
+    /// runtime match and no backend name. The runtimes it has been measured on
+    /// are a record, not a gate.
+    ///
+    /// # Errors
+    ///
+    /// As [`score_recording`](Self::score_recording).
+    pub fn score_recording_batched(&mut self, samples: &[f32]) -> Result<Vec<f32>, DetectorError> {
+        self.reset();
+        let framed = self.framed_recording(samples);
+        if framed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let frame_samples = self.framing.frame_samples();
+        let frames = framed.len() / frame_samples;
+        let trailing_context = framed[framed.len() - self.framing.context_samples()..].to_vec();
+        let input = Tensor::<2>::from_data(
+            TensorData::new(framed, [frames, frame_samples]),
+            (&self.device, DType::F32),
+        );
+        let encoded = self.network.encode_rows(input);
+        let mut state = None;
+        let mut probabilities = Vec::with_capacity(frames);
+        for index in 0..frames {
+            // A view of one row's precomputed output: the encoder sequence is
+            // owned once and read by reference, never copied per frame.
+            let row = encoded.clone().narrow(1, index, 1);
+            let (probability, next_state) = self
+                .network
+                .forward_encoded(row, state.take())
+                .map_err(|error| DetectorError::Recurrent {
+                    message: error.to_string(),
+                })?;
+            probabilities.push(probability);
+            state = Some(next_state);
+        }
+        let probabilities = Tensor::cat(probabilities, 1).reshape([frames]);
+        let values = probabilities
+            .into_data()
+            .try_to_vec::<f32>()
+            .map_err(|error| DetectorError::Tensor {
+                message: error.to_string(),
+            })?;
+
+        self.context.copy_from_slice(&trailing_context);
+        self.state = state;
+        Ok(values)
+    }
 }
 
 #[cfg(test)]

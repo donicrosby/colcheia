@@ -189,6 +189,38 @@ impl VoiceActivityNetwork {
         Ok((stages.probabilities, state))
     }
 
+    /// Run the encoder over framed rows in one pass per layer.
+    ///
+    /// Each row is `context_samples + new_samples` samples with the framing's
+    /// reflect pad applied to that row alone, so row `i` carries what
+    /// [`forward`](Self::forward) computes for frame `i`. The returned
+    /// sequence is `[positions, rows, width]`: one allocation, owned once, read
+    /// by the recurrence row by row.
+    pub(crate) fn encode_rows(&self, rows: Tensor<2>) -> Tensor<3> {
+        self.encode(rows).recurrent_input
+    }
+
+    /// Run the recurrence and the head over one row's precomputed encoder
+    /// output.
+    ///
+    /// `encoded` is `[positions, 1, width]`, one row of what
+    /// [`encode_rows`](Self::encode_rows) returns. One probability is returned
+    /// with the state the next row carries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecurrentError::StepAllocation`] when the fused path fails to
+    /// allocate a buffer after launching its first step.
+    pub(crate) fn forward_encoded(
+        &self,
+        encoded: Tensor<3>,
+        state: Option<LstmState<2>>,
+    ) -> Result<(Tensor<2>, LstmState<2>), RecurrentError> {
+        let (recurrent_output, next_state) = self.recurrence(encoded, state)?;
+        let head = self.head(recurrent_output);
+        Ok((head.probabilities, next_state))
+    }
+
     /// The forward's stages in order, with each intermediate tensor kept
     /// for the shape trace.
     fn stages(
