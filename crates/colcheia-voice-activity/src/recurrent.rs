@@ -22,6 +22,70 @@
 use burn::nn::{Lstm, LstmState};
 use burn::tensor::{DType, Tensor, TensorData};
 
+/// An error produced when the recurrent accelerator path cannot continue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecurrentError {
+    /// A buffer allocation failed after the fused path launched its first step.
+    StepAllocation,
+}
+
+impl std::fmt::Display for RecurrentError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::StepAllocation => write!(
+                formatter,
+                "the fused recurrent step could not allocate a buffer after launching"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RecurrentError {}
+
+#[cfg(feature = "rocm")]
+#[derive(Debug)]
+enum Decline {
+    NotAccelerator,
+    UnsupportedDType,
+    DeviceMismatch,
+    UnsupportedShape,
+    MissingBias,
+    UnsupportedActivation,
+}
+
+#[cfg(feature = "rocm")]
+#[derive(Debug)]
+enum FusedFailure {
+    Declined(Decline),
+    StepAllocation,
+}
+
+#[cfg(feature = "rocm")]
+impl From<Decline> for FusedFailure {
+    fn from(decline: Decline) -> Self {
+        Self::Declined(decline)
+    }
+}
+
+#[cfg(any(feature = "rocm", test))]
+fn fused_or_portable<T>(
+    fused_result: Result<T, PostLaunchFailure>,
+    portable: impl FnOnce() -> T,
+) -> Result<T, RecurrentError> {
+    match fused_result {
+        Ok(output) => Ok(output),
+        Err(PostLaunchFailure::StepAllocation) => Err(RecurrentError::StepAllocation),
+        Err(PostLaunchFailure::BeforeLaunch) => Ok(portable()),
+    }
+}
+
+#[cfg(any(feature = "rocm", test))]
+#[derive(Debug)]
+enum PostLaunchFailure {
+    BeforeLaunch,
+    StepAllocation,
+}
+
 /// Run one step of the module over `[sequence, batch, input]`, returning
 /// `[sequence, batch, hidden]` and the final state.
 ///
@@ -29,22 +93,41 @@ use burn::tensor::{DType, Tensor, TensorData};
 /// cell clip, no input-forget coupling and no reversal. Any other
 /// configuration is refused by name rather than computed differently.
 ///
+/// # Errors
+///
+/// Returns [`RecurrentError::StepAllocation`] when the fused path fails to
+/// allocate a buffer after launching its first step.
+///
 /// # Panics
 ///
 /// Panics when the module was built with `batch_first` true, a cell clip,
 /// input-forget coupling or reversal, any of which this step does not
 /// implement.
+#[cfg(feature = "rocm")]
 pub(crate) fn forward(
     lstm: &Lstm,
     input: Tensor<3>,
     state: Option<LstmState<2>>,
-) -> (Tensor<3>, LstmState<2>) {
+) -> Result<(Tensor<3>, LstmState<2>), RecurrentError> {
     assert_supported(lstm);
-    #[cfg(feature = "rocm")]
-    if let Ok(output) = fused::forward(lstm, &input, state.as_ref()) {
-        return output;
-    }
-    forward_per_step(lstm, input, state)
+    let fused = fused::forward(lstm, &input, state.as_ref()).map_err(|failure| match failure {
+        FusedFailure::StepAllocation => PostLaunchFailure::StepAllocation,
+        FusedFailure::Declined(decline) => {
+            let _ = decline;
+            PostLaunchFailure::BeforeLaunch
+        }
+    });
+    fused_or_portable(fused, || forward_per_step(lstm, input, state))
+}
+
+#[cfg(not(feature = "rocm"))]
+pub(crate) fn forward(
+    lstm: &Lstm,
+    input: Tensor<3>,
+    state: Option<LstmState<2>>,
+) -> Result<(Tensor<3>, LstmState<2>), RecurrentError> {
+    assert_supported(lstm);
+    Ok(forward_per_step(lstm, input, state))
 }
 
 fn assert_supported(lstm: &Lstm) {
@@ -157,16 +240,7 @@ mod fused {
     use burn_cubecl::tensor::CubeTensor;
     use burn_cubecl::{CubeBackend, CubeDevice};
 
-    /// Why a call stays on the portable per-step expression.
-    #[derive(Debug)]
-    pub(super) enum Decline {
-        NotAccelerator,
-        UnsupportedDType,
-        DeviceMismatch,
-        UnsupportedShape,
-        MissingBias,
-        UnsupportedActivation,
-    }
+    use super::{Decline, FusedFailure};
 
     #[cube]
     fn sigmoid_f32(value: f32) -> f32 {
@@ -359,19 +433,19 @@ mod fused {
         lstm: &Lstm,
         input: &BurnTensor<3>,
         state: Option<&LstmState<2>>,
-    ) -> Result<(BurnTensor<3>, LstmState<2>), Decline> {
+    ) -> Result<(BurnTensor<3>, LstmState<2>), FusedFailure> {
         if !matches!(&lstm.gate_activation, Activation::Sigmoid(_))
             || !matches!(&lstm.cell_activation, Activation::Tanh(_))
             || !matches!(&lstm.hidden_activation, Activation::Tanh(_))
         {
-            return Err(Decline::UnsupportedActivation);
+            return Err(FusedFailure::Declined(Decline::UnsupportedActivation));
         }
         let [steps, batch_size, input_size] = input.dims();
         if steps == 0 || batch_size == 0 {
-            return Err(Decline::UnsupportedShape);
+            return Err(FusedFailure::Declined(Decline::UnsupportedShape));
         }
         if input.dtype() != DType::F32 {
-            return Err(Decline::UnsupportedDType);
+            return Err(FusedFailure::Declined(Decline::UnsupportedDType));
         }
         let device = input.device();
         let input_prim = input
@@ -379,17 +453,17 @@ mod fused {
             .try_into_primitive::<CubeBackend>()
             .map_err(|_| Decline::NotAccelerator)?;
         if !matches!(input_prim.device, CubeDevice::Hip(_)) {
-            return Err(Decline::NotAccelerator);
+            return Err(FusedFailure::Declined(Decline::NotAccelerator));
         }
 
         let hidden_size = lstm.d_hidden;
         let (mut hidden_prev, mut cell_prev) = match state {
             Some(state) => {
                 if state.hidden.dtype() != DType::F32 || state.cell.dtype() != DType::F32 {
-                    return Err(Decline::UnsupportedDType);
+                    return Err(FusedFailure::Declined(Decline::UnsupportedDType));
                 }
                 if state.hidden.device() != device || state.cell.device() != device {
-                    return Err(Decline::DeviceMismatch);
+                    return Err(FusedFailure::Declined(Decline::DeviceMismatch));
                 }
                 let [state_batch, state_hidden] = state.hidden.dims();
                 let [cell_batch, cell_hidden] = state.cell.dims();
@@ -398,7 +472,7 @@ mod fused {
                     || state_hidden != hidden_size
                     || cell_hidden != hidden_size
                 {
-                    return Err(Decline::UnsupportedShape);
+                    return Err(FusedFailure::Declined(Decline::UnsupportedShape));
                 }
                 let hidden = state
                     .hidden
@@ -439,7 +513,7 @@ mod fused {
         let forget_gate = lstm
             .forget_gate
             .as_ref()
-            .ok_or(Decline::UnsupportedActivation)?;
+            .ok_or(FusedFailure::Declined(Decline::UnsupportedActivation))?;
         let [input_weight_i, input_bias_i, hidden_weight_i, hidden_bias_i] =
             gate(&lstm.input_gate, &device)?;
         let [input_weight_f, input_bias_f, hidden_weight_f, hidden_bias_f] =
@@ -460,11 +534,11 @@ mod fused {
                 hidden_next =
                     BurnTensor::<2>::empty([batch_size, hidden_size], (&device, DType::F32))
                         .try_into_primitive::<CubeBackend>()
-                        .map_err(|_| Decline::NotAccelerator)?;
+                        .map_err(|_| FusedFailure::StepAllocation)?;
                 cell_next =
                     BurnTensor::<2>::empty([batch_size, hidden_size], (&device, DType::F32))
                         .try_into_primitive::<CubeBackend>()
-                        .map_err(|_| Decline::NotAccelerator)?;
+                        .map_err(|_| FusedFailure::StepAllocation)?;
             }
             lstm_step_f32::launch(
                 &client,
@@ -511,6 +585,7 @@ mod fused {
 #[cfg(test)]
 mod tests {
     use super::forward;
+    use super::{fused_or_portable, PostLaunchFailure};
     use burn::module::{Module, ModuleMapper, ModuleVisitor, Param};
     use burn::nn::{Initializer, LstmConfig};
     use burn::tensor::{DType, Device, Tensor, TensorData};
@@ -577,7 +652,8 @@ mod tests {
             .init(&device);
 
         let first_input = constructed_input(7, 2, 8, 17, &device);
-        let (output, state) = forward(&lstm, first_input.clone(), None);
+        let (output, state) =
+            forward(&lstm, first_input.clone(), None).expect("the recurrent step succeeds");
         let (burn_output, burn_state) = lstm.forward(first_input, None);
 
         assert_eq!(output.dims(), burn_output.dims());
@@ -598,7 +674,8 @@ mod tests {
         );
 
         let second_input = constructed_input(7, 2, 8, 29, &device);
-        let (second_output, second_state) = forward(&lstm, second_input.clone(), Some(state));
+        let (second_output, second_state) =
+            forward(&lstm, second_input.clone(), Some(state)).expect("the recurrent step succeeds");
         let (burn_second_output, burn_second_state) = lstm.forward(second_input, Some(burn_state));
 
         assert_eq!(second_output.dims(), burn_second_output.dims());
@@ -728,7 +805,24 @@ mod tests {
         #[cfg(not(feature = "rocm"))]
         {
             super::forward(lstm, input.clone(), state.cloned())
+                .expect("the portable recurrent step succeeds")
         }
+    }
+
+    #[test]
+    fn a_post_launch_allocation_failure_returns_an_error_instead_of_declining() {
+        let portable_calls = std::cell::Cell::new(0);
+        let portable = || {
+            portable_calls.set(portable_calls.get() + 1);
+            7
+        };
+        let result = fused_or_portable::<u8>(Err(PostLaunchFailure::StepAllocation), portable);
+
+        assert_eq!(result, Err(super::RecurrentError::StepAllocation));
+
+        let declined = fused_or_portable::<u8>(Err(PostLaunchFailure::BeforeLaunch), portable);
+        assert_eq!(declined, Ok(7));
+        assert_eq!(portable_calls.get(), 1);
     }
 
     fn flat<const D: usize>(tensor: Tensor<D>) -> Vec<f32> {

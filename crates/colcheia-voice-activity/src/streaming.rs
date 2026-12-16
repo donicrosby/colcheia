@@ -25,6 +25,11 @@ pub enum DetectorError {
         /// The failure the tensor layer reported.
         message: String,
     },
+    /// The fused recurrent step could not allocate after a device launch.
+    Recurrent {
+        /// The allocation failure reported by the tensor backend.
+        message: String,
+    },
 }
 
 impl std::fmt::Display for DetectorError {
@@ -37,6 +42,7 @@ impl std::fmt::Display for DetectorError {
             Self::Tensor { message } => {
                 write!(formatter, "the tensor layer refused the frame: {message}")
             }
+            Self::Recurrent { message } => write!(formatter, "{message}"),
         }
     }
 }
@@ -173,7 +179,12 @@ impl VoiceActivityDetector {
             TensorData::new(framed, [1, self.framing.frame_samples()]),
             (&self.device, DType::F32),
         );
-        let (probabilities, next_state) = self.network.forward(input, self.state.take());
+        let (probabilities, next_state) =
+            self.network
+                .forward(input, self.state.take())
+                .map_err(|error| DetectorError::Recurrent {
+                    message: error.to_string(),
+                })?;
         let values = probabilities
             .reshape([1])
             .into_data()
@@ -225,7 +236,10 @@ impl VoiceActivityDetector {
         for index in 0..frames {
             let (probability, next_state) = self
                 .network
-                .forward(input.clone().narrow(0, index, 1), state.take());
+                .forward(input.clone().narrow(0, index, 1), state.take())
+                .map_err(|error| DetectorError::Recurrent {
+                    message: error.to_string(),
+                })?;
             probabilities.push(probability);
             state = Some(next_state);
         }
