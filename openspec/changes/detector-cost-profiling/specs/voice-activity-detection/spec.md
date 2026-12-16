@@ -41,7 +41,7 @@ The detector's recurrence SHALL launch at most one kernel per layer per frame, a
 #### Scenario: The convolutional stack's launch count is independent of the frame count
 - **WHEN** recordings of different frame counts are scored
 - **THEN** the convolutional stack's launch count is the same for both
-- Proved by: the batched stack's host framing test (planned; not built)
+- Proved by: the batched stack's host framing test (`crates/colcheia-voice-activity/tests/batched_encoder_framing.rs`, `the_batched_detector_reproduces_the_per_frame_framing`)
 - Proved by: the device re-measure's per-fixture launches-per-frame record (planned; not built)
 
 ## MODIFIED Requirements

@@ -505,11 +505,16 @@ fn the_default_file_construction_loads_the_baseline_and_the_release() {
         assert_eq!(detector.framing(), FramingConfig::baseline());
         let frame = vec![0.0f32; detector.framing().new_samples()];
         let mut detector = detector;
-        let probability = detector
-            .score_frame(&frame)
+        let probabilities = detector
+            .score_recording(&frame)
             .expect("the baseline file scores a frame");
+        assert_eq!(
+            probabilities.len(),
+            1,
+            "one whole frame scores one probability"
+        );
         assert!(
-            probability.is_finite(),
+            probabilities[0].is_finite(),
             "the default file's probability is finite"
         );
         constructed += 1;
@@ -527,11 +532,16 @@ fn the_default_file_construction_loads_the_baseline_and_the_release() {
         assert_eq!(detector.framing(), FramingConfig::release());
         let frame = vec![0.0f32; detector.framing().new_samples()];
         let mut detector = detector;
-        let probability = detector
-            .score_frame(&frame)
+        let probabilities = detector
+            .score_recording(&frame)
             .expect("the release file scores a frame");
+        assert_eq!(
+            probabilities.len(),
+            1,
+            "one whole frame scores one probability"
+        );
         assert!(
-            probability.is_finite(),
+            probabilities[0].is_finite(),
             "the release file's probability is finite"
         );
         constructed += 1;
