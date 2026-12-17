@@ -3427,3 +3427,5 @@ Only the six-second window cut ships a committed `waveform_f32.npy`; the human c
 | `librispeech-scarlet-letter-window` | 188 | 96000 | `5b03945edc7711d1630c2443d359578022d4e2e95a85af32ccef5d8eb0118592` | `crates/colcheia-whisper/results/detector-profile-2026-12-15/librispeech-scarlet-letter-window.json` |
 
 Session summary: `crates/colcheia-whisper/results/detector-profile-2026-12-15/session.json` (identity, quiet-window pair, co-tenant roles, watchdog peaks and intervals, and the attribution table).
+
+Flamegraph (2026-12-16): not run — the host's `perf` opens no event at all (`kernel.perf_event_paranoid` is 4 and a container's PERFMON capability does not lift it; `perf record -g` prints "Failure to open any events for recording" before the detector starts, and `perf stat -e task-clock` fails the same way), and the host's perf 7.0.14 does not match the 7.3.0-1007-oem kernel, so no host-side stack samples exist to attribute.

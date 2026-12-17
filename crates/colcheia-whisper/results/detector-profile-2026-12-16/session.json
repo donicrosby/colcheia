@@ -558,6 +558,7 @@
    }
   }
  },
+ "flamegraph": "not run: the host opens no perf event (kernel.perf_event_paranoid is 4; a container PERFMON capability does not lift it, and perf record -g reports \"Failure to open any events for recording\" before the detector starts; perf stat -e task-clock fails the same way); the host perf is 7.0.14 against the 7.3.0-1007-oem kernel",
  "gpu": "AMD Strix Halo iGPU (gfx1151)",
  "harness": "a scratch binary outside the repository that loads the detector once and calls the unchanged score_recording per pass; its timed mode runs one warm-up and five timed passes with one host clock around the call, its traced mode one pass under rocprofv3; deleted after the session",
  "image": "ghcr.io/beecave-homelab/insanely-fast-whisper-rocm@sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697",
