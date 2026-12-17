@@ -52,7 +52,7 @@ impl std::fmt::Display for RecurrentError {
 
 impl std::error::Error for RecurrentError {}
 
-#[cfg(feature = "accel")]
+#[cfg(any(feature = "accel", test))]
 #[derive(Debug)]
 enum Decline {
     NotAccelerator,
@@ -62,15 +62,16 @@ enum Decline {
     UnsupportedActivation,
 }
 
-#[cfg(feature = "accel")]
+#[cfg(any(feature = "accel", test))]
 #[derive(Debug)]
 enum FusedFailure {
+    #[cfg_attr(test, allow(dead_code))]
     Declined(Decline),
     DeviceMismatch,
     StepAllocation,
 }
 
-#[cfg(feature = "accel")]
+#[cfg(any(feature = "accel", test))]
 impl From<Decline> for FusedFailure {
     fn from(decline: Decline) -> Self {
         Self::Declined(decline)
@@ -241,7 +242,7 @@ fn forward_per_step(
 /// `crates/cubecl-core/src/frontend/container/tensor/base.rs:120-160`):
 /// `Tensor` indexing reads the flat buffer and `stride` reads the tensor's
 /// strides, so weights are read in place in whatever layout they are stored.
-#[cfg(feature = "accel")]
+#[cfg(any(feature = "accel", test))]
 mod fused {
     // The `#[cube]` expansion names frontend traits unqualified and roots
     // absolute paths at `cubecl`.
@@ -821,14 +822,8 @@ mod tests {
         match backend {
             Backend::Cpu => super::forward(lstm, input.clone(), state.cloned())
                 .expect("the portable recurrent step succeeds"),
-            #[cfg(feature = "accel")]
             Backend::Hip | Backend::Cuda => super::fused::forward(lstm, input, state)
                 .expect("F32 tensors on a cube runtime must take the fused step"),
-            #[cfg(not(feature = "accel"))]
-            Backend::Hip | Backend::Cuda => {
-                let _ = (lstm, input, state);
-                panic!("build with the accel feature to test a cube runtime")
-            }
         }
     }
 

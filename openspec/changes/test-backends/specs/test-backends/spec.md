@@ -143,16 +143,16 @@ runtime's device before its first tensor.
 - **THEN** the default-configured and the F16-configured bodies run on that runtime against the same oracle, and the F16 body configures the device before its first tensor
 - Proved by: the migrated golden bodies take their device from the shared selector (`crates/colcheia-voice-activity/tests/device_default.rs`, `tests/device_f16.rs`)
 
-### Requirement: The interim device-tests arrangement is removed
+### Requirement: The interim test-feature arrangement is removed
 
-The test-only `device-tests` feature and the feature-cfg device pick in the
-fused parity test SHALL be removed, replaced by the shared selector.
+The interim test-only feature and the feature-cfg device pick in the fused
+parity test SHALL be removed, replaced by the shared selector.
 
-#### Scenario: The interim feature and cfg pick are gone
+#### Scenario: The interim feature arrangement and cfg pick are gone
 
 - **WHEN** the change is built
-- **THEN** the detector manifest declares no `device-tests` feature and the fused parity test no longer picks its device by feature cfg; it takes the device from the shared selector
-- Proved by: the detector manifest and the fused parity test after the removal (`crates/colcheia-voice-activity/Cargo.toml`, `src/recurrent.rs`) (planned; not built)
+- **THEN** the detector manifest declares no interim test feature and the fused parity test no longer picks its device by feature cfg; it takes the device from the shared selector
+- Proved by: the detector manifest and the fused parity test after the removal (`crates/colcheia-voice-activity/Cargo.toml`, `src/recurrent.rs`)
 
 ### Requirement: The suite's device use is bounded and separate from measurement
 
