@@ -3479,3 +3479,10 @@ registry digest, and run without a network at test time.
   66.1 GB). Read from the image with no device and no network:
 
       Bench stack: ctranslate2 4.8.2 (HIP), torch 2.16.0+rocm10.2 (HIP 7.17.26434), faster-whisper 1.2.1, numpy 2.5.2
+
+  Scan of the added layers — the publication rules' form list over the
+  stage's own files, the credential-marker, host-path, service-leftover and
+  tracking-identifier patterns over its added paths, and credential-marker
+  candidates in binary payloads judged by context, in a container with no
+  network: no finding beyond the class-exempt stock third-party forms listed
+  beside the image ID in `docker/test-images/README.md`.
