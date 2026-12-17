@@ -64,7 +64,7 @@ ran.
 
 - **WHEN** `COLCHEIA_BACKEND` names a runtime that is compiled in and present
 - **THEN** every integration test runs its body on that runtime, and each test's output carries its name with the runtime it ran on
-- Proved by: the migrated test bodies take their device from the shared selector and print their name with the runtime (`crates/colcheia-voice-activity/tests/`, `crates/colcheia-voice-activity/src/recurrent.rs`) (planned; not built)
+- Proved by: the migrated test bodies take their device from the shared selector and print their name with the runtime (`crates/colcheia-voice-activity/tests/`, `crates/colcheia-voice-activity/src/recurrent.rs`)
 
 #### Scenario: The runtime is reported, not baked into a compile-time name
 

@@ -47,7 +47,7 @@ named `accel` as the rename leaves it; the interim test feature is `device-tests
 
 ## 2. The framing test on the selected runtime — host
 
-- [ ] Migrate the framing body in
+- [x] Migrate the framing body in
   `crates/colcheia-voice-activity/tests/batched_encoder_framing.rs` to take its
   device from the shared selector and report its name with the runtime, one
   body per test, the test name unchanged. Clears the unbuilt marker of the
