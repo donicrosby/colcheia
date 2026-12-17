@@ -54,8 +54,9 @@ Source pages, all read 2026-12-16 unless noted:
 | `chunking_strategy` | `"auto"` or a `server_vad` object — VERIFIED [R1] | not honored: the served line always uses the long-form spec's published segmentation defaults; any value → 400 |
 | `known_speaker_names[]`, `known_speaker_references[]` | diarization references — VERIFIED [R2] | not honored: no diarization; any value → 400 |
 
-Unknown fields are ignored (the reference tolerates additive fields [R1's
-backwards-compatibility note]); the rejections above are the named exceptions.
+Unknown fields are ignored — this endpoint's own tolerance decision, not a
+behavior the reference documents: the page states neither tolerance nor
+rejection of additive fields. The rejections above are the named exceptions.
 A file over 25 MB is refused by the reference — VERIFIED [R2]; this endpoint
 caps the body at 25 MiB (26,214,400 bytes) and answers 413 over it (§4).
 
