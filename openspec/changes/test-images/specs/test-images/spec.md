@@ -26,8 +26,9 @@ excludes no other.
   registry digest, `cuda.Dockerfile` is FROM NVIDIA's `nvidia/cuda` devel
   image at a registry digest, and `cpu.Dockerfile` is FROM the official
   `rust` image at a registry digest
-- Proved by: the three FROM lines and the image inventory in
-  `docker/test-images/README.md` (planned; not built)
+- Proved by: the ROCm `FROM` line and the ROCm inventory in
+  `docker/test-images/README.md` (built 2026-12-17); the CPU and CUDA `FROM`
+  lines and inventories follow in the same file.
 
 #### Scenario: No service image in any lineage
 
@@ -53,8 +54,8 @@ cited; the CPU base is the official Rust image at the exact channel
   matrix, its date and the driver-support evidence are recorded beside the
   digest, and the device session proves the userspace on the box's driver,
   with the empirically running release as the stated fallback
-- Proved by: the tag-rule record in `docker/test-images/README.md` and the
-  device session's record section (planned; not built)
+- Proved by: the tag-rule record in `docker/test-images/README.md` (read
+  2026-12-17); the device session's record section extends it.
 
 #### Scenario: The CUDA rule applied
 
@@ -97,8 +98,8 @@ host paths.
 - **THEN** the HIP runtime library, the HIP RTC library, the code-object
   manager and device libraries, the HIP compiler and the ROCm version file
   are listed at their paths, and the toolchain reports the pinned channel
-- Proved by: the inventory lines in `docker/test-images/README.md`
-  (planned; not built)
+- Proved by: the inventory lines in `docker/test-images/README.md` (the ROCm
+  image's, built 2026-12-17; the CPU and CUDA images' follow).
 
 #### Scenario: The CUDA compilation stack is present and the driver is not
 
@@ -115,7 +116,8 @@ host paths.
   the reason is a build or run need of the repository's crates or baseline
   stack
 - Proved by: the package-reason lines in the Dockerfiles and
-  `docker/test-images/README.md` (planned; not built)
+  `docker/test-images/README.md` (the ROCm image's, built 2026-12-17; the CPU
+  and CUDA images' follow).
 
 #### Scenario: The added layers carry nothing forbidden
 
@@ -149,8 +151,9 @@ the image.
 - **WHEN** a ROCm test or measurement container starts
 - **THEN** it holds `/dev/kfd` and `/dev/dri`, the video and render groups and
   the host GPU group the documented invocation names, and runs as uid 1000
-- Proved by: the run-contract lines in `docker/test-images/README.md` and the
-  device session's record section (planned; not built)
+- Proved by: the run-contract lines in `docker/test-images/README.md` (the
+  ROCm devices and groups, read 2026-12-17); the device session's record
+  section extends it.
 
 #### Scenario: The CUDA run receives the driver injection
 
@@ -167,8 +170,8 @@ the image.
 - **THEN** the entrypoint is empty and the default command is a shell, the
   design states this is deliberate, and the caller supplies the test or
   measurement command
-- Proved by: the ENTRYPOINT and CMD lines of the three Dockerfiles
-  (planned; not built)
+- Proved by: the ENTRYPOINT and CMD lines of the ROCm Dockerfile (built
+  2026-12-17); the CPU and CUDA Dockerfiles' lines follow.
 
 ### Requirement: The build instruction is one line per runtime and the digest is recorded where the image is used
 
@@ -183,8 +186,8 @@ the digest it ran on.
 - **WHEN** the image README is read
 - **THEN** it carries one build line per runtime and one for the ROCm
   benchmark stage, each naming the Dockerfile, the target and the image name
-- Proved by: the build lines in `docker/test-images/README.md`
-  (planned; not built)
+- Proved by: the build lines in `docker/test-images/README.md` (the ROCm
+  build line, 2026-12-17; the CPU and CUDA build lines follow).
 
 #### Scenario: The digests are recorded
 
@@ -193,7 +196,8 @@ the digest it ran on.
   registry digest, and a gate that runs in the image prints the digest it ran
   on
 - Proved by: the digest lines in `docker/test-images/README.md` and the record
-  section of `crates/colcheia-whisper/results/rtf.md` (planned; not built)
+  section of `crates/colcheia-whisper/results/rtf.md` (the ROCm image's,
+  2026-12-17; the CPU and CUDA images' follow).
 
 ### Requirement: The benchmark stage is a later stage of the same image
 

@@ -56,7 +56,7 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
 
 ## 2. The ROCm test image
 
-- [ ] 2.1 Write `docker/test-images/rocm.Dockerfile`: FROM AMD's official
+- [x] 2.1 Write `docker/test-images/rocm.Dockerfile`: FROM AMD's official
   ROCm image at the tag the design's rule picks, pinned by registry digest;
   add git and the Rust toolchain at the toolchain file's channel (rustup-init
   at the pin and sha256 the design names), each with its reason; set
