@@ -8,8 +8,10 @@ detection, windowing and windowed timestamped greedy decode into one call,
 the committed fixtures and measured under the `rtf-measurement` capability;
 the long-form line's recorded RTF is 0.037663 (median, candidate arm) on the
 24.85 s LibriSpeech clip — the 2026-12-14 re-measure in
-`crates/colcheia-whisper/results/rtf.md`, on gfx1151 under ROCm 7.2.0 with
-co-tenants live, interleaved with the faster-whisper baseline, autotune off.
+`crates/colcheia-whisper/results/rtf.md`, on gfx1151, the candidate arm on
+HIP 7.13.99004 and the baseline arm on HIP 7.16.26385 over one kernel
+driver, with co-tenants live, interleaved with the faster-whisper baseline,
+autotune off.
 The committed voice fixtures are all single-window (24.85 s, 21.54 s, 6.0 s);
 the record carries no multi-window fixture, so cost beyond one window is
 extrapolated, not measured. Nothing in the workspace serves it over HTTP. The roadmap's OpenAI audio API row asks for
