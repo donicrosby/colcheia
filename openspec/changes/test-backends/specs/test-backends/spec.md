@@ -22,13 +22,13 @@ on any of those runtimes.
 
 - **WHEN** a developer runs `cargo test` in the detector crate with no feature flags
 - **THEN** every integration test target builds and runs, and none is skipped for want of a build flag
-- Proved by: the detector manifest carries no `required-features` and its test build compiles the CPU, HIP and CUDA runtimes in unconditionally (`crates/colcheia-voice-activity/Cargo.toml`) (planned; not built)
+- Proved by: the detector manifest carries no `required-features` and its test build compiles the CPU, HIP and CUDA runtimes in unconditionally (`crates/colcheia-voice-activity/Cargo.toml`)
 
 #### Scenario: A build with no GPU and no SDK still compiles the tests
 
 - **WHEN** a build-only container with no GPU and no ROCm or CUDA installed runs `cargo check --tests` of the detector crate with CPU, HIP and CUDA compiled in
 - **THEN** the check succeeds, because those runtimes resolve their driver libraries at run time, not at build time
-- Proved by: the build-only container gate, a host container with no device (planned; not built)
+- Proved by: the build-only container gate, a host container with no device
 
 ### Requirement: One environment variable selects the backend
 
@@ -40,19 +40,19 @@ CPU runtime, which is always available and needs no SDK.
 
 - **WHEN** `COLCHEIA_BACKEND` is unset or empty
 - **THEN** every integration test runs on the CPU runtime, the default on every machine
-- Proved by: the shared selector resolves an unset or empty value to the CPU device (`crates/colcheia-test-backends`) (planned; not built)
+- Proved by: the shared selector resolves an unset or empty value to the CPU device (`crates/colcheia-test-backends`)
 
 #### Scenario: The value vocabulary is the runtime names the pin provides
 
 - **WHEN** the selector reads a value
 - **THEN** it accepts a runtime name the build compiles — `cpu`, `hip`, `cuda` at the pin, where `hip` maps to the framework's ROCm/HIP device constructor — and the known set is exactly what the build compiles
-- Proved by: the shared selector's value vocabulary and its device mapping (`crates/colcheia-test-backends`) (planned; not built)
+- Proved by: the shared selector's value vocabulary and its device mapping (`crates/colcheia-test-backends`)
 
 #### Scenario: The variable is shared with the benchmark harness
 
 - **WHEN** the benchmark harness change selects its backend
 - **THEN** it reads the same `COLCHEIA_BACKEND` variable with the same default and the same failure cases, so one setting drives both
-- Proved by: the bench-harness change's selector decision names `COLCHEIA_BACKEND` (planned; not built)
+- Proved by: the bench-harness change's selector decision names `COLCHEIA_BACKEND`
 
 ### Requirement: Every integration test runs on the selected runtime and reports it
 
@@ -70,7 +70,7 @@ ran.
 
 - **WHEN** the suite is built once and run with different values of the variable
 - **THEN** the same test binary runs on each named runtime without a rebuild, because the selector is read at run time and the default harness's test names are fixed at compile time
-- Proved by: the shared selector reads the variable at run time and the test bodies report the runtime per test (`crates/colcheia-test-backends`) (planned; not built)
+- Proved by: the shared selector reads the variable at run time and the test bodies report the runtime per test (`crates/colcheia-test-backends`)
 
 ### Requirement: An unknown runtime name fails every test with the known names
 
@@ -81,7 +81,7 @@ listing the known names; it SHALL never fall back to the CPU silently.
 
 - **WHEN** `COLCHEIA_BACKEND` holds a value that is not a runtime name the build compiles — a misspelling, a name the pin does not provide, or a runtime this build did not compile in
 - **THEN** every test fails with one message listing the known runtime names, and no test runs on a fallback
-- Proved by: the shared selector rejects an unknown value with the known-names message (`crates/colcheia-test-backends`) (planned; not built)
+- Proved by: the shared selector rejects an unknown value with the known-names message (`crates/colcheia-test-backends`)
 
 ### Requirement: A named runtime whose driver library is absent fails every test
 
@@ -93,7 +93,7 @@ skip and never fall back.
 
 - **WHEN** `COLCHEIA_BACKEND` names a compiled-in runtime whose driver library does not load on this machine
 - **THEN** every test fails naming the runtime and the remedy — install the driver, or set the path variable the runtime reads (`ROCM_PATH`/`HIP_PATH` for HIP, the CUDA driver for CUDA)
-- Proved by: the shared selector probes the driver library before any tensor is created and fails with the runtime and the remedy (`crates/colcheia-test-backends`) (planned; not built)
+- Proved by: the shared selector probes the driver library before any tensor is created and fails with the runtime and the remedy (`crates/colcheia-test-backends`)
 
 ### Requirement: A named runtime whose device is absent fails every test
 
@@ -105,13 +105,13 @@ back.
 
 - **WHEN** `COLCHEIA_BACKEND` names a compiled-in runtime whose driver loads but whose device enumeration answers zero devices
 - **THEN** every test fails naming the runtime and the absence, and no test is skipped
-- Proved by: the shared selector probes device enumeration before any tensor is created and fails with the runtime and the absence (`crates/colcheia-test-backends`) (planned; not built)
+- Proved by: the shared selector probes device enumeration before any tensor is created and fails with the runtime and the absence (`crates/colcheia-test-backends`)
 
 #### Scenario: Naming a runtime replaces the require-accelerator flag
 
 - **WHEN** a device gate names its runtime through the variable
 - **THEN** the named runtime is required by name, and the earlier `COLCHEIA_REQUIRE_ACCELERATOR` flag is no longer read
-- Proved by: the shared selector requires a named runtime by name and the crate no longer reads `COLCHEIA_REQUIRE_ACCELERATOR` (`crates/colcheia-test-backends`, `crates/colcheia-voice-activity`) (planned; not built)
+- Proved by: the shared selector requires a named runtime by name and the crate no longer reads `COLCHEIA_REQUIRE_ACCELERATOR` (`crates/colcheia-test-backends`, `crates/colcheia-voice-activity`)
 
 ### Requirement: Parity is proven on the selected runtime by the same oracle
 

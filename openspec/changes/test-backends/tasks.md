@@ -18,7 +18,7 @@ named `accel` as the rename leaves it; the interim test feature is `device-tests
 
 ## 1. The build-only gate and the shared selector crate — host + build-only container
 
-- [ ] Create `crates/colcheia-test-backends` (a workspace member): the selector
+- [x] Create `crates/colcheia-test-backends` (a workspace member): the selector
   that reads `COLCHEIA_BACKEND` once, resolves unset/empty to the CPU runtime,
   accepts the runtime names the build compiles (`cpu`, `hip`, `cuda`, where
   `hip` maps to the framework's ROCm/HIP device constructor), and fails loudly
