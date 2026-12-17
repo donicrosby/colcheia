@@ -120,9 +120,8 @@ host paths.
   stack
 - Proved by: the package-reason lines in the Dockerfiles and
   `docker/test-images/README.md` (the CPU image's packages and reasons there,
-  2026-12-17; the ROCm and CUDA images follow)
-  `docker/test-images/README.md` (the ROCm image's, built 2026-12-17; the CPU
-  and CUDA images' follow).
+  2026-12-17; the ROCm image's and its bench stage's, built 2026-12-17; the
+  CUDA image's follow).
 
 #### Scenario: The added layers carry nothing forbidden
 
@@ -196,10 +195,9 @@ the digest it ran on.
 - **WHEN** the image README is read
 - **THEN** it carries one build line per runtime and one for the ROCm
   benchmark stage, each naming the Dockerfile, the target and the image name
-- Proved by: the build lines in `docker/test-images/README.md`
-  (the CPU build line there, 2026-12-17; the ROCm and CUDA lines follow)
-- Proved by: the build lines in `docker/test-images/README.md` (the ROCm
-  build line, 2026-12-17; the CPU and CUDA build lines follow).
+- Proved by: the build lines in `docker/test-images/README.md` (the CPU
+  build line there, 2026-12-17; the ROCm build line and its bench build line,
+  built 2026-12-17; the CUDA build line follows).
 
 #### Scenario: The digests are recorded
 
@@ -209,9 +207,8 @@ the digest it ran on.
   on
 - Proved by: the digest lines in `docker/test-images/README.md` and the record
   section of `crates/colcheia-whisper/results/rtf.md` (the CPU base digests
-  there, read 2026-12-17; the ROCm and CUDA digests follow)
-  section of `crates/colcheia-whisper/results/rtf.md` (the ROCm image's,
-  2026-12-17; the CPU and CUDA images' follow).
+  there, read 2026-12-17; the ROCm image's and its bench image's, built
+  2026-12-17; the CUDA image's follow).
 
 ### Requirement: The benchmark stage is a later stage of the same image
 
@@ -227,7 +224,7 @@ at the base's ROCm version, and numpy, each at an exact pin.
 - **THEN** the bench stage is FROM the tests stage of the same Dockerfile, and
   the build line names the target
 - Proved by: the bench stage's FROM line and the build line in
-  `docker/test-images/README.md` (planned; not built)
+  `docker/test-images/README.md` (built 2026-12-17)
 
 #### Scenario: The baseline stack is pinned
 
@@ -238,15 +235,15 @@ at the base's ROCm version, and numpy, each at an exact pin.
   interpreter reference names
 - Proved by: the bench stage's install lines and the stack-version line in
   the record section of `crates/colcheia-whisper/results/rtf.md`
-  (planned; not built)
+  (built 2026-12-17)
 
 #### Scenario: A runtime without a wired benchmark has no bench stage
 
 - **WHEN** the CUDA or CPU Dockerfile is read
 - **THEN** it carries no bench stage until a benchmark on that runtime is
   wired, and the later-stage rule governs the addition
-- Proved by: the Dockerfiles and the lineage rule in
-  `docker/test-images/README.md` (planned; not built)
+- Proved by: the Dockerfiles and the later-stage rule in
+  `docker/test-images/README.md` (built 2026-12-17)
 
 ### Requirement: The service images stop being used for tests and benchmarks
 

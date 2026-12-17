@@ -107,7 +107,7 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
 
 ## 4. The ROCm benchmark stage
 
-- [ ] 4.1 Add the `bench` target to `docker/test-images/rocm.Dockerfile`
+- [x] 4.1 Add the `bench` target to `docker/test-images/rocm.Dockerfile`
   (`FROM tests AS bench`): the venv at `/opt/bench-venv`; CTranslate2 built
   from source at the design's pinned tag with the HIP backend for gfx1151
   (the design's flags, the base's HIP compiler), cmake and the tag's exact
