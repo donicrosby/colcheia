@@ -123,6 +123,7 @@ reason; the image carries no service leftovers, credentials or host paths.
 - Proved by: the package-reason lines in the Dockerfiles and
   `docker/test-images/README.md` (the CPU image's packages and reasons there,
   2026-12-17; the ROCm and CUDA images follow)
+- Proved by: the package-reason lines in the Dockerfiles and
   `docker/test-images/README.md` (the ROCm image's, built 2026-12-17; the CPU
   and CUDA images' follow).
 
@@ -212,6 +213,7 @@ the digest it ran on.
 - Proved by: the digest lines in `docker/test-images/README.md` and the record
   section of `crates/colcheia-whisper/results/rtf.md` (the CPU base digests
   there, read 2026-12-17; the ROCm and CUDA digests follow)
+- Proved by: the digest lines in `docker/test-images/README.md` and the record
   section of `crates/colcheia-whisper/results/rtf.md` (the ROCm image's,
   2026-12-17; the CPU and CUDA images' follow).
 
