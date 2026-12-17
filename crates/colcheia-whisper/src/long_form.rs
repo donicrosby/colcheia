@@ -588,6 +588,7 @@ where
             observe_long_form_event(&observer, LongFormTimingEvent::DecodeComplete);
             ids
         },
+        &mut |_| {},
         &observer,
     )
 }
@@ -629,6 +630,50 @@ where
     )?))
 }
 
+/// Transcribe a recording through the entry point's composition, reporting
+/// each window's segments to a sink as the window completes.
+///
+/// The composition and the result are [`transcribe_long_form_with`]'s. The
+/// sink is called exactly once per decoded window, in window order, with that
+/// window's recording-relative segments after their silence-map restoration
+/// and before the next window begins; a no-op sink leaves the composed
+/// recording identical to the production call's. The sink adds no device work
+/// and no synchronization: it runs on the calling thread, between one window's
+/// silence map and the next window's audio.
+///
+/// # Errors
+///
+/// The errors of [`LongFormError`], as its variants name.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the sink is additive to the existing composition arguments"
+)]
+pub fn transcribe_long_form_reporting<Score, Decode>(
+    samples: &[f32],
+    config: &WhisperCheckpointConfig,
+    frontend: &WhisperFrontend,
+    options: LongFormOptions,
+    score_recording: Score,
+    decode_window: Decode,
+    segment_sink: &mut dyn FnMut(&[TranscribedSegment]),
+) -> Result<Vec<TranscribedSegment>, LongFormError>
+where
+    Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
+    Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
+{
+    let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
+    Ok(flatten_windows(transcribe_long_form_composed(
+        samples,
+        config,
+        frontend,
+        options,
+        score_recording,
+        decode_window,
+        segment_sink,
+        &observer,
+    )?))
+}
+
 /// Transcribe a recording through the entry point's composition, returning
 /// each window's detail as [`transcribe_long_form_windows`] does.
 ///
@@ -658,6 +703,7 @@ where
         options,
         score_recording,
         decode_window,
+        &mut |_| {},
         &observer,
     )
 }
@@ -667,7 +713,9 @@ where
 /// The stages report themselves through `observer`: the per-call setup, the
 /// detector's scoring, the windowing machine, each window's audio cut and
 /// upload, its frontend, its decode (which carries the encoder and the
-/// timestamped loop inside it), its segment pairing and its silence map.
+/// timestamped loop inside it), its segment pairing and its silence map. Each
+/// window's restored segments reach `segment_sink` before the next window
+/// begins.
 #[allow(clippy::too_many_arguments)]
 fn transcribe_long_form_composed<Score, Decode, O>(
     samples: &[f32],
@@ -676,6 +724,7 @@ fn transcribe_long_form_composed<Score, Decode, O>(
     options: LongFormOptions,
     mut score_recording: Score,
     mut decode_window: Decode,
+    segment_sink: &mut dyn FnMut(&[TranscribedSegment]),
     observer: &std::cell::RefCell<O>,
 ) -> Result<Vec<TranscribedWindow>, LongFormError>
 where
@@ -777,7 +826,7 @@ where
 
         observe_long_form_event(observer, LongFormTimingEvent::SilenceMapStart);
         let map = SilenceMap::new(cut, SAMPLING_RATE);
-        let segments = window_segments
+        let segments: Vec<TranscribedSegment> = window_segments
             .iter()
             .map(|segment| TranscribedSegment {
                 start: map.original_time(segment.start, None, false),
@@ -786,6 +835,7 @@ where
             })
             .collect();
         observe_long_form_event(observer, LongFormTimingEvent::SilenceMapComplete);
+        segment_sink(segments.as_slice());
         windows.push(TranscribedWindow {
             index,
             chunks: cut.clone(),
@@ -1033,6 +1083,118 @@ mod tests {
                 },
             ],
             "the restored times carry the second chunk's silence"
+        );
+    }
+
+    /// The reporting entry point is the production composition with a segment
+    /// sink: on the same stubbed pieces and options, a no-op sink leaves the
+    /// composed recording identical to the production call's.
+    #[test]
+    fn reporting_entry_point_matches_production_output() {
+        let config = config();
+        let frontend = frontend();
+        let samples = two_chunk_recording();
+
+        let production = transcribe_long_form_with(
+            &samples,
+            &config,
+            &frontend,
+            LongFormOptions::default(),
+            |samples| Ok(two_chunk_probabilities(samples)),
+            |_mel, prefix, _max_length| {
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+        )
+        .expect("the production composition runs");
+
+        let mut no_op = |_: &[TranscribedSegment]| {};
+        let reported = transcribe_long_form_reporting(
+            &samples,
+            &config,
+            &frontend,
+            LongFormOptions::default(),
+            |samples| Ok(two_chunk_probabilities(samples)),
+            |_mel, prefix, _max_length| {
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+            &mut no_op,
+        )
+        .expect("the reporting composition runs");
+
+        assert_eq!(
+            reported, production,
+            "the composed recording with a no-op sink is byte-identical to the production call's"
+        );
+    }
+
+    /// The sink is called once per window, in window order, with that window's
+    /// recording-relative segments after their silence-map restoration: on the
+    /// two-chunk recording cut at a 0.4 s window maximum the composition makes
+    /// two windows, and the calls equal the windows' restored segments exactly
+    /// once each.
+    ///
+    /// Arithmetic as [`windows_decode_independently`]: the chunks `[0, 7424)`
+    /// and `[27392, 34816)` become two windows under the 0.4 s maximum. The
+    /// first window's segments restore to 0.0-2.0 and 2.0-4.0; the second's
+    /// restore through its 27392 samples = 1.712 s of offset to 1.71-3.71 and
+    /// 3.71-5.71, the recording-relative times the sink must carry.
+    #[test]
+    fn reporting_sink_receives_each_window_once() {
+        let config = config();
+        let frontend = frontend();
+        let samples = two_chunk_recording();
+        let options = LongFormOptions {
+            max_window_seconds: 0.4,
+            ..LongFormOptions::default()
+        };
+
+        let windows = transcribe_long_form_with_windows(
+            &samples,
+            &config,
+            &frontend,
+            options,
+            |samples| Ok(two_chunk_probabilities(samples)),
+            |_mel, prefix, _max_length| {
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+        )
+        .expect("the window composition runs");
+        assert_eq!(windows.len(), 2, "the recording is cut into two windows");
+
+        let mut calls: Vec<Vec<TranscribedSegment>> = Vec::new();
+        let reported = transcribe_long_form_reporting(
+            &samples,
+            &config,
+            &frontend,
+            options,
+            |samples| Ok(two_chunk_probabilities(samples)),
+            |_mel, prefix, _max_length| {
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+            &mut |segments| calls.push(segments.to_vec()),
+        )
+        .expect("the reporting composition runs");
+
+        assert_eq!(calls.len(), windows.len(), "one call per window");
+        for (call, window) in calls.iter().zip(&windows) {
+            assert_eq!(
+                call.as_slice(),
+                window.segments.as_slice(),
+                "each call carries its window's recording-relative segments, in window order, once"
+            );
+        }
+        assert_eq!(
+            reported,
+            flatten_windows(windows),
+            "the returned recording is the windows' segments in recording order"
         );
     }
 

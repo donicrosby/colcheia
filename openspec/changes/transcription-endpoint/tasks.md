@@ -17,7 +17,7 @@ measurement item.
 
 ## 1. The window segment reporting seam — host
 
-- [ ] Add `transcribe_long_form_reporting` to
+- [x] Add `transcribe_long_form_reporting` to
   `crates/colcheia-whisper/src/long_form.rs`: the same composition body as
   `transcribe_long_form`, with a segment sink (`&mut dyn FnMut(&[TranscribedSegment])`)
   called once per window, in window order, with that window's
