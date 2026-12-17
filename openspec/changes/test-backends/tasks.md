@@ -103,7 +103,7 @@ item 5.
 
 ## 7. The suite's device run and its record — device
 
-- [ ] Run the migrated suite on the device under the crate README's documented
+- [x] Run the migrated suite on the device under the crate README's documented
   invocation, with the variable naming the measured runtime, and write the
   record: the selected runtime beside the counts, the co-tenant snapshots, the
   watchdog probe, and the parity/golden agreement. A named runtime that is
