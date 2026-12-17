@@ -47,10 +47,9 @@ measurement item.
   0.6.1 (the named features), rubato 5.1.1, serde/serde_json,
   colcheia-whisper; dev-dependencies declare the portable host backend as the
   runtime the host tests run on. Config reads `WHISPER_CHECKPOINT`,
-  `COLCHEIA_BIND` (default `127.0.0.1:8000`), `COLCHEIA_API_TOKEN` (optional),
-  `COLCHEIA_MODEL_ID` (default `whisper-1`); a non-loopback bind without a
-  token is a startup refusal. The device factory reads the cubecl runtime
-  trait's availability probe at the pin
+  `COLCHEIA_BIND` (default `127.0.0.1:8000`), `COLCHEIA_API_TOKEN` (optional);
+  a non-loopback bind without a token is a startup refusal. The device
+  factory reads the cubecl runtime trait's availability probe at the pin
   (`1f933c32852973c052e2eac3ae08eb62235aa725`) before naming the call, probes
   the compiled-in runtimes in a fixed declared order, takes the first present
   device at index 0, and returns a typed absence error when none is present —
@@ -66,7 +65,34 @@ measurement item.
   prints `test result: ok. 3 passed` at the tip (the package does not exist on
   `main`, so the command fails there).
 
-## 3. Audio intake: multipart, caps, decode, resample — host
+## 3. The served-model constant and the models endpoint — host
+
+- [ ] Add `crates/colcheia-audio-server/src/models.rs`: the served-model
+  constant `SERVED_MODELS` — one entry: listed id `whisper-1`, alias
+  `whisper-large-v3-turbo` (the engine's own model id), `created` 1797206400,
+  `owned_by` `colcheia`, `shutdown_date` null — the list and model object
+  serde types, the acceptance predicate (an entry's listed id or one of its
+  aliases), and the `GET /v1/models` handler rendering the reference's list
+  object from the constant (design §2 Models listing, §4.9). Add host tests
+  `crates/colcheia-audio-server/tests/models.rs`:
+  `models_list_shape_and_entry` (the handler through a test router: the 200
+  list shape and the exact one entry with its metadata),
+  `served_ids_accept_alias_and_engine_id` (the predicate accepts `whisper-1`
+  and `whisper-large-v3-turbo`, refuses a third id) and
+  `listed_ids_are_accepted_ids` (every listed id is accepted; every accepted
+  id is a listed id or an alias of the same constant). Acceptance: all three
+  pass under plain `cargo test`; the handler and the predicate read only the
+  constant. Clears the unbuilt-proof markers of the models-listing
+  requirement's list-shape, entry, accepted-ids and one-constant proofs (the
+  unknown-id proof is the validation item's).
+  Gate:
+  `git grep -n -F 'SERVED_MODELS' main -- crates` prints nothing today
+  (exit 1; the crate is absent), at the tip at least one line;
+  `cargo test -p colcheia-audio-server --test models` prints
+  `test result: ok. 3 passed` at the tip (fails on `main`, the package
+  absent).
+
+## 4. Audio intake: multipart, caps, decode, resample — host
 
 - [ ] Add `crates/colcheia-audio-server/src/intake.rs` and
   `crates/colcheia-audio-server/tests/fixtures/` (the engine crate's committed
@@ -100,10 +126,11 @@ measurement item.
   `test result: ok` with at least 8 passed at the tip (fails on `main`, the
   package absent).
 
-## 4. Request validation and the error envelope — host
+## 5. Request validation and the error envelope — host
 
 - [ ] Add `crates/colcheia-audio-server/src/validate.rs`: the allow-lists and
-  rejections of the design §2 (model allow-list → 404 `model_not_found`;
+  rejections of the design §2 (model ids outside the served-model constant →
+  404 `model_not_found`, through the models module's acceptance predicate;
   language `en`/omitted; temperature 0/omitted; response_format five formats;
   `timestamp_granularities` segment-only and verbose_json-only; prompt,
   include, chunking_strategy, diarization fields, word granularity, any other
@@ -116,14 +143,15 @@ measurement item.
   host test `unsupported_field_is_400` (one row per rejected field, asserting
   status, type and param) and `unknown_model_is_404`. Acceptance: both pass;
   no validated value is ever used as a path. Clears the unbuilt-proof markers
-  of the validation requirement's proofs.
+  of the validation requirement's proofs and the models-listing requirement's
+  unknown-id proof.
   Gate:
   `git grep -n -F 'validate' main -- crates/colcheia-audio-server` prints
   nothing today (exit 1), at the tip at least one line;
   `cargo test -p colcheia-audio-server --test validate` prints
   `test result: ok` with at least 2 passed at the tip (fails on `main`).
 
-## 5. Response encoding: json, text, verbose_json, srt, vtt — host
+## 6. Response encoding: json, text, verbose_json, srt, vtt — host
 
 - [ ] Add `crates/colcheia-audio-server/src/encode.rs`: the five response
   bodies of the design §2 over the engine's segments — json `{"text"}`, plain
@@ -143,10 +171,11 @@ measurement item.
   `cargo test -p colcheia-audio-server --test encode` prints
   `test result: ok` with at least 3 passed at the tip (fails on `main`).
 
-## 6. The non-streaming endpoint, end to end — host
+## 7. The non-streaming endpoint, end to end — host
 
 - [ ] Add `crates/colcheia-audio-server/src/lib.rs` (the router and the
-  request handler) and wire `POST /v1/audio/transcriptions`: intake →
+  request handler) and wire `POST /v1/audio/transcriptions` and
+  `GET /v1/models` (the models module's handler): intake →
   validation → the engine call behind a trait seam (so host tests can stub
   the inference) → encoding. The engine call runs on the single blocking
   worker; the seam is the admission item's stub point. Add the host test
@@ -157,15 +186,18 @@ measurement item.
   the conformance record's voice-fixture section proves the engine's decode
   against). Acceptance:
   the test passes under plain `cargo test`; an unknown path answers 404; a
-  missing file part answers 400. Clears the unbuilt-proof markers of the
-  endpoint requirement's proofs.
+  missing file part answers 400; the models route answers the list object
+  from the same constant the validation reads, behind the same auth gate.
+  Clears the unbuilt-proof markers of the endpoint requirement's proofs.
   Gate:
   `git grep -n -F '/v1/audio/transcriptions' main -- crates/colcheia-audio-server`
+  prints nothing today (exit 1), at the tip at least one line;
+  `git grep -n -F '/v1/models' main -- crates/colcheia-audio-server`
   prints nothing today (exit 1), at the tip at least one line;
   `cargo test -p colcheia-audio-server --test endpoint end_to_end_librispeech_fixture_json`
   prints `test result: ok. 1 passed` at the tip (fails on `main`).
 
-## 7. Streaming: segment deltas over SSE — host
+## 8. Streaming: segment deltas over SSE — host
 
 - [ ] Add `crates/colcheia-audio-server/src/stream.rs`: `stream=true` answers
   `text/event-stream`, installs the reporting sink through the item-1 entry
@@ -184,7 +216,7 @@ measurement item.
   `cargo test -p colcheia-audio-server --test stream` prints
   `test result: ok` with at least 2 passed at the tip (fails on `main`).
 
-## 8. Authentication and the bind refusal — host
+## 9. Authentication and the bind refusal — host
 
 - [ ] Add `crates/colcheia-audio-server/src/auth.rs`: when
   `COLCHEIA_API_TOKEN` is set, every request carries the matching bearer
@@ -200,7 +232,7 @@ measurement item.
   `cargo test -p colcheia-audio-server --test auth` prints
   `test result: ok` with at least 2 passed at the tip (fails on `main`).
 
-## 9. Admission: the queue, the deadlines, the fault latch — host
+## 10. Admission: the queue, the deadlines, the fault latch — host
 
 - [ ] Add `crates/colcheia-audio-server/src/admit.rs`: the single inference
   worker, the bounded queue of 8, the 30 s queue-wait deadline (429 with
@@ -212,7 +244,7 @@ measurement item.
   and the fault latch (an engine-call error answers 500 and latches; later
   requests answer 503 with `Retry-After`; no recovery is attempted). Add host
   tests
-  through the item-6 seam: `queue_overflow_is_429`,
+  through the item-7 seam: `queue_overflow_is_429`,
   `queue_wait_timeout_is_429`, `inference_deadline_is_503`,
   `write_deadline_is_per_write` (a stubbed stream whose total life exceeds
   30 s while each write completes is served to completion; a single stalled
@@ -226,7 +258,7 @@ measurement item.
   `cargo test -p colcheia-audio-server --test admit` prints
   `test result: ok` with at least 5 passed at the tip (fails on `main`).
 
-## 10. Logging: metadata only — host
+## 11. Logging: metadata only — host
 
 - [ ] Add `crates/colcheia-audio-server/src/log.rs`: one structured JSON line
   per request to stderr with the design §4.7 fields (timestamp, request
@@ -245,7 +277,7 @@ measurement item.
   `cargo test -p colcheia-audio-server --test log log_lines_carry_no_content`
   prints `test result: ok. 1 passed` at the tip (fails on `main`).
 
-## 11. The endpoint measurement — device, one session, cap 5400 s
+## 12. The endpoint measurement — device, one session, cap 5400 s
 
 - [ ] Measure the served line under the `rtf-measurement` protocol and the
   archived long-form performance design's section 5 discipline: one session,
@@ -278,12 +310,13 @@ measurement item.
   `git grep -n -F 'endpoint overhead' main -- crates/colcheia-whisper/results/rtf.md`
   prints nothing today (exit 1), at the tip at least one line.
 
-## 12. The crate README — host
+## 13. The crate README — host
 
 - [ ] Write `crates/colcheia-audio-server/README.md`: the invocation
   (environment, checkpoint, build), the served API surface with the design's
   deviations named (the verbose_json subset, the codec gaps, the rejected
-  fields, the English-only line, the compatibility alias), the security
+  fields, the English-only line, the models list, the compatibility alias),
+  the security
   posture (loopback default, token rule, caps, queue, deadlines, latch), and
   the measurement pointer to the record. Acceptance: a reader with the
   repository and nothing else can build, configure and call the server.
@@ -293,7 +326,7 @@ measurement item.
   `grep -c 'COLCHEIA_BIND\|whisper-1\|415' crates/colcheia-audio-server/README.md`
   prints at least 3 at the tip (the file is absent on `main`).
 
-## 13. Close-out: the full gate and the archive — host
+## 14. Close-out: the full gate and the archive — host
 
 - [ ] Run the full gate at the tip: `bash scripts/openspec-validate.sh`
   prints `openspec: OK`; `uvx --from pre-commit pre-commit run --all-files`

@@ -16,10 +16,16 @@ follows as stages cut from the task list.
 
 - Add the `colcheia-audio-server` crate: the HTTP transport, multipart request
   parsing, allow-list validation, response encoding (`json`, `text`,
-  `verbose_json`, `srt`, `vtt`), server-sent-event streaming, and the admission,
-  authentication, timeout, logging and device-state behaviors. It depends on
-  the engine crate; transcription itself stays in the engine crate, and the
-  server names no backend.
+  `verbose_json`, `srt`, `vtt`), the served-model listing, server-sent-event
+  streaming, and the admission, authentication, timeout, logging and
+  device-state behaviors. It depends on the engine crate; transcription itself
+  stays in the engine crate, and the server names no backend.
+- Add `GET /v1/models`: the reference's list object over one served-model
+  constant — the interim hard-coded entry `whisper-1` with the model object's
+  metadata — and accept `whisper-1` as the served model's alias beside the
+  engine's own model id on the transcription endpoint. Both surfaces read that
+  one constant; the list derived from the models the engine can load is a later
+  change.
 - Add one additive entry point to the engine's long-form composition that
   reports each window's segments as the window completes — the streaming
   source. The production entry points, the composed output and the timing
@@ -46,8 +52,10 @@ follows as stages cut from the task list.
 
 ## Non-goals
 
-- No other endpoint: `/v1/audio/translations`, `/v1/audio/speech`,
-  `/v1/models` and Realtime stay unbuilt.
+- No other endpoint: `/v1/audio/translations`, `/v1/audio/speech`, the model
+  retrieve and delete routes (`/v1/models/{model}`) and Realtime stay unbuilt.
+  The models list is the interim hard-coded entry, not a catalogue derived
+  from the models the engine can load.
 - No word timestamps, token logprobs, speaker diarization, prompt conditioning,
   sampling at nonzero temperature, multilingual serving or tunable chunking:
   the engine's served line does not produce them, and the endpoint rejects the

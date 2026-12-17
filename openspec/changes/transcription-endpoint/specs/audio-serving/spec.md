@@ -3,12 +3,13 @@
 ## Purpose
 
 Serve the engine's long-form transcription line over the OpenAI-compatible
-audio API: one HTTP endpoint, `/v1/audio/transcriptions`, with the reference's
+audio API: the endpoints `/v1/audio/transcriptions`, with the reference's
 request fields honored or explicitly rejected, the five non-diarized response
-formats, server-sent-event streaming of segment deltas, and a network surface
-whose exposure, admission, lifetime and failure behaviors are decided rather
-than incidental. The server holds the transport and the encoding; the engine
-holds the transcription.
+formats and server-sent-event streaming of segment deltas, and `/v1/models`,
+listing the served models from the one constant the transcription validation
+also reads, over a network surface whose exposure, admission, lifetime and
+failure behaviors are decided rather than incidental. The server holds the
+transport and the encoding; the engine holds the transcription.
 
 ## ADDED Requirements
 
@@ -48,9 +49,43 @@ as a path.
 - Proved by: host test `unsupported_field_is_400` (one row per rejected field) in `crates/colcheia-audio-server/tests/validate.rs` (planned; not built)
 
 #### Scenario: An unknown model is the reference's not-found
-- **WHEN** the `model` field is not in the served allow-list
-- **THEN** the response is 404 with `error.code` `model_not_found`; the default allow-list holds the single compatibility alias `whisper-1`, overridable by configuration
+- **WHEN** the `model` field is not an id the served-model constant names
+- **THEN** the response is 404 with `error.code` `model_not_found`; the accepted ids are the constant's listed ids and aliases — `whisper-1` and the engine's own model id `whisper-large-v3-turbo` — hard-coded, with no configuration override
 - Proved by: host test `unknown_model_is_404` in `crates/colcheia-audio-server/tests/validate.rs` (planned; not built)
+
+### Requirement: The server lists its served models
+
+The server SHALL expose `GET /v1/models` answering the reference's list
+object, and both the list and the transcription endpoint's model validation
+SHALL read one served-model constant: the list renders its entries, and
+validation accepts exactly the entries' listed ids and aliases. The interim
+list SHALL hold one hard-coded entry, `whisper-1`, and any model id the
+constant does not name SHALL be refused with the reference's not-found.
+
+#### Scenario: The list answers the reference's shape
+- **WHEN** a client requests `GET /v1/models`
+- **THEN** the response is 200 `application/json` and the body is an object `"list"` whose `data` is an array of model objects, each carrying `id`, `object` `"model"`, `created` (integer Unix seconds), `owned_by` and `shutdown_date` (a date string or `null`)
+- Proved by: host test `models_list_shape_and_entry` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
+
+#### Scenario: The interim list holds the one whisper-1 entry
+- **WHEN** the models list is read
+- **THEN** `data` holds exactly one entry: `id` `whisper-1`, `object` `"model"`, `created` `1797206400`, `owned_by` `"colcheia"`, `shutdown_date` `null`
+- Proved by: host test `models_list_shape_and_entry` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
+
+#### Scenario: The alias and the engine's own id are accepted
+- **WHEN** a transcription request carries `model=whisper-1` or `model=whisper-large-v3-turbo`
+- **THEN** the model field passes validation and the request proceeds to the served line
+- Proved by: host test `served_ids_accept_alias_and_engine_id` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
+
+#### Scenario: An unknown id is the reference's not-found
+- **WHEN** the `model` field is any id the served-model constant does not name
+- **THEN** the response is 404 with `error.code` `model_not_found` in the reference's error envelope (design §2 Errors)
+- Proved by: host test `unknown_model_is_404` in `crates/colcheia-audio-server/tests/validate.rs` (planned; not built)
+
+#### Scenario: One constant behind the list and the validation
+- **WHEN** the list's ids and the validation's accepted ids are compared
+- **THEN** every listed id is accepted, and every accepted id is a listed id or an alias of an entry of the same constant
+- Proved by: host test `listed_ids_are_accepted_ids` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
 
 ### Requirement: Uploads are bounded and decoded to the engine's input
 

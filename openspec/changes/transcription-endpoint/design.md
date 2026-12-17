@@ -37,6 +37,8 @@ Source pages, all read 2026-12-16 unless noted:
 - [R5] `https://developer.mozilla.org/en-US/docs/Web/API/WebVTT_API` (read 2026-12-17)
 - [R6] Symphonia README at the v0.6.1 tag, `https://raw.githubusercontent.com/pdeljanov/Symphonia/v0.6.1/README.md` (read 2026-12-17)
 - [R7] crates.io registry API, `https://crates.io/api/v1/crates/<name>` (read 2026-12-17)
+- [R8] `https://platform.openai.com/docs/api-reference/models/list` (read 2026-12-17)
+- [R9] `https://platform.openai.com/docs/api-reference/models/object` (read 2026-12-17)
 
 ### Request
 
@@ -45,7 +47,7 @@ Source pages, all read 2026-12-16 unless noted:
 | Field | Reference behavior | This endpoint |
 |---|---|---|
 | `file` | required audio file; flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm — VERIFIED [R1] | required; the same container list accepted; decode support per §3; over-cap → 413, undecodable codec → 415 |
-| `model` | required string; `whisper-1` among the listed ids — VERIFIED [R1] | required; allow-list of served ids (§4); unknown → 404 `model_not_found` |
+| `model` | required string; `whisper-1` among the listed ids — VERIFIED [R1] | required; the served-model constant's listed ids and aliases (§4.9): `whisper-1` and `whisper-large-v3-turbo`; any other → 404 `model_not_found` |
 | `language` | optional ISO-639-1 hint, whisper-1 only — VERIFIED [R1] | honored only as `en` (the forced prefix's language) or omitted; any other value → 400 |
 | `prompt` | optional conditioning text, whisper-1 only — VERIFIED [R1] | not honored: the engine has no conditioning path; non-empty → 400 |
 | `response_format` | `json` (default), `text`, `srt`, `verbose_json`, `vtt`; `diarized_json` for the diarize model — VERIFIED [R1] | the five non-diarized formats honored; `diarized_json` or any other value → 400 |
@@ -120,11 +122,43 @@ the field name, and the error-schema page was not reachable as a distinct
 page at read time, so the full field set is confirmed against the schema
 during the validation item.
 
+### Models listing
+
+`GET /v1/models` answers the reference's list object — VERIFIED [R8]:
+HTTP 200, `application/json`, body `{"object": "list", "data": [...]}`,
+each entry a model object. The model object at the read date carries `id`
+(string), `object` (the constant `"model"`), `created` (integer Unix
+seconds), `owned_by` (string) and `shutdown_date` (a date string, or `null`
+when no shutdown is announced) — VERIFIED [R8, R9]. The route sits behind
+the same auth gate as every route (§4.2).
+
+The interim list is hard-coded: one entry, `id` `whisper-1`, `object`
+`"model"`, `created` `1797206400` (the Unix timestamp of
+2026-12-14T00:00:00Z, the date the served line was first measured; a
+hard-coded entry carries a fixed timestamp, stated here once), `owned_by`
+`"colcheia"` (the project), `shutdown_date` `null` (this engine's serving
+announces none). The reference's transcription surface still lists
+`whisper-1` among its model options and announces its shutdown there for
+2027-02-26 — VERIFIED [R1, re-read 2026-12-17]; the alias keeps clients
+written for that id transcribing against this engine. The list renders
+from one served-model constant (§4.9), and the transcription endpoint
+accepts `whisper-1` as the alias of the served model beside the engine's
+own model id `whisper-large-v3-turbo` — the served line's name, the
+checkpoint the conformance record names (`openai/whisper-large-v3-turbo`
+at its pinned revision). Any other id is the reference's not-found
+(Errors above, [R3]).
+
+The hard-coded entry is the interim: the future list is derived from the
+models the engine can load, and the validation follows the same source
+(§8). The reference's retrieve (`GET /v1/models/{model}`) and delete
+(`DELETE /v1/models/{model}`) routes — VERIFIED [R9] — are not built.
+
 ## 3. What serves it
 
 A new crate, `crates/colcheia-audio-server`, binary `colcheia-audio-server`.
 It holds the transport, the request parsing, the validation, the response
-encoding and the admission/security behaviors. It does not hold transcription:
+encoding, the served-model listing and the admission/security behaviors. It
+does not hold transcription:
 detection, windowing, decode, segment pairing and the silence map stay in
 `colcheia-whisper`, which the server calls. This is the Code layout rule of
 `AGENTS.md`: the server is an application crate over the engine, and any future
@@ -271,12 +305,22 @@ and its reason.
    evidence.
 9. **Input validation.** `model`, `language` and `response_format` are
    validated against allow-lists and never used as paths; the uploaded
-   filename is metadata only, never opened. The served model id allow-list
-   defaults to the single entry `whisper-1` — a compatibility alias so a
-   client written for the reference works unchanged; the README states
-   plainly that the served model is this engine's whisper large-v3-turbo
-   line, not the reference service. `COLCHEIA_MODEL_ID` overrides the alias.
-   An unknown model is 404 `model_not_found`, the reference's own code [R3].
+   filename is metadata only, never opened. The served-model constant
+   `models::SERVED_MODELS` is the one source for both the models list and
+   the model validation: each entry carries the listed `id`, the `aliases`
+   accepted beside it, and the model object's metadata (`created`,
+   `owned_by`, `shutdown_date`). The interim constant holds one entry —
+   listed id `whisper-1`, alias `whisper-large-v3-turbo` (the engine's own
+   model id, the served line's name), `created` 1797206400, `owned_by`
+   `colcheia`, `shutdown_date` null. `GET /v1/models` renders one model
+   object per entry; the validation accepts an id exactly when it is an
+   entry's listed id or one of its aliases, so the list and the validation
+   cannot drift. The hard-coded constant is the interim: when the list
+   becomes derived from the models the engine can load, the validation
+   follows the same source (§8). The README states plainly that the served
+   model is this engine's whisper large-v3-turbo line, not the reference
+   service. An unknown model is 404 `model_not_found`, the reference's own
+   code [R3].
 
 ## 5. The transcription path it serves
 
@@ -360,9 +404,10 @@ item's cap is the measurement container's documented
 ## 7. Ordering, risks and discarded alternatives
 
 Ordering: the reporting seam first (the streaming source, host-proven without
-a checkpoint), then the crate scaffold and device factory, then intake,
-validation, encoding, the non-streaming wiring, streaming, and the security
-behaviors, then the device measurement, the README, and the close-out. Each
+a checkpoint), then the crate scaffold and device factory, then the
+served-model constant and the models endpoint, then intake, validation,
+encoding, the non-streaming wiring, streaming, and the security behaviors,
+then the device measurement, the README, and the close-out. Each
 item is one concern, sized under an hour except the device session; the task
 list carries the files, acceptance and a gate that fails on today's `main`.
 
@@ -401,6 +446,13 @@ Discarded alternatives:
 - Editing `rtf-measurement` for the endpoint record: the protocol spec is
   shared with other work; the endpoint's measurement requirement lives in
   `audio-serving` and cites the protocol.
+- A configurable served-model alias (`COLCHEIA_MODEL_ID`): an override the
+  models list would have to follow breaks the one-constant interim; the
+  hard-coded constant keeps the list and the validation from drifting until
+  the derived list exists.
+- A models list derived from the loadable models now: the engine loads one
+  checkpoint and has no loadable-model catalogue; the derivation is a later
+  change (§8).
 
 ## 8. Open questions
 
@@ -410,3 +462,7 @@ Discarded alternatives:
 - Whether a future serving surface needs the device factory as a shared
   utility is decided when that surface exists; today it is the server's own
   startup wiring.
+- The derived models list: the interim list is hard-coded. Which models the
+  engine can load, how a loaded model's metadata (`created`, `owned_by`) is
+  established, and whether served ids become configurable again are a later
+  change; the owner decides its scope and its timing.
