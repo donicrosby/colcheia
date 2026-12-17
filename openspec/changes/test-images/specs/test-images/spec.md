@@ -103,7 +103,8 @@ reason; the image carries no service leftovers, credentials or host paths.
   RTC library, the code-object manager and device libraries and the ROCm
   version file, listed at their paths
 - Proved by: the inventory lines in `docker/test-images/README.md` (the ROCm
-  image's, built 2026-12-17; the CPU and CUDA images' follow).
+  image's, built 2026-12-17; the CPU and CUDA images' follow); the build/final
+  stage split (planned; not built).
 
 #### Scenario: The CUDA compilation stack is present and the driver is not
 
