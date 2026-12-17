@@ -82,7 +82,7 @@ item 5.
   `crates/colcheia-voice-activity/Cargo.toml` and the feature-cfg device pick
   from the fused parity test, replaced by the shared selector. No test target
   carries `required-features`. Clears the unbuilt marker of "The interim
-  interim test arrangement is removed". Gate:
+  test-feature arrangement is removed". Gate:
   `! git grep -q -F 'device-tests' HEAD -- crates/colcheia-voice-activity/Cargo.toml`
   fails on `main` (the feature is present) and passes at the tip (removed);
   `! git grep -q -F 'build with the accel feature to test a cube runtime' HEAD -- crates/colcheia-voice-activity/src/recurrent.rs`
