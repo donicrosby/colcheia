@@ -164,7 +164,7 @@ owes.
 
 - **WHEN** the integration suite runs on the selected runtime
 - **THEN** it asserts correctness against the oracle and claims no timing figure about the machine; the measurement-by-harness change owns the timing discipline
-- Proved by: the suite's tests assert parity and golden agreement, not timing (planned; not built)
+- Proved by: the suite's tests assert parity and golden agreement, not timing
 
 ### Requirement: The repository's test instructions show the one step
 
@@ -175,4 +175,4 @@ runtime and run `cargo test`.
 
 - **WHEN** a developer reads the crate's test instructions
 - **THEN** they show setting `COLCHEIA_BACKEND` to the runtime and running `cargo test`, with the CPU default when the variable is unset
-- Proved by: the crate README's test section (`crates/colcheia-voice-activity/README.md`) (planned; not built)
+- Proved by: the crate README's test section (`crates/colcheia-voice-activity/README.md`)

@@ -90,7 +90,7 @@ item 5.
 
 ## 6. The one-step test instructions and the boundary — host
 
-- [ ] Write the crate README's test section: set `COLCHEIA_BACKEND` to the
+- [x] Write the crate README's test section: set `COLCHEIA_BACKEND` to the
   runtime and run `cargo test`, the CPU default when unset, the three loud
   failure cases, the fixture variables, and the boundary between the suite's
   correctness device use and the measurement-by-harness change's timing
