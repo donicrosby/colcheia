@@ -118,7 +118,7 @@ item 5.
 
 ## 8. Close-out: the gates and the archive — store
 
-- [ ] Run `bash scripts/openspec-validate.sh` (the whole store, `openspec: OK`)
+- [x] Run `bash scripts/openspec-validate.sh` (the whole store, `openspec: OK`)
   and `uvx --from pre-commit pre-commit run --all-files`; sweep the change's
   deltas for any remaining unbuilt-proof marker and clear it only when its
   proof is built; then archive through the CLI
