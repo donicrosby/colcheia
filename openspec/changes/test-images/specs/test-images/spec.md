@@ -130,8 +130,9 @@ the image.
 
 - **WHEN** the CPU suite runs in the CPU image as the non-root user with
   `--network none` and cargo's `--offline` flag
-- **THEN** it passes with the dependencies fetched at build time, and the
-  record carries the exit status beside the image ID
+- **THEN** it passes with the dependencies fetched in the run contract's
+  fetch step, before the offline run, and the record carries the exit status
+  beside the image ID
 - Proved by: the offline-run line in the record section of
   `crates/colcheia-whisper/results/rtf.md` (planned; not built)
 

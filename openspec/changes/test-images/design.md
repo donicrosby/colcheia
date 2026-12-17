@@ -255,8 +255,8 @@ The tests target of every image carries:
   toolchain file; the rustup pin and hash are public reproducibility, the same
   pattern the official image uses.
 - git, in all three. Reason: the workspace pins burn, cubecl and cubek by git
-  revision; cargo fetches them over HTTPS at build time. None of the three
-  bases carries git (VERIFIED above).
+  revision; cargo fetches them over HTTPS in the fetch step. None of the
+  three bases carries git (VERIFIED above).
 - ROCm: nothing beyond git and the toolchain for the tests target. The base
   already carries the full ROCm 10.2.0 stack — the HIP runtime
   (`libamdhip64`), HIP RTC (`libhiprtc`), the code-object manager and device
@@ -339,9 +339,19 @@ without evidence.
   `ENTRYPOINT` to empty: the stock `nvidia_entrypoint.sh` queries the driver
   at start, which fails on a driver-less machine before any test runs.
 - No network at test time: the run contract uses `--network none` (the runner
-  already does). Dependencies are fetched at build time — cargo's git and
-  registry fetches, the wheel installs — so the test run itself needs no
-  network; the offline gate runs the suite with `--offline` to prove it.
+  already does). The benchmark stage's wheels are installed at image build
+  time; the workspace's cargo git and registry dependencies are fetched in
+  the run contract's fetch step, before the offline run — so the test run
+  itself needs no network; the offline gate runs the suite with `--offline`
+  to prove it.
+- The fetch step: before the offline run, the run contract runs
+  `cargo fetch --locked` in the image with network on, the repository mounted
+  read-only at `/repo`, and `CARGO_HOME` and the target directory on the
+  mounted cache owned by uid 1000. The lockfile comes from the mounted
+  repository — the recipes carry no repository files, so cargo's fetch cannot
+  run at image build time. The git-revision framework pins and the registry
+  crates land in the mounted cache; the offline run resolves them from there
+  with no network.
 - Memory: the cap is set per purpose by the run invocation, not baked into the
   image — the documented caps stay as they are (6 GiB smoke, 12 GiB
   conformance, the runner's 12 GiB / 4 CPU arms). The memory watchdog stays
