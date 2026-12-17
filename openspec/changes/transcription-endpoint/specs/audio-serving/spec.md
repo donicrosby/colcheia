@@ -169,12 +169,12 @@ bearer token on every request when one is configured.
 #### Scenario: The default bind is loopback
 - **WHEN** no bind configuration is set
 - **THEN** the server listens on `127.0.0.1:8000`
-- Proved by: host test `config_defaults_are_loopback` in `crates/colcheia-audio-server` (planned; not built)
+- Proved by: host test `config_defaults_are_loopback` in `crates/colcheia-audio-server`
 
 #### Scenario: Exposure without authentication refuses startup
 - **WHEN** the bind address is non-loopback and no token is configured
 - **THEN** startup fails with a log line naming the refusal, and the process serves nothing
-- Proved by: host test `non_loopback_without_token_refuses_startup` in `crates/colcheia-audio-server` (planned; not built)
+- Proved by: host test `non_loopback_without_token_refuses_startup` in `crates/colcheia-audio-server`
 
 #### Scenario: A configured token is required and compared in constant time
 - **WHEN** a token is configured and a request carries no token, a wrong token, or the matching token
@@ -217,7 +217,7 @@ restart nothing.
 #### Scenario: Absence at startup is fail-fast
 - **WHEN** the device factory finds no present device among the compiled-in runtimes
 - **THEN** the process exits non-zero with one log line naming the absence, never hanging and never falling back to CPU
-- Proved by: host test `device_absence_is_a_typed_error` in `crates/colcheia-audio-server` (planned; not built)
+- Proved by: host test `device_absence_is_a_typed_error` in `crates/colcheia-audio-server`
 
 #### Scenario: A fault latches; validation errors do not
 - **WHEN** the engine call returns an error, or a request fails validation or decode before inference

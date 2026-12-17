@@ -41,7 +41,7 @@ measurement item.
 
 ## 2. The server crate, its config and its device factory — host
 
-- [ ] Create `crates/colcheia-audio-server` (`Cargo.toml`, `src/main.rs`,
+- [x] Create `crates/colcheia-audio-server` (`Cargo.toml`, `src/main.rs`,
   `src/config.rs`, `src/device.rs`) and add it to the workspace members.
   Dependencies per the design §3: axum 0.8.9, the workspace tokio, symphonia
   0.6.1 (the named features), rubato 5.1.1, serde/serde_json,
