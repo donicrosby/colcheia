@@ -141,7 +141,7 @@ runtime's device before its first tensor.
 
 - **WHEN** the golden tests run with the variable naming a present runtime
 - **THEN** the default-configured and the F16-configured bodies run on that runtime against the same oracle, and the F16 body configures the device before its first tensor
-- Proved by: the migrated golden bodies take their device from the shared selector (`crates/colcheia-voice-activity/tests/device_default.rs`, `tests/device_f16.rs`) (planned; not built)
+- Proved by: the migrated golden bodies take their device from the shared selector (`crates/colcheia-voice-activity/tests/device_default.rs`, `tests/device_f16.rs`)
 
 ### Requirement: The interim device-tests arrangement is removed
 

@@ -58,7 +58,7 @@ named `accel` as the rename leaves it; the interim test feature is `device-tests
 
 ## 3. The golden bodies on the selected runtime — host
 
-- [ ] Migrate the two golden bodies in
+- [x] Migrate the two golden bodies in
   `crates/colcheia-voice-activity/tests/device_default.rs` and
   `tests/device_f16.rs` to take their device from the shared selector, the
   fixtures' oracle unchanged; keep the two binaries, the default-configured one
