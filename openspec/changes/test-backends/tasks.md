@@ -73,14 +73,7 @@ named `accel` as the rename leaves it; the interim test feature is `device-tests
 
 ## 4. The fused parity on the selected runtime — host
 
-- [ ] Migrate the fused parity test in
-  `crates/colcheia-voice-activity/src/recurrent.rs` to take its device from the
-  shared selector instead of the feature-cfg pick, one body per test, the test
-  name unchanged, the candidate taking the fused path on a cube runtime. Clears
-  the unbuilt markers of "Parity is proven on the selected runtime by the same
-  oracle". Gate:
-  `git grep -n -F 'colcheia_test_backends' main -- crates/colcheia-voice-activity/src/recurrent.rs`
-  prints nothing today (exit 1), at the tip at least one line.
+- [x] Migrate the fused parity test in `crates/colcheia-voice-activity/src/recurrent.rs` to take its device from the shared selector instead of the feature-cfg pick, one body per test, the test name unchanged, the candidate taking the fused path on a cube runtime. Clears the unbuilt markers of "Parity is proven on the selected runtime by the same oracle". Gate: `git grep -n -F 'colcheia_test_backends' main -- crates/colcheia-voice-activity/src/recurrent.rs` prints nothing today (exit 1), at the tip at least one line.
 
 ## 5. Remove the interim device-tests arrangement — host
 
