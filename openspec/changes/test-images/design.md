@@ -425,6 +425,78 @@ The replacement removes what it replaces:
 - The service images remain what the services run; the live service
   containers are never referenced as targets and never touched.
 
+### Image size
+
+Measured on the host's docker on 2026-12-17, each image is a single-stage build
+on a full development base, so the final image carries the toolchain, the
+package caches and everything the build installed:
+
+| Image | Size (bytes) | Base | Base size (bytes) |
+|---|---|---|---|
+| `colcheia-tests-rocm` | 33610156036 | `rocm/dev-ubuntu-24.04:10.2.0-full` | 32674500768 |
+| `colcheia-bench-rocm` | 66070663125 | `FROM tests` (same Dockerfile) | — |
+| `colcheia-tests-cpu` | 1470004182 | `rust:1.98.1-slim-bookworm` | 1231934221 |
+
+A toolchain-presence check run the same day in a `--network none` container
+from each image prints the installed tools' paths: cargo, rustc, cc, gcc, g++,
+git, pip3, python3 on the ROCm test image, cmake additionally on the benchmark
+image, and cargo, rustc, cc, gcc, g++, git on the CPU image. The check is a
+POSIX loop, one `command -v` per tool: `/bin/sh` is dash on these images, and
+dash's `command -v` with several operands reports only the first, so a
+multi-argument form passes falsely when the first tool is absent and a later
+one is present.
+
+**The stage split.** Every Dockerfile becomes multi-stage. The build stage is
+today's full development base with the toolchain and the build dependencies;
+it carries the repository sources and the build tree and compiles the test
+binaries at image build time, so the fetch and the compile run there with the
+network on. The final stage is the smallest official base that provides what
+the run needs: it copies from the build stage the runtime libraries the
+kernels' run-time compilation needs, the non-root `tester` user, and the
+compiled test binaries. The recorded runs execute those binaries in the final
+image with `--network none`. Never in the final stage: the toolchain, the
+repository sources, the build directory, the package caches. Because the
+compiled binaries ship in the final image, a code change rebuilds it; the
+reworked images compile in the build stage at image build time rather than
+under the run-time fetch-and-compile contract above.
+
+**Choosing the final base.** The smallest official image that provides the
+run's needs, cited at a tag and pinned by registry digest in the `FROM` line;
+the `-full` development base is never the final stage.
+
+- **CPU** — `debian:bookworm-slim`, the official base beneath
+  `rust:1.98.1-slim-bookworm`: glibc and libgcc-s1, which the Rust test binaries
+  link. Measured 113552730 bytes on the host, 2026-12-17, digest
+  `sha256:5b6c15a777668848d93e56d844a2c7d0a557f79f43d5c65d443e8eb64d79e1bf`.
+- **ROCm** — no official runtime-only ROCm image exists at the pinned version:
+  the Docker Hub tag listing for `rocm/dev-ubuntu-24.04` read 2026-12-17 carries
+  only `10.2.0-full` in the 10.2 series. The final stage therefore starts from
+  `ubuntu:24.04` (measured 117452701 bytes on the host, 2026-12-17, digest
+  `sha256:cc6dd9620a95eb9eb57ab16a59b012fcbf3e10eb3b772987eb5153451b40c152`) and
+  copies from the build stage the ROCm userspace the binaries link against —
+  the `ldd`-resolved closure plus the device libraries under
+  `/opt/rocm/lib/llvm/amdgcn/bitcode`. The exact subset is ASSUMED until the
+  device suite passes in the final image; that pass is its proof.
+- **CUDA** — `nvidia/cuda:13.5.1-runtime-ubuntu24.04`, the official runtime
+  variant of the devel base (tag listing read 2026-12-17; the tag exists, its
+  size is not measured on this host). It arrives with the CUDA image item.
+
+**The benchmark stage.** The bench target stays a later stage of the same
+Dockerfile: its build stage extends the tests build stage (the CTranslate2
+source build, the venv creation, cmake and the compiler stay there), and its
+final stage extends the tests final stage, copying only the installed artifacts
+— the CTranslate2 install tree and `/opt/bench-venv` — plus the python3
+interpreter the venv needs. The build tree and the build tools never reach the
+bench final stage.
+
+**The budget.** The final image adds to its base only what the run needs. Every
+recorded image size sits beside its base's size, in bytes, with the date and the
+host measured on. When a smaller rebuild replaces an image, the previous one is
+removed from the host and the removal recorded beside the new size. The
+benchmark image is layered on the ROCm test image, so its rework follows the
+test image's: removing the old test image's tag frees its layers only once the
+benchmark image no longer references them.
+
 ### The proofs
 
 - CPU: build the image, run the detector suite in it as `tester` with

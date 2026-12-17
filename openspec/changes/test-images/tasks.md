@@ -9,7 +9,8 @@ proof several items satisfy is cleared by the first and extended by every
 later one — the later item's record names itself beside the earlier pointer,
 kept word for word. The close-out gates on no marker remaining under
 `openspec/specs` or `openspec/changes`. Items are sized under an hour except
-the device session.
+the device session and the two reworks that carry a device-run cap (8.1,
+8.3).
 
 The record section this change writes is headed `## Dedicated test images
 (<date>)` in `crates/colcheia-whisper/results/rtf.md`. It carries one line per
@@ -103,7 +104,14 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   Files: `docker/test-images/cuda.Dockerfile`, `docker/test-images/README.md`,
   `crates/colcheia-whisper/results/rtf.md`.
   Gate: `test -f docker/test-images/cuda.Dockerfile && grep -qE '^FROM nvidia/cuda:[0-9]+\.[0-9]+\.[0-9]+-devel-ubuntu24\.04@sha256:[0-9a-f]{64}' docker/test-images/cuda.Dockerfile && grep -q "ARG RUST_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" docker/test-images/cuda.Dockerfile && awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -q 'CUDA loud failure:'`
-  Scan gate: the image's added layers are scanned network-less (`docker run --rm --network none --entrypoint sh colcheia-tests-cuda -c 'grep -rIl -E "PRIVATE KEY" /repo /usr/local; test $? -eq 1'` is the credential-marker anchor) for the publication rules' forbidden forms — credential markers, host path forms and service leftovers, whose literal pattern list stays with the publication tooling outside the repository — and the scan reports none, its line beside the image ID in the README.
+  Scan gate: the image's added layers are scanned network-less (`docker run --rm --network none --entrypoint sh colcheia-tests-cuda -c 'grep -rIl -E "PRIVATE KEY" /repo /usr/local; test $? -eq 1'` is the credential-marker anchor) for the publication rules' forbidden forms — credential markers, host path forms and service leftovers, whose literal pattern list stays with the publication tooling outside the repository — and the scan reports none, its line beside the image ID in the README. The image is a multi-stage build
+  under the Images are minimal requirement: the devel base is the build stage
+  only, and the final stage is the matching official `-runtime-` variant of the
+  chosen devel tag (for the pinned 13.5.1 devel base,
+  `nvidia/cuda:13.5.1-runtime-ubuntu24.04`, tag listing read 2026-12-17),
+  carrying the runtime libraries and the compiled binaries; the toolchain check
+  with `python3` in the list, the size-beside-base record and the old-image
+  removal gates hold as for the other images.
 
 ## 4. The ROCm benchmark stage
 
@@ -183,9 +191,56 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   `docker/test-images/rocm.Dockerfile` and `docker/test-images/README.md`.
   Gate: `awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -c -E 'Device session:|ready probe'` prints at least 2 (the session line and the probe's versions; fails on `main` today; a device run is never a gate — the gate reads the record).
 
-## 8. Close-out
+## 8. Minimal multi-stage rebuilds
 
-- [ ] 8.1 Run `bash scripts/openspec-validate.sh` and the commit-time checks
+Rework each image as a multi-stage build under the Images are minimal
+requirement: the build stage keeps the toolchain and compiles, the final stage
+carries only what the run needs. Each item's gate: the toolchain loop check
+(`for b in cargo rustc cc gcc g++ git pip3 cmake; do command -v "$b"; done`,
+plus `python3` for the test images) prints nothing in a `--network none`
+container from the final image; the record carries the final image's
+suite-or-benchmarks-pass line (a device run is never a gate — the gate reads
+the record); the final image's size is recorded beside its base's (bytes, date, host)
+in the `Dedicated test images` record section of
+`crates/colcheia-whisper/results/rtf.md` and the README; the previous image is
+removed from the host and the removal recorded. The rework adds its own dated
+record lines; the landed record lines keep theirs. Clears the markers of:
+Images are minimal (all four scenarios) and the toolchain requirement's
+stage split.
+
+- [ ] 8.1 Rework the ROCm test image (the `tests` target of
+  `docker/test-images/rocm.Dockerfile`) as a multi-stage build: the build stage
+  on `rocm/dev-ubuntu-24.04:10.2.0-full` carries the toolchain and compiles the
+  test binaries; the final stage on `ubuntu:24.04` carries the ROCm userspace
+  subset the binaries link (the `ldd` closure plus the device libraries under
+  `/opt/rocm/lib/llvm/amdgcn/bitcode`), the `tester` user and the compiled
+  binaries. Gate: the toolchain check (with python3) prints nothing; the
+  record carries the detector device-suite-pass line for the final image
+  (selector hip, watchdog, quiet window), proving the subset; size beside the
+  base's; old image removed and recorded. Device-run cap (a full build inside
+  the image).
+- [ ] 8.2 Rework the CPU test image (`docker/test-images/cpu.Dockerfile`) as a
+  multi-stage build: the build stage on `rust:1.98.1-slim-bookworm` compiles;
+  the final stage on `debian:bookworm-slim` carries the `tester` user and the
+  compiled binaries. Gate: the toolchain check (with python3) prints nothing;
+  the record carries the CPU-suite-pass line for the final image under
+  `COLCHEIA_TEST_RUNTIME=cpu`; size beside the base's; old image removed and
+  recorded. Independent of 8.1 (disjoint files).
+- [ ] 8.3 Rework the benchmark image (the `bench` target of
+  `docker/test-images/rocm.Dockerfile`) as a multi-stage build, after 8.1 (the
+  benchmark image is layered on the test image, same Dockerfile): the bench
+  build stage extends the tests build stage — the CTranslate2 source build, the
+  venv creation, cmake and the compiler stay there — and the bench final stage
+  extends the tests final stage, copying only the installed artifacts (the
+  CTranslate2 install tree and `/opt/bench-venv`) plus the python3 interpreter.
+  Gate: the toolchain check prints nothing (python3 present as the venv's
+  interpreter); the record carries the baseline-and-harness-run line for the
+  final image; size beside the base's; old image removed and recorded. Device-run cap (a full build
+  inside the image).
+
+## 9. Close-out
+
+- [ ] 9.1 Run `bash scripts/openspec-validate.sh` and the commit-time checks
   (`uvx --from pre-commit pre-commit run --all-files`); sweep `openspec/specs`
   and `openspec/changes` for `(planned; not built)` and clear; then archive
   through the CLI once every item above is ticked and the implementation has
@@ -211,7 +266,11 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   the references name it).
 - 7.1 waits on 2.1, 4.1 and the declared-backends implementation; it is the
   only device item and carries its own cap and authority.
-- 8.1 runs last, after the implementation lands. The sweep is store-wide, so
+- 8.1 and 8.2 are the multi-stage rebuilds of the test images (8.2 independent,
+  disjoint files); 8.3 follows 8.1 (the benchmark image is layered on the test
+  image, same Dockerfile). They run after the images they rework exist (1.1,
+  2.1, 4.1) and before the close-out.
+- 9.1 runs last, after the implementation lands. The sweep is store-wide, so
   the close-out waits on the other active changes clearing their markers —
   the benchmark-harness change (active on `main`) and the declared-backends
   test change once it lands active archive their own implementations first.
