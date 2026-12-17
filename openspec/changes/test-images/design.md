@@ -74,7 +74,7 @@ date or tag) or ASSUMED (needs a run to confirm).
   `latest` points at the same digest. VERIFIED (Docker Hub tag API and the
   registry manifest/config for the tag). Its layer history: `ubuntu:24.04`
   base, ROCm 10.2.0 installed from AMD's stable package repository by the
-  TheRock install scripts (`INSTALL_METHOD=packages`, `RELEASE_TYPE=stable`,
+  TheRock install scripts (`INSTALL_METHOD=packages`, `RELEASE_TYPE=stable-staging`,
   `ROCM_PATH=/opt/rocm`, `USER root`), installing the `amdrocm` runtime and
   `amdrocm-core-sdk` meta-packages ("a complete ROCm installation"). VERIFIED
   (the image config history; `ROCm/TheRock` `dockerfiles/rocm_runtime.Dockerfile`,
