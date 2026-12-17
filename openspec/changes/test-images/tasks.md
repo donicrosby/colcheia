@@ -52,6 +52,7 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   Files: `docker/test-images/cpu.Dockerfile`, `docker/test-images/README.md`,
   `crates/colcheia-whisper/results/rtf.md`.
   Gate: `test -f docker/test-images/cpu.Dockerfile && ch=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml) && grep -q "^FROM rust:${ch}-slim-bookworm@sha256:[0-9a-f]\{64\}" docker/test-images/cpu.Dockerfile && awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -q 'CPU offline suite:'`
+  Scan gate: the image's added layers are scanned network-less (`docker run --rm --network none --entrypoint sh colcheia-tests-cpu -c 'grep -rIl -E "PRIVATE KEY" /repo /usr/local; test $? -eq 1'` is the credential-marker anchor) for the publication rules' forbidden forms — credential markers, host path forms and service leftovers, whose literal pattern list stays with the publication tooling outside the repository — and the scan reports none, its line beside the image ID in the README.
 
 ## 2. The ROCm test image
 
@@ -77,6 +78,7 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   Files: `docker/test-images/rocm.Dockerfile`, `docker/test-images/README.md`,
   `crates/colcheia-whisper/results/rtf.md`.
   Gate: `test -f docker/test-images/rocm.Dockerfile && grep -qE '^FROM rocm/dev-ubuntu-24\.04:[0-9]+\.[0-9]+\.[0-9]+-full@sha256:[0-9a-f]{64}' docker/test-images/rocm.Dockerfile && grep -q "ARG RUST_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" docker/test-images/rocm.Dockerfile && awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -q 'ROCm inventory:'`
+  Scan gate: the image's added layers are scanned network-less (`docker run --rm --network none --entrypoint sh colcheia-tests-rocm -c 'grep -rIl -E "PRIVATE KEY" /repo /usr/local; test $? -eq 1'` is the credential-marker anchor) for the publication rules' forbidden forms — credential markers, host path forms and service leftovers, whose literal pattern list stays with the publication tooling outside the repository — and the scan reports none, its line beside the image ID in the README.
 
 ## 3. The CUDA test image and its loud failure
 
@@ -101,6 +103,7 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   Files: `docker/test-images/cuda.Dockerfile`, `docker/test-images/README.md`,
   `crates/colcheia-whisper/results/rtf.md`.
   Gate: `test -f docker/test-images/cuda.Dockerfile && grep -qE '^FROM nvidia/cuda:[0-9]+\.[0-9]+\.[0-9]+-devel-ubuntu24\.04@sha256:[0-9a-f]{64}' docker/test-images/cuda.Dockerfile && grep -q "ARG RUST_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" docker/test-images/cuda.Dockerfile && awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -q 'CUDA loud failure:'`
+  Scan gate: the image's added layers are scanned network-less (`docker run --rm --network none --entrypoint sh colcheia-tests-cuda -c 'grep -rIl -E "PRIVATE KEY" /repo /usr/local; test $? -eq 1'` is the credential-marker anchor) for the publication rules' forbidden forms — credential markers, host path forms and service leftovers, whose literal pattern list stays with the publication tooling outside the repository — and the scan reports none, its line beside the image ID in the README.
 
 ## 4. The ROCm benchmark stage
 

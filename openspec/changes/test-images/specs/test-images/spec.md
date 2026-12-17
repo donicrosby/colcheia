@@ -117,6 +117,14 @@ host paths.
 - Proved by: the package-reason lines in the Dockerfiles and
   `docker/test-images/README.md` (planned; not built)
 
+#### Scenario: The added layers carry nothing forbidden
+
+- **WHEN** the built image's added layers are scanned for credential markers,
+  host path forms and service leftovers
+- **THEN** the scan reports none
+- Proved by: the scan line beside the image ID in
+  `docker/test-images/README.md` (planned; not built)
+
 ### Requirement: The image runs non-root with no network at test time
 
 The image SHALL run as a non-root user at uid 1000, and the test and
