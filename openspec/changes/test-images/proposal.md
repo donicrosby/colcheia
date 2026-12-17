@@ -64,7 +64,7 @@ built by this change; the implementation follows as stages cut from `tasks.md`.
 - None. The `rtf-measurement` requirements that govern the loader-path constant
   and the baseline probe already cover the transition to a new pinned image;
   the declared-backends test change and the benchmark-harness change own their
-  own capabilities and cite this one for the container.
+  own capabilities and can cite this one for the container.
 
 ## Non-goals
 
