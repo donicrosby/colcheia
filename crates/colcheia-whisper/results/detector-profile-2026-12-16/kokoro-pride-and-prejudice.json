@@ -1,0 +1,175 @@
+{
+ "device": "rocm(0)",
+ "fixture": "kokoro-pride-and-prejudice",
+ "frames": 674,
+ "samples": 344677,
+ "seconds": 21.542313,
+ "timed": {
+  "clock": "one host clock around score_recording, whose only readback is the pass's own",
+  "median_ms": 19.896832,
+  "min_ms": 19.873949,
+  "passes": 5,
+  "probability_sum": 578.596956,
+  "times_ms": [
+   20.050021,
+   19.896832,
+   19.873949,
+   19.88012,
+   26.263651
+  ],
+  "warmups": 1
+ },
+ "trace": {
+  "dispatches": 2126,
+  "distinct_kernels": 27,
+  "file": "traces/kokoro-pride-and-prejudice/trace_kernel_trace.csv",
+  "first_use_compilation_included_ms": 601.988325,
+  "frame_dependent": {
+   "device_to_device_copy": 740,
+   "fused_recurrent_step": 674,
+   "state_slice_assign": 676
+  },
+  "frame_independent_dispatches": 36,
+  "kernels": [
+   {
+    "dispatches": 740,
+    "name": "__amd_rocclr_copyBuffer",
+    "per_frame": 1.0979228486646884
+   },
+   {
+    "dispatches": 674,
+    "name": "lstm_step_f32_51ed5990",
+    "per_frame": 1.0
+   },
+   {
+    "dispatches": 674,
+    "name": "slice_assign_kernel_e_f32_n_4_71ec0504",
+    "per_frame": 1.0
+   },
+   {
+    "dispatches": 3,
+    "name": "direct_conv2d_kernel_e_f32_nin_4_nout_4_f718b72a",
+    "per_frame": 0.004451038575667656
+   },
+   {
+    "dispatches": 3,
+    "name": "kernel_scalar_cmp_t_f32_bool_u8_n_4_c01dfaaf",
+    "per_frame": 0.004451038575667656
+   },
+   {
+    "dispatches": 2,
+    "name": "copy_kernel_pack_t_f32_n_4_89490a24",
+    "per_frame": 0.002967359050445104
+   },
+   {
+    "dispatches": 2,
+    "name": "copy_kernel_t_f32_n_1_99aa22ad",
+    "per_frame": 0.002967359050445104
+   },
+   {
+    "dispatches": 2,
+    "name": "copy_kernel_t_f32_n_1_e22594fe",
+    "per_frame": 0.002967359050445104
+   },
+   {
+    "dispatches": 2,
+    "name": "full_kernel_c_f32_n_4_5a12942e",
+    "per_frame": 0.002967359050445104
+   },
+   {
+    "dispatches": 2,
+    "name": "kernel_binop_c_f32_n_4_c986dde1",
+    "per_frame": 0.002967359050445104
+   },
+   {
+    "dispatches": 2,
+    "name": "kernel_scalar_cmp_t_f32_bool_u8_n_1_12e2ebcf",
+    "per_frame": 0.002967359050445104
+   },
+   {
+    "dispatches": 2,
+    "name": "mask_fill_kernel_t_f32_b_u8_n_1_d6f746ba",
+    "per_frame": 0.002967359050445104
+   },
+   {
+    "dispatches": 2,
+    "name": "mask_fill_kernel_t_f32_b_u8_n_4_d4e87c44",
+    "per_frame": 0.002967359050445104
+   },
+   {
+    "dispatches": 2,
+    "name": "slice_assign_kernel_e_f32_n_4_90b0d4a4",
+    "per_frame": 0.002967359050445104
+   },
+   {
+    "dispatches": 2,
+    "name": "slice_kernel_e_f32_ecf4ccd7",
+    "per_frame": 0.002967359050445104
+   },
+   {
+    "dispatches": 1,
+    "name": "copy_kernel_pack_t_f32_n_2_056ba616",
+    "per_frame": 0.001483679525222552
+   },
+   {
+    "dispatches": 1,
+    "name": "direct_conv2d_kernel_e_f32_nin_1_nout_1_638cc884",
+    "per_frame": 0.001483679525222552
+   },
+   {
+    "dispatches": 1,
+    "name": "direct_conv2d_kernel_e_f32_nin_1_nout_2_7e4914d7",
+    "per_frame": 0.001483679525222552
+   },
+   {
+    "dispatches": 1,
+    "name": "direct_conv2d_kernel_e_f32_nin_1_nout_4_3e04033b",
+    "per_frame": 0.001483679525222552
+   },
+   {
+    "dispatches": 1,
+    "name": "flip_kernel_e_f32_bool_u8_8182c93b",
+    "per_frame": 0.001483679525222552
+   },
+   {
+    "dispatches": 1,
+    "name": "full_kernel_c_f32_n_4_de66dfd3",
+    "per_frame": 0.001483679525222552
+   },
+   {
+    "dispatches": 1,
+    "name": "kernel_binop_c_f32_n_4_fac2821d",
+    "per_frame": 0.001483679525222552
+   },
+   {
+    "dispatches": 1,
+    "name": "mask_fill_kernel_t_f32_b_u8_n_4_cf7f5c0a",
+    "per_frame": 0.001483679525222552
+   },
+   {
+    "dispatches": 1,
+    "name": "plane_shuffle_reduce_kernel_in_f32_acc_f32_out_f32_idx_f32_n_1_k_1_f3d89883",
+    "per_frame": 0.001483679525222552
+   },
+   {
+    "dispatches": 1,
+    "name": "slice_kernel_e_f32_53fd52f9",
+    "per_frame": 0.001483679525222552
+   },
+   {
+    "dispatches": 1,
+    "name": "unary_float_f_f32_n_1_4c6f24bf",
+    "per_frame": 0.001483679525222552
+   },
+   {
+    "dispatches": 1,
+    "name": "unary_float_f_f32_n_4_522102c4",
+    "per_frame": 0.001483679525222552
+   }
+  ],
+  "launches_per_frame": 3.1543026706231454,
+  "passes": 1
+ },
+ "weights_file": "silero_vad_v6.onnx",
+ "weights_sha256": "4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2"
+}

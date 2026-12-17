@@ -36,13 +36,13 @@ The detector's recurrence SHALL launch at most one kernel per layer per frame, a
 - **THEN** the recurrent cell launches at most one kernel per layer per frame
 - Proved by: the fused recurrent cell's host parity test (`crates/colcheia-voice-activity/src/recurrent.rs`, `the_fused_cell_matches_burn_s_step_within_bound`)
 - Proved by: the task list's recurrence shape gate (item 3.1b — the accelerator step calls `fused::forward`, every production call of `forward_per_step` sits in the decline fallback or the portable branch, and `gate_product` stays in the portable expression) and the device run of 2026-12-15 on HIP (ROCm 7.13.0 / HIP 7.13.99004, the pinned reference image): both committed weights files loaded, the detector scored the golden waveforms end to end against the oracle with the fused cell in place, `device_default` and `device_f16` each 1 passed / 0 failed
-- Proved by: the device re-measure's per-fixture launches-per-frame record (planned; not built)
+- Proved by: the device re-measure's per-fixture launches-per-frame record (`crates/colcheia-whisper/results/rtf.md`, the `Measured (2026-12-16)` companions; `crates/colcheia-whisper/results/detector-profile-2026-12-16/`): the fused cell's kernel dispatched exactly once per frame on every fixture — 777, 674 and 188 dispatches for 777, 674 and 188 frames, one layer
 
 #### Scenario: The convolutional stack's launch count is independent of the frame count
 - **WHEN** recordings of different frame counts are scored
 - **THEN** the convolutional stack's launch count is the same for both
 - Proved by: the batched stack's host framing test (`crates/colcheia-voice-activity/tests/batched_encoder_framing.rs`, `the_batched_detector_reproduces_the_per_frame_framing`)
-- Proved by: the device re-measure's per-fixture launches-per-frame record (planned; not built)
+- Proved by: the same per-fixture launches-per-frame record: 36 dispatches were frame-independent on all three fixtures — the same 36 at 777, 674 and 188 frames — while the pass's total followed 3 × frames + 104
 
 ## MODIFIED Requirements
 

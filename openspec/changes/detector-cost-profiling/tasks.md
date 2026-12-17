@@ -296,7 +296,7 @@ long-form line in the same session as its baseline.
   the per-frame copy lever.
   Gate: `grep -c '^- \[x\] 3.3' openspec/changes/detector-cost-profiling/tasks.md`
   prints 1 (fails on `main` today; passes once recorded).
-- [ ] 3.4 The device re-measure after the levers build.
+- [x] 3.4 The device re-measure after the levers build.
   Scope: one session, cap 7200, under the archived long-form design's device
   discipline (section 5 of
   `openspec/changes/archive/2026-12-14-long-form-line-performance/design.md`):
