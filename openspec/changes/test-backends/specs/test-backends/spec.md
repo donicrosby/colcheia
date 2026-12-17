@@ -70,7 +70,7 @@ ran.
 
 - **WHEN** the suite is built once and run with different values of the variable
 - **THEN** the same test binary runs on each named runtime without a rebuild, because the selector is read at run time and the default harness's test names are fixed at compile time
-- Proved by: the shared selector reads the variable at run time and the test bodies report the runtime per test (`crates/colcheia-test-backends`)
+- Proved by: the shared selector reads the variable once per process at run time and `report()` prints a test's name with the runtime it selected (`crates/colcheia-test-backends`)
 
 ### Requirement: An unknown runtime name fails every test with the known names
 
