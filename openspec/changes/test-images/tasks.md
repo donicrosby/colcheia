@@ -9,7 +9,8 @@ proof several items satisfy is cleared by the first and extended by every
 later one — the later item's record names itself beside the earlier pointer,
 kept word for word. The close-out gates on no marker remaining under
 `openspec/specs` or `openspec/changes`. Items are sized under an hour except
-the device session.
+the device session and the two reworks that carry a device-run cap (8.1,
+8.3).
 
 The record section this change writes is headed `## Dedicated test images
 (<date>)` in `crates/colcheia-whisper/results/rtf.md`. It carries one line per
