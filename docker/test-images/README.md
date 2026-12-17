@@ -175,16 +175,17 @@ resolves it without depending on the environment:
     printf '%s\n' /opt/rocm/lib > /etc/ld.so.conf.d/rocm.conf && ldconfig
 
 Scan of the added layers, in a container with no network: the stage's own
-files (`/opt/tests/run`, `/opt/tests/manifest`, the loader configuration and
-`/etc/passwd`/`/etc/group`) hold none of the publication rules' forbidden
-forms; the text payloads under the added trees (the HIP headers, the version
-file, the runner and the manifest) hold none under the credential-marker,
-host-path, service-leftover and tracking-identifier patterns; the binary
-payloads (the ROCm libraries, the `hipconfig` probe and the test binaries)
-hold no match either. One bare `AKIA` token in `libamd_comgr.so.3` sits
-inside a dictionary-word string (`AKIA TELOUS ICHIMATOSVERY HEAVY BARB
-ARROWDE`), not a credential: class-exempt as stock vendor text, with that
-context recorded.
+files — the Dockerfile, this README and the record, and in the image the
+runner, the manifest, the loader configuration and `/etc/passwd`/`/etc/group`
+— report no match under the publication rules' form list. The added paths
+carry two candidates under its credential-marker, host-path, service-leftover
+and tracking-identifier patterns, each judged by its context, recorded and
+none repaired: `rocm_smi/rocm_smi.h` line 1856 reads a DRM/GPU device index
+in AMD's API comment; and a bare `AKIA` credential-anchor token in
+`libamd_comgr.so.3` sits inside AMD's Unicode character-name table (`FORM
+AKIA TELOUS ICHIMATOSVERY HEAVY BARBARROW`), not a credential. Both are stock
+vendor text, class-exempt; every other file under the added paths reports no
+match.
 
 Inventory of the ROCm base (2026-12-17, no device, no network): `/opt/rocm`
 is a real directory whose `bin`, `lib` and `llvm` entries are symlinks

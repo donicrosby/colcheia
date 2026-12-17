@@ -141,7 +141,7 @@ reason; the image carries no service leftovers, credentials or host paths.
   `docker/test-images/README.md` — the CPU image
   `sha256:6ad56e8933b4ec416baaeb6889299145299f0112148e5a78973497f841760c97`,
   the ROCm image
-  `sha256:50b7837c4afdf55d1cb3e7d9c0dfe794c57004fc89aafe0b1f280814be4c9641`
+  `sha256:a03a1994538ab8cf7f4d94aeccb2a9e6643534af0a88fcd34dfc9a602c30557b`
   and the benchmark image
   `sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`
 
