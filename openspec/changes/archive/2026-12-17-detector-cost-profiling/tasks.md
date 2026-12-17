@@ -320,7 +320,7 @@ long-form line in the same session as its baseline.
 
 ## 4. Close-out
 
-- [ ] 4.1 The change archives through the CLI once its implementation lands
+- [x] 4.1 The change archives through the CLI once its implementation lands
   (`openspec archive detector-cost-profiling --yes`, the pinned release the
   gate script names), the proof lines' markers cleared by the items that
   built them, the store swept for the marker. Gate:
