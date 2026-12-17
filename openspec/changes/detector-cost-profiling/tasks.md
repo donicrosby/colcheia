@@ -308,15 +308,15 @@ long-form line in the same session as its baseline.
   the levers (recurrence at most one per layer per frame; the stack a count
   independent of the frame count), the detector median and min, and the human
   clip's long-form ratio against the record's baseline, each as a
-  `Measured (2026-12-15): …` companion beside the record's `Lever option`
+  `Measured (2026-12-16): …` companion beside the record's `Lever option`
   lines, and clears the implementation proofs' markers.
   Files: `crates/colcheia-whisper/results/rtf.md` (the measured companions),
   the measurement runner, and the change's delta spec (the cleared markers).
   Acceptance: the measured companions are present with co-tenant state and the
   watchdog interval beside every peak; the implementation proofs' markers are
   cleared; the session ran under its device authority.
-  Gate: `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -c '^Measured (2026-12-15):'`
-  prints 1 (fails on `main` today; passes once the re-measure records).
+  Gate: `awk '/^## Detector cost profile/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -c '^Measured (2026-12-16):'`
+  prints 3 (fails on `main` today; passes once the re-measure records).
 
 ## 4. Close-out
 
