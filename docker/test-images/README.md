@@ -1,28 +1,38 @@
 # Dedicated test images
 
-The test images carry a pinned Rust toolchain and the runtime libraries the
-kernels' run-time compilation needs, so a test run is reproducible and needs
-no network. Each runtime has its own image, built from that runtime's official
-base image. The CPU image is the portable test environment; the GPU test and
-benchmark images are documented here as they are built.
-
-The test images are built from each runtime's official base image, pinned by
-registry digest, and run without a network at test time. Each image carries the
-repository's Rust toolchain at the channel `rust-toolchain.toml` names, git
-(the workspace pins its framework revisions by git), and the non-root user
-`tester` (uid 1000, gid 1000). The images hold no repository code: the run
-contract mounts a checkout read-only at `/repo`.
+The test images build in stages and run without a network, so a test run is
+reproducible. Each runtime has its own image, built from that runtime's
+official base image, pinned by registry digest in the `FROM` line. A build
+stage on the runtime's full development base fetches the workspace's
+dependencies and compiles the test binaries with the network on; the final
+stage on the smallest official base that provides what the run needs carries
+the compiled test binaries, the libraries the run needs and the non-root user
+`tester` (uid 1000, gid 1000) — never the Rust toolchain, the package caches,
+the repository sources or a build tree. The CPU image is the portable test
+environment; the GPU test and benchmark images are documented here as they are
+built. The images hold no repository code: the run contract mounts a checkout
+read-only at `/repo`.
 
 ## CPU image
 
-Base tag rule: the official Rust image at the `rust-toolchain.toml` channel on
-the base's Debian release, `rust:<channel>-slim-bookworm`, so the compiler is
-exactly the pinned channel and a channel change moves the tag with it. The tag
-is pinned by manifest-list digest. Read from the registry on 2026-12-17:
+Base tag rule: the build stage runs the official Rust image at the
+`rust-toolchain.toml` channel on the base's Debian release,
+`rust:<channel>-slim-bookworm`, so the compiler is exactly the pinned channel
+and a channel change moves the tag with it; the final stage runs
+`debian:bookworm-slim`, the official base beneath it, which carries the C
+library the compiled test binaries link against. Both tags are pinned by
+manifest-list digest in their `FROM` lines. Read from the registry on
+2026-12-17:
 
-- manifest list: `sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730`
-  (the value the `FROM` line pins)
-- `linux/amd64` manifest: `sha256:dacc9e51f252243eb59d2fb4cb4ad8b0d3f607b6a82c398cf8a321e59ff778a7`
+- `rust:1.98.1-slim-bookworm` manifest list:
+  `sha256:ff521445a372125ed4f76e1453a1f8098f2d05332d1601d30db1c1f62757e730`
+  (the value the build stage's `FROM` line pins)
+- `rust:1.98.1-slim-bookworm` `linux/amd64` manifest:
+  `sha256:dacc9e51f252243eb59d2fb4cb4ad8b0d3f607b6a82c398cf8a321e59ff778a7`
+- `debian:bookworm-slim` manifest list:
+  `sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e`
+  (the value the final stage's `FROM` line pins; the `linux/amd64` image
+  measured 113552730 bytes on the host, 2026-12-17)
 
 The `FROM` tag and `rust-toolchain.toml` must name one channel; this gate holds
 them together:
@@ -32,30 +42,40 @@ test "$(sed -n 's/^FROM rust:\([^-]*\)-slim-bookworm@sha256:.*/\1/p' docker/test
   = "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
 ```
 
-Build from the repository root:
+Build from the repository root — the build stage copies the workspace:
 
 ```sh
-docker build -f docker/test-images/cpu.Dockerfile -t colcheia-tests-cpu docker/test-images/
+docker build -f docker/test-images/cpu.Dockerfile -t colcheia-tests-cpu .
 ```
 
-Built image: `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`.
+Built image:
+`sha256:6ad56e8933b4ec416baaeb6889299145299f0112148e5a78973497f841760c97`
+(1398294100 bytes; the `debian:bookworm-slim` base it carries measures
+113552730 bytes, both on the host, 2026-12-17).
+
 Scan of the added layers — the credential anchor and the publication rules'
-patterns over the toolchain, the home directory and the image's `/etc`, in a
+patterns over `/tests`, the home directory and the image's `/etc`, in a
 container with no network: none found.
 
-Inventory as built: `rustc 1.98.1`, `cargo 1.98.1`, `rustfmt 1.8.0-stable`,
-`clippy 0.1.90`, `git 2.39.5`; the runtime user is
-`uid=1000(tester) gid=1000(tester)`.
+Inventory as built: `/tests` holds the detector crate's four test binaries —
+`colcheia_voice_activity` (254647656 bytes), `batched_encoder_framing`
+(253363400), `device_default` (253408712) and `device_f16` (253440136); the
+runtime user is `uid=1000(tester) gid=1000(tester)`; `cargo`, `rustc`, `cc`,
+`gcc`, `g++`, `git`, `pip3`, `cmake` and `python3` are all absent —
+`command -v` prints nothing for each.
 
-Packages added on the base, each with its reason:
+Packages added on the build stage, each with its reason:
 
 - `git` — the workspace pins framework dependencies to Git revisions, and the
-  fetch step checks those revisions out of their repositories.
+  build stage checks those revisions out of their repositories.
 - `g++` — the native build scripts in the dependency tree (`ring`, `simsimd`,
   `liblzma-sys`, `rav1e`, `llvm-sys`, `aegis`) compile C sources; the package
   installs the C compiler those scripts call and the C++ front end with it.
-- `rustfmt`, `clippy` — the toolchain file's `components`, because the
-  workspace's format and lint gates run inside the image.
+- `jq` — reads the compiler's JSON artifact messages, so each test executable
+  is copied under its target name.
+
+The final stage adds no packages: it carries the base, the compiled binaries
+and the `tester` user.
 
 ## ROCm image
 
@@ -192,36 +212,27 @@ same later-stage rule.
 
 ## Running a suite
 
-The run contract has two steps. Dependencies are fetched first, with network
-on, the repository mounted read-only and `CARGO_HOME` and the target directory
-on a writable cache owned by uid 1000:
+The CPU image carries the detector crate's compiled test binaries, so its run
+is one step: no network, no toolchain, and the checkout mounted read-only at
+`/repo` supplies the fixtures and the sources the unit tests scan:
 
 ```sh
-docker run --rm --memory=6g --user 1000:1000 \
-  -v "$PWD:/repo:ro" -v "$CACHE/cargo:/cargo" -v "$CACHE/target:/target" \
-  -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -w /repo \
-  colcheia-tests-cpu cargo fetch --locked
+docker run --rm --network none --memory=6g \
+  -v "$PWD:/repo:ro" colcheia-tests-cpu \
+  sh -c 'for t in /tests/*; do "$t" || exit 1; done'
 ```
 
-The measured run then has no network and no device nodes, and passes
-`--offline` so no fetch can hide in it:
+`COLCHEIA_BACKEND` names the runtime the tests select; leave it unset or set it
+to `cpu` for the CPU runtime. The memory cap is set per purpose by the
+invocation, not baked into the image: 6 GiB for the unit and smoke suites,
+12 GiB for the conformance run. The Dockerfile resets `ENTRYPOINT` to empty
+and leaves `CMD ["bash"]`, so the command above is the command that runs.
 
-```sh
-docker run --rm --network none --memory=6g --user 1000:1000 \
-  -v "$PWD:/repo:ro" -v "$CACHE/cargo:/cargo" -v "$CACHE/target:/target" \
-  -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -w /repo \
-  colcheia-tests-cpu cargo test -p colcheia-voice-activity --locked --offline
-```
-
-The memory cap is set per purpose by the invocation, not baked into the image:
-6 GiB for the unit and smoke suites, 12 GiB for the conformance run. The
-Dockerfile resets `ENTRYPOINT` to empty and leaves `CMD ["bash"]`, so the
-command above is the command that runs.
-
-The run contract is two steps, both as `tester` (uid 1000): first
-`cargo fetch --locked` with the network on and `CARGO_HOME` on a mounted cache
-owned by uid 1000, then the suite or the benchmark with `--network none`. The
-image's entrypoint is empty, so the command runs directly.
+The images that carry no compiled test binaries run the contract in two steps,
+both as `tester` (uid 1000): first `cargo fetch --locked` with the network on
+and `CARGO_HOME` on a mounted cache owned by uid 1000, then the suite or the
+benchmark with `--network none`. The image's entrypoint is empty, so the
+command runs directly.
 
 ROCm run form:
 

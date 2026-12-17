@@ -3457,6 +3457,20 @@ registry digest, and run without a network at test time.
   `rust:1.98.1-slim-bookworm`, `--network none`, uid 1000 (`tester`): 46
   passed, 0 failed (43 unit, 3 integration); the crate's test targets were
   rebuilt from a clean state inside the same run.
+- `CPU image rework:` image
+  `sha256:6ad56e8933b4ec416baaeb6889299145299f0112148e5a78973497f841760c97`
+  (1398294100 bytes; the `debian:bookworm-slim` base it carries measures
+  113552730 bytes, both measured on the host, 2026-12-17) builds in two stages:
+  the `rust:1.98.1-slim-bookworm` build stage compiles the detector crate's
+  four test binaries and the `debian:bookworm-slim` final stage carries them
+  under `/tests` with the `tester` user. Suite in the final image,
+  `COLCHEIA_BACKEND=cpu`, the checkout mounted read-only at `/repo`,
+  `--network none`: exit 0, 46 passed, 0 failed (43 unit, 3 integration). The
+  toolchain check — `command -v` of `cargo`, `rustc`, `cc`, `gcc`, `g++`,
+  `git`, `pip3`, `cmake` and `python3`, each alone — prints nothing. The
+  previous image
+  `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`
+  was removed from the host after these gates passed.
 - `ROCm inventory:` ROCm 10.2.0 (`/opt/rocm/core-10.2/.info/version`), HIP
   `7.17.26434-0000000` (`hipconfig --version`),
   `libamdhip64.so.7.17.26434-0000000` and `libhiprtc.so.7.17.26434-0000000` in
