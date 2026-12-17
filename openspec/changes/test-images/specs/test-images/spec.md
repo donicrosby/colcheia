@@ -104,7 +104,9 @@ reason; the image carries no service leftovers, credentials or host paths.
   version file, listed at their paths
 - Proved by: the inventory lines in `docker/test-images/README.md` (the ROCm
   image's, built 2026-12-17; the CPU and CUDA images' follow); the build/final
-  stage split (planned; not built).
+  stage split, proved for the CPU image (built 2026-12-17: the build stage
+  compiles the detector crate's test binaries, the final stage carries them
+  and prints nothing for the toolchain check).
 
 #### Scenario: The CUDA compilation stack is present and the driver is not
 
@@ -351,8 +353,10 @@ host.
 - **THEN** it declares a build stage on the full development base that carries
   the toolchain and a final stage on a smaller official base cited at a tag and
   pinned by digest, and the development base is never the final stage
-- Proved by: (planned; not built) the reworked Dockerfiles under
-  `docker/test-images/`, each read for its stage split.
+- Proved by: the reworked Dockerfiles under `docker/test-images/`, each read for
+  its stage split — the CPU image's `cpu.Dockerfile` (built 2026-12-17: a
+  `rust:1.98.1-slim-bookworm` build stage and a `debian:bookworm-slim` final
+  stage).
 
 #### Scenario: The final stage carries no build tooling
 
@@ -366,21 +370,25 @@ host.
   python3 on the ROCm test image, cmake additionally on the benchmark image,
   cargo, rustc, cc, gcc, g++, git on the CPU image), and the check is a loop
   because dash's multi-argument `command -v` reports only its first operand
-- Proved by: (planned; not built) each rework's toolchain-check output, saved
-  with its record.
+- Proved by: each rework's toolchain-check output, saved with its record — the
+  CPU image's prints nothing for `cargo`, `rustc`, `cc`, `gcc`, `g++`, `git`,
+  `pip3`, `cmake` and `python3` (2026-12-17).
 
 #### Scenario: Sizes are recorded beside their bases
 
 - **WHEN** an image is built or rebuilt
 - **THEN** its size is recorded beside its base's size in the change's measured
   records, in bytes, with the date and the host measured on
-- Proved by: (planned; not built) the reworks' record lines in the
-  `Dedicated test images` record section of
-  `crates/colcheia-whisper/results/rtf.md` and the image README.
+- Proved by: the reworks' record lines in the `Dedicated test images` record
+  section of `crates/colcheia-whisper/results/rtf.md` and the image README —
+  the CPU image's carry 1398294100 bytes beside its base's 113552730 bytes
+  (host, 2026-12-17).
 
 #### Scenario: A replaced image is removed from the host
 
 - **WHEN** a smaller rebuild replaces an image
 - **THEN** the previous image is removed from the host and the removal is
   recorded beside the new size
-- Proved by: (planned; not built) each rework's removal record.
+- Proved by: each rework's removal record — the CPU image's new line records
+  the previous `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`
+  image removed from the host after its gates passed (2026-12-17).

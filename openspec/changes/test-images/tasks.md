@@ -220,7 +220,7 @@ stage split.
   (selector hip, watchdog, quiet window), proving the subset; size beside the
   base's; old image removed and recorded. Device-run cap (a full build inside
   the image).
-- [ ] 8.2 Rework the CPU test image (`docker/test-images/cpu.Dockerfile`) as a
+- [x] 8.2 Rework the CPU test image (`docker/test-images/cpu.Dockerfile`) as a
   multi-stage build: the build stage on `rust:1.98.1-slim-bookworm` compiles;
   the final stage on `debian:bookworm-slim` carries the `tester` user and the
   compiled binaries. Gate: the toolchain check (with python3) prints nothing;
