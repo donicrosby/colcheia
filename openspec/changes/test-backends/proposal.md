@@ -4,7 +4,7 @@
 
 The detector's integration tests give a developer no portable way to choose the
 backend they run on. The fused-cell parity test picks one runtime by feature cfg
-(the accelerator runtime when the test-only `device-tests` feature is enabled,
+(the accelerator runtime when the interim test-only feature is enabled,
 the portable host backend otherwise), and the weights-backed integration
 binaries run on the host device and skip without their fixture variables. A
 developer on another runtime has no single switch, and a reader of `cargo test`
@@ -15,7 +15,7 @@ runs every test or fails loudly — never a silent fallback and never a silent
 skip.
 
 This change is written against the post-rename tree: the detector's accelerator
-feature is the runtime-free `accel`, the interim test feature is `device-tests`,
+feature is the runtime-free `accel`, and its interim test feature selects the runtime,
 and no test target carries `required-features`. The detector-cost change is
 archived, so the two `voice-activity-detection` MODIFIED blocks are re-based
 against the store as the archive folded it.
@@ -45,7 +45,7 @@ against the store as the archive folded it.
   the candidate takes the fused path on a cube runtime, never silently falling
   back to the portable expression. Running the suite once per runtime proves
   parity on each. The portable recurrence parity test stays.
-- Remove the interim `device-tests` feature and the feature-cfg device pick: the
+- Remove the interim test feature and the feature-cfg device pick: the
   replacement removes what it replaces, in this change, its commit naming what
   was removed.
 - State the boundary between test device use and measurement: the suite's device

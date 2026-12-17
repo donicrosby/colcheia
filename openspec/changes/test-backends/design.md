@@ -54,8 +54,8 @@ external-behaviour claim is marked VERIFIED (file read at the pin) or ASSUMED
   (`crates/burn-tensor/src/device.rs`, `Device::configure`).
 - The detector crate today builds on the framework's `flex` backend; its
   accelerator feature is the runtime-free `accel`, and a test-only
-  `device-tests` feature adds the accelerator runtime. The fused parity test
-  picks its device by feature cfg (`device-tests` → the ROCm device, otherwise
+  interim test feature adds the accelerator runtime. The fused parity test
+  picks its device by feature cfg (the interim test feature → the ROCm device, otherwise
   the host device); the three integration test binaries are plain targets that
   run on the host device and skip without their fixture variables. No test
   target carries `required-features`. VERIFIED (the crate sources at the
@@ -214,10 +214,10 @@ Reason: the oracle is unchanged; only the device the bodies run on becomes the
 selected runtime. The process-isolation of the two dtype configurations is a
 device fact, not a test-harness choice.
 
-### Remove the interim device-tests arrangement
+### Remove the interim test-feature arrangement
 
-The test-only `device-tests` feature and the feature-cfg device pick in the fused
-parity test are removed, replaced by the shared selector. No test target carries
+The test-only feature and the feature-cfg device pick in the fused parity test
+are removed, replaced by the shared selector. No test target carries
 `required-features` (none does today). The removal is an item of this change, not
 a hope.
 
