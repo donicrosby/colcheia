@@ -1,0 +1,371 @@
+# Design — transcription endpoint
+
+## 1. Context
+
+The engine's long-form line (`long-form-transcription` capability) composes
+detection, windowing and windowed timestamped greedy decode into one call,
+`transcribe_long_form`, returning segments in recording time. It is proven on
+the committed fixtures and measured under the `rtf-measurement` capability;
+the recorded long-form ratio is 0.033080 on the 1191.75 s fixture
+(`crates/colcheia-whisper/results/rtf.md`, the 2026-12-14 session). Nothing in
+the workspace serves it over HTTP. The roadmap's OpenAI audio API row asks for
+`/v1/audio/transcriptions` with a streaming response so a client written for
+that API works unchanged.
+
+The served checkpoint is the whisper large-v3-turbo snapshot the records name;
+the engine's forced prefix is `[start, <|en|>, transcribe, no_timestamps]`
+(`crates/colcheia-whisper/src/config.rs`, `PRODUCTION_LANGUAGE`), so the served
+line decodes English only. The composition already carries an additive timing
+observer seam (`transcribe_long_form_observed`,
+`transcribe_long_form_windows_observed`); this change adds a second, separate
+reporting seam for segments and does not touch the timing one.
+
+## 2. The API contract, cited
+
+Source pages, all read 2026-12-16 unless noted:
+
+- [R1] `https://platform.openai.com/docs/api-reference/audio/createTranscription`
+- [R2] `https://platform.openai.com/docs/guides/speech-to-text`
+- [R3] `https://platform.openai.com/docs/guides/error-codes`
+- [R4] `https://en.wikipedia.org/wiki/SubRip` (read 2026-12-17)
+- [R5] `https://developer.mozilla.org/en-US/docs/Web/API/WebVTT_API` (read 2026-12-17)
+- [R6] Symphonia README, `https://raw.githubusercontent.com/pdeljanov/Symphonia/master/README.md` (read 2026-12-17)
+- [R7] crates.io registry API, `https://crates.io/api/v1/crates/<name>` (read 2026-12-17)
+
+### Request
+
+`POST /v1/audio/transcriptions`, `multipart/form-data` — VERIFIED [R1].
+
+| Field | Reference behavior | This endpoint |
+|---|---|---|
+| `file` | required audio file; flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm — VERIFIED [R1] | required; the same container list accepted; decode support per §3; over-cap → 413, undecodable codec → 415 |
+| `model` | required string; `whisper-1` among the listed ids — VERIFIED [R1] | required; allow-list of served ids (§4); unknown → 404 `model_not_found` |
+| `language` | optional ISO-639-1 hint, whisper-1 only — VERIFIED [R1] | honored only as `en` (the forced prefix's language) or omitted; any other value → 400 |
+| `prompt` | optional conditioning text, whisper-1 only — VERIFIED [R1] | not honored: the engine has no conditioning path; non-empty → 400 |
+| `response_format` | `json` (default), `text`, `srt`, `verbose_json`, `vtt`; `diarized_json` for the diarize model — VERIFIED [R1] | the five non-diarized formats honored; `diarized_json` or any other value → 400 |
+| `temperature` | number 0..1, default 0 — VERIFIED [R1] | honored only as 0 or omitted (the served line is greedy); any other value → 400 |
+| `stream` | boolean, default false; whisper-1 does not support streaming — VERIFIED [R1] | honored; true streams SSE (§5). Streaming on the whisper line is this endpoint's extension beyond the reference's whisper-1, which the roadmap requires |
+| `timestamp_granularities[]` | `segment` (default) or `word`; requires `verbose_json` — VERIFIED [R1] | `segment` honored; `word` → 400 (no word timestamps); present without `verbose_json` → 400, as the reference requires |
+| `include[]` | `logprobs` adds token logprobs — VERIFIED [R1] | not honored: no logprobs on the served line; any value → 400 |
+| `chunking_strategy` | `"auto"` or a `server_vad` object — VERIFIED [R1] | not honored: the served line always uses the long-form spec's published segmentation defaults; any value → 400 |
+| `known_speaker_names[]`, `known_speaker_references[]` | diarization references — VERIFIED [R2] | not honored: no diarization; any value → 400 |
+
+Unknown fields are ignored (the reference tolerates additive fields [R1's
+backwards-compatibility note]); the rejections above are the named exceptions.
+A file over 25 MB is refused by the reference — VERIFIED [R2]; this endpoint
+caps the body at 25 MiB (26,214,400 bytes) and answers 413 over it (§4).
+
+### Response
+
+- `json`: the transcription object's `text` is required; `languages`,
+  `logprobs`, `usage` are optional — VERIFIED [R1]. This endpoint emits
+  `{"text": …}` only, the whisper-1 shape.
+- `text`: the plain transcript.
+- `verbose_json`: `task`, `language`, `duration`, `text`, `segments` with
+  `id`, `seek`, `start`, `end`, `text`, `tokens`, `temperature`,
+  `avg_logprob`, `compression_ratio`, `no_speech_prob` — VERIFIED [R1]. This
+  endpoint emits `task: "transcribe"`, `language: "english"` (the reference's
+  own example value [R1]), `duration` (decoded seconds), `text`, and segments
+  with `id`, `start`, `end`, `text`, `temperature: 0.0`. It omits `seek`,
+  `tokens`, `avg_logprob`, `compression_ratio`, `no_speech_prob`: the composed
+  segments carry times and text only, and the greedy line produces no
+  logprobs or speech probabilities. This is a named deviation: a client that
+  reads those fields must use the reference; captioning and transcript clients
+  read `text`, `start`, `end`.
+- `srt`: SubRip — sequential blocks numbered from 1, a
+  `HH:MM:SS,mmm --> HH:MM:SS,mmm` line (two-digit units, three-digit
+  milliseconds, comma separator), the text, a blank line — VERIFIED [R4].
+- `vtt`: a `WEBVTT` header line, then cues with
+  `HH:MM:SS.mmm --> HH:MM:SS.mmm` timestamps (period separator) — VERIFIED
+  [R5]; the normative source is the W3C WebVTT specification, which this
+  environment could not fetch (the W3C URL was refused by the fetch guard and
+  the mirror timed out); [R5]'s file-format example is the read source.
+- Segment times in all three timed formats come from the engine's segments
+  (§5), floored to whole milliseconds so a cue never starts after it ends.
+
+### Streaming
+
+Server-sent events, `Content-Type: text/event-stream`. The reference's stream
+is `data: {"type":"transcript.text.delta","delta":"…"}` events ending in
+`data: {"type":"transcript.text.done","text":"…","languages":[…],"usage":…}`
+— VERIFIED [R1]. This endpoint uses those event shapes: one delta per segment
+as its window completes (§5), then a done event carrying the full `text`,
+`languages: [{"code":"en"}]` and `usage: {"type":"duration","seconds":…}` —
+the Duration usage object's shape is VERIFIED [R1]; token usage is not emitted
+because the served line bills nothing.
+
+### Errors
+
+The reference answers 400 `invalid_request_error` (with `error.param`), 401
+for bad authentication, 404 with `error.code` `model_not_found`, 429
+`rate_limit_error` with `Retry-After`, 503 `service_unavailable_error` with
+`Retry-After`, 500 for server faults — VERIFIED [R3]. This endpoint uses those
+statuses and codes, plus 413 for an over-cap body and 415 for an undecodable
+codec (standard HTTP statuses for the two upload failures the reference's
+25 MB limit and format list imply). The body is
+`{"error":{"message":…,"type":…,"param":…,"code":…}}`: the field names are
+VERIFIED [R3]; the nesting under a single `error` key is ASSUMED (the SDK
+error shape; the reference's error-schema page was not reachable as a distinct
+page at read time) and is confirmed against the reference schema during the
+validation item.
+
+## 3. What serves it
+
+A new crate, `crates/colcheia-audio-server`, binary `colcheia-audio-server`.
+It holds the transport, the request parsing, the validation, the response
+encoding and the admission/security behaviors. It does not hold transcription:
+detection, windowing, decode, segment pairing and the silence map stay in
+`colcheia-whisper`, which the server calls. This is the Code layout rule of
+`AGENTS.md`: the server is an application crate over the engine, and any future
+serving surface reuses the engine, not this crate's internals.
+
+Dependencies, versions read from the crates.io registry API [R7] on
+2026-12-17:
+
+- `axum` 0.8.9 — the HTTP stack: multipart extraction, SSE responses, body
+  limits, routing over tokio/hyper. Chosen over a hand-rolled hyper service
+  because the multipart and SSE pieces are the error-prone parts and axum's
+  are the widely exercised ones; over a blocking mini-server because the
+  bounded queue and per-request deadlines need async admission while one
+  blocking inference runs.
+- `tokio` — the workspace's locked 1.x (the lock carries 1.54.1; registry
+  newest 1.54.2 [R7]); runtime features `rt-multi-thread`, `macros`, `time`,
+  `signal`.
+- `symphonia` 0.6.1 — pure-Rust decode/demux, no system codec dependency.
+  Format and codec support per its README [R6]: WAV, FLAC, MP3/MP2/MP1,
+  AAC-LC and ALAC in ISO/MP4, OGG/Vorbis, MKV/WebM demux; the `opus` decoder
+  is listed as not started and HE-AAC as unsupported. The server enables the
+  `wav`, `flac`, `mp3`, `aac`, `isomp4`, `ogg`, `mkv`, `vorbis`, `pcm`
+  features. All nine reference containers are demuxable; an Opus or HE-AAC
+  payload fails decode and is answered 415 — a named deviation from the
+  reference's format list, which accepts those payloads. The README describes
+  master; that the 0.6.1 release carries the same table is ASSUMED and is
+  settled by the intake item's fixtures (a committed file per accepted
+  container that decodes, and an Opus file that answers 415).
+- `rubato` 5.1.1 — sinc resampling of decoded audio to the frontend's 16 kHz
+  mono input; chosen over linear interpolation because resampling quality
+  feeds straight into word error rate.
+- `serde`, `serde_json` — the workspace's existing pins, for config, the
+  response bodies and the log lines.
+- `colcheia-whisper` (path) — the engine. The server crate adds no runtime
+  feature of its own and names no backend: the runtimes compiled in are the
+  engine dependency's, and the server's code matches on no runtime
+  (`AGENTS.md`, Backends). A runtime the served line has not been measured on
+  is recorded as not measured in the crate doc, never excluded.
+
+Device construction: the server builds its device once at startup through a
+small factory in its own startup module — application wiring, not a reusable
+algorithm; a second serving surface would move it to a shared utility. The
+factory probes the compiled-in runtimes in a fixed declared order through the
+framework's availability probe and takes the first present device at index 0;
+when none is present it returns a typed absence error and the server exits
+non-zero. It never falls back to CPU silently: CPU inference is not the served
+line. The probe's exact call is ASSUMED until read at the pin: the cubecl
+runtime trait exposes `is_available()` and device enumeration returns zero
+devices when the runtime or device is absent (`crates/cubecl-runtime/src/runtime.rs`
+at cubecl `1f933c32852973c052e2eac3ae08eb62235aa725`); the scaffold item reads
+that file at the pin before naming the call, and the unset/failing case is the
+typed absence error, never a panic. Dtype configuration goes through the
+engine's `device_configured_for_checkpoint`. The checkpoint directory comes
+from `WHISPER_CHECKPOINT`, the same environment the engine's binaries read.
+
+## 4. The network surface
+
+This is the engine's first network surface. Each topic carries its decision
+and its reason.
+
+1. **Bind address.** Default `127.0.0.1:8000`, overridable by `COLCHEIA_BIND`.
+   Reason: the engine serves one device on one host; loopback is the whole
+   intended audience by default, and a broader bind must be a deliberate act.
+   A non-loopback bind without a configured token refuses startup: exposure
+   and authentication are decided in the same place, never one without the
+   other.
+2. **Authentication.** An optional static bearer token, `COLCHEIA_API_TOKEN`.
+   When set, every request must carry `Authorization: Bearer <token>` or be
+   answered 401; comparison is constant-time. When unset, the server serves
+   unauthenticated on loopback only. Reason: a single-operator local service
+   needs no credential ceremony, but the moment the surface leaves loopback a
+   credential is mandatory; a static token is the smallest mechanism that
+   matches the reference's bearer shape. No token is ever logged.
+3. **Size caps and multipart limits.** Body cap 25 MiB (26,214,400 bytes),
+   answered 413 over it — the reference's own 25 MB limit [R2] with binary
+   headroom. Exactly one `file` part; at most 32 non-file fields, each at most
+   8 KiB; a second `file` part or an over-limit field is 400. Reason: the caps
+   bound memory before any parsing work, and the field limits make a
+   many-small-fields flood cheap to refuse.
+4. **Audio lifetime.** Memory only: the uploaded bytes and the decoded samples
+   live for the request's life and are dropped when it completes, errors, or
+   the client disconnects. No temporary file is ever written. Reason: no disk
+   lifetime to manage, no residue to clean, and the 25 MiB cap plus one active
+   decode (at most 1800 s × 16000 Hz × 4 bytes ≈ 115 MB) bounds the footprint.
+   Audio bytes and transcript text are never logged.
+5. **Timeouts.** Upload: 60 s from first to last body byte. Queue wait: 30 s
+   (§6). Inference: 600 s per request. Response write: 30 s. Reason: each
+   phase gets a bound a client can rely on; the numbers sit far above the
+   recorded line's cost (a 30-minute recording composes in about a minute at
+   the recorded ratio) so a healthy request never trips them. The inference
+   deadline bounds the client's wait, not the device work: the composition is
+   one synchronous call, so on deadline the request is answered 503 with
+   `Retry-After` while the in-flight composition runs to completion and the
+   next request queues behind it. This is stated rather than hidden: there is
+   no cancellation seam in the engine, and adding one is not this change.
+6. **Concurrency.** One inference on the device at a time: a single worker
+   owns the engine call. A bounded queue of 8 waiting requests sits in front
+   of it; a request that finds the queue full is answered 429 immediately,
+   and one that waits more than 30 s is answered 429 with `Retry-After` —
+   the reference's rate-limit shape [R3]. Reason: the device is the scarce
+   resource and serialization is the measurement protocol's own discipline;
+   a bounded queue with a wait deadline turns overload into a status instead
+   of a held connection.
+7. **Logging.** One structured JSON line per request to stderr: timestamp,
+   request counter, status, duration, queue wait, uploaded bytes, decoded
+   seconds, served model id, response format, stream flag, and on failure the
+   error class. Never audio, never transcript text, never prompt text, never
+   the token. Reason: the line is enough to operate and measure the service
+   (the measurement client pairs its timings with the composition wall by
+   request order) while content stays out of every log sink.
+8. **Device absent, busy, faulted.** Absent at startup: the factory's typed
+   absence error exits the process non-zero with one log line — fail fast,
+   never a hang and never a silent CPU fallback. Busy: the queue of §6, a
+   status not a hold. Faulted: an error returned by the engine call answers
+   that request 500 and latches the server unhealthy; every later request is
+   answered 503 with `Retry-After` and a log line. The server attempts no
+   recovery and restarts nothing — device recovery is the operator's act, and
+   a process that keeps serving after a fault hides it. Validation and decode
+   failures happen before inference and never latch: they are 4xx, not device
+   evidence.
+9. **Input validation.** `model`, `language` and `response_format` are
+   validated against allow-lists and never used as paths; the uploaded
+   filename is metadata only, never opened. The served model id allow-list
+   defaults to the single entry `whisper-1` — a compatibility alias so a
+   client written for the reference works unchanged; the README states
+   plainly that the served model is this engine's whisper large-v3-turbo
+   line, not the reference service. `COLCHEIA_MODEL_ID` overrides the alias.
+   An unknown model is 404 `model_not_found`, the reference's own code [R3].
+
+## 5. The transcription path it serves
+
+The endpoint serves the long-form line only: `transcribe_long_form`'s
+composition — detection, windowing, windowed timestamped greedy decode,
+silence-map restoration — with the long-form spec's published defaults. Short
+audio rides the same path as one window; there is no second served line.
+
+- `language` maps to nothing at runtime: the forced prefix is already
+  `[start, <|en|>, transcribe]` for the timestamped decode. The field is
+  validated (`en` or omitted) so a client asking for another language learns
+  the line cannot serve it instead of receiving English silently.
+- `prompt` maps to nothing: no conditioning path exists, and the long-form
+  spec forbids conditioning one window on another's text. Non-empty prompt is
+  400 (§2).
+- Timestamps in `verbose_json`, `srt` and `vtt` come from the composed
+  segments' `start`/`end` — the timestamped decode's token times restored to
+  recording time by the silence map, exactly as the long-form spec defines
+  them. The server adds no timing logic beyond flooring to milliseconds for
+  the subtitle formats.
+- **Streaming cadence: per segment, at window completion.** The composition
+  gains one additive entry point, `transcribe_long_form_reporting`, taking a
+  segment sink called once per window, in window order, with that window's
+  recording-relative segments, after its silence-map restoration and before
+  the next window begins. The server's SSE handler installs a sink that writes
+  one `transcript.text.delta` per segment; the composed recording is returned
+  unchanged and feeds the done event. With a no-op sink the output is
+  byte-identical to `transcribe_long_form`; the sink adds no device work and
+  no synchronization, and the timing observer seam is untouched.
+- **Latency each cadence implies.** Per-segment at window completion: first
+  delta ≈ upload + decode/resample + detection + windowing + the first
+  window's frontend, encoder, decode and restoration; later deltas follow at
+  roughly one window's cost. At the recorded long-form ratio 0.033080
+  (2026-12-14 session, 1191.75 s fixture) a 30 s window is about 1 s of device
+  work, so deltas flow about once a second after the first — ASSUMED as an
+  endpoint figure until the measurement item records the real first-byte
+  latency. Per-token streaming would need a hook inside the decode loop and
+  buys little for file transcription; it is a non-goal.
+
+## 6. Measurement through the endpoint
+
+The served line is measured under the `rtf-measurement` capability's protocol,
+which this change cites and does not edit: ten warm-ups then five repetitions,
+min and median, synchronization at the boundaries, arms interleaved in one
+session, the quiet-window predicate, co-tenant snapshots before and after each
+repetition, the memory watchdog as the container entrypoint with its sampling
+interval beside every peak, autotune off (`--no-default-features`). The device
+discipline is the archived long-form performance design's section 5, inherited
+by reference: one container per arm from the digest-pinned image, no live
+service touched, the fault rule in force.
+
+One session, two arms interleaved on the same GPU: the baseline arm is the
+existing faster-whisper long-form line; the endpoint arm runs
+`colcheia-audio-server` inside its measurement container, bound to loopback
+inside the container, with the measurement client running in the same
+container and issuing multipart requests over that loopback — the container
+keeps its no-network flag, since loopback needs no external network. The
+client lives in the measurement host's own tooling beside the existing runner;
+nothing of it is committed to this repository.
+
+Fixtures: the committed 11 s single-window fixture and the 1191.75 s long-form
+fixture the records name. Both stream modes are measured on both fixtures.
+Per request the client records request-to-first-byte and request-to-last-byte;
+the server's log line carries the composition wall (the interval around the
+engine call, host time — the call's last readback synchronizes the device, so
+no extra barrier is needed). The record section in
+`crates/colcheia-whisper/results/rtf.md` carries, per fixture and mode: the
+engine composition line, the endpoint's first-byte and last-byte min/median,
+the overhead (last byte minus composition wall), the endpoint RTF (last byte
+over audio seconds), the ratio against the same-session baseline, the
+streaming first-delta latency, the co-tenant and watchdog evidence, and what
+remains to parity. The item's cap is the measurement container's documented
+5400 s wall cap; it is its own stage, and its gate is the record's text.
+
+## 7. Ordering, risks and discarded alternatives
+
+Ordering: the reporting seam first (the streaming source, host-proven without
+a checkpoint), then the crate scaffold and device factory, then intake,
+validation, encoding, the non-streaming wiring, streaming, and the security
+behaviors, then the device measurement, the README, and the close-out. Each
+item is one concern, sized under an hour except the device session; the task
+list carries the files, acceptance and a gate that fails on today's `main`.
+
+Risks:
+
+- *Strict typed SDKs.* The `verbose_json` subset omits fields the reference's
+  schema lists; a client that requires them fails to parse. Named in §2; the
+  compatibility target is wire-level clients reading text and timestamps.
+- *Codec gaps.* Opus and HE-AAC payloads are refused (415) where the reference
+  accepts them; named in §3, proven by the intake fixtures.
+- *Inference deadline semantics.* The 600 s deadline bounds the client wait,
+  not the device work (§4.5); a pathological request keeps the device busy to
+  completion. The duration cap (1800 s) bounds how pathological it can be.
+- *Fault latch conservatism.* Any engine-call error latches the server
+  unhealthy, because the engine's error types do not cleanly separate device
+  faults from other failures; a non-device error therefore takes the service
+  down until restart. Accepted: a conservative latch is operable, a missed
+  fault is not.
+- *Harness drift.* The measurement protocol is cited as it stands when the
+  measurement item runs; if the harness changes before then, the item follows
+  the protocol spec, not a remembered runner.
+
+Discarded alternatives:
+
+- Streaming after full completion (no engine seam): simpler, but the first
+  delta arrives only at the end — a streaming response in name only.
+- Per-token deltas: needs a decode-loop hook and a channel send per step;
+  marginal benefit for file transcription, deferred.
+- The server driving windowing itself to get per-window results: duplicates
+  engine composition in the server crate, against the Code layout rule.
+- Extending the timing observer enum with segment payloads: the timing
+  contract is pinned by the measurement spec's boundary tests; a separate
+  reporting seam keeps both contracts clean.
+- A blocking mini-server instead of axum: the bounded queue and deadlines
+  want async admission around one blocking inference.
+- Editing `rtf-measurement` for the endpoint record: the protocol spec is
+  shared with other work; the endpoint's measurement requirement lives in
+  `audio-serving` and cites the protocol.
+
+## 8. Open questions
+
+- Whether word timestamps, logprobs or multilingual serving are pursued later
+  is a roadmap decision for the owner; this change rejects the fields that
+  ask for them and builds none of them.
+- Whether a future serving surface needs the device factory as a shared
+  utility is decided when that surface exists; today it is the server's own
+  startup wiring.
