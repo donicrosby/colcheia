@@ -29,6 +29,60 @@ Requirement and scenario blocks live in the delta, not here.
 - The repository's benchmark floor: at least five repetitions after one
   warm-up, min and median, the ratio against a baseline measured in the same
   session, co-tenant state with every number. VERIFIED: `AGENTS.md`, Benchmarks.
+- The timing binary fixes its backend to ROCm: it builds `Device::rocm(0)` and
+  `CubeDevice::rocm(0)` and selects no other runtime (VERIFIED,
+  `crates/colcheia-whisper/src/bin/rtf.rs`). There is no backend selector today.
+- The GPU runtimes resolve their libraries at run time, so they compile without
+  their SDKs. HIP: `cubecl-hip-sys 7.14.6085002` `src/dynamic.rs` loads the HIP
+  library with `libloading`, gates on `is_available()` and reads `ROCM_PATH` /
+  `HIP_PATH`; `cubecl-hip/src/runtime.rs:69` refuses an unavailable runtime with
+  "install ROCm or set ROCM_PATH/HIP_PATH" and its `device_count()` enumerates
+  devices (VERIFIED, cubecl `1f933c32852973c052e2eac3ae08eb62235aa725` and its
+  pinned `cubecl-hip-sys`). CUDA: `cudarc 0.19.6` is pulled with
+  `fallback-dynamic-loading`, so the CUDA runtime compiles without the CUDA SDK
+  and resolves `libcuda` at run time (VERIFIED, cubecl `Cargo.toml` at the same
+  pin). The CPU runtime needs no SDK and is always available.
+- The device constructors at the burn pin: `Device::cpu()`, `Device::rocm(index)`
+  (the HIP runtime), `Device::cuda(index)`, `Device::wgpu(kind)`,
+  `Device::metal()`, `Device::vulkan(kind)`, each behind its runtime feature
+  (VERIFIED, `crates/burn-tensor/src/device.rs` at burn
+  `b4c723732f2819c5952df1a54b9f587b6a3e477a`).
+
+## The backend is one environment variable
+
+The benchmark's backend is selected by `COLCHEIA_BACKEND`, the same variable the
+integration-test change (`test-backends`) reads — one name and one contract used
+by both changes. The value is a runtime name, and the variable alone selects at
+run time.
+
+- Unset or empty selects the CPU runtime: it needs no SDK and is present on every
+  machine, so it is the default.
+- The build compiles the CPU, HIP and CUDA runtimes unconditionally. Because both
+  GPU runtimes resolve their libraries at run time (the facts above), no SDK is
+  needed to compile them and no developer sets a build flag to run on CPU, HIP or
+  CUDA. The known runtime names are `cpu`, `hip` and `cuda`; `hip` maps to
+  `Device::rocm`. The burn pin also has constructors for wgpu, metal and vulkan —
+  a build that compiles those runtimes knows those names too; the known set is
+  whatever the build compiles.
+- A named runtime that is present runs the benchmark on it, and the run records
+  the selected runtime beside every figure.
+- Three loud failure cases, none of which skips or falls back to CPU:
+  1. A value that is not a known runtime name fails with one message listing the
+     known names.
+  2. A known runtime whose driver or library cannot be loaded fails naming the
+     runtime and what to install or which path variable to set (`ROCM_PATH` /
+     `HIP_PATH` for HIP, the CUDA driver for CUDA).
+  3. A known runtime whose driver loads but whose device is absent fails naming
+     the runtime and the absence.
+- Only an unset or empty variable selects CPU. A named runtime is required by
+  name; the earlier `COLCHEIA_REQUIRE_ACCELERATOR` flag is replaced by naming the
+  runtime.
+
+The harness names no backend and matches on no runtime: it reads the selector,
+builds the selected device and syncs through the runtime-agnostic barrier. The
+developer flow is `cargo bench` (or `cargo test`) and the variable — no
+`--features` step for the runtimes that load their libraries at run time. The
+repository's test instructions show that flow.
 
 ## The harness: criterion, pinned
 
@@ -121,6 +175,21 @@ current `main`, compiled against the pinned burn
 would also work, but the device-wide sync is what the current instrument uses
 and is the cheaper of the two; it is kept.
 
+The barrier is runtime-agnostic and dispatches to the selected runtime's own
+synchronize, so the harness needs no runtime match: CUDA `cuStreamSynchronize`
+(`cubecl-cuda/src/compute/server.rs`, `fn sync`), HIP `hipStreamSynchronize`
+(`cubecl-hip/src/compute/server.rs`, `fn sync`), the CPU runtime draining its
+thread pool (`cubecl-cpu/src/compute/server.rs`, `fn sync`), wgpu
+`device.poll(Wait)` (`cubecl-wgpu/src/device_poison.rs`). VERIFIED at cubecl
+`1f933c32852973c052e2eac3ae08eb62235aa725`; burn exposes the same barrier as
+`Backend::sync(device)` (`burn-backend` `base.rs`, implemented in
+`burn-cubecl/src/backend.rs`). The synchronization a timed region's end needs is
+therefore the one the selected runtime requires, reached through the one
+barrier.
+
+The benchmark records the selected runtime in its output beside every figure,
+so a figure always names the backend that produced it.
+
 The leading sync (draining prior work) and the co-tenant snapshot sit before
 the clock starts, outside the timed region. The trailing sync sits inside the
 timed region, immediately before the clock stops, so the figure is the device's
@@ -146,6 +215,13 @@ harness's per-benchmark estimates file into the evidence directory, and the
 record's figures are pasted from that file, never typed. The exact output-file
 path and schema are ASSUMED and pinned by the statistics task (see Open items).
 
+A baseline is saved on one runtime and compared only against a run on the same
+runtime. The baseline records the runtime it was saved on; before a comparison
+the run's selected runtime is checked against it, and a mismatch refuses with a
+message naming both runtimes — never a cross-runtime ratio. A ratio across
+runtimes compares two different backends' work and is not a measurement of the
+change.
+
 ## The runner's call site
 
 The host runner invokes `cargo bench` in the candidate container instead of
@@ -160,6 +236,11 @@ for a baseline-saving run, and `--baseline <name>` in place of
 the autotune-off build the device discipline requires; the checkpoint and
 golden inputs reach the bench target through the same environment the current
 binary reads. The harness's own flags follow `--`.
+
+The runner passes `COLCHEIA_BACKEND` into the container so the bench selects the
+runtime the session intends, and records the selected runtime in the session
+summary beside the co-tenant state. Unset selects CPU, the same default the
+tests use.
 
 This call-site change belongs to the measurement tooling outside the
 repository and is named here as the tooling's to make on landing. The runner
@@ -206,6 +287,15 @@ repointed from the removed binary to the bench target in the same delta.
 - Moving the measurement tooling back into the repository: the archived
   measurement-automation change placed it outside, and this change keeps it
   there.
+- Per-runtime build features plus a two-step flow (`--features <runtime>` then
+  the variable): at the pins both GPU runtimes load their libraries at run time,
+  so they compile without their SDKs and no build flag is needed; the variable
+  alone selects. A feature step would ask every developer to rebuild to change
+  backend and would re-introduce the "not compiled in" case the run-time
+  selector removes.
+- A silent CPU fallback when a named runtime is unavailable: a named runtime is
+  required by name, and a fallback would report a CPU figure under a GPU name.
+  The three failure cases are loud.
 
 ## Open items (ASSUMED, settled by the implementation)
 

@@ -14,7 +14,11 @@ and baseline machinery built in, instead of the hand-written reduction.
 This change replaces the hand-written timing with a pinned benchmark harness
 run under `cargo bench`, keeps the session discipline that makes the figures
 trustworthy, and adds baseline comparison so a measured number can be
-validated against a saved baseline with a stated threshold.
+validated against a saved baseline with a stated threshold. It also makes the
+measured backend portable: the binary fixes its device to ROCm, so a developer
+on CPU or CUDA cannot run it; one environment variable, shared with the
+integration tests and defaulting to CPU, lets any developer run the benchmark
+on the runtime they have without a build flag.
 
 ## What changes
 
@@ -47,6 +51,16 @@ validated against a saved baseline with a stated threshold.
 - Figures from the harness are not comparable with the hand-written binary's
   figures. The record re-baselines its current lines on the harness in one
   session and marks the method beside every harness figure from then on.
+- The benchmark's backend is selected by one environment variable,
+  `COLCHEIA_BACKEND`, shared with the integration-test change (`test-backends`)
+  — one name and one contract used by both. Unset or empty selects CPU. The
+  build compiles the CPU, HIP and CUDA runtimes unconditionally: at the pins
+  both GPU runtimes resolve their libraries at run time, so no SDK is needed to
+  compile them and no developer sets a build flag; the variable alone selects.
+  A value that is not a known runtime name, a known runtime whose driver or
+  library cannot load, and a known runtime whose device is absent each fail
+  loudly — never a skip, never a silent CPU fallback. The harness itself names
+  no backend and matches on no runtime.
 
 ## Non-goals
 
@@ -58,8 +72,10 @@ validated against a saved baseline with a stated threshold.
 - The measurement tooling (the runner, the container recipe, the memory
   watchdog, the baseline service) stays outside the repository, where the
   archived measurement-automation change placed it. Nothing here moves it back.
-- The harness names no backend. The device discipline, the autotune-off build
-  and the same-session baseline rule are unchanged.
+- The device discipline, the autotune-off build and the same-session baseline
+  rule are unchanged. The backend selector adds no engine behaviour: it chooses
+  which compiled-in runtime the harness measures, and changes no numeric
+  tolerance.
 - The session-discipline requirements (interleaved arms, per-repetition
   co-tenant snapshot, quiet window, memory watchdog, same-session ratio,
   fixture and token identity, decline counts) are kept, not retired; the
@@ -70,7 +86,10 @@ validated against a saved baseline with a stated threshold.
 - `rtf-measurement`: the timing protocol, the reported statistics, the raw
   evidence and record rule, and the instrument references on the decoder and
   long-form lines. New requirements cover the harness choice, the distribution
-  statistics, baseline validation and comparability.
+  statistics, baseline validation and comparability, and the run-time backend
+  selector shared with the integration tests (the variable, the unconditional
+  CPU/HIP/CUDA build, the three loud failure cases, the per-runtime
+  synchronization, the same-runtime baseline rule and the runner's call site).
 
 ## Ordering
 

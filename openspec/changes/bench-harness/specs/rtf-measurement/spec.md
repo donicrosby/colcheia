@@ -62,7 +62,7 @@ Proved by: the dev-dependency pin and the bench target
 #### Scenario: The harness names no backend
 
 - **WHEN** the bench target is read
-- **THEN** it names no backend and matches on no runtime; the device it measures is the one the runner configures
+- **THEN** it names no backend and matches on no runtime; it reads the shared backend-selector variable and measures the runtime that variable selects
 
 ### Requirement: A measured figure is validated against a saved baseline
 
@@ -110,6 +110,100 @@ Proved by: the record's re-baseline session and method markers
 
 - **WHEN** the record states a figure measured on the harness
 - **THEN** it marks the method beside the figure, naming the harness and version and the `cargo bench` invocation, so a reader can tell it from a hand-written figure
+
+### Requirement: The benchmark backend is one environment variable shared with the tests
+
+The benchmark SHALL select its backend through the environment variable
+`COLCHEIA_BACKEND`, the same variable the integration tests read. An unset or
+empty value SHALL select the CPU runtime. A named runtime SHALL be required by
+name: the benchmark SHALL NOT skip it and SHALL NOT fall back to CPU.
+
+Proved by: the backend-selector tests over unset/empty, known-and-present, unknown name, driver-absent and device-absent (planned; not built).
+
+#### Scenario: Unset or empty selects CPU
+
+- **WHEN** the variable is unset or empty
+- **THEN** the benchmark measures the CPU runtime, which needs no SDK and is present on every machine
+
+#### Scenario: A known runtime that is present runs and is recorded
+
+- **WHEN** the variable names a known runtime whose device is present
+- **THEN** the benchmark runs on it and records the selected runtime beside every figure it reports
+
+#### Scenario: A value that is not a known runtime name fails
+
+- **WHEN** the variable's value is not a known runtime name
+- **THEN** the benchmark fails with one message listing the known names, and does not run on CPU
+
+#### Scenario: A known runtime whose driver or library cannot load fails
+
+- **WHEN** the variable names a known runtime whose driver or library cannot be loaded
+- **THEN** the benchmark fails naming the runtime and what to install or which path variable to set, and does not fall back to CPU
+
+#### Scenario: A known runtime whose device is absent fails
+
+- **WHEN** the variable names a known runtime whose driver loads but whose device is absent
+- **THEN** the benchmark fails naming the runtime and the absence, and does not fall back to CPU
+
+### Requirement: The bench build compiles the CPU, HIP and CUDA runtimes without their SDKs
+
+The bench and test build SHALL compile the CPU, HIP and CUDA runtimes
+unconditionally. Because both GPU runtimes resolve their libraries at run time,
+the build SHALL need no SDK and no developer build flag; the backend-selector
+variable alone SHALL select the runtime.
+
+Proved by: the no-GPU, no-SDK container's `cargo check --tests` compiling the three runtimes (planned; not built).
+
+#### Scenario: A no-GPU, no-SDK container compiles the three runtimes
+
+- **WHEN** a host container with no GPU and no ROCm or CUDA installed runs `cargo check --tests`
+- **THEN** the build compiles the CPU, HIP and CUDA runtimes and the check succeeds
+
+#### Scenario: The developer flow is the command and the variable
+
+- **WHEN** a developer on another runtime runs the tests or the bench
+- **THEN** the flow is `cargo test` (or `cargo bench`) and the variable, with no `--features` step for the runtimes that load their libraries at run time, and the repository's test instructions show it
+
+### Requirement: The timed region ends with the selected runtime's synchronization
+
+The timed region SHALL end with the selected runtime's own synchronization,
+reached through the runtime-agnostic barrier `cubecl::client::Client::sync()`.
+The harness SHALL match on no runtime; the barrier SHALL dispatch to the
+selected runtime's synchronize.
+
+Proved by: the bench's timed-region sync on each compiled-in runtime and the record's per-runtime figures (planned; not built).
+
+#### Scenario: The barrier dispatches to the selected runtime
+
+- **WHEN** the timed region ends
+- **THEN** the synchronization is the one the selected runtime requires — CUDA `cuStreamSynchronize`, HIP `hipStreamSynchronize`, the CPU thread-pool drain, wgpu `device.poll(Wait)` — named at the cubecl pin, reached through the one barrier
+
+### Requirement: A saved baseline is compared only on the runtime it was saved on
+
+A saved baseline SHALL be compared only against a run on the runtime it was
+saved on. The baseline SHALL record the runtime it was saved on; a comparison
+whose run selects a different runtime SHALL refuse with a message naming both
+runtimes, and SHALL NOT report a cross-runtime ratio.
+
+Proved by: the baseline-comparison refusal test across two runtimes (planned; not built).
+
+#### Scenario: A cross-runtime comparison is refused
+
+- **WHEN** a run selects a runtime different from the one the baseline was saved on
+- **THEN** the comparison refuses with a message naming both runtimes and reports no ratio
+
+### Requirement: The runner passes the backend selector into the container
+
+The measurement runner SHALL pass `COLCHEIA_BACKEND` into the container so the
+bench selects the runtime the session intends, and SHALL record the selected
+runtime in the session summary beside the co-tenant state.
+
+Proved by: the runner's container invocation and session summary recording the selected runtime (planned; not built).
+
+#### Scenario: The runner passes the variable and records it
+
+- **WHEN** the runner drives the bench inside the container
+- **THEN** it passes `COLCHEIA_BACKEND` into the container and records the selected runtime in the session summary
 
 ## MODIFIED Requirements
 ### Requirement: Raw evidence is kept apart from the measured record
