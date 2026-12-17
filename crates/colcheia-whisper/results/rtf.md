@@ -3445,3 +3445,18 @@ Only the six-second window cut ships a committed `waveform_f32.npy`; the human c
 Session summary: `crates/colcheia-whisper/results/detector-profile-2026-12-15/session.json` (identity, quiet-window pair, co-tenant roles, watchdog peaks and intervals, and the attribution table).
 
 Flamegraph (2026-12-16): not run — the host's `perf` opens no event at all (`kernel.perf_event_paranoid` is 4 and a container's PERFMON capability does not lift it; `perf record -g` prints "Failure to open any events for recording" before the detector starts, and `perf stat -e task-clock` fails the same way), and the host's perf 7.0.14 does not match the 7.3.0-1007-oem kernel, so no host-side stack samples exist to attribute.
+
+## Dedicated test images (2026-12-17)
+
+The test images are built from each runtime's official base image, pinned by
+registry digest, and run without a network at test time.
+
+- `ROCm inventory:` ROCm 10.2.0 (`/opt/rocm/core-10.2/.info/version`), HIP
+  `7.17.26434-0000000` (`hipconfig --version`),
+  `libamdhip64.so.7.17.26434-0000000` and `libhiprtc.so.7.17.26434-0000000` in
+  `/opt/rocm/lib`, both names listed by `ldconfig -p`, `libamd_comgr.so`
+  present with no `librocclr.so`, `hipcc` at `/opt/rocm/bin/hipcc`, device
+  libraries under `/opt/rocm/lib/llvm/amdgcn/bitcode`, `rustc 1.98.1`, uid
+  1000 — image
+  `sha256:50b7837c4afdf55d1cb3e7d9c0dfe794c57004fc89aafe0b1f280814be4c9641`,
+  read 2026-12-17 with no device and no network.

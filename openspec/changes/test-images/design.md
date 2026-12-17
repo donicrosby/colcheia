@@ -264,13 +264,20 @@ The tests target of every image carries:
   branch finds, and the profiling tools (rocprofv3 / ROCprofiler-SDK) — plus
   build-essential, python3 with pip and headers, curl and ca-certificates.
   The image sets `LD_LIBRARY_PATH=/opt/rocm/lib` so libraries that link the
-  HIP runtime directly (the baseline stack) resolve it without depending on
-  the package's ldconfig registration; the cubecl loader already searches
-  `$ROCM_PATH/lib`, which the base sets. The exact file layout
-  (`/opt/rocm/lib/libamdhip64.so`, `libhiprtc.so`, the comgr and device
-  libraries, `/opt/rocm/.info/version`, `hipconfig`) is ASSUMED from the
-  meta-package install until the inventory gate lists it; the inventory is a
-  task gate, so the assumption is discharged before any device run.
+  HIP runtime directly (the baseline stack) resolve it; the cubecl loader
+  already searches `$ROCM_PATH/lib`, which the base sets. The base carries no
+  loader entry for `/opt/rocm/lib`, so the image also writes
+  `/etc/ld.so.conf.d/rocm.conf` and runs `ldconfig`, and `ldconfig -p` lists
+  both names. The built image's layout, read from it on 2026-12-17:
+  `/opt/rocm` is a real directory whose `bin`, `lib` and `llvm` entries are
+  symlinks through `/etc/alternatives` into `/opt/rocm/core-10.2`; the ROCm
+  version file is `/opt/rocm/core-10.2/.info/version` (`10.2.0`);
+  `hipconfig --version` prints `7.17.26434-0000000`; `/opt/rocm/lib` holds
+  `libamdhip64.so.7.17.26434-0000000`, `libhiprtc.so.7.17.26434-0000000` and
+  `libamd_comgr.so`, with no `librocclr.so`; the HIP compiler is
+  `/opt/rocm/bin/hipcc`; the device libraries are in
+  `/opt/rocm/lib/llvm/amdgcn/bitcode`. VERIFIED (the image's inventory,
+  2026-12-17).
 - CUDA: build-essential (gcc — the base lacks it, and Rust build scripts and
   nvcc's host compilation need a C/C++ compiler), git, the toolchain. NVRTC
   and the toolkit come from the devel base; the CUDA driver library
