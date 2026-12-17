@@ -33,7 +33,7 @@ Source pages, all read 2026-12-16 unless noted:
 - [R3] `https://platform.openai.com/docs/guides/error-codes`
 - [R4] `https://en.wikipedia.org/wiki/SubRip` (read 2026-12-17)
 - [R5] `https://developer.mozilla.org/en-US/docs/Web/API/WebVTT_API` (read 2026-12-17)
-- [R6] Symphonia README, `https://raw.githubusercontent.com/pdeljanov/Symphonia/master/README.md` (read 2026-12-17)
+- [R6] Symphonia README at the v0.6.1 tag, `https://raw.githubusercontent.com/pdeljanov/Symphonia/v0.6.1/README.md` (read 2026-12-17)
 - [R7] crates.io registry API, `https://crates.io/api/v1/crates/<name>` (read 2026-12-17)
 
 ### Request
@@ -146,10 +146,12 @@ Dependencies, versions read from the crates.io registry API [R7] on
   `wav`, `flac`, `mp3`, `aac`, `isomp4`, `ogg`, `mkv`, `vorbis`, `pcm`
   features. All nine reference containers are demuxable; an Opus or HE-AAC
   payload fails decode and is answered 415 — a named deviation from the
-  reference's format list, which accepts those payloads. The README describes
-  master; that the 0.6.1 release carries the same table is ASSUMED and is
-  settled by the intake item's fixtures (a committed file per accepted
-  container that decodes, and an Opus file that answers 415).
+  reference's format list, which accepts those payloads. The table is
+  VERIFIED at the v0.6.1 tag [R6]: the tagged README carries the same format
+  and codec tables, and the crates.io 0.6.1 feature set carries every enabled
+  feature [R7]. The intake item's fixtures remain the behavioral proof (a
+  committed file per accepted container that decodes, and an Opus file that
+  answers 415).
 - `rubato` 5.1.1 — sinc resampling of decoded audio to the frontend's 16 kHz
   mono input; chosen over linear interpolation because resampling quality
   feeds straight into word error rate.
