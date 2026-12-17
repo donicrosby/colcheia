@@ -62,6 +62,16 @@
   another backend. A runtime the code has not been measured on is recorded
   as not measured, never excluded.
 
+## Images
+
+- An image the repository builds is a multi-stage build: its build stage
+  carries the toolchain, the sources and the build tree; its final stage
+  carries only what the run needs — the runtime userspace the binaries link
+  against, the non-root user, the binaries.
+- A toolchain, source tree, build directory or package cache never ships in a
+  final image.
+- Each image's size is recorded beside its base's size.
+
 ## Benchmarks
 
 - Benchmarks run on the local Strix Halo inside a ROCm container, started through
