@@ -33,7 +33,7 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
 
 ## 1. The CPU test image
 
-- [ ] 1.1 Write `docker/test-images/cpu.Dockerfile`: FROM the official Rust
+- [x] 1.1 Write `docker/test-images/cpu.Dockerfile`: FROM the official Rust
   image at the exact `rust-toolchain.toml` channel, pinned by registry digest;
   add git (the workspace's git-revision framework dependencies) and the
   toolchain file's components (rustfmt, clippy), each with its reason; the
