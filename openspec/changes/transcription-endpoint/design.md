@@ -6,9 +6,13 @@ The engine's long-form line (`long-form-transcription` capability) composes
 detection, windowing and windowed timestamped greedy decode into one call,
 `transcribe_long_form`, returning segments in recording time. It is proven on
 the committed fixtures and measured under the `rtf-measurement` capability;
-the recorded long-form ratio is 0.033080 on the 1191.75 s fixture
-(`crates/colcheia-whisper/results/rtf.md`, the 2026-12-14 session). Nothing in
-the workspace serves it over HTTP. The roadmap's OpenAI audio API row asks for
+the long-form line's recorded RTF is 0.037663 (median, candidate arm) on the
+24.85 s LibriSpeech clip — the 2026-12-14 re-measure in
+`crates/colcheia-whisper/results/rtf.md`, on gfx1151 under ROCm 7.2.0 with
+co-tenants live, interleaved with the faster-whisper baseline, autotune off.
+The committed voice fixtures are all single-window (24.85 s, 21.54 s, 6.0 s);
+the record carries no multi-window fixture, so cost beyond one window is
+extrapolated, not measured. Nothing in the workspace serves it over HTTP. The roadmap's OpenAI audio API row asks for
 `/v1/audio/transcriptions` with a streaming response so a client written for
 that API works unchanged.
 
@@ -202,8 +206,11 @@ and its reason.
 5. **Timeouts.** Upload: 60 s from first to last body byte. Queue wait: 30 s
    (§6). Inference: 600 s per request. Response write: 30 s. Reason: each
    phase gets a bound a client can rely on; the numbers sit far above the
-   recorded line's cost (a 30-minute recording composes in about a minute at
-   the recorded ratio) so a healthy request never trips them. The inference
+   recorded line's cost — at the re-measured RTF median 0.037663 (the
+   2026-12-14 session, 24.85 s single-window clip), 1800 s of audio projects
+   to about 68 s of composition if the per-second cost holds across windows,
+   an extrapolation from single-window fixtures rather than a long-form
+   measurement — so a healthy request never trips them. The inference
    deadline bounds the client's wait, not the device work: the composition is
    one synchronous call, so on deadline the request is answered 503 with
    `Retry-After` while the in-flight composition runs to completion and the
@@ -274,11 +281,13 @@ audio rides the same path as one window; there is no second served line.
 - **Latency each cadence implies.** Per-segment at window completion: first
   delta ≈ upload + decode/resample + detection + windowing + the first
   window's frontend, encoder, decode and restoration; later deltas follow at
-  roughly one window's cost. At the recorded long-form ratio 0.033080
-  (2026-12-14 session, 1191.75 s fixture) a 30 s window is about 1 s of device
-  work, so deltas flow about once a second after the first — ASSUMED as an
-  endpoint figure until the measurement item records the real first-byte
-  latency. Per-token streaming would need a hook inside the decode loop and
+  roughly one window's cost. At the re-measured RTF median 0.037663 (the
+  2026-12-14 session, 24.85 s single-window clip) a 30 s window projects to
+  about 1.1 s of device work, so deltas would flow about once a second after
+  the first — ASSUMED as an endpoint figure until the measurement item
+  records the real first-byte latency, and an extrapolation: the committed
+  fixtures are single-window, so per-window cost on long audio is not
+  measured. Per-token streaming would need a hook inside the decode loop and
   buys little for file transcription; it is a non-goal.
 
 ## 6. Measurement through the endpoint
