@@ -351,9 +351,9 @@ host.
 
 #### Scenario: The final stage carries no build tooling
 
-- **WHEN** a container from the final image runs with `--network none` the check
-  `for b in cargo rustc cc gcc g++ git pip3 cmake; do command -v "$b"; done`,
-  with `python3` added to the list for the CPU and ROCm test images
+- **WHEN** a container from the final image runs with `--network none` the
+  check `for b in cargo rustc cc gcc g++ git pip3 cmake; do command -v "$b";
+  done`, with `python3` added to the list for all three test images
 - **THEN** it prints nothing — the list covers what the build stage installs,
   and the benchmark final image's python3 is the baseline venv's interpreter, a
   runtime dependency, not a build tool; the same check on the pre-rework images

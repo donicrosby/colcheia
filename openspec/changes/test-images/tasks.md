@@ -108,9 +108,9 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   only, and the final stage is the matching official `-runtime-` variant of the
   chosen devel tag (for the pinned 13.5.1 devel base,
   `nvidia/cuda:13.5.1-runtime-ubuntu24.04`, tag listing read 2026-12-17),
-  carrying the runtime libraries and the compiled binaries; the toolchain check,
-  the size-beside-base record and the old-image removal gates hold as for the
-  other images.
+  carrying the runtime libraries and the compiled binaries; the toolchain check
+  with `python3` in the list, the size-beside-base record and the old-image
+  removal gates hold as for the other images.
 
 ## 4. The ROCm benchmark stage
 
