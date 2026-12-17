@@ -1,11 +1,18 @@
-# AMD ROCm test image for host-side builds and ROCm test runs.
-FROM rocm/dev-ubuntu-24.04:10.2.0-full@sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86 AS tests
+# syntax=docker/dockerfile:1
+#
+# AMD ROCm test image: a build stage on AMD's full development base compiles
+# the workspace's test binaries, and a slim final stage carries only the
+# runtime userspace those binaries load, the non-root user and the binaries.
+
+FROM rocm/dev-ubuntu-24.04:10.2.0-full@sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86 AS tests-build
 
 ARG RUST_TOOLCHAIN=1.98.1
 
 ENV ROCM_PATH=/opt/rocm \
     HIP_PATH=/opt/rocm \
+    HIP_PLATFORM=amd \
     LD_LIBRARY_PATH=/opt/rocm/lib \
+    CUBECL_HIP_SYS_HIP_VERSION_OVERRIDE=60850 \
     CARGO_HOME=/usr/local/cargo \
     RUSTUP_HOME=/usr/local/rustup \
     PATH=/opt/rocm/bin:/usr/local/cargo/bin:${PATH}
@@ -29,9 +36,163 @@ RUN apt-get update \
     && rm rustup-init
 
 # The base already reserves uid and gid 1000 for ubuntu; retain the identity.
+# The final stage starts from a base without one and creates its own.
 RUN usermod --login tester --home /home/tester --move-home ubuntu \
     && groupmod --new-name tester ubuntu \
     && chown -R 1000:1000 /usr/local/cargo
+
+# The build context is the repository's tracked tree (see this directory's
+# README): the build stage carries the sources and the build tree, and the
+# fetch and the compile run here with the network on.
+WORKDIR /repo
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates ./crates
+
+# Autotune stays off for the GPU tests. The workspace's test binaries land in
+# /opt/tests, one directory per crate, stripped: they are run, not debugged.
+RUN cargo fetch --locked \
+    && cargo test --workspace --no-run --locked --offline --no-default-features \
+        --message-format=json > /tmp/cargo-test-artifacts.json
+RUN python3 - <<'PY'
+import json
+import os
+import shutil
+import subprocess
+
+ARTIFACTS = "/tmp/cargo-test-artifacts.json"
+TESTS = "/opt/tests"
+
+executables = []
+with open(ARTIFACTS, encoding="utf-8") as artifacts:
+    for line in artifacts:
+        if not line.strip():
+            continue
+        message = json.loads(line)
+        if message.get("reason") != "compiler-artifact":
+            continue
+        if not message.get("profile", {}).get("test"):
+            continue
+        executable = message.get("executable")
+        if not executable:
+            continue
+        package = message["package_id"].split("#", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+        destination = os.path.join(TESTS, package, message["target"]["name"])
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        shutil.copy2(executable, destination)
+        subprocess.run(["strip", destination], check=True)
+        executables.append(destination)
+
+with open(os.path.join(TESTS, "manifest"), "w", encoding="utf-8") as manifest:
+    for executable in sorted(executables):
+        manifest.write(executable + "\n")
+print("test binaries:", len(executables))
+PY
+
+# The runtime subset: the ldd-resolved closure of every test binary, of the
+# HIP runtime and RTC libraries the binary loads by soname, and of the
+# hipconfig probe, plus the HIP headers, the compiler's device libraries and
+# its builtin headers, and the version file hipconfig reads. Paths are kept
+# as the loader asks for them: the kernel loader probes amdgcn/bitcode under
+# the ROCm path, and the compiler's own lookup reads the lib/llvm spelling.
+RUN python3 - <<'PY'
+import os
+import shutil
+import subprocess
+
+SUBSET = "/rocm-subset"
+SEEDS = ["/opt/rocm/lib/libamdhip64.so", "/opt/rocm/lib/libhiprtc.so", "/opt/rocm/bin/hipconfig"]
+with open("/opt/tests/manifest", encoding="utf-8") as manifest:
+    SEEDS.extend(line.strip() for line in manifest if line.strip())
+
+
+def dependencies(path):
+    result = subprocess.run(["ldd", path], capture_output=True, text=True, check=False)
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if "=>" in line:
+            target = line.split("=>", 1)[1].strip().split(" ")[0]
+        else:
+            target = line.split(" ")[0]
+        if target.startswith("/"):
+            yield target
+
+
+seen = set()
+queue = list(SEEDS)
+while queue:
+    current = queue.pop()
+    if current in seen:
+        continue
+    seen.add(current)
+    queue.extend(dependency for dependency in dependencies(current) if dependency not in seen)
+
+for path in sorted(seen):
+    if not path.startswith("/opt/rocm/"):
+        continue
+    destination = os.path.join(SUBSET, path.lstrip("/"))
+    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    shutil.copy2(os.path.realpath(path), destination)
+
+for tree in [
+    "/opt/rocm/include",
+    "/opt/rocm/amdgcn/bitcode",
+    "/opt/rocm/lib/llvm/amdgcn/bitcode",
+    "/opt/rocm/lib/llvm/lib/clang/24",
+    "/opt/rocm/share/hip",
+]:
+    destination = os.path.join(SUBSET, tree.lstrip("/"))
+    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    shutil.copytree(tree, destination, symlinks=False)
+print("staged", len(seen), "closure entries and 4 trees")
+PY
+
+# Runs every compiled test binary of one crate (or all of them). Arguments
+# after the crate name go to each binary's harness.
+RUN cat > /opt/tests/run <<'SH'
+#!/bin/sh
+set -u
+crate=${1:-}
+if [ $# -gt 0 ]; then shift; fi
+status=0
+while IFS= read -r binary; do
+    case "$crate" in
+    "" | all) ;;
+    *) case "$binary" in /opt/tests/"$crate"/*) ;; *) continue ;; esac ;;
+    esac
+    printf '\n== %s\n' "$binary"
+    "$binary" "$@" || status=1
+done < /opt/tests/manifest
+exit "$status"
+SH
+RUN chmod 0755 /opt/tests/run
+
+# The final stage: the smallest official base that provides the runtime
+# userspace. It carries the subset, the tester user and the binaries; the
+# toolchain, the sources, the build tree and the package caches stay behind.
+FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18 AS tests
+
+# HIP_PLATFORM=amd keeps the hipconfig probe quiet: it runs the HIP
+# compiler's version query and treats any stderr as a failure, and the image
+# carries no clang binary (the runtime compiler lives inside libhiprtc).
+ENV ROCM_PATH=/opt/rocm \
+    HIP_PATH=/opt/rocm \
+    HIP_PLATFORM=amd \
+    LD_LIBRARY_PATH=/opt/rocm/lib \
+    PATH=/opt/rocm/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+COPY --from=tests-build /rocm-subset/opt /opt
+COPY --from=tests-build /opt/tests /opt/tests
+
+# The base carries no ldconfig entry for /opt/rocm/lib; the loader resolves
+# the HIP runtime and RTC libraries by soname through this cache.
+RUN printf '%s\n' /opt/rocm/lib > /etc/ld.so.conf.d/rocm.conf && ldconfig
+
+# The base reserves uid and gid 1000 for ubuntu; rename the identity to the
+# run contract's tester and move its home, as the build stage does.
+RUN usermod --login tester --home /home/tester --move-home ubuntu \
+    && groupmod --new-name tester ubuntu \
+    && mkdir -p /repo \
+    && chown 1000:1000 /repo
 
 WORKDIR /repo
 USER tester
@@ -39,9 +200,9 @@ USER tester
 ENTRYPOINT []
 CMD ["bash"]
 
-# The benchmark stage: the benchmark arms' baseline stack on the test image.
-# Only a runtime whose benchmark is wired carries a bench stage.
-FROM tests AS bench
+# The benchmark stage: the benchmark arms' baseline stack on the test build
+# stage. Only a runtime whose benchmark is wired carries a bench stage.
+FROM tests-build AS bench
 
 USER root
 
