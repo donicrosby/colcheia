@@ -14,7 +14,8 @@ The two `voice-activity-detection` MODIFIED blocks are already re-based against
 the store as the detector-cost change's archive folded it; they cite the store's
 text, carry every scenario word for word, and their device re-measure proof lines
 carry the archived figures with no unbuilt marker. The accelerator feature is
-named `accel` as the rename leaves it; the interim test feature is `device-tests`.
+named `accel` as the rename leaves it; the interim test feature is removed by
+item 5.
 
 ## 1. The build-only gate and the shared selector crate — host + build-only container
 
@@ -77,15 +78,15 @@ named `accel` as the rename leaves it; the interim test feature is `device-tests
 
 ## 5. Remove the interim device-tests arrangement — host
 
-- [ ] Remove the test-only `device-tests` feature from
+- [x] Remove the interim test-only `device-tests` feature from
   `crates/colcheia-voice-activity/Cargo.toml` and the feature-cfg device pick
   from the fused parity test, replaced by the shared selector. No test target
   carries `required-features`. Clears the unbuilt marker of "The interim
-  device-tests arrangement is removed". Gate:
+  test-feature arrangement is removed". Gate:
   `! git grep -q -F 'device-tests' HEAD -- crates/colcheia-voice-activity/Cargo.toml`
   fails on `main` (the feature is present) and passes at the tip (removed);
-  `! git grep -q -F 'cfg(feature = "device-tests")' HEAD -- crates/colcheia-voice-activity/src/recurrent.rs`
-  fails on `main` (the cfg pick is present) and passes at the tip (removed).
+  `! git grep -q -F 'build with the accel feature to test a cube runtime' HEAD -- crates/colcheia-voice-activity/src/recurrent.rs`
+  fails on `main` (the pick's panic arm is present) and passes at the tip (removed).
 
 ## 6. The one-step test instructions and the boundary — host
 
