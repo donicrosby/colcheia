@@ -85,8 +85,8 @@ item 5.
   interim test arrangement is removed". Gate:
   `! git grep -q -F 'device-tests' HEAD -- crates/colcheia-voice-activity/Cargo.toml`
   fails on `main` (the feature is present) and passes at the tip (removed);
-  `! git grep -q -F 'cfg(feature = "device-tests")' HEAD -- crates/colcheia-voice-activity/src/recurrent.rs`
-  fails on `main` (the cfg pick is present) and passes at the tip (removed).
+  `! git grep -q -F 'build with the accel feature to test a cube runtime' HEAD -- crates/colcheia-voice-activity/src/recurrent.rs`
+  fails on `main` (the pick's panic arm is present) and passes at the tip (removed).
 
 ## 6. The one-step test instructions and the boundary — host
 
