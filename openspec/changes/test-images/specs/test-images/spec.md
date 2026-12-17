@@ -137,7 +137,7 @@ reason; the image carries no service leftovers, credentials or host paths.
 - **THEN** the scan reports none
 - Proved by: the scan lines beside the image IDs in
   `docker/test-images/README.md` — the CPU image
-  `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`,
+  `sha256:6ad56e8933b4ec416baaeb6889299145299f0112148e5a78973497f841760c97`,
   the ROCm image
   `sha256:50b7837c4afdf55d1cb3e7d9c0dfe794c57004fc89aafe0b1f280814be4c9641`
   and the benchmark image
