@@ -119,6 +119,41 @@ directory whose `bin`, `lib` and `llvm` entries are symlinks through
 `/opt/rocm/bin/hipcc`; the device libraries are in
 `/opt/rocm/lib/llvm/amdgcn/bitcode`.
 
+### Benchmark stage
+
+The `bench` target (`FROM tests AS bench`) carries the benchmark arms'
+baseline stack in a virtualenv at `/opt/bench-venv`: CTranslate2 built from
+its `v4.8.2` tag (commit `d44d2d0`) with the official HIP backend for gfx1151,
+torch `2.16.0+rocm10.2` from the official ROCm 10.2 wheel index,
+`faster-whisper` 1.2.1 and `numpy` 2.5.2.
+
+Build:
+
+    docker build --target bench -t colcheia-bench-rocm \
+        -f docker/test-images/rocm.Dockerfile docker/test-images/
+
+Built image:
+`sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`
+(66.1 GB; the torch wheel declares the ROCm SDK runtime wheels —
+`rocm[device-all,libraries]` — so the stage is close to the tests image's
+size again). Its base is the tests stage's,
+`rocm/dev-ubuntu-24.04:10.2.0-full@sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86`.
+
+The stack, read from the image with the network off (2026-12-17):
+
+    Bench stack: ctranslate2 4.8.2 (HIP), torch 2.16.0+rocm10.2 (HIP 7.17.26434), faster-whisper 1.2.1, numpy 2.5.2
+
+Added packages, each with its reason: `cmake`, because the base carries none
+and CTranslate2 is configured and installed from source; `python3-venv`,
+because the system Python is externally managed and the stack lives in a
+virtualenv; `pybind11==2.11.1` in the virtualenv, the tag's exact build pin
+for CTranslate2's Python extension; `setuptools` and `wheel` in the
+virtualenv, the PEP 517 build backend a Python 3.12 virtualenv does not carry.
+
+The CPU and CUDA Dockerfiles carry no bench stage: a benchmark stage is added
+to a runtime's Dockerfile when a benchmark on that runtime is wired, under the
+same later-stage rule.
+
 ## Running a suite
 
 The run contract has two steps. Dependencies are fetched first, with network

@@ -1,5 +1,5 @@
 # AMD ROCm test image for host-side builds and ROCm test runs.
-FROM rocm/dev-ubuntu-24.04:10.2.0-full@sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86
+FROM rocm/dev-ubuntu-24.04:10.2.0-full@sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86 AS tests
 
 ARG RUST_TOOLCHAIN=1.98.1
 
@@ -38,3 +38,52 @@ USER tester
 
 ENTRYPOINT []
 CMD ["bash"]
+
+# The benchmark stage: the benchmark arms' baseline stack on the test image.
+# Only a runtime whose benchmark is wired carries a bench stage.
+FROM tests AS bench
+
+USER root
+
+# python3-venv builds the stack's virtualenv — Ubuntu 24.04's system Python is
+# externally managed (PEP 668) — and cmake configures and installs
+# CTranslate2; the base carries neither.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cmake python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+# CTranslate2 is built from its tag with the official HIP backend for this
+# device's architecture: its Python package ships no HIP build. pybind11==2.11.1
+# is the tag's exact build pin; setuptools and wheel are the PEP 517 build
+# backend a Python 3.12 venv does not carry.
+RUN python3 -m venv /opt/bench-venv \
+    && /opt/bench-venv/bin/pip install --no-cache-dir \
+        pybind11==2.11.1 setuptools wheel numpy==2.5.2 \
+    && git clone --depth 1 --branch v4.8.2 --recurse-submodules \
+        --shallow-submodules https://github.com/OpenNMT/CTranslate2 \
+        /tmp/CTranslate2 \
+    && cmake -S /tmp/CTranslate2 -B /tmp/CTranslate2/build \
+        -DCMAKE_C_COMPILER=amdclang \
+        -DCMAKE_CXX_COMPILER=amdclang++ \
+        -DWITH_HIP=ON \
+        -DWITH_MKL=OFF \
+        -DWITH_DNNL=OFF \
+        -DOPENMP_RUNTIME=COMP \
+        -DBUILD_CLI=OFF \
+        -DBUILD_TESTS=OFF \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_HIP_ARCHITECTURES=gfx1151 \
+    && cmake --build /tmp/CTranslate2/build -j"$(nproc)" \
+    && cmake --install /tmp/CTranslate2/build \
+    && printf '%s\n' /usr/local/lib > /etc/ld.so.conf.d/ctranslate2.conf \
+    && ldconfig \
+    && CTRANSLATE2_ROOT=/usr/local /opt/bench-venv/bin/pip install \
+        --no-cache-dir --no-build-isolation /tmp/CTranslate2/python \
+    && /opt/bench-venv/bin/pip install --no-cache-dir \
+        --extra-index-url https://download.pytorch.org/whl/rocm10.2 \
+        torch==2.16.0+rocm10.2 \
+    && /opt/bench-venv/bin/pip install --no-cache-dir \
+        faster-whisper==1.2.1 \
+    && rm -rf /tmp/CTranslate2 /root/.cache/pip
+
+USER tester
