@@ -69,9 +69,11 @@ measurement item.
 ## 3. Audio intake: multipart, caps, decode, resample — host
 
 - [ ] Add `crates/colcheia-audio-server/src/intake.rs` and
-  `crates/colcheia-audio-server/tests/fixtures/` (the committed 11 s wav
-  fixture copied from the engine crate, one small file per accepted container
-  generated once with a pinned tool, and one Opus file). Intake enforces the
+  `crates/colcheia-audio-server/tests/fixtures/` (the engine crate's committed
+  golden voice fixtures copied in — the 24.85 s LibriSpeech clip (FLAC) and
+  the 21.54 s synthesized passage (WAV) — one small file per other accepted
+  container generated once with a pinned tool, and one Opus file). Intake
+  enforces the
   25 MiB body cap (413), exactly one `file` part, at most 32 non-file fields
   of at most 8 KiB each (400 over), decodes through symphonia, resamples to
   16 kHz mono through rubato, and refuses decoded audio over 1800 s (400).
@@ -139,16 +141,19 @@ measurement item.
   validation → the engine call behind a trait seam (so host tests can stub
   the inference) → encoding. The engine call runs on the single blocking
   worker; the seam is the admission item's stub point. Add the host test
-  `end_to_end_jfk_fixture_json`: the real engine on the host backend with the
-  committed 11 s fixture and its checkpoint, a multipart request, and the
-  json body's text equal to the fixture's expected transcript. Acceptance:
+  `end_to_end_librispeech_fixture_json`: the real engine on the host backend
+  with the committed 24.85 s LibriSpeech clip and its checkpoint, a multipart
+  request, and the json body's text agreeing with the fixture's committed
+  transcript at word level under the fixture's acceptance rule (the comparison
+  the conformance record's voice-fixture section proves the engine's decode
+  against). Acceptance:
   the test passes under plain `cargo test`; an unknown path answers 404; a
   missing file part answers 400. Clears the unbuilt-proof markers of the
   endpoint requirement's proofs.
   Gate:
   `git grep -n -F '/v1/audio/transcriptions' main -- crates/colcheia-audio-server`
   prints nothing today (exit 1), at the tip at least one line;
-  `cargo test -p colcheia-audio-server --test endpoint end_to_end_jfk_fixture_json`
+  `cargo test -p colcheia-audio-server --test endpoint end_to_end_librispeech_fixture_json`
   prints `test result: ok. 1 passed` at the tip (fails on `main`).
 
 ## 7. Streaming: segment deltas over SSE — host
@@ -231,8 +236,9 @@ measurement item.
 - [ ] Measure the served line under the `rtf-measurement` protocol and the
   archived long-form performance design's section 5 discipline: one session,
   the faster-whisper baseline arm and the endpoint arm interleaved on the same
-  GPU, the 11 s and 1191.75 s fixtures, both stream modes, ten warm-ups and
-  five repetitions per cell, min and median, the quiet-window predicate,
+  GPU, the committed 24.85 s LibriSpeech clip and the 21.54 s synthesized
+  passage (both single-window), both stream modes, ten warm-ups and five
+  repetitions per cell, min and median, the quiet-window predicate,
   co-tenant snapshots before and after each repetition, the memory watchdog
   as the entrypoint with its interval beside every peak, autotune off. The
   server runs in its arm's container bound to loopback inside it; the client
@@ -242,8 +248,11 @@ measurement item.
   `crates/colcheia-whisper/results/rtf.md`: per fixture and mode the engine
   composition line, first-byte and last-byte min/median, the endpoint
   overhead (last byte minus composition wall), the endpoint RTF, the
-  same-session baseline ratio, the streaming first-delta latency, the
-  co-tenant and watchdog evidence, and what remains to parity. Acceptance:
+  same-session baseline ratio, the streaming first-delta latency — on these
+  single-window fixtures the first delta is the only delta, so that figure is
+  the whole composition's latency, and the record states that multi-window
+  first-delta latency is not measured — the co-tenant and watchdog evidence,
+  and what remains to parity. Acceptance:
   the record carries every named figure with its conditions; the session's
   wall stays under the 5400 s cap. This item carries the device discipline
   and the fault rule; it is its own landing unit. Clears the unbuilt-proof

@@ -311,8 +311,9 @@ keeps its no-network flag, since loopback needs no external network. The
 client lives in the measurement host's own tooling beside the existing runner;
 nothing of it is committed to this repository.
 
-Fixtures: the committed 11 s single-window fixture and the 1191.75 s long-form
-fixture the records name. Both stream modes are measured on both fixtures.
+Fixtures: the committed voice fixtures the records name — the 24.85 s
+LibriSpeech clip and the 21.54 s synthesized passage, both single-window.
+Both stream modes are measured on both fixtures.
 Per request the client records request-to-first-byte and request-to-last-byte;
 the server's log line carries the composition wall (the interval around the
 engine call, host time — the call's last readback synchronizes the device, so
@@ -321,8 +322,11 @@ no extra barrier is needed). The record section in
 engine composition line, the endpoint's first-byte and last-byte min/median,
 the overhead (last byte minus composition wall), the endpoint RTF (last byte
 over audio seconds), the ratio against the same-session baseline, the
-streaming first-delta latency, the co-tenant and watchdog evidence, and what
-remains to parity. The item's cap is the measurement container's documented
+streaming first-delta latency — on these single-window fixtures the first
+delta is the only delta, so that figure is the whole composition's latency,
+and the record states that multi-window first-delta latency is not measured
+— the co-tenant and watchdog evidence, and what remains to parity. The
+item's cap is the measurement container's documented
 5400 s wall cap; it is its own stage, and its gate is the record's text.
 
 ## 7. Ordering, risks and discarded alternatives

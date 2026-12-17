@@ -20,14 +20,14 @@ field, and SHALL answer a minimal valid request with the `json` body
 `{"text": …}` carrying the composed transcript.
 
 #### Scenario: A minimal request is transcribed
-- **WHEN** a multipart request carries the committed 11 s wav fixture and the served model id
-- **THEN** the response is 200 with `Content-Type: application/json` and the body's `text` equals the fixture's expected transcript
-- Proved by: host test `end_to_end_jfk_fixture_json` in `crates/colcheia-audio-server/tests/endpoint.rs` (planned; not built)
+- **WHEN** a multipart request carries the committed 24.85 s LibriSpeech clip (FLAC) and the served model id
+- **THEN** the response is 200 with `Content-Type: application/json` and the body's `text` agrees with the fixture's committed transcript at word level under the fixture's acceptance rule
+- Proved by: host test `end_to_end_librispeech_fixture_json` in `crates/colcheia-audio-server/tests/endpoint.rs` (planned; not built)
 
 #### Scenario: An unknown path or a missing file part is refused
 - **WHEN** the request targets another path, or carries no `file` part
 - **THEN** the response is 404 for the unknown path and 400 `invalid_request_error` for the missing part, in the error envelope
-- Proved by: host test `end_to_end_jfk_fixture_json`'s refusal cases in `crates/colcheia-audio-server/tests/endpoint.rs` (planned; not built)
+- Proved by: host test `end_to_end_librispeech_fixture_json`'s refusal cases in `crates/colcheia-audio-server/tests/endpoint.rs` (planned; not built)
 
 ### Requirement: Request fields are validated against allow-lists
 
@@ -186,8 +186,8 @@ engine's composition line, with the same-session baseline ratio and what
 remains to parity.
 
 #### Scenario: The record carries the endpoint's own overhead
-- **WHEN** the measurement session runs both fixtures in both stream modes, interleaved with the faster-whisper baseline arm
-- **THEN** the dated section of `crates/colcheia-whisper/results/rtf.md` carries per fixture and mode the composition line, the first-byte and last-byte min/median after ten warm-ups and five repetitions, the overhead as last byte minus composition wall, the endpoint RTF as last byte over audio seconds, the same-session baseline ratio, the streaming first-delta latency, the co-tenant snapshots and the watchdog peaks with their interval, and what remains to parity
+- **WHEN** the measurement session runs the committed 24.85 s LibriSpeech clip and the 21.54 s synthesized passage (both single-window) in both stream modes, interleaved with the faster-whisper baseline arm
+- **THEN** the dated section of `crates/colcheia-whisper/results/rtf.md` carries per fixture and mode the composition line, the first-byte and last-byte min/median after ten warm-ups and five repetitions, the overhead as last byte minus composition wall, the endpoint RTF as last byte over audio seconds, the same-session baseline ratio, the streaming first-delta latency (on these single-window fixtures the first delta is the only delta, so that figure is the whole composition's latency, and the record states that multi-window first-delta latency is not measured), the co-tenant snapshots and the watchdog peaks with their interval, and what remains to parity
 - Proved by: the endpoint section of `crates/colcheia-whisper/results/rtf.md` (planned; not built)
 
 #### Scenario: The session keeps the device discipline
