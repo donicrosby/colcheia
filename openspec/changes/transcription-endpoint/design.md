@@ -107,11 +107,15 @@ for bad authentication, 404 with `error.code` `model_not_found`, 429
 statuses and codes, plus 413 for an over-cap body and 415 for an undecodable
 codec (standard HTTP statuses for the two upload failures the reference's
 25 MB limit and format list imply). The body is
-`{"error":{"message":…,"type":…,"param":…,"code":…}}`: the field names are
-VERIFIED [R3]; the nesting under a single `error` key is ASSUMED (the SDK
-error shape; the reference's error-schema page was not reachable as a distinct
-page at read time) and is confirmed against the reference schema during the
-validation item.
+`{"error":{"message":…,"type":…,"param":…,"code":…}}`: the nesting under a
+single `error` key and the fields `type`, `param` and `code` are VERIFIED
+[R3] — the page names `error.param`, `error.type` and `error.code` throughout
+(its 400 section returns an `invalid_request_error` with `error.param` set,
+its 404 row names `error.code` `model_not_found`). The `message` field name is
+the SDK error shape: the page describes a returned message without spelling
+the field name, and the error-schema page was not reachable as a distinct
+page at read time, so the full field set is confirmed against the schema
+during the validation item.
 
 ## 3. What serves it
 

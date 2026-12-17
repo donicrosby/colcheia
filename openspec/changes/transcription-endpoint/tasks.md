@@ -102,8 +102,10 @@ measurement item.
   include, chunking_strategy, diarization fields, word granularity, any other
   language or temperature → 400; unknown fields ignored), and the error
   envelope `{"error":{"message","type","param","code"}}` with the statuses of
-  the design §2. Confirm the envelope's nesting against the reference error
-  schema and record the confirmation in the module doc. Add the table-driven
+  the design §2. Record the cited envelope shape in the module doc; the
+  nesting is verified against the error-codes page, and the schema page, if
+  reachable at build time, is read for the full field set, not the nesting.
+  Add the table-driven
   host test `unsupported_field_is_400` (one row per rejected field, asserting
   status, type and param) and `unknown_model_is_404`. Acceptance: both pass;
   no validated value is ever used as a path. Clears the unbuilt-proof markers
