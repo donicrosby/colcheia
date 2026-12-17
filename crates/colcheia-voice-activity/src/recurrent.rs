@@ -600,8 +600,7 @@ mod fused {
 
 #[cfg(test)]
 mod tests {
-    //! Device tests run on ROCm, the runtime `device-tests` enables
-    //! (`burn/rocm`); CUDA, Metal, wgpu, and CPU are not measured.
+    //! The parity test selects its runtime through `COLCHEIA_BACKEND`.
 
     use super::forward;
     use super::{fused_or_portable, FusedStepFailure};
@@ -609,6 +608,7 @@ mod tests {
     use burn::nn::Initializer;
     use burn::nn::LstmConfig;
     use burn::tensor::{DType, Device, Tensor, TensorData};
+    use colcheia_test_backends::{report, Backend};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
@@ -816,16 +816,19 @@ mod tests {
         lstm: &burn::nn::Lstm,
         input: &Tensor<3>,
         state: Option<&burn::nn::LstmState<2>>,
+        backend: Backend,
     ) -> (Tensor<3>, burn::nn::LstmState<2>) {
-        #[cfg(feature = "device-tests")]
-        {
-            super::fused::forward(lstm, input, state)
-                .expect("F32 tensors on the device runtime must take the fused step")
-        }
-        #[cfg(not(feature = "device-tests"))]
-        {
-            super::forward(lstm, input.clone(), state.cloned())
-                .expect("the portable recurrent step succeeds")
+        match backend {
+            Backend::Cpu => super::forward(lstm, input.clone(), state.cloned())
+                .expect("the portable recurrent step succeeds"),
+            #[cfg(feature = "accel")]
+            Backend::Hip | Backend::Cuda => super::fused::forward(lstm, input, state)
+                .expect("F32 tensors on a cube runtime must take the fused step"),
+            #[cfg(not(feature = "accel"))]
+            Backend::Hip | Backend::Cuda => {
+                let _ = (lstm, input, state);
+                panic!("build with the accel feature to test a cube runtime")
+            }
         }
     }
 
@@ -885,10 +888,8 @@ mod tests {
 
     #[test]
     fn the_fused_cell_matches_burn_s_step_within_bound() {
-        #[cfg(feature = "device-tests")]
-        let device = Device::rocm(0);
-        #[cfg(not(feature = "device-tests"))]
-        let device = Device::flex();
+        let backend = report("the_fused_cell_matches_burn_s_step_within_bound");
+        let device = backend.device();
 
         let mut executed = 0usize;
         for (file, label, variable) in [
@@ -947,7 +948,7 @@ mod tests {
                 let (step_output, step_state) =
                     super::forward_per_step(&lstm, input.clone(), state.clone());
                 let (candidate_output, candidate_state) =
-                    run_candidate(&lstm, &input, state.as_ref());
+                    run_candidate(&lstm, &input, state.as_ref(), backend);
                 if let (Some(s), Some((before_cell, before_hidden))) =
                     (state.as_ref(), state_before)
                 {

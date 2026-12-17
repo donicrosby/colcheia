@@ -123,13 +123,13 @@ than silently falling back to the portable expression.
 
 - **WHEN** the parity test runs with the variable naming a cube runtime that is present
 - **THEN** the fused cell's output matches the reference step within the stated bound on that runtime, and the candidate took the fused path
-- Proved by: the fused parity test takes its device from the shared selector (`crates/colcheia-voice-activity/src/recurrent.rs`, `the_fused_cell_matches_burn_s_step_within_bound`) (planned; not built)
+- Proved by: the fused parity test takes its device from the shared selector (`crates/colcheia-voice-activity/src/recurrent.rs`, `the_fused_cell_matches_burn_s_step_within_bound`)
 
 #### Scenario: Running the suite on each runtime proves parity on each
 
 - **WHEN** the suite is run once per runtime by setting the variable each time
 - **THEN** parity is proven on each of those runtimes by the same oracle
-- Proved by: the parity test runs on the selected runtime, so one run per runtime covers the set (planned; not built)
+- Proved by: the parity test runs on the selected runtime, so one run per runtime covers the set
 
 ### Requirement: The golden suite runs on the selected runtime with its oracle unchanged
 
