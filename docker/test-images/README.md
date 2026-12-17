@@ -119,6 +119,77 @@ directory whose `bin`, `lib` and `llvm` entries are symlinks through
 `/opt/rocm/bin/hipcc`; the device libraries are in
 `/opt/rocm/lib/llvm/amdgcn/bitcode`.
 
+### Benchmark stage
+
+The `bench` target (`FROM tests AS bench`) carries the benchmark arms'
+baseline stack in a virtualenv at `/opt/bench-venv`: CTranslate2 built from
+its `v4.8.2` tag (commit `d44d2d0`) with the official HIP backend for gfx1151,
+torch `2.16.0+rocm10.2` from the official ROCm 10.2 wheel index,
+`faster-whisper` 1.2.1 and `numpy` 2.5.2.
+
+Build:
+
+    docker build --target bench -t colcheia-bench-rocm \
+        -f docker/test-images/rocm.Dockerfile docker/test-images/
+
+Built image:
+`sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`
+(66.1 GB; the torch wheel declares the ROCm SDK runtime wheels —
+`rocm[device-all,libraries]` — so the stage is close to the tests image's
+size again). Its base is the tests stage's,
+`rocm/dev-ubuntu-24.04:10.2.0-full@sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86`.
+
+Scan of the added layers — the publication rules' form list (sha256
+`ec0ac78ec0f9b90f6ab9e489fed2317efcc6600a956668af2bd45a5b156eda1d`) over the
+stage's own files (this Dockerfile, this README and the record), the
+credential-marker, host-path, service-leftover and tracking-identifier
+patterns over the stage's added paths (`/opt/bench-venv`, `/usr/local`, `/etc`
+and the added apt payload), and credential-marker candidates in binary
+payloads judged by context, in a container with no network. Own files: none
+found. Added paths: none under the credential, host-path, service-leftover or
+tracking-identifier patterns. Stock third-party forms, class-exempt and
+listed by file and pattern with their contexts:
+
+- `huggingface_hub`'s `cli/models.py`, `cli/datasets.py`, `cli/spaces.py`,
+  `repocard.py` and `repocard_data.py` — the two phrases `the … card` and
+  `this … card`, in their model-card sense in documentation and command help.
+- `torch`'s `_inductor/config.py` and `_inductor/analysis/device_info.py` —
+  the same phrases, GPU-card sense.
+- `torch`'s bundled `share/cmake/Caffe2/Modules_CUDA_fix/upstream/FindCUDA.cmake`
+  and the added apt payload's `cmake-3.28/Modules/FindCUDA.cmake` — the same
+  phrases, GPU-card sense.
+- `_rocm_sdk_core`'s `bin/rocm-smi`, `libexec/rocm_smi/rocm_smi.py` and
+  `libexec/amdsmi_cli/amdsmi_rocm_smi_compat.py` — the same phrases, GPU-card
+  sense.
+- `_rocm_sdk_libraries/share/miopen/db/gfx942_ConvHipImplicitGemmGroupFwdXdlops_kernel_config_encoder.tn.model`
+  — an `AKIA` prefix followed by sixteen `A` characters, twice, inside a
+  base64 tuning blob.
+- `av.libs/libunistring-b7e520e1.so.5.2.2` — an `AKIA` prefix followed by
+  sixteen mixed-case letters inside a concatenated dictionary word list, with
+  no digits.
+- `av.libs/libgnutls-516e24db.so.30.43.0` — twelve PEM private-key markers of
+  the stock wheel's RSA, EC and DSA test material, beside its cipher and
+  object identifier name tables.
+- `onnxruntime/capi/libonnxruntime.so.1.32.0` and
+  `onnxruntime/capi/onnxruntime_pybind11_state.cpython-312-x86_64-linux-gnu.so`
+  — PEM private-key markers and an encrypted test vector in the stock wheel,
+  beside its PEM and cipher name tables.
+
+The stack, read from the image with the network off (2026-12-17):
+
+    Bench stack: ctranslate2 4.8.2 (HIP), torch 2.16.0+rocm10.2 (HIP 7.17.26434), faster-whisper 1.2.1, numpy 2.5.2
+
+Added packages, each with its reason: `cmake`, because the base carries none
+and CTranslate2 is configured and installed from source; `python3-venv`,
+because the system Python is externally managed and the stack lives in a
+virtualenv; `pybind11==2.11.1` in the virtualenv, the tag's exact build pin
+for CTranslate2's Python extension; `setuptools` and `wheel` in the
+virtualenv, the PEP 517 build backend a Python 3.12 virtualenv does not carry.
+
+The CPU and CUDA Dockerfiles carry no bench stage: a benchmark stage is added
+to a runtime's Dockerfile when a benchmark on that runtime is wired, under the
+same later-stage rule.
+
 ## Running a suite
 
 The run contract has two steps. Dependencies are fetched first, with network

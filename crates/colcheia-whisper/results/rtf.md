@@ -3466,3 +3466,23 @@ registry digest, and run without a network at test time.
   1000 — image
   `sha256:50b7837c4afdf55d1cb3e7d9c0dfe794c57004fc89aafe0b1f280814be4c9641`,
   read 2026-12-17 with no device and no network.
+- `Benchmark stage:` the ROCm image's `bench` target carries the benchmark
+  arms' baseline stack in `/opt/bench-venv` — CTranslate2 built from tag
+  `v4.8.2` (commit `d44d2d0`) with the official HIP backend for `gfx1151`,
+  torch `2.16.0+rocm10.2`, faster-whisper 1.2.1 and numpy 2.5.2 — over the
+  tests stage's base
+  `sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86`
+  (`docker build --target bench -f docker/test-images/rocm.Dockerfile -t
+  colcheia-bench-rocm docker/test-images/`, built 2026-12-17 with no device;
+  image
+  `sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`,
+  66.1 GB). Read from the image with no device and no network:
+
+      Bench stack: ctranslate2 4.8.2 (HIP), torch 2.16.0+rocm10.2 (HIP 7.17.26434), faster-whisper 1.2.1, numpy 2.5.2
+
+  Scan of the added layers — the publication rules' form list over the
+  stage's own files, the credential-marker, host-path, service-leftover and
+  tracking-identifier patterns over its added paths, and credential-marker
+  candidates in binary payloads judged by context, in a container with no
+  network: no finding beyond the class-exempt stock third-party forms listed
+  beside the image ID in `docker/test-images/README.md`.

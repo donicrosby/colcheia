@@ -115,7 +115,7 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
 
 ## 4. The ROCm benchmark stage
 
-- [ ] 4.1 Add the `bench` target to `docker/test-images/rocm.Dockerfile`
+- [x] 4.1 Add the `bench` target to `docker/test-images/rocm.Dockerfile`
   (`FROM tests AS bench`): the venv at `/opt/bench-venv`; CTranslate2 built
   from source at the design's pinned tag with the HIP backend for gfx1151
   (the design's flags, the base's HIP compiler), cmake and the tag's exact
@@ -133,6 +133,7 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   Files: `docker/test-images/rocm.Dockerfile`, `docker/test-images/README.md`,
   `crates/colcheia-whisper/results/rtf.md`.
   Gate: `grep -q 'FROM tests AS bench' docker/test-images/rocm.Dockerfile && awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -q 'Bench stack:'`
+  Scan gate: the image's added layers are scanned network-less (`docker run --rm --network none --entrypoint sh colcheia-bench-rocm -c 'grep -rIl -E "PRIVATE KEY" /opt/bench-venv /usr/local /etc; test $? -eq 1'` is the credential-marker anchor) under the publication rules' three-rule scope — the full form list over the stage's own files (the Dockerfile, the README and the record), the credential-marker, host-path, service-leftover and tracking-identifier patterns over its added paths with dependencies included, and binary payloads judged by context with the context recorded, the literal form list staying with the publication tooling outside the repository; stock third-party forms inside dependency payloads are class-exempt and listed, never repaired — and the scan reports nothing else, its line beside the image ID in the README.
 
 ## 5. The crate README's GPU invocation moves to the dedicated image
 
