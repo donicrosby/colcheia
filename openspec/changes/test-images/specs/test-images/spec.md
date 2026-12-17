@@ -88,27 +88,29 @@ cited; the CPU base is the official Rust image at the exact channel
 
 ### Requirement: The image carries the pinned toolchain and the runtime's compilation libraries
 
-Every image SHALL carry the Rust toolchain at the `rust-toolchain.toml` pin
-with the file's components, and the runtime libraries the kernels' run-time
-compilation needs: the HIP runtime and HIP RTC for ROCm, NVRTC for CUDA with
-the CUDA driver library resolved at run time. Every package the image adds
-SHALL name its reason; the image carries no service leftovers, credentials or
-host paths.
+The build stage SHALL carry the Rust toolchain at the `rust-toolchain.toml`
+pin with the file's components; the final stage SHALL carry the runtime
+libraries the kernels' run-time compilation needs — the HIP runtime and HIP
+RTC for ROCm, NVRTC for CUDA with the CUDA driver library resolved at run
+time — but not the toolchain. Every package the image adds SHALL name its
+reason; the image carries no service leftovers, credentials or host paths.
 
 #### Scenario: The ROCm compilation stack is present
 
 - **WHEN** the built ROCm image is inventoried on the host
-- **THEN** the HIP runtime library, the HIP RTC library, the code-object
-  manager and device libraries, the HIP compiler and the ROCm version file
-  are listed at their paths, and the toolchain reports the pinned channel
+- **THEN** the build stage carries the HIP compiler and the toolchain at the
+  pinned channel, and the final stage carries the HIP runtime library, the HIP
+  RTC library, the code-object manager and device libraries and the ROCm
+  version file, listed at their paths
 - Proved by: the inventory lines in `docker/test-images/README.md` (the ROCm
   image's, built 2026-12-17; the CPU and CUDA images' follow).
 
 #### Scenario: The CUDA compilation stack is present and the driver is not
 
 - **WHEN** the built CUDA image is inventoried on the host
-- **THEN** NVRTC and the toolkit are listed, and the CUDA driver library is
-  absent from the image — it is the host driver's, injected at run time
+- **THEN** the final stage carries NVRTC and the toolkit, and the CUDA driver
+  library is absent from every stage — it is the host driver's, injected at run
+  time
 - Proved by: the inventory lines in `docker/test-images/README.md`
   (planned; not built)
 
@@ -328,3 +330,50 @@ it ran on.
   `crates/colcheia-whisper/results/rtf.md` (the `CPU offline suite:` line on
   image `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`,
   exit 0, 2026-12-17)
+
+### Requirement: Images are minimal
+Every test and benchmark image SHALL be a multi-stage build whose final stage
+carries only what the run needs — never the toolchain, the sources, the build
+directory or package caches. Each image's size SHALL be recorded beside its
+base's size, and a smaller rebuild SHALL remove the image it replaces from the
+host.
+
+#### Scenario: Every image is a multi-stage build
+
+- **WHEN** an image's Dockerfile is read
+- **THEN** it declares a build stage on the full development base that carries
+  the toolchain and a final stage on a smaller official base cited at a tag and
+  pinned by digest, and the development base is never the final stage
+- Proved by: (planned; not built) the reworked Dockerfiles under
+  `docker/test-images/`, each read for its stage split.
+
+#### Scenario: The final stage carries no build tooling
+
+- **WHEN** a container from the final image runs with `--network none` the check
+  `for b in cargo rustc cc gcc g++ git pip3 cmake; do command -v "$b"; done`,
+  with `python3` added to the list for the CPU and ROCm test images
+- **THEN** it prints nothing — the list covers what the build stage installs,
+  and the benchmark final image's python3 is the baseline venv's interpreter, a
+  runtime dependency, not a build tool; the same check on the pre-rework images
+  prints paths (measured 2026-12-17: cargo, rustc, cc, gcc, g++, git, pip3,
+  python3 on the ROCm test image, cmake additionally on the benchmark image,
+  cargo, rustc, cc, gcc, g++, git on the CPU image), and the check is a loop
+  because dash's multi-argument `command -v` reports only its first operand
+- Proved by: (planned; not built) each rework's toolchain-check output, saved
+  with its record.
+
+#### Scenario: Sizes are recorded beside their bases
+
+- **WHEN** an image is built or rebuilt
+- **THEN** its size is recorded beside its base's size in the change's measured
+  records, in bytes, with the date and the host measured on
+- Proved by: (planned; not built) the reworks' record lines in the
+  `Dedicated test images` record section of
+  `crates/colcheia-whisper/results/rtf.md` and the image README.
+
+#### Scenario: A replaced image is removed from the host
+
+- **WHEN** a smaller rebuild replaces an image
+- **THEN** the previous image is removed from the host and the removal is
+  recorded beside the new size
+- Proved by: (planned; not built) each rework's removal record.
