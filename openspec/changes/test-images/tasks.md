@@ -209,7 +209,7 @@ record lines; the landed record lines keep theirs. Clears the markers of:
 Images are minimal (all four scenarios) and the toolchain requirement's
 stage split.
 
-- [ ] 8.1 Rework the ROCm test image (the `tests` target of
+- [x] 8.1 Rework the ROCm test image (the `tests` target of
   `docker/test-images/rocm.Dockerfile`) as a multi-stage build: the build stage
   on `rocm/dev-ubuntu-24.04:10.2.0-full` carries the toolchain and compiles the
   test binaries; the final stage on `ubuntu:24.04` carries the ROCm userspace

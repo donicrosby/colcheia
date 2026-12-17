@@ -104,7 +104,8 @@ reason; the image carries no service leftovers, credentials or host paths.
   version file, listed at their paths
 - Proved by: the inventory lines in `docker/test-images/README.md` (the ROCm
   image's, built 2026-12-17; the CPU and CUDA images' follow); the build/final
-  stage split (planned; not built).
+  stage split, recorded in the `ROCm test image (multi-stage rebuild):` line
+  of the `Dedicated test images` record (2026-12-17).
 
 #### Scenario: The CUDA compilation stack is present and the driver is not
 
@@ -351,8 +352,10 @@ host.
 - **THEN** it declares a build stage on the full development base that carries
   the toolchain and a final stage on a smaller official base cited at a tag and
   pinned by digest, and the development base is never the final stage
-- Proved by: (planned; not built) the reworked Dockerfiles under
-  `docker/test-images/`, each read for its stage split.
+- Proved by: the reworked Dockerfiles under
+  `docker/test-images/`, each read for its stage split — the first is the
+  ROCm test image's, in the `ROCm test image (multi-stage rebuild):` line of
+  the `Dedicated test images` record (2026-12-17).
 
 #### Scenario: The final stage carries no build tooling
 
@@ -366,21 +369,26 @@ host.
   python3 on the ROCm test image, cmake additionally on the benchmark image,
   cargo, rustc, cc, gcc, g++, git on the CPU image), and the check is a loop
   because dash's multi-argument `command -v` reports only its first operand
-- Proved by: (planned; not built) each rework's toolchain-check output, saved
-  with its record.
+- Proved by: each rework's toolchain-check output, saved with its record — the
+  first is the ROCm test image's, in its `ROCm test image (multi-stage
+  rebuild):` line (2026-12-17).
 
 #### Scenario: Sizes are recorded beside their bases
 
 - **WHEN** an image is built or rebuilt
 - **THEN** its size is recorded beside its base's size in the change's measured
   records, in bytes, with the date and the host measured on
-- Proved by: (planned; not built) the reworks' record lines in the
+- Proved by: the reworks' record lines in the
   `Dedicated test images` record section of
-  `crates/colcheia-whisper/results/rtf.md` and the image README.
+  `crates/colcheia-whisper/results/rtf.md` and the image README — the first is
+  the ROCm test image's `ROCm test image (multi-stage rebuild):` line
+  (2026-12-17), which records its size beside its base's.
 
 #### Scenario: A replaced image is removed from the host
 
 - **WHEN** a smaller rebuild replaces an image
 - **THEN** the previous image is removed from the host and the removal is
   recorded beside the new size
-- Proved by: (planned; not built) each rework's removal record.
+- Proved by: each rework's removal record — the first is the ROCm test
+  image's, in its `ROCm test image (multi-stage rebuild):` line (2026-12-17),
+  which records the previous image's ID and size beside the new one.
