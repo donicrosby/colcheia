@@ -1,4 +1,5 @@
-//! The detector on a device configured to F16 before anything else.
+//! The detector on the selected runtime's device, configured to F16 before
+//! anything else.
 //!
 //! This file is one test binary of its own because the device's default float
 //! dtype locks process-wide: the device is configured to F16 before the first
@@ -13,7 +14,8 @@ mod support;
 
 use std::path::PathBuf;
 
-use burn::tensor::{Device, FloatDType};
+use burn::tensor::FloatDType;
+use colcheia_test_backends::report;
 use support::{
     array_path, detector, provenance, read_f32, read_oracle, read_waveform, sha256_hex, write_f32,
     Agreement, INPUTS, ORACLES,
@@ -21,6 +23,16 @@ use support::{
 
 #[test]
 fn the_detector_is_the_same_on_a_device_configured_for_f16() {
+    let backend = report("the_detector_is_the_same_on_a_device_configured_for_f16");
+    // The device is configured before the first tensor of this process exists.
+    let mut device = backend.device();
+    device
+        .configure(FloatDType::F16)
+        .expect("configure the selected runtime's device to F16");
+    println!(
+        "the_detector_is_the_same_on_a_device_configured_for_f16: settings {:?}",
+        device.settings()
+    );
     let Some(golden) = std::env::var_os("VOICE_ACTIVITY_GOLDEN_DIR").map(PathBuf::from) else {
         println!(
             "skipping the_detector_is_the_same_on_a_device_configured_for_f16: set VOICE_ACTIVITY_GOLDEN_DIR to the crate's golden directory"
@@ -48,16 +60,6 @@ fn the_detector_is_the_same_on_a_device_configured_for_f16() {
         return;
     };
 
-    // The device is configured before the first tensor of this process exists.
-    let mut device = Device::flex();
-    device
-        .configure(FloatDType::F16)
-        .expect("configure the host device to F16");
-    println!(
-        "the_detector_is_the_same_on_a_device_configured_for_f16: settings {:?}",
-        device.settings()
-    );
-
     let document = provenance(&golden);
     let samples: Vec<(&str, Vec<f32>)> = INPUTS
         .iter()
@@ -81,7 +83,8 @@ fn the_detector_is_the_same_on_a_device_configured_for_f16() {
                 oracle.label, agreement.frames, agreement.max_abs_diff, agreement.at_frame
             );
 
-            let default_path = array_path(&directory, "default", oracle.label, name);
+            let default_path =
+                array_path(&directory, backend.name(), "default", oracle.label, name);
             let default = read_f32(&default_path);
             assert_eq!(
                 probabilities.len(),
@@ -105,7 +108,7 @@ fn the_detector_is_the_same_on_a_device_configured_for_f16() {
                 .iter()
                 .flat_map(|value| value.to_le_bytes())
                 .collect();
-            let f16_path = array_path(&directory, "f16", oracle.label, name);
+            let f16_path = array_path(&directory, backend.name(), "f16", oracle.label, name);
             write_f32(&f16_path, &probabilities);
             println!(
                 "the_detector_is_the_same_on_a_device_configured_for_f16 / {} / {name}: default sha256 {}, f16 sha256 {}, bit for bit equal, wrote {}",

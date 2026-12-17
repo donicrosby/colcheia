@@ -200,9 +200,19 @@ pub fn read_f32(path: &Path) -> Vec<f32> {
     read_f32_file(path)
 }
 
-/// The path a probability array is written under.
-pub fn array_path(directory: &Path, prefix: &str, oracle: &str, name: &str) -> PathBuf {
-    directory.join(format!("{prefix}_{oracle}_{name}.f32"))
+/// The path a probability array is written under, tagged by the runtime that
+/// produced it.
+///
+/// The runtime's name leads the file name, so a directory shared by runs on
+/// different runtimes never hands one runtime's array back as another's.
+pub fn array_path(
+    directory: &Path,
+    runtime: &str,
+    prefix: &str,
+    oracle: &str,
+    name: &str,
+) -> PathBuf {
+    directory.join(format!("{runtime}_{prefix}_{oracle}_{name}.f32"))
 }
 
 /// SHA-256 of the message, as FIPS 180-4 states it.
