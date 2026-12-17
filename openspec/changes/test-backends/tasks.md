@@ -2,177 +2,136 @@
 
 Each item is one independently verifiable stage, ending in a `Gate:` that is a
 host command failing on `main` today and passing once the item is built (run it
-at your tip with `HEAD` in `main`'s place), or, for a record item, the text the
+at your tip with `HEAD` in `main`' place), or, for a record item, the text the
 record must carry. No number is a gate; a device run is never a gate (a device
 item's gate is its record's text). Every item clears the unbuilt-proof markers
 of the proofs it builds, in its own commit — the parenthesized phrase the
-deltas' proof lines carry; the close-out sweeps for it. Test-existence gates
-use `cargo test … -- --list`, which builds and lists the tests without running
-them, so no gate touches the device.
+deltas' proof lines carry; the close-out sweeps for it. A test-existence gate,
+where used, is `cargo test … -- --list`, which builds and lists the tests without
+running them, so no gate touches the device.
 
-This change lands ACTIVE only after the detector-cost change is archived; item
-1 runs after that archive and before this change's own landing. The accelerator
-feature is named `accel` below as the rename leaves it; if the landed contract
-spells the interim test feature differently, item 5 removes what actually
-landed.
+The two `voice-activity-detection` MODIFIED blocks are already re-based against
+the store as the detector-cost change's archive folded it; they cite the store's
+text, carry every scenario word for word, and their device re-measure proof lines
+carry the archived figures with no unbuilt marker. The accelerator feature is
+named `accel` as the rename leaves it; the interim test feature is `device-tests`.
 
-## 1. Rebase the provisional deltas onto the folded store — store
+## 1. The build-only gate and the shared selector crate — host + build-only container
 
-- [ ] Regenerate the two MODIFIED blocks in
-  `openspec/changes/test-backends/specs/voice-activity-detection/spec.md` from
-  the folded `voice-activity-detection` spec (the store after the detector-cost
-  change's archive), keeping only the intended proof-line changes — the
-  per-runtime test names — and carrying every scenario word for word, with
-  one named exception: the recurrence proof line's pointer into the
-  detector-cost task list is dropped, its parenthetical gate content kept
-  word for word — a main spec carries no pointer into a task list the earlier
-  archive moves (decision 8). The blocks as authored carry the detector-cost
-  delta's wording and its unbuilt
-  markers; the folded store is the truth, and the earlier archive has cleared
-  those markers and re-pointed its proof lines. Validate `--strict`. Clears the
-  unbuilt markers the as-authored MODIFIED blocks copied from the detector-cost
-  delta. Gate:
-  `git grep -n -F 'the_fused_cell_matches_burn_s_step_within_bound_cpu' main -- openspec/changes/test-backends/specs/voice-activity-detection/spec.md`
-  prints nothing today (exit 1; the path is absent on `main`), at the tip at
-  least one line;
-  `git grep -n -F '(planned; not built)' HEAD -- openspec/changes/test-backends/specs/voice-activity-detection/spec.md`
-  prints nothing at the tip (it prints lines before the rebase, because the
-  as-authored blocks carry the earlier change's markers);
-  `bash scripts/openspec-validate.sh` prints `openspec: OK`.
-
-## 2. The shared crate, the declared runtimes, and the framing test per backend — host
-
-- [ ] Create `crates/colcheia-test-backends` (a workspace member): the
-  `runtime_tests!` macro that stamps one test per compiled-in runtime, each
-  named `<body>_<runtime>` (the portable host backend always; the cube runtimes
-  under their forwarding features), and the runner that attempts a compiled-in
-  accelerator runtime, probes presence through the cube runtime enumeration
-  before any tensor is created, reports `skipped: <runtime> device absent` per
-  test when the device is absent, and fails instead when
-  `COLCHEIA_REQUIRE_ACCELERATOR=1`. The crate names no model and depends on no
-  model crate. In `crates/colcheia-voice-activity/Cargo.toml` declare the
-  runtime features forwarding to the pinned framework's runtimes
-  (`runtime-cpu = ["burn/cpu", "burn/cubecl"]`, `runtime-rocm = ["burn/rocm",
-  "burn/cubecl"]`, and the rest of the catalog the pin declares), and the
-  dev-dependency on the crate itself (`default-features = false`) enabling the
-  accelerator feature plus the declared runtimes, stated beside that line as
-  "the runtimes the tests run on"; dev-depend on `colcheia-test-backends`.
-  Migrate the framing body in
-  `crates/colcheia-voice-activity/tests/batched_encoder_framing.rs` to the
-  macro. Clears the unbuilt markers of "Test targets build and run under plain
-  cargo test", "One test per compiled-in runtime, the runtime in the test
-  name", "A compiled-in accelerator runtime is attempted, never silently not
-  run", and the framing scenario of "Parity is proven on every compiled-in
-  runtime by the same oracle". Gate:
-  `git grep -n -F 'the runtimes the tests run on' main -- crates/colcheia-voice-activity/Cargo.toml`
-  prints nothing today, at the tip at least one line;
+- [ ] Create `crates/colcheia-test-backends` (a workspace member): the selector
+  that reads `COLCHEIA_BACKEND` once, resolves unset/empty to the CPU runtime,
+  accepts the runtime names the build compiles (`cpu`, `hip`, `cuda`, where
+  `hip` maps to the framework's ROCm/HIP device constructor), and fails loudly
+  in the three cases — an unknown value with one message listing the known
+  names; a named runtime whose driver library cannot load, naming the runtime
+  and the remedy (`ROCM_PATH`/`HIP_PATH` for HIP, the CUDA driver for CUDA); a
+  named runtime whose device enumeration answers zero devices, naming the
+  runtime and the absence. It probes presence before any tensor is created and
+  never falls back or skips. The crate names no model and depends on no model
+  crate. It enables the CPU, HIP and CUDA runtimes unconditionally (the
+  dynamic-loading facts in the design), and the detector dev-depends on it so
+  the test build compiles those runtimes in with no `--features` step. Clears
+  the unbuilt markers of "Test targets build and run under plain cargo test",
+  "One environment variable selects the backend", "Every integration test runs
+  on the selected runtime and reports it" (the reported-name mechanism), and the
+  three failure-case requirements. Gate:
   `git grep -n -F 'colcheia-test-backends' main -- Cargo.toml` prints nothing
-  today, at the tip at least one line;
-  `cargo test -p colcheia-voice-activity --no-default-features -- --list`
-  output contains `the_batched_detector_reproduces_the_per_frame_framing_cpu`
-  and `the_batched_detector_reproduces_the_per_frame_framing_flex` at the tip
-  (on `main` neither name is listed, so the gate fails).
+  today (exit 1; the member is absent on `main`), at the tip at least one line.
+  The build-only proof, run by the implementer at the tip: in a build-only
+  container with no GPU and no ROCm or CUDA installed,
+  `cargo check --tests -p colcheia-voice-activity` with CPU, HIP and CUDA
+  compiled in and no `--features` exits 0 — on `main` the test build compiles
+  none of these runtimes unconditionally (its manifest enables only `flex` by
+  default), so the check cannot have them compiled in without a `--features`
+  step.
 
-## 3. The golden suite per backend — host
+## 2. The framing test on the selected runtime — host
+
+- [ ] Migrate the framing body in
+  `crates/colcheia-voice-activity/tests/batched_encoder_framing.rs` to take its
+  device from the shared selector and report its name with the runtime, one
+  body per test, the test name unchanged. Clears the unbuilt marker of the
+  framing proof under "Every integration test runs on the selected runtime and
+  reports it". Gate:
+  `git grep -n -F 'colcheia_test_backends' main -- crates/colcheia-voice-activity/tests/batched_encoder_framing.rs`
+  prints nothing today (exit 1), at the tip at least one line.
+
+## 3. The golden bodies on the selected runtime — host
 
 - [ ] Migrate the two golden bodies in
   `crates/colcheia-voice-activity/tests/device_default.rs` and
-  `tests/device_f16.rs` to the macro (flex, cube CPU, accelerator), the
-  fixtures' oracle unchanged; keep the two binaries, the default-configured
-  one sorting before the F16-configured one. The F16 body configures each
-  backend's device before its first tensor; a runtime that refuses the F16
-  configuration reports `skipped: <runtime> does not support f16`. Tag the
-  per-backend arrays in `tests/support/mod.rs` by runtime so each F16 test
-  compares against its own backend's default arrays. Clears the unbuilt
-  markers of "The golden suite runs on the declared runtimes with its oracle
-  unchanged" and the unsupported-dtype scenario of "Parity is proven on every
-  compiled-in runtime by the same oracle". Gate:
-  `git grep -n -F 'runtime_tests!' main -- crates/colcheia-voice-activity/tests/device_default.rs`
-  prints nothing today, at the tip at least one line;
-  `cargo test -p colcheia-voice-activity --no-default-features -- --list`
-  output contains `the_default_device_probabilities_are_recorded_cpu` and
-  `the_detector_is_the_same_on_a_device_configured_for_f16_cpu` at the tip
-  (absent on `main`).
+  `tests/device_f16.rs` to take their device from the shared selector, the
+  fixtures' oracle unchanged; keep the two binaries, the default-configured one
+  sorting before the F16-configured one, the test names unchanged. The F16 body
+  configures the selected runtime's device before its first tensor. Tag the
+  per-runtime arrays in `tests/support/mod.rs` by runtime so each F16 test
+  compares against its own runtime's default arrays. Clears the unbuilt marker
+  of "The golden suite runs on the selected runtime with its oracle unchanged".
+  Gate:
+  `git grep -n -F 'colcheia_test_backends' main -- crates/colcheia-voice-activity/tests/device_default.rs`
+  prints nothing today (exit 1), at the tip at least one line.
 
-## 4. The fused-cell parity per cube runtime — host
+## 4. The fused parity on the selected runtime — host
 
-- [ ] Replace the single-runtime fused parity test in
-  `crates/colcheia-voice-activity/src/recurrent.rs` with one test per
-  compiled-in cube runtime (cube CPU, accelerator) through the macro; the
-  candidate calls the fused step directly and must succeed — a decline is a
-  failure, not a fallback to the portable expression — on the same constructed
-  inputs within the stated bound. The portable recurrence parity test stays.
-  Clears the unbuilt marker of the fused-cell scenario of "Parity is proven on
-  every compiled-in runtime by the same oracle". Gate:
-  `git grep -n -F 'runtime_tests!' main -- crates/colcheia-voice-activity/src/recurrent.rs`
-  prints nothing today, at the tip at least one line;
-  `cargo test -p colcheia-voice-activity --no-default-features -- --list`
-  output contains `the_fused_cell_matches_burn_s_step_within_bound_cpu` at the
-  tip (absent on `main`).
+- [ ] Migrate the fused parity test in
+  `crates/colcheia-voice-activity/src/recurrent.rs` to take its device from the
+  shared selector instead of the feature-cfg pick, one body per test, the test
+  name unchanged, the candidate taking the fused path on a cube runtime. Clears
+  the unbuilt markers of "Parity is proven on the selected runtime by the same
+  oracle". Gate:
+  `git grep -n -F 'colcheia_test_backends' main -- crates/colcheia-voice-activity/src/recurrent.rs`
+  prints nothing today (exit 1), at the tip at least one line.
 
-## 5. Remove the interim test arrangement — host
+## 5. Remove the interim device-tests arrangement — host
 
-- [ ] Remove the interim test-only feature the accelerator rename introduces
-  (`device-tests` as the rename leaves it), every `required-features` gate on a
-  test target, and the feature's cfg uses in test code; the declared
-  dev-dependency runtimes replace it. The commit names what was removed.
-  Clears the unbuilt marker of "The interim test feature is removed". Gate:
-  `git grep -n -F 'device-tests' HEAD -- crates/colcheia-voice-activity/`
-  prints nothing at the tip;
-  `git grep -n -F 'required-features' HEAD -- crates/colcheia-voice-activity/Cargo.toml`
-  prints nothing at the tip;
-  `cargo test -p colcheia-voice-activity --no-default-features -- --list`
-  output contains `the_batched_detector_reproduces_the_per_frame_framing_rocm`
-  at the tip (on `main` the accelerator test is not listed, so the gate fails).
+- [ ] Remove the test-only `device-tests` feature from
+  `crates/colcheia-voice-activity/Cargo.toml` and the feature-cfg device pick
+  from the fused parity test, replaced by the shared selector. No test target
+  carries `required-features`. Clears the unbuilt marker of "The interim
+  device-tests arrangement is removed". Gate:
+  `! git grep -q -F 'device-tests' HEAD -- crates/colcheia-voice-activity/Cargo.toml`
+  fails on `main` (the feature is present) and passes at the tip (removed);
+  `! git grep -q -F 'cfg(feature = "device-tests")' HEAD -- crates/colcheia-voice-activity/src/recurrent.rs`
+  fails on `main` (the cfg pick is present) and passes at the tip (removed).
 
-## 6. The detector crate's README — docs
+## 6. The one-step test instructions and the boundary — host
 
-- [ ] Add `crates/colcheia-voice-activity/README.md`: how to run the suite
-  (plain `cargo test`, `--nocapture` to see the skip lines,
-  `--no-default-features`), the declared runtimes and the one manifest line
-  that changes them, the skip-and-require rule
-  (`COLCHEIA_REQUIRE_ACCELERATOR=1`), the fixture variables, the boundary
-  between the suite's bounded device use and the measurements' discipline, and
-  the engine follow-up `engine-test-backends` named. Clears no unbuilt-proof
-  marker (documentation). Gate:
-  `git grep -n -F 'COLCHEIA_REQUIRE_ACCELERATOR' main -- crates/colcheia-voice-activity/README.md`
-  prints nothing today (the file is absent on `main`), at the tip at least one
-  line;
-  `git grep -n -F 'engine-test-backends' main -- crates/colcheia-voice-activity/README.md`
-  prints nothing today, at the tip at least one line.
+- [ ] Write the crate README's test section: set `COLCHEIA_BACKEND` to the
+  runtime and run `cargo test`, the CPU default when unset, the three loud
+  failure cases, the fixture variables, and the boundary between the suite's
+  correctness device use and the measurement-by-harness change's timing
+  discipline. Clears the unbuilt markers of "The repository's test instructions
+  show the one step" and "The suite's device use is bounded and separate from
+  measurement". Gate:
+  `git grep -n -F 'COLCHEIA_BACKEND' main -- crates/colcheia-voice-activity/README.md`
+  prints nothing today (exit 1; the README is absent on `main`), at the tip at
+  least one line.
 
-## 7. The suite's device run and its record — DEVICE
+## 7. The suite's device run and its record — device
 
-- [ ] Run the suite on the device under `COLCHEIA_REQUIRE_ACCELERATOR=1` (the
-  accelerator tests run on the accelerator runtime; the fused parity holds),
-  and in a CPU-only build environment with no device (the per-test
-  `skipped: <runtime> device absent` lines, and the require-flag failures).
-  Write `crates/colcheia-voice-activity/results/test-backends.md`: the
-  per-runtime test counts and outcomes, the skip and require behavior observed
-  in both environments, the device named beside the device run, the date, and
-  the statement that no model was unloaded and no live container touched. A
-  test record, not a timing figure; the suite's device use is bounded by the
-  suite (the boundary requirement), under the standing authority the cards
-  before this change ran under. Clears the unbuilt markers of "The present
-  device runs", "The absent device is reported per test", "The require flag
-  fails an absent device", "CPU runs without a device", and the device-use
-  scenarios of "Test device use is bounded by the suite; measurements keep
-  their discipline". Gate (the record's text): the record carries, per
-  declared runtime, the test count and outcome; the CPU-only environment's
-  `skipped: <runtime> device absent` lines and the require-flag failure; the
-  device named beside the device run; and the no-model-unloaded /
-  no-live-container-touched statement. Absent on `main` today.
+- [ ] Run the migrated suite on the device under the crate README's documented
+  invocation, with the variable naming the measured runtime, and write the
+  record: the selected runtime beside the counts, the co-tenant snapshots, the
+  watchdog probe, and the parity/golden agreement. A named runtime that is
+  absent fails loudly; the record names the runtime it ran on. Clears the
+  unbuilt markers of the device proofs under "Every integration test runs on
+  the selected runtime and reports it" and "Parity is proven on the selected
+  runtime by the same oracle". Gate (record text): the record names the
+  selected runtime beside every count, carries the co-tenant snapshots and the
+  watchdog probe, and states the parity/golden agreement on that runtime; no
+  figure is claimed without its condition. The record is absent on `main`, so
+  the gate fails there.
 
 ## 8. Close-out: the gates and the archive — store
 
-- [ ] Run `bash scripts/openspec-validate.sh` (the whole store, `openspec:
-  OK`) and `uvx --from pre-commit pre-commit run --all-files`; sweep the
-  change's deltas for any remaining unbuilt-proof marker and clear it only
-  when its proof is built; then archive through the CLI
+- [ ] Run `bash scripts/openspec-validate.sh` (the whole store, `openspec: OK`)
+  and `uvx --from pre-commit pre-commit run --all-files`; sweep the change's
+  deltas for any remaining unbuilt-proof marker and clear it only when its
+  proof is built; then archive through the CLI
   (`openspec archive test-backends --yes`), never by hand, and run the
   whole-store gate again after the fold. Re-point any proof line the fold
   moves. Gate: `bash scripts/openspec-validate.sh` prints `openspec: OK`;
   `git grep -n -F '(planned; not built)' HEAD -- openspec/changes/test-backends/specs/`
-  prints nothing at the tip; the archive prints its own
+  scoped to `spec.md` prints nothing at the tip; the archive prints its own
   `Change 'test-backends' archived as …` line. On `main` today the change is
   not archived, so the gate fails.
