@@ -158,9 +158,9 @@ bound upload, inference and response write with the design's deadlines.
 - Proved by: host tests `queue_overflow_is_429` and `queue_wait_timeout_is_429` in `crates/colcheia-audio-server/tests/admit.rs` (planned; not built)
 
 #### Scenario: Every phase has a deadline
-- **WHEN** the upload exceeds 60 s, the inference exceeds 600 s, or the response write exceeds 30 s
-- **THEN** the request is answered with the design's status (503 with `Retry-After` for the inference deadline) and no request is held past its deadline; an inference deadline leaves the in-flight composition running to completion, with the next request queued behind it
-- Proved by: host test `inference_deadline_is_503` and the upload/write deadline cases in `crates/colcheia-audio-server/tests/admit.rs` (planned; not built)
+- **WHEN** the upload exceeds 60 s, the inference exceeds 600 s, or any single response write stalls 30 s
+- **THEN** the request is answered with the design's status (503 with `Retry-After` for the inference deadline) and no request is held past its deadline; an inference deadline leaves the in-flight composition running to completion, with the next request queued behind it; the 30 s write deadline applies per write, never to the stream's total life — a healthy stream writing deltas over minutes is not abandoned by it, the stream's total life is bounded by the inference deadline, and a write deadline hit mid-stream ends the stream (the status is already sent)
+- Proved by: host tests `inference_deadline_is_503`, `write_deadline_is_per_write` and the upload/write deadline cases in `crates/colcheia-audio-server/tests/admit.rs` (planned; not built)
 
 ### Requirement: Logs carry request metadata, never content
 

@@ -224,7 +224,12 @@ and its reason.
    one is ever added the caps must re-apply post-decode. Audio bytes and
    transcript text are never logged.
 5. **Timeouts.** Upload: 60 s from first to last body byte. Queue wait: 30 s
-   (§6). Inference: 600 s per request. Response write: 30 s. Reason: each
+   (§6). Inference: 600 s per request. Response write: 30 s per write — the
+   deadline bounds a single stalled write to the client, never the stream's
+   total life: a healthy stream writing deltas over minutes is not abandoned
+   by it, the stream's total life is bounded by the inference deadline, and a
+   write deadline hit mid-stream ends the stream (the status is already sent,
+   so no error body follows). Reason: each
    phase gets a bound a client can rely on; the numbers sit far above the
    recorded line's cost — at the re-measured RTF median 0.037663 (the
    2026-12-14 session, 24.85 s single-window clip), 1800 s of audio projects

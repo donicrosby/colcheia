@@ -206,20 +206,25 @@ measurement item.
   worker, the bounded queue of 8, the 30 s queue-wait deadline (429 with
   `Retry-After`), the immediate 429 on a full queue, the 60 s upload deadline,
   the 600 s inference deadline (503 with `Retry-After`, the in-flight
-  composition runs to completion), the 30 s response-write deadline, and the
-  fault latch (an engine-call error answers 500 and latches; later requests
-  answer 503 with `Retry-After`; no recovery is attempted). Add host tests
+  composition runs to completion), the 30 s response-write deadline applied
+  per write (a single stalled write, never the stream's total life, which the
+  inference deadline bounds; a mid-stream write deadline ends the stream),
+  and the fault latch (an engine-call error answers 500 and latches; later
+  requests answer 503 with `Retry-After`; no recovery is attempted). Add host
+  tests
   through the item-6 seam: `queue_overflow_is_429`,
   `queue_wait_timeout_is_429`, `inference_deadline_is_503`,
-  `fault_latches_503` (a stubbed engine error latches; a later request is 503
-  without calling the engine). Acceptance: all pass; no request is held past
-  its deadline. Clears the unbuilt-proof markers of the admission and
-  device-fault proofs.
+  `write_deadline_is_per_write` (a stubbed stream whose total life exceeds
+  30 s while each write completes is served to completion; a single stalled
+  write is abandoned at 30 s), `fault_latches_503` (a stubbed engine error
+  latches; a later request is 503 without calling the engine). Acceptance:
+  all pass; no request is held past its deadline. Clears the unbuilt-proof
+  markers of the admission and device-fault proofs.
   Gate:
   `git grep -n -F 'admit' main -- crates/colcheia-audio-server` prints
   nothing today (exit 1), at the tip at least one line;
   `cargo test -p colcheia-audio-server --test admit` prints
-  `test result: ok` with at least 4 passed at the tip (fails on `main`).
+  `test result: ok` with at least 5 passed at the tip (fails on `main`).
 
 ## 10. Logging: metadata only — host
 
