@@ -338,7 +338,7 @@ it ran on.
 - Proved by: the offline-run line in the record section of
   `crates/colcheia-whisper/results/rtf.md` (the `CPU offline suite:` line on
   image `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`,
-  exit 0, 2026-12-17)
+  exit 0, 2026-12-17); the CPU rework's record line extends it.
 
 ### Requirement: Images are minimal
 Every test and benchmark image SHALL be a multi-stage build whose final stage
