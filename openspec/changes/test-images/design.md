@@ -250,7 +250,7 @@ The tests target of every image carries:
   components). The CPU base already carries the toolchain (minimal profile);
   the image adds the two components. The ROCm and CUDA images install it with
   rustup-init 1.29.1 at the sha256 the official Rust image verifies,
-  `--profile minimal --default-toolchain 1.98.1 --component rustfmt clippy`.
+  `--profile minimal --default-toolchain 1.98.1 --component rustfmt,clippy`.
   Reason: one toolchain pin across the three images, matching the repository's
   toolchain file; the rustup pin and hash are public reproducibility, the same
   pattern the official image uses.
