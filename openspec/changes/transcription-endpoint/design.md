@@ -403,7 +403,7 @@ Discarded alternatives:
 ## 8. Open questions
 
 - Whether word timestamps, logprobs or multilingual serving are pursued later
-  is a roadmap decision for the owner; this change rejects the fields that
+  is a roadmap decision this change does not make; it rejects the fields that
   ask for them and builds none of them.
 - Whether a future serving surface needs the device factory as a shared
   utility is decided when that surface exists; today it is the server's own
