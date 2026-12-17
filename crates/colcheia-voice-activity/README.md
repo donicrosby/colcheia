@@ -65,6 +65,9 @@ every committed fixture's digest.
   every measurement into as JSON; the golden's provenance takes its numbers
   from there.
 
+The dated record of the suite's device run — conditions, counts, the memory
+watchdog's reading and the co-tenant state — is `results/device-run.md`.
+
 ## The boundary with timing measurement
 
 The suite is a correctness instrument, not a timing instrument: its device use
