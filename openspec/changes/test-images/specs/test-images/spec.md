@@ -146,14 +146,14 @@ the image.
 #### Scenario: The suite passes offline
 
 - **WHEN** the CPU suite runs in the CPU image as the non-root user with
-  `--network none` and cargo's `--offline` flag
-- **THEN** it passes with the dependencies fetched in the run contract's
-  fetch step, before the offline run, and the record carries the exit status
-  beside the image ID
+  `--network none` — the compiled test binaries run directly, the final
+  image carrying no cargo and the dependencies resolved at build time
+- **THEN** it passes, and the record carries the exit status beside the
+  image ID
 - Proved by: the offline-run line in the record section of
   `crates/colcheia-whisper/results/rtf.md` (the `CPU offline suite:` line on
   image `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`,
-  exit 0, 2026-12-17)
+  exit 0, 2026-12-17); the CPU rework's record line extends it.
 
 #### Scenario: The ROCm run passes the devices and groups
 
