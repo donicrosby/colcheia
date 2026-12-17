@@ -3457,3 +3457,12 @@ registry digest, and run without a network at test time.
   `rust:1.98.1-slim-bookworm`, `--network none`, uid 1000 (`tester`): 46
   passed, 0 failed (43 unit, 3 integration); the crate's test targets were
   rebuilt from a clean state inside the same run.
+- `ROCm inventory:` ROCm 10.2.0 (`/opt/rocm/core-10.2/.info/version`), HIP
+  `7.17.26434-0000000` (`hipconfig --version`),
+  `libamdhip64.so.7.17.26434-0000000` and `libhiprtc.so.7.17.26434-0000000` in
+  `/opt/rocm/lib`, both names listed by `ldconfig -p`, `libamd_comgr.so`
+  present with no `librocclr.so`, `hipcc` at `/opt/rocm/bin/hipcc`, device
+  libraries under `/opt/rocm/lib/llvm/amdgcn/bitcode`, `rustc 1.98.1`, uid
+  1000 — image
+  `sha256:50b7837c4afdf55d1cb3e7d9c0dfe794c57004fc89aafe0b1f280814be4c9641`,
+  read 2026-12-17 with no device and no network.

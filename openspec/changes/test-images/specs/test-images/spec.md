@@ -29,6 +29,9 @@ excludes no other.
 - Proved by: the CPU `FROM` line and the CPU inventory in
   `docker/test-images/README.md` (built 2026-12-17); the ROCm and CUDA `FROM`
   lines and inventories follow in the same file
+- Proved by: the ROCm `FROM` line and the ROCm inventory in
+  `docker/test-images/README.md` (built 2026-12-17); the CPU and CUDA `FROM`
+  lines and inventories follow in the same file.
 
 #### Scenario: No service image in any lineage
 
@@ -54,8 +57,8 @@ cited; the CPU base is the official Rust image at the exact channel
   matrix, its date and the driver-support evidence are recorded beside the
   digest, and the device session proves the userspace on the box's driver,
   with the empirically running release as the stated fallback
-- Proved by: the tag-rule record in `docker/test-images/README.md` and the
-  device session's record section (planned; not built)
+- Proved by: the tag-rule record in `docker/test-images/README.md` (read
+  2026-12-17); the device session's record section extends it.
 
 #### Scenario: The CUDA rule applied
 
@@ -98,8 +101,8 @@ host paths.
 - **THEN** the HIP runtime library, the HIP RTC library, the code-object
   manager and device libraries, the HIP compiler and the ROCm version file
   are listed at their paths, and the toolchain reports the pinned channel
-- Proved by: the inventory lines in `docker/test-images/README.md`
-  (planned; not built)
+- Proved by: the inventory lines in `docker/test-images/README.md` (the ROCm
+  image's, built 2026-12-17; the CPU and CUDA images' follow).
 
 #### Scenario: The CUDA compilation stack is present and the driver is not
 
@@ -118,6 +121,8 @@ host paths.
 - Proved by: the package-reason lines in the Dockerfiles and
   `docker/test-images/README.md` (the CPU image's packages and reasons there,
   2026-12-17; the ROCm and CUDA images follow)
+  `docker/test-images/README.md` (the ROCm image's, built 2026-12-17; the CPU
+  and CUDA images' follow).
 
 #### Scenario: The added layers carry nothing forbidden
 
@@ -153,8 +158,9 @@ the image.
 - **WHEN** a ROCm test or measurement container starts
 - **THEN** it holds `/dev/kfd` and `/dev/dri`, the video and render groups and
   the host GPU group the documented invocation names, and runs as uid 1000
-- Proved by: the run-contract lines in `docker/test-images/README.md` and the
-  device session's record section (planned; not built)
+- Proved by: the run-contract lines in `docker/test-images/README.md` (the
+  ROCm devices and groups, read 2026-12-17); the device session's record
+  section extends it.
 
 #### Scenario: The CUDA run receives the driver injection
 
@@ -174,6 +180,8 @@ the image.
 - Proved by: the ENTRYPOINT and CMD lines of the three Dockerfiles
   (the CPU Dockerfile's lines, built 2026-12-17; the ROCm and CUDA Dockerfiles
   follow)
+- Proved by: the ENTRYPOINT and CMD lines of the ROCm Dockerfile (built
+  2026-12-17); the CPU and CUDA Dockerfiles' lines follow.
 
 ### Requirement: The build instruction is one line per runtime and the digest is recorded where the image is used
 
@@ -190,6 +198,8 @@ the digest it ran on.
   benchmark stage, each naming the Dockerfile, the target and the image name
 - Proved by: the build lines in `docker/test-images/README.md`
   (the CPU build line there, 2026-12-17; the ROCm and CUDA lines follow)
+- Proved by: the build lines in `docker/test-images/README.md` (the ROCm
+  build line, 2026-12-17; the CPU and CUDA build lines follow).
 
 #### Scenario: The digests are recorded
 
@@ -200,6 +210,8 @@ the digest it ran on.
 - Proved by: the digest lines in `docker/test-images/README.md` and the record
   section of `crates/colcheia-whisper/results/rtf.md` (the CPU base digests
   there, read 2026-12-17; the ROCm and CUDA digests follow)
+  section of `crates/colcheia-whisper/results/rtf.md` (the ROCm image's,
+  2026-12-17; the CPU and CUDA images' follow).
 
 ### Requirement: The benchmark stage is a later stage of the same image
 
