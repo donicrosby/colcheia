@@ -179,8 +179,8 @@ The barrier is runtime-agnostic and dispatches to the selected runtime's own
 synchronize, so the harness needs no runtime match: CUDA `cuStreamSynchronize`
 (`cubecl-cuda/src/compute/server.rs`, `fn sync`), HIP `hipStreamSynchronize`
 (`cubecl-hip/src/compute/server.rs`, `fn sync`), the CPU runtime draining its
-thread pool (`cubecl-cpu/src/compute/server.rs`, `fn sync`), wgpu
-`device.poll(Wait)` (`cubecl-wgpu/src/device_poison.rs`). VERIFIED at cubecl
+thread pool (`cubecl-cpu/src/compute/server.rs`, `fn sync`), wgpu awaiting its
+submitted work (`cubecl-wgpu/src/compute/stream.rs`, `fn sync`). VERIFIED at cubecl
 `1f933c32852973c052e2eac3ae08eb62235aa725`; burn exposes the same barrier as
 `Backend::sync(device)` (`burn-backend` `base.rs`, implemented in
 `burn-cubecl/src/backend.rs`). The synchronization a timed region's end needs is

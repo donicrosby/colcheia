@@ -176,7 +176,7 @@ Proved by: the bench's timed-region sync on each compiled-in runtime and the rec
 #### Scenario: The barrier dispatches to the selected runtime
 
 - **WHEN** the timed region ends
-- **THEN** the synchronization is the one the selected runtime requires — CUDA `cuStreamSynchronize`, HIP `hipStreamSynchronize`, the CPU thread-pool drain, wgpu `device.poll(Wait)` — named at the cubecl pin, reached through the one barrier
+- **THEN** the synchronization is the one the selected runtime requires — CUDA `cuStreamSynchronize`, HIP `hipStreamSynchronize`, the CPU thread-pool drain, wgpu's submitted-work await — named at the cubecl pin, reached through the one barrier
 
 ### Requirement: A saved baseline is compared only on the runtime it was saved on
 
