@@ -98,14 +98,28 @@ its proof. Should the device session fail on 10.2.0, the base falls back to
 (the release the live service runs) in a change that records the failure and
 re-pins the digest — the rule applied on the record, not a silent downgrade.
 
-Build (`docker/test-images/rocm.Dockerfile`, built 2026-12-17):
+The target is a multi-stage build: `tests-build` starts from the ROCm base
+above and carries the toolchain, the repository sources and the build tree,
+and compiles the workspace's test binaries with autotune off. The final
+`tests` stage starts from `ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18`,
+the ROCm base's own userspace distribution without the development stack, and
+carries only the runtime userspace the binaries load, the `tester` user and
+the stripped test binaries.
 
-    docker build -t colcheia-tests-rocm \
-        -f docker/test-images/rocm.Dockerfile docker/test-images/
+Build (from the repository root; the build context is the tracked tree, so
+the build stage compiles exactly what is committed):
+
+    git archive HEAD | docker build --target tests -t colcheia-tests-rocm \
+        -f docker/test-images/rocm.Dockerfile -
+
+Builds inside the image set `CUBECL_HIP_SYS_HIP_VERSION_OVERRIDE=60850`,
+the crate's own pin for an ROCm whose `hipconfig --version` patch has no
+pre-generated bindings.
 
 Built image:
-`sha256:50b7837c4afdf55d1cb3e7d9c0dfe794c57004fc89aafe0b1f280814be4c9641`
-(33.6 GB).
+`sha256:a03a1994538ab8cf7f4d94aeccb2a9e6643534af0a88fcd34dfc9a602c30557b`
+(5,590,121,043 bytes; its base `ubuntu:24.04@sha256:b70dd3c4…` measures
+117,452,701 bytes; both measured on the host, 2026-12-17).
 
 Added packages, each with its reason: git, because the workspace pins burn,
 cubecl and cubek by git revision and cargo fetches them over HTTPS (the base
@@ -117,31 +131,90 @@ against the downloaded binary in the build) with `--profile minimal
 share one toolchain pin. Nothing else: the base carries the ROCm 10.2.0
 stack.
 
-The image sets `LD_LIBRARY_PATH=/opt/rocm/lib` and also registers that
+The final stage carries the ROCm userspace subset the test binaries load at
+run time, each piece with its reason: the `ldd`-resolved closure of every
+compiled test binary, of `libamdhip64`, `libhiprtc` and `hipconfig` — the HIP
+runtime, RTC and COMGR libraries, the HSA runtime and the ROCm sysdeps
+libraries; `/opt/rocm/include`, the HIP headers the kernel loader passes to
+the runtime compiler; `/opt/rocm/amdgcn/bitcode` and
+`/opt/rocm/lib/llvm/amdgcn/bitcode`, the compiler's device libraries (the
+kernel loader probes the first spelling, the compiler's own lookup reads the
+second); `/opt/rocm/lib/llvm/lib/clang/24`, the compiler's builtin headers;
+`/opt/rocm/bin/hipconfig` and `/opt/rocm/share/hip/version`, the probe the
+kernel loader runs to locate the HIP headers and the version file it reads.
+`HIP_PLATFORM=amd` keeps the probe quiet: it runs the HIP compiler's version
+query and treats output on stderr as a failure, and the runtime compiler
+lives inside `libhiprtc`, so the image carries no clang binary.
+
+The final stage also carries the `tester` user (uid 1000, gid 1000), `/repo`,
+and `/opt/tests`: one directory per crate of stripped test binaries, a
+`manifest` listing them, and a `run` script that runs one crate's binaries
+(or all of them) and exits nonzero when a binary fails. The toolchain, the
+sources, the build tree and the package caches stay in the build stage; the
+toolchain check prints nothing in a `--network none` container:
+
+    docker run --rm --network none colcheia-tests-rocm \
+        sh -c 'for b in cargo rustc cc gcc g++ git pip3 cmake python3; do command -v "$b"; done'
+
+A suite runs the compiled binaries — no fetch step, no compile, no network:
+
+    docker run --rm --network none --user 1000:1000 \
+        --device /dev/kfd --device /dev/dri \
+        --group-add video --group-add render \
+        -v <checkout>:/repo:ro -v <models>:/models:ro \
+        colcheia-tests-rocm /opt/tests/run colcheia-voice-activity --nocapture
+
+The checkout stays mounted read-only at `/repo`: the suites read their
+committed golden data through the path they were compiled with.
+
+Both stages set `LD_LIBRARY_PATH=/opt/rocm/lib` and register that
 directory with the loader — the base carries no `/etc/ld.so.conf.d` entry for
 it — so a binary that opens `libamdhip64.so` or `libhiprtc.so` by soname
 resolves it without depending on the environment:
 
     printf '%s\n' /opt/rocm/lib > /etc/ld.so.conf.d/rocm.conf && ldconfig
 
-Scan of the added layers — the credential anchor and the publication rules'
-forbidden forms over `/usr/local`, `/etc`, `/home` and the ROCm version file,
-in a container with no network: none found.
+Scan of the added layers, in a container with no network: the stage's own
+files (`/opt/tests/run`, `/opt/tests/manifest`, the loader configuration and
+`/etc/passwd`/`/etc/group`) hold none of the publication rules' forbidden
+forms; the text payloads under the added trees (the HIP headers, the version
+file, the runner and the manifest) hold none under the credential-marker,
+host-path, service-leftover and tracking-identifier patterns; the binary
+payloads (the ROCm libraries, the `hipconfig` probe and the test binaries)
+hold no match either. One bare `AKIA` token in `libamd_comgr.so.3` sits
+inside a dictionary-word string (`AKIA TELOUS ICHIMATOSVERY HEAVY BARB
+ARROWDE`), not a credential: class-exempt as stock vendor text, with that
+context recorded.
 
-Inventory (2026-12-17, no device, no network): `/opt/rocm` is a real
-directory whose `bin`, `lib` and `llvm` entries are symlinks through
-`/etc/alternatives` into `/opt/rocm/core-10.2`; the ROCm version file is
-`/opt/rocm/core-10.2/.info/version` (`10.2.0`); `hipconfig --version` prints
-`7.17.26434-0000000`; `/opt/rocm/lib` holds
+Inventory of the ROCm base (2026-12-17, no device, no network): `/opt/rocm`
+is a real directory whose `bin`, `lib` and `llvm` entries are symlinks
+through `/etc/alternatives` into `/opt/rocm/core-10.2`; the ROCm version file
+is `/opt/rocm/core-10.2/.info/version` (`10.2.0`); `hipconfig --version`
+prints `7.17.26434-0000000`; `/opt/rocm/lib` holds
 `libamdhip64.so.7.17.26434-0000000`, `libhiprtc.so.7.17.26434-0000000` and
-`libamd_comgr.so`, with no `librocclr.so`; `ldconfig -p` lists
-`libamdhip64.so` and `libhiprtc.so`; the HIP compiler is
+`libamd_comgr.so`, with no `librocclr.so`; the HIP compiler is
 `/opt/rocm/bin/hipcc`; the device libraries are in
 `/opt/rocm/lib/llvm/amdgcn/bitcode`.
 
+In the final stage the subset's directories are real directories at the
+paths above (`/opt/rocm/include`, `/opt/rocm/amdgcn/bitcode`,
+`/opt/rocm/lib/llvm/...`), `hipconfig -p` prints `/opt/rocm` with nothing on
+stderr, `ldconfig -p` lists `libamdhip64.so` and `libhiprtc.so`, and `ldd`
+resolves every library of all 19 test binaries. A device-free compile of a
+trivial kernel through `libhiprtc` (`#include <hip/hip_runtime.h>`,
+`--offload-arch=gfx1151`) returns 0 in the final image.
+
+The previous image
+`sha256:50b7837c4afdf55d1cb3e7d9c0dfe794c57004fc89aafe0b1f280814be4c9641`
+(33,616,462,173 bytes, inspected before the rebuild) is gone from the host:
+the new image took the tag and the image store leaves no dangling object, so
+the old image was reclaimed at that point rather than by a separate removal.
+The benchmark image `sha256:eb541f05…` still references its layers until its
+own rework.
+
 ### Benchmark stage
 
-The `bench` target (`FROM tests AS bench`) carries the benchmark arms'
+The `bench` target (`FROM tests-build AS bench`) carries the benchmark arms'
 baseline stack in a virtualenv at `/opt/bench-venv`: CTranslate2 built from
 its `v4.8.2` tag (commit `d44d2d0`) with the official HIP backend for gfx1151,
 torch `2.16.0+rocm10.2` from the official ROCm 10.2 wheel index,
@@ -149,8 +222,8 @@ torch `2.16.0+rocm10.2` from the official ROCm 10.2 wheel index,
 
 Build:
 
-    docker build --target bench -t colcheia-bench-rocm \
-        -f docker/test-images/rocm.Dockerfile docker/test-images/
+    git archive HEAD | docker build --target bench -t colcheia-bench-rocm \
+        -f docker/test-images/rocm.Dockerfile -
 
 Built image:
 `sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`
@@ -234,18 +307,18 @@ and `CARGO_HOME` on a mounted cache owned by uid 1000, then the suite or the
 benchmark with `--network none`. The image's entrypoint is empty, so the
 command runs directly.
 
-ROCm run form:
+The ROCm test image carries its test binaries: its suite is one step, with no
+fetch and no compile —
 
-    docker run --rm --network none --memory 12g \
-        --device=/dev/kfd --device=/dev/dri \
+    docker run --rm --network none --user 1000:1000 \
+        --device /dev/kfd --device /dev/dri \
         --group-add video --group-add render \
-        --group-add "${WHISPER_GPU_GID}" \
-        -v "$PWD":/repo:ro -v "$CARGO_CACHE":/usr/local/cargo \
-        colcheia-tests-rocm <command>
+        -v <checkout>:/repo:ro -v <models>:/models:ro \
+        colcheia-tests-rocm /opt/tests/run colcheia-voice-activity --nocapture
 
-`/dev/kfd` and `/dev/dri` are the runtime's documented minimum; the video and
-render groups and `WHISPER_GPU_GID` — the host group that owns the device
-nodes, in the crate README's invocation pattern — grant access to them. The
+— and it reads the checkout's committed golden data through the path the
+binaries were compiled against. `/dev/kfd` and `/dev/dri` are the runtime's
+documented minimum; the video and render groups grant access to them. The
 memory cap belongs to the invocation: 6 GiB for a smoke, 12 GiB for
 conformance, 12 GiB and 4 CPUs for the measurement arms.
 

@@ -3480,6 +3480,36 @@ registry digest, and run without a network at test time.
   1000 — image
   `sha256:50b7837c4afdf55d1cb3e7d9c0dfe794c57004fc89aafe0b1f280814be4c9641`,
   read 2026-12-17 with no device and no network.
+- `ROCm test image (multi-stage rebuild):`
+  `sha256:a03a1994538ab8cf7f4d94aeccb2a9e6643534af0a88fcd34dfc9a602c30557b`,
+  5,590,121,043 bytes, final stage on
+  `ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18`
+  (117,452,701 bytes), both measured on the host on 2026-12-17. The final
+  stage carries the ldd-resolved closure of the test binaries, `libamdhip64`,
+  `libhiprtc` and `hipconfig`, the HIP headers (94,062,356 bytes), the
+  compiler's device libraries in both spellings its loader and its own lookup
+  read, its builtin headers, the version file `hipconfig` reads, the `tester`
+  user and 19 stripped test binaries (3,768,097,098 bytes); the ROCm subset is
+  507,845,647 bytes. The toolchain check `for b in cargo rustc cc gcc g++ git
+  pip3 cmake python3; do command -v "$b"; done` prints nothing in a
+  `--network none` container from it, `ldd` resolves every library of every
+  test binary, `hipconfig -p` prints `/opt/rocm` with nothing on stderr, and
+  a device-free `hiprtc` compile of a trivial kernel returns 0.
+- `ROCm detector device suite:` 46 passed, 0 failed on `hip` (43 unit,
+  `batched_encoder_framing` 1, `device_default` 1, `device_f16` 1) in the
+  rebuilt image under `COLCHEIA_BACKEND=hip /opt/tests/run
+  colcheia-voice-activity --nocapture`, container `--network none`, 24 GiB
+  cap, uid 1000, `/dev/kfd` and `/dev/dri` only, checkout and models
+  read-only; the memory watchdog sampled the container's cgroup memory every
+  0.25 s (peak 473,473,024 bytes; host GTT peak 12,964,020,224 bytes and VRAM
+  peak 307,216,384 bytes, no abort), the quiet window read `gpu_busy_percent`
+  0 and 0 five seconds apart, and the co-tenant snapshots before and after
+  are unchanged. The previous image
+  `sha256:50b7837c4afdf55d1cb3e7d9c0dfe794c57004fc89aafe0b1f280814be4c9641`
+  (33,616,462,173 bytes, inspected before the rebuild) was reclaimed when the
+  new image took the tag — the image store leaves no dangling object, so no
+  separate removal command was needed — and the benchmark image still
+  references its layers until its own rebuild.
 - `Benchmark stage:` the ROCm image's `bench` target carries the benchmark
   arms' baseline stack in `/opt/bench-venv` — CTranslate2 built from tag
   `v4.8.2` (commit `d44d2d0`) with the official HIP backend for `gfx1151`,
