@@ -26,8 +26,9 @@ excludes no other.
   registry digest, `cuda.Dockerfile` is FROM NVIDIA's `nvidia/cuda` devel
   image at a registry digest, and `cpu.Dockerfile` is FROM the official
   `rust` image at a registry digest
-- Proved by: the three FROM lines and the image inventory in
-  `docker/test-images/README.md` (planned; not built)
+- Proved by: the CPU `FROM` line and the CPU inventory in
+  `docker/test-images/README.md` (built 2026-12-17); the ROCm and CUDA `FROM`
+  lines and inventories follow in the same file
 
 #### Scenario: No service image in any lineage
 
@@ -71,7 +72,7 @@ cited; the CPU base is the official Rust image at the exact channel
 - **THEN** its tag is the exact channel `rust-toolchain.toml` pins, and a gate
   holds the Dockerfile's toolchain default equal to the file's channel
 - Proved by: the toolchain-default gate in `docker/test-images/README.md`'s
-  build instructions (planned; not built)
+  build instructions (gate printed there, 2026-12-17)
 
 #### Scenario: A base update is a reviewed change
 
@@ -80,7 +81,7 @@ cited; the CPU base is the official Rust image at the exact channel
   re-pinned, the inventory and the device session re-proven, and the record
   re-baselined in-session
 - Proved by: the base-update rule in `docker/test-images/README.md`
-  (planned; not built)
+  (stated there, 2026-12-17)
 
 ### Requirement: The image carries the pinned toolchain and the runtime's compilation libraries
 
@@ -115,7 +116,8 @@ host paths.
   the reason is a build or run need of the repository's crates or baseline
   stack
 - Proved by: the package-reason lines in the Dockerfiles and
-  `docker/test-images/README.md` (planned; not built)
+  `docker/test-images/README.md` (the CPU image's packages and reasons there,
+  2026-12-17; the ROCm and CUDA images follow)
 
 #### Scenario: The added layers carry nothing forbidden
 
@@ -142,7 +144,9 @@ the image.
   fetch step, before the offline run, and the record carries the exit status
   beside the image ID
 - Proved by: the offline-run line in the record section of
-  `crates/colcheia-whisper/results/rtf.md` (planned; not built)
+  `crates/colcheia-whisper/results/rtf.md` (the `CPU offline suite:` line on
+  image `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`,
+  exit 0, 2026-12-17)
 
 #### Scenario: The ROCm run passes the devices and groups
 
@@ -168,7 +172,8 @@ the image.
   design states this is deliberate, and the caller supplies the test or
   measurement command
 - Proved by: the ENTRYPOINT and CMD lines of the three Dockerfiles
-  (planned; not built)
+  (the CPU Dockerfile's lines, built 2026-12-17; the ROCm and CUDA Dockerfiles
+  follow)
 
 ### Requirement: The build instruction is one line per runtime and the digest is recorded where the image is used
 
@@ -184,7 +189,7 @@ the digest it ran on.
 - **THEN** it carries one build line per runtime and one for the ROCm
   benchmark stage, each naming the Dockerfile, the target and the image name
 - Proved by: the build lines in `docker/test-images/README.md`
-  (planned; not built)
+  (the CPU build line there, 2026-12-17; the ROCm and CUDA lines follow)
 
 #### Scenario: The digests are recorded
 
@@ -193,7 +198,8 @@ the digest it ran on.
   registry digest, and a gate that runs in the image prints the digest it ran
   on
 - Proved by: the digest lines in `docker/test-images/README.md` and the record
-  section of `crates/colcheia-whisper/results/rtf.md` (planned; not built)
+  section of `crates/colcheia-whisper/results/rtf.md` (the CPU base digests
+  there, read 2026-12-17; the ROCm and CUDA digests follow)
 
 ### Requirement: The benchmark stage is a later stage of the same image
 
@@ -307,4 +313,6 @@ it ran on.
 - **THEN** it passes as the non-root user, and the record carries the exit
   status beside the image ID
 - Proved by: the offline-run line in the record section of
-  `crates/colcheia-whisper/results/rtf.md` (planned; not built)
+  `crates/colcheia-whisper/results/rtf.md` (the `CPU offline suite:` line on
+  image `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`,
+  exit 0, 2026-12-17)
