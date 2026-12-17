@@ -121,6 +121,16 @@ Built image:
 (5,590,121,043 bytes; its base `ubuntu:24.04@sha256:b70dd3c4…` measures
 117,452,701 bytes; both measured on the host, 2026-12-17).
 
+Build log: the build that produced this image ran with its standard output
+and standard error sent to `/dev/null`, so no log of that build was kept — a
+defect of the run, not of the image. A replay from the same committed tree
+and the same Dockerfile (2026-12-17) built a different image
+(`sha256:e5de92a3…`) whose rootfs differs from the pinned image's in three of
+its six layers; its log stands as a replay's log, never as that build's, and
+reproducibility of the pinned image is not claimed. The layer scan recorded
+below and the device suite recorded in `crates/colcheia-whisper/results/rtf.md`
+were both run against `sha256:a03a1994…`.
+
 Added packages, each with its reason: git, because the workspace pins burn,
 cubecl and cubek by git revision and cargo fetches them over HTTPS (the base
 carries no git); the Rust toolchain at the channel `rust-toolchain.toml`
