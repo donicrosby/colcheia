@@ -57,7 +57,9 @@ as a path.
 The server SHALL cap the request body at 25 MiB, SHALL accept exactly one
 `file` part within the multipart field limits, SHALL decode and resample the
 audio to 16 kHz mono, SHALL refuse decoded audio over 1800 s, and SHALL hold
-the audio in memory only for the request's life.
+the audio in memory only for the request's life. The duration cap SHALL be
+enforced incrementally during decode, and concurrent upload-and-decode
+intakes SHALL be bounded.
 
 #### Scenario: An over-cap body is refused before decode
 - **WHEN** the request body exceeds 26,214,400 bytes
@@ -73,6 +75,16 @@ the audio in memory only for the request's life.
 - **WHEN** the decoded audio exceeds 1800 s, or the request carries a second `file` part, more than 32 non-file fields, or a non-file field over 8 KiB
 - **THEN** the response is 400 naming the violated limit
 - Proved by: host tests `overlong_audio_is_400` and the multipart limit cases in `crates/colcheia-audio-server/tests/intake.rs` (planned; not built)
+
+#### Scenario: The duration guard fires during decode
+- **WHEN** an upload's decoded duration passes 1800 s while packets are still arriving
+- **THEN** the request is refused 400 naming the duration limit as soon as the cap is passed, the remaining audio is never decoded, and only incrementally resampled 16 kHz mono samples were retained — no whole native-rate buffer is materialized
+- Proved by: host test `duration_guard_fires_during_decode` (a lossy fixture whose decoded duration passes the cap; the refusal fires with fewer packets consumed than the payload holds) in `crates/colcheia-audio-server/tests/intake.rs` (planned; not built)
+
+#### Scenario: Intake concurrency is bounded
+- **WHEN** two requests hold the intake slots (body read or decode in progress) and a third request arrives
+- **THEN** the third is answered 429 `rate_limit_error` with `Retry-After` before its body is read, and a slot freed by a completed, refused or disconnected intake admits the next request
+- Proved by: host test `intake_concurrency_is_bounded` in `crates/colcheia-audio-server/tests/intake.rs` (planned; not built)
 
 #### Scenario: Audio leaves no residue
 - **WHEN** a request completes, errors, or its client disconnects

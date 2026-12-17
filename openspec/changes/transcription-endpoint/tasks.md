@@ -73,19 +73,26 @@ measurement item.
   golden voice fixtures copied in — the 24.85 s LibriSpeech clip (FLAC) and
   the 21.54 s synthesized passage (WAV) — one small file per other accepted
   container generated once with a pinned tool, and one Opus file). Intake
-  enforces the
-  25 MiB body cap (413), exactly one `file` part, at most 32 non-file fields
-  of at most 8 KiB each (400 over), decodes through symphonia, resamples to
-  16 kHz mono through rubato, and refuses decoded audio over 1800 s (400).
-  Undecodable payloads (Opus, HE-AAC) answer 415. Audio lives in memory only
-  and is dropped when the request ends. Add host tests
+  enforces the 25 MiB body cap (413), exactly one `file` part, at most 32
+  non-file fields of at most 8 KiB each (400 over), decodes through symphonia
+  incrementally — counting decoded duration as packets arrive, feeding each
+  chunk to rubato as it arrives and retaining only the 16 kHz mono samples —
+  refuses 400 as soon as the decoded duration passes 1800 s without decoding
+  the remaining audio, and bounds concurrent intakes at 2 (a third intake is
+  answered 429 with `Retry-After` before its body is read). Undecodable
+  payloads (Opus, HE-AAC) answer 415. Audio lives in memory only and is
+  dropped when the request ends. Add host tests
   `oversize_upload_is_413`, `unsupported_codec_is_415`,
   `decode_resamples_to_16k_mono` (the wav fixture's samples match the engine
   fixture's decoded samples within the resampler's passband tolerance, stated
-  in the test), `overlong_audio_is_400`, and one decode test per accepted
-  container fixture. Acceptance: every test passes under `cargo test`; no
-  temporary file is written. Clears the unbuilt-proof markers of the intake
-  requirement's proofs.
+  in the test), `overlong_audio_is_400`, `duration_guard_fires_during_decode`
+  (a lossy fixture whose decoded duration passes the cap: the refusal fires
+  with fewer packets consumed than the payload holds),
+  `intake_concurrency_is_bounded` (two intakes hold the slots; a third is 429
+  without its body read; a freed slot admits the next), and one decode test
+  per accepted container fixture. Acceptance: every test passes under
+  `cargo test`; no temporary file is written. Clears the unbuilt-proof markers
+  of the intake requirement's proofs.
   Gate:
   `git grep -n -F 'intake' main -- crates/colcheia-audio-server` prints
   nothing today (exit 1; the crate is absent), at the tip at least one line;

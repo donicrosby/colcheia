@@ -204,12 +204,25 @@ and its reason.
    8 KiB; a second `file` part or an over-limit field is 400. Reason: the caps
    bound memory before any parsing work, and the field limits make a
    many-small-fields flood cheap to refuse.
-4. **Audio lifetime.** Memory only: the uploaded bytes and the decoded samples
-   live for the request's life and are dropped when it completes, errors, or
-   the client disconnects. No temporary file is ever written. Reason: no disk
-   lifetime to manage, no residue to clean, and the 25 MiB cap plus one active
-   decode (at most 1800 s × 16000 Hz × 4 bytes ≈ 115 MB) bounds the footprint.
-   Audio bytes and transcript text are never logged.
+4. **Audio lifetime.** Memory only: the uploaded bytes are dropped once decode
+   completes, and the resampled samples live for the request's life and are
+   dropped when it completes, errors, or the client disconnects. No temporary
+   file is ever written. Decode is incremental: symphonia is a packet iterator,
+   so intake counts decoded duration as packets arrive, feeds each chunk to the
+   resampler as it arrives, retains only the 16 kHz mono samples, and refuses
+   400 as soon as the decoded duration passes 1800 s — the remaining audio is
+   never decoded, and no whole native-rate buffer is ever materialized (a
+   25 MiB lossy payload can hold hours of audio; the wire cap alone never sees
+   the decoded size). Intake concurrency is bounded at 2, a semaphore over
+   body-read and decode: a request that finds both slots busy is answered 429
+   with `Retry-After` before its body is read. Reason: no disk lifetime to
+   manage, no residue to clean, and a bound that holds at every stage — each
+   request retains at most 1800 s × 16000 Hz × 4 bytes = 115.2 MB of samples,
+   and the bounded population (2 intakes, 8 queued, 1 in inference) holds at
+   most about 1.3 GB of audio resident in the worst case. The 25 MiB cap
+   applies to the wire body; no request-content-decoding layer exists, and if
+   one is ever added the caps must re-apply post-decode. Audio bytes and
+   transcript text are never logged.
 5. **Timeouts.** Upload: 60 s from first to last body byte. Queue wait: 30 s
    (§6). Inference: 600 s per request. Response write: 30 s. Reason: each
    phase gets a bound a client can rely on; the numbers sit far above the
@@ -227,10 +240,11 @@ and its reason.
    owns the engine call. A bounded queue of 8 waiting requests sits in front
    of it; a request that finds the queue full is answered 429 immediately,
    and one that waits more than 30 s is answered 429 with `Retry-After` —
-   the reference's rate-limit shape [R3]. Reason: the device is the scarce
-   resource and serialization is the measurement protocol's own discipline;
-   a bounded queue with a wait deadline turns overload into a status instead
-   of a held connection.
+   the reference's rate-limit shape [R3]. The queue bounds post-intake waits
+   only; intake concurrency is bounded separately (§4). Reason: the device is
+   the scarce resource and serialization is the measurement protocol's own
+   discipline; a bounded queue with a wait deadline turns overload into a
+   status instead of a held connection.
 7. **Logging.** One structured JSON line per request to stderr: timestamp,
    request counter, status, duration, queue wait, uploaded bytes, decoded
    seconds, served model id, response format, stream flag, and on failure the
