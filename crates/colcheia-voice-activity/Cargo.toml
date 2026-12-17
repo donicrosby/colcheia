@@ -22,3 +22,9 @@ burn-cubecl = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819
 burn-store = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["std", "safetensors"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+# The integration tests take their device from the shared selector, so the test
+# build compiles the CPU, HIP and CUDA runtimes in unconditionally and one
+# environment variable selects among them.
+colcheia-test-backends = { path = "../colcheia-test-backends" }

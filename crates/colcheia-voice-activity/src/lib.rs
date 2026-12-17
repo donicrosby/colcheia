@@ -53,10 +53,10 @@ mod manifest_tests {
     }
 
     /// The crate names no transcription model. Its manifest may name the
-    /// package itself and the framework it is built on, and nothing from this
-    /// workspace: no model's crate can be in the dependency tree when no
-    /// workspace crate is a dependency at all. Every source file is scanned
-    /// for the model name too.
+    /// package itself, the framework it is built on, and the shared test
+    /// selector, a test-only dependency that names no model; any other
+    /// workspace crate is refused. Every source file is scanned for the model
+    /// name too.
     #[test]
     fn sources_and_manifest_name_no_model() {
         let manifest = include_str!("../Cargo.toml");
@@ -74,11 +74,15 @@ mod manifest_tests {
             vec![package_name],
             "the manifest names exactly its own package"
         );
-        assert_eq!(
-            manifest.matches("colcheia-").count(),
-            1,
-            "the manifest names no crate from this workspace besides its own package"
-        );
+        // The shared selector carries the run-time backend selection into the
+        // test build; every other workspace crate stays out.
+        let selector = "colcheia-test-backends";
+        for line in manifest.lines().filter(|line| line.contains("colcheia-")) {
+            assert!(
+                line.contains(package_name) || line.contains(selector),
+                "the manifest names a workspace crate besides its own package and the shared selector: {line}"
+            );
+        }
 
         // The model name is assembled here so this test's own source cannot
         // match the scan it runs.

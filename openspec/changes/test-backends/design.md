@@ -123,6 +123,58 @@ Reason: a silent fallback or skip hides what ran and lets a machine without the
 named runtime pass as if it had run there. Requiring the runtime by name makes
 the absence a visible failure, which is what a device gate needs.
 
+### The probe boundary and the selector's API
+
+The shared crate `colcheia-test-backends` exposes:
+
+- `BACKEND_VAR`, the variable's name (`COLCHEIA_BACKEND`).
+- `enum Backend { Cpu, Hip, Cuda }` with `Backend::KNOWN_NAMES` (`cpu`, `hip`,
+  `cuda`), `Backend::name()`, `Backend::resolve(value: Option<&str>) ->
+  Result<Backend, BackendError>`, `Backend::selected() -> Backend` (the
+  environment read once per process), `Backend::try_device() -> Result<Device,
+  BackendError>` and `Backend::device() -> Device` (which panics with the same
+  message a failing test prints).
+- `enum BackendError { UnknownValue { value }, DriverUnavailable { runtime,
+  detail }, NoDevice { runtime } }`, whose `Display` is the run's one failure
+  message.
+- `fn report(test_name: &str) -> Backend`, which prints `<test name>
+  [<runtime>]` and returns the selected runtime.
+
+The probe runs before any tensor exists, each step a typed outcome, and this
+crate is the one place the runtimes are named:
+
+1. Driver library load. HIP: `cubecl_hip_sys::is_available()` (VERIFIED:
+   cubecl-hip-sys 7.14.6085002 at CubeCL `1f933c32852973c052e2eac3ae08eb62235aa725`,
+   `src/dynamic.rs:12`, re-exported at `src/lib.rs:13`; it loads the HIP runtime
+   libraries and searches `ROCM_PATH` and `HIP_PATH`). CUDA:
+   `cudarc::driver::sys::is_culib_present()` (VERIFIED: cudarc 0.19.10,
+   `src/driver/sys/mod.rs:16868`, the dynamic loader's own answer for
+   `libcuda`, compiled because the tree enables cudarc's
+   `fallback-dynamic-loading`, whose build script sets the `dynamic-loading`
+   cfg). The message: `<runtime> driver library could not be loaded: install
+   ROCm or set ROCM_PATH/HIP_PATH` for HIP, `install the CUDA driver (libcuda)
+   or set LD_LIBRARY_PATH to the directory that holds it` for CUDA.
+2. Device count. HIP: `hipGetDeviceCount` (VERIFIED: the call cubecl-hip's
+   `enumerate_devices` makes, `crates/cubecl-hip/src/runtime.rs:279-302` at the
+   same pin, where a failing call answers zero devices). CUDA:
+   `cudarc::driver::result::device::get_count()` after
+   `cudarc::driver::result::init()` (VERIFIED: cudarc 0.19.10,
+   `src/driver/result.rs:119` and `:88`; `cuInit` precedes any other driver
+   call). The message: `<runtime> device absent: 0 devices`.
+3. The framework device, by index, and only now: `Device::rocm(0)` or
+   `Device::cuda(0)` (VERIFIED: burn b4c723732f2819c5952df1a54b9f587b6a3e477a,
+   `crates/burn-tensor/src/device.rs:367-381`).
+
+A panic from a constructor after both probes have passed is a defect and
+surfaces as one: no `catch_unwind` wraps a constructor, because a constructor
+that panics there means the probe lied, and turning it into a message about a
+missing driver would hide that.
+
+Reason: the failure cases are distinguishable only at the runtime's own API.
+Burn's `Device::cuda` and `Device::rocm` construct a device and cannot report
+why one is absent, so the probe reads the runtime's loader and device count
+directly, and the constructor runs once both have answered.
+
 ### The compiled-in set, and the build-only gate
 
 The test build compiles in every runtime that builds without its SDK — CPU, HIP

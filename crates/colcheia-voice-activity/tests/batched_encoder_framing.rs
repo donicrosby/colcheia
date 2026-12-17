@@ -2,10 +2,15 @@
 //!
 //! Three committed fixtures stand in for real recordings: a LibriSpeech clip,
 //! a synthesized passage and a six-second window cut from the clip. Each is
-//! scored twice on the portable host backend — once by a per-frame reference
+//! scored twice on the selected runtime — once by a per-frame reference
 //! composed in this test from the network's single-row forward, once by the
 //! detector's recording path, whose encoder runs over every row in one pass —
 //! and the two must agree frame for frame within the crate's golden rule.
+//!
+//! The device comes from the shared selector: `COLCHEIA_BACKEND` names the
+//! runtime (`cpu`, `hip` or `cuda`; unset is the CPU runtime), and the test
+//! prints its name with the runtime as its first output line, so a run's output
+//! says what produced it.
 //!
 //! The waveform files are the speech-windowing goldens' inputs, written from
 //! the fixtures' committed audio. `VOICE_ACTIVITY_RELEASE_WEIGHTS` and
@@ -135,7 +140,9 @@ fn frame_by_frame_probabilities(
 
 #[test]
 fn the_batched_detector_reproduces_the_per_frame_framing() {
-    let device = Device::flex();
+    let backend =
+        colcheia_test_backends::report("the_batched_detector_reproduces_the_per_frame_framing");
+    let device = backend.device();
     let mut scored_any = false;
 
     for oracle in ORACLES {

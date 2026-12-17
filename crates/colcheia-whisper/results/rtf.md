@@ -3451,6 +3451,12 @@ Flamegraph (2026-12-16): not run — the host's `perf` opens no event at all (`k
 The test images are built from each runtime's official base image, pinned by
 registry digest, and run without a network at test time.
 
+- `CPU offline suite:` exit 0 on image
+  `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4` —
+  `cargo test -p colcheia-voice-activity --locked --offline` in
+  `rust:1.98.1-slim-bookworm`, `--network none`, uid 1000 (`tester`): 46
+  passed, 0 failed (43 unit, 3 integration); the crate's test targets were
+  rebuilt from a clean state inside the same run.
 - `ROCm inventory:` ROCm 10.2.0 (`/opt/rocm/core-10.2/.info/version`), HIP
   `7.17.26434-0000000` (`hipconfig --version`),
   `libamdhip64.so.7.17.26434-0000000` and `libhiprtc.so.7.17.26434-0000000` in
