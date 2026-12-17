@@ -23,8 +23,8 @@
 //!    `cudarc::driver::sys::is_culib_present()` (cudarc 0.19.10,
 //!    `src/driver/sys/mod.rs:16868`), which loads `libcuda`.
 //! 2. Device count. HIP: `hipGetDeviceCount` (cubecl-hip-sys 7.14.6085002,
-//!    bound in `src/bindings.rs`; the same call cubecl-hip makes in
-//!    `crates/cubecl-hip/src/runtime.rs:279-302` at cubecl
+//!    bound at `src/bindings/bindings_60850.rs:5273`; the same call cubecl-hip
+//!    makes in `crates/cubecl-hip/src/runtime.rs:279-302` at cubecl
 //!    1f933c32852973c052e2eac3ae08eb62235aa725, where an error answers zero
 //!    devices). CUDA: `cudarc::driver::result::device::get_count()` (cudarc
 //!    0.19.10, `src/driver/result.rs:119`), after `cudarc::driver::result::init()`
