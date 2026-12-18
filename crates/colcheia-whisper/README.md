@@ -173,7 +173,7 @@ Substitute any sub-test name for `golden` in the same invocation. Run each
 device sub-test alone on the GPU, with a co-tenant snapshot before and after
 (`docker stats --no-stream` plus `mem_info_vram_used`, `mem_info_gtt_used`
 and `gpu_busy_percent` under `/sys/class/drm/card*/device`): the GTT delta is
-recorded, but it does not trip the host-memory watchdog.
+recorded, but only system-memory use above ninety percent trips the probe.
 
 The ready probe checks that the measurement container can see the GPU and the weights before a measurement starts: inside the running container, `/app/.venv/bin/python3 /tooling/ready_probe.py` prints the device it sees and the weights it finds, and exits non-zero when either is missing. Run it once before the first measurement of a session; a probe that fails means the container was started without the device or the weights bind, not that the device is busy.
 
