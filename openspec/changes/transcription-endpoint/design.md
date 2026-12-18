@@ -174,8 +174,8 @@ Dependencies, versions read from the crates.io registry API [R7] on
   bounded queue and per-request deadlines need async admission while one
   blocking inference runs.
 - `tokio` — the workspace's locked 1.x (the lock carries 1.54.1; registry
-  newest 1.54.2 [R7]); runtime features `rt-multi-thread`, `macros`, `time`,
-  `signal`.
+  newest 1.54.2 [R7]); features `rt-multi-thread`, `macros`, `time`,
+  `signal`, `net`.
 - `symphonia` 0.6.1 — pure-Rust decode/demux, no system codec dependency.
   Format and codec support per its README [R6]: WAV, FLAC, MP3/MP2/MP1,
   AAC-LC and ALAC in ISO/MP4, OGG/Vorbis, MKV/WebM demux; the `opus` decoder

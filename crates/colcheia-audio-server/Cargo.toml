@@ -1,0 +1,20 @@
+[package]
+name = "colcheia-audio-server"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+axum = "=0.8.9"
+burn = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["std", "cubecl"] }
+colcheia-whisper = { path = "../colcheia-whisper" }
+rubato = "=5.1.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+symphonia = { version = "=0.6.1", features = ["aac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+
+# Dev-only: the host tests run on the portable runtime, which needs no driver
+# and no device. Not part of the shipped dependency set above.
+[dev-dependencies]
+burn = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["flex", "std"] }
