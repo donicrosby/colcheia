@@ -67,7 +67,7 @@ measurement item.
 
 ## 3. The served-model constant and the models endpoint — host
 
-- [ ] Add `crates/colcheia-audio-server/src/models.rs`: the served-model
+- [x] Add `crates/colcheia-audio-server/src/models.rs`: the served-model
   constant `SERVED_MODELS` — one entry: listed id `whisper-1`, alias
   `whisper-large-v3-turbo` (the engine's own model id), `created` 1797206400,
   `owned_by` `colcheia`, `shutdown_date` null — the list and model object
