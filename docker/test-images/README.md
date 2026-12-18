@@ -225,74 +225,79 @@ own rework.
 
 ### Benchmark stage
 
-The `bench` target (`FROM tests-build AS bench`) carries the benchmark arms'
-baseline stack in a virtualenv at `/opt/bench-venv`: CTranslate2 built from
-its `v4.8.2` tag (commit `d44d2d0`) with the official HIP backend for gfx1151,
-torch `2.16.0+rocm10.2` from the official ROCm 10.2 wheel index,
-`faster-whisper` 1.2.1 and `numpy` 2.5.2.
+`colcheia-bench-rocm` — the benchmark arms' baseline stack, built as two
+stages of the ROCm Dockerfile after the test stages. Only a runtime whose
+benchmark is wired carries a bench stage; the CUDA and CPU Dockerfiles carry
+none, and a benchmark stage is added to a runtime's Dockerfile when a
+benchmark on that runtime is wired, under the same rule.
 
-Build:
+The bench build stage `bench-build` extends the test build stage `tests-build`
+and keeps everything that builds the stack: cmake and `python3-venv`, added
+with their reasons (cmake configures and installs CTranslate2; the venv
+package creates `/opt/bench-venv`, Ubuntu 24.04's system Python being
+externally managed), the CTranslate2 v4.8.2 source build from its tag with
+the official HIP backend for gfx1151 (`WITH_HIP=ON`, `OPENMP_RUNTIME=COMP`,
+no CLI, no tests; pybind11 2.11.1 as the tag's exact build pin, setuptools
+and wheel as the PEP 517 backend a Python 3.12 venv does not carry), the
+install repeated under a staging root, and the venv's packages: the built
+python package against `CTRANSLATE2_ROOT=/usr/local`, torch at the exact pin
+from the official ROCm wheel index for the base's ROCm version
+(`torch==2.16.0+rocm10.2`), `faster-whisper==1.2.1`, `numpy==2.5.2`. The
+compiler is the base's (`amdclang`/`amdclang++`).
 
-    git archive HEAD | docker build --target bench -t colcheia-bench-rocm \
-        -f docker/test-images/rocm.Dockerfile -
+The bench final stage `bench` extends the test final stage `tests`
+(`ubuntu:24.04` by digest — the same base as the test final stage) and adds
+only what the run needs: the python3 interpreter (the Ubuntu archive's
+package — the venv symlinks the base's interpreter instead of copying it,
+and the base carries none; the fetch at build time), the venv, the
+CTranslate2 install tree (copied from the staging root, so the final stage
+carries exactly what the build installed), the ROCm libraries the stack
+loads — the ldd-resolved closure of the CTranslate2 library and of the venv's
+extension modules under `/opt/rocm`, kept at the paths the loader asks for,
+staged by the same rule as the test subset, plus the GEMM libraries'
+per-architecture kernel data (rocBLAS's file set and hipBLASLt's directory
+for gfx1151), which the loader never names — and the loader cache over the
+directories they span. The build tree, the sources, the toolchain, cmake,
+pip and the package caches stay behind; the venv's scripts are not on
+`PATH`, and the caller runs `/opt/bench-venv/bin/python3` explicitly.
 
-Built image:
-`sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`
-(66.1 GB; the torch wheel declares the ROCm SDK runtime wheels —
-`rocm[device-all,libraries]` — so the stage is close to the tests image's
-size again). Its base is the tests stage's,
-`rocm/dev-ubuntu-24.04:10.2.0-full@sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86`.
+Build (from the repository root, the tracked tree as the context):
 
-Scan of the added layers — the publication rules' form list (sha256
-`ec0ac78ec0f9b90f6ab9e489fed2317efcc6600a956668af2bd45a5b156eda1d`) over the
-stage's own files (this Dockerfile, this README and the record), the
-credential-marker, host-path, service-leftover and tracking-identifier
-patterns over the stage's added paths (`/opt/bench-venv`, `/usr/local`, `/etc`
-and the added apt payload), and credential-marker candidates in binary
-payloads judged by context, in a container with no network. Own files: none
-found. Added paths: none under the credential, host-path, service-leftover or
-tracking-identifier patterns. Stock third-party forms, class-exempt and
-listed by file and pattern with their contexts:
+    git archive HEAD | docker build -f docker/test-images/rocm.Dockerfile --target bench -t colcheia-bench-rocm -
 
-- `huggingface_hub`'s `cli/models.py`, `cli/datasets.py`, `cli/spaces.py`,
-  `repocard.py` and `repocard_data.py` — the two phrases `the … card` and
-  `this … card`, in their model-card sense in documentation and command help.
-- `torch`'s `_inductor/config.py` and `_inductor/analysis/device_info.py` —
-  the same phrases, GPU-card sense.
-- `torch`'s bundled `share/cmake/Caffe2/Modules_CUDA_fix/upstream/FindCUDA.cmake`
-  and the added apt payload's `cmake-3.28/Modules/FindCUDA.cmake` — the same
-  phrases, GPU-card sense.
-- `_rocm_sdk_core`'s `bin/rocm-smi`, `libexec/rocm_smi/rocm_smi.py` and
-  `libexec/amdsmi_cli/amdsmi_rocm_smi_compat.py` — the same phrases, GPU-card
-  sense.
-- `_rocm_sdk_libraries/share/miopen/db/gfx942_ConvHipImplicitGemmGroupFwdXdlops_kernel_config_encoder.tn.model`
-  — an `AKIA` prefix followed by sixteen `A` characters, twice, inside a
-  base64 tuning blob.
-- `av.libs/libunistring-b7e520e1.so.5.2.2` — an `AKIA` prefix followed by
-  sixteen mixed-case letters inside a concatenated dictionary word list, with
-  no digits.
-- `av.libs/libgnutls-516e24db.so.30.43.0` — twelve PEM private-key markers of
-  the stock wheel's RSA, EC and DSA test material, beside its cipher and
-  object identifier name tables.
-- `onnxruntime/capi/libonnxruntime.so.1.32.0` and
-  `onnxruntime/capi/onnxruntime_pybind11_state.cpython-312-x86_64-linux-gnu.so`
-  — PEM private-key markers and an encrypted test vector in the stock wheel,
-  beside its PEM and cipher name tables.
+Built 2026-12-17: `sha256:fee1de146ca8c44100adbbce51b6498888a3e1ca170a2aca8beeb183e13347cd` — 38,535,224,001 bytes, beside its final stage's base
+`ubuntu:24.04@sha256:b70dd3c4…` (117,452,701 bytes), both measured on the
+host on 2026-12-17. A build from a cold test build stage took 17 min 10 s; the
+build that produced this image, every earlier stage cached, took 0 min 29 s.
+The build's output and error streams were captured in full and kept with the
+run's evidence; reproducibility is not claimed — a second build from the
+same tree was not run. The previous single-stage image `sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`
+(66,070,663,125 bytes) is no longer on the host after the rebuild: `docker
+images -a` lists no tagged or dangling image of that ID, and the removal
+step found nothing to remove.
 
-The stack, read from the image with the network off (2026-12-17):
+Toolchain check (`--network none`, the final image, as `tester`): `for b in
+cargo rustc cc gcc g++ git pip3 cmake; do command -v "$b"; done` prints
+nothing; `python3` is present as the venv's interpreter —
+`/opt/bench-venv/bin/python3 --version` prints `Python 3.12.3`, resolving to
+`/usr/bin/python3.12`.
 
-    Bench stack: ctranslate2 4.8.2 (HIP), torch 2.16.0+rocm10.2 (HIP 7.17.26434), faster-whisper 1.2.1, numpy 2.5.2
+Stack smoke (`--network none`, no device): ctranslate2 4.8.2, torch
+2.16.0+rocm10.2 (HIP 7.17.26434), faster-whisper 1.2.1, numpy 2.5.2; every
+library the CTranslate2 library and its python extension name resolves
+(24 from `/opt/rocm`), none missing.
 
-Added packages, each with its reason: `cmake`, because the base carries none
-and CTranslate2 is configured and installed from source; `python3-venv`,
-because the system Python is externally managed and the stack lives in a
-virtualenv; `pybind11==2.11.1` in the virtualenv, the tag's exact build pin
-for CTranslate2's Python extension; `setuptools` and `wheel` in the
-virtualenv, the PEP 517 build backend a Python 3.12 virtualenv does not carry.
-
-The CPU and CUDA Dockerfiles carry no bench stage: a benchmark stage is added
-to a runtime's Dockerfile when a benchmark on that runtime is wired, under the
-same later-stage rule.
+On the device (2026-12-17): the model loads and the encoder pass runs in this image, and the decoder's first GEMM fails — rocBLAS finds no kernel for that shape and architecture in the module it loads (`hipErrorInvalidKernelFile`); the same probe passes in the full build stage, and the build stage with this image's `/opt/rocm` substituted fails the same way, so the final stage's ROCm subset lacks a piece of the full tree that is not yet isolated. The record's `Benchmark baseline probe` line carries the bisect. The image does not yet run the baseline end to end.
+Scan of the added layers (2026-12-17, network-less, from the final image) — the
+publication rules' form list over the stage's own files (the Dockerfile, this
+README and the record) is the publication scan's own pass over the commits;
+the credential-marker, host-path, service-leftover and tracking patterns ran
+over the final stage's added paths with dependencies included (the venv, the
+CTranslate2 install tree, the ROCm closure and data trees, the python3
+payload and `/etc`), over the text payloads and over the binary payloads.
+The credential marker printed nothing (as the image's user and as root). The patterns printed seven candidates, each judged stock third-party content and exempt: the Python standard library's
+documentation of the shared-address range it defines, a MIOpen tuning database
+whose data spells an AWS-access-key form, the PEM header strings in onnxruntime's and GnuTLS's string tables (the libraries' own parser constants, no key body), an address-range table in GnuTLS, and a degenerate run across libunistring's locale tables.
 
 ## Running a suite
 

@@ -108,7 +108,9 @@ reason; the image carries no service leftovers, credentials or host paths.
   compiles the detector crate's test binaries, the final stage carries them
   and prints nothing for the toolchain check), and recorded for the ROCm test
   image in the `ROCm test image (multi-stage rebuild):` line of the
-  `Dedicated test images` record (2026-12-17).
+  `Dedicated test images` record (2026-12-17), and for the benchmark image in
+  the `Benchmark image (multi-stage rebuild):` line of the same record
+  (2026-12-17).
 
 #### Scenario: The CUDA compilation stack is present and the driver is not
 
@@ -358,8 +360,10 @@ host.
 - Proved by: the reworked Dockerfiles under `docker/test-images/`, each read for
   its stage split — the CPU image's `cpu.Dockerfile` (built 2026-12-17: a
   `rust:1.98.1-slim-bookworm` build stage and a `debian:bookworm-slim` final
-  stage), and the ROCm test image's, in the `ROCm test image (multi-stage
-  rebuild):` line of the `Dedicated test images` record (2026-12-17).
+  stage), the ROCm test image's in the `ROCm test image (multi-stage
+  rebuild):` line of the `Dedicated test images` record (2026-12-17), and the
+  benchmark image's in the `Benchmark image (multi-stage rebuild):` line of
+  the same record (2026-12-17).
 
 #### Scenario: The final stage carries no build tooling
 
@@ -376,7 +380,9 @@ host.
 - Proved by: each rework's toolchain-check output, saved with its record — the
   CPU image's prints nothing for `cargo`, `rustc`, `cc`, `gcc`, `g++`, `git`,
   `pip3`, `cmake` and `python3` (2026-12-17); the ROCm test image's is in its
-  `ROCm test image (multi-stage rebuild):` line (2026-12-17).
+  `ROCm test image (multi-stage rebuild):` line (2026-12-17); the benchmark
+  image's, its loop without `python3`, is in its `Benchmark image (multi-stage
+  rebuild):` line (2026-12-17).
 
 #### Scenario: Sizes are recorded beside their bases
 
@@ -387,7 +393,9 @@ host.
   section of `crates/colcheia-whisper/results/rtf.md` and the image README —
   the CPU image's carry 1398294100 bytes beside its base's 113552730 bytes
   (host, 2026-12-17); the ROCm test image's `ROCm test image (multi-stage
-  rebuild):` line records its size beside its base's (2026-12-17).
+  rebuild):` line records its size beside its base's (2026-12-17); the
+  benchmark image's `Benchmark image (multi-stage rebuild):` line records its
+  size beside its base's (2026-12-17).
 
 #### Scenario: A replaced image is removed from the host
 
@@ -398,4 +406,6 @@ host.
   the previous `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`
   image removed from the host after its gates passed (2026-12-17); the ROCm
   test image's line records the previous image's ID and size beside the new
-  one (2026-12-17).
+  one (2026-12-17); the benchmark image's line records the previous image's
+  ID and size beside the new one, and what the removal step found
+  (2026-12-17).
