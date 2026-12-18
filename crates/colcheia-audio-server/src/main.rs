@@ -1,27 +1,19 @@
-//! The `colcheia-audio-server` binary: the startup configuration, the device
-//! the engine runs on, and the listener.
+//! The `colcheia-audio-server` binary: settle the startup configuration and
+//! the device, then listen.
 //!
 //! The transcription routes arrive with the endpoint; the startup policy they
 //! depend on — the bind address, the optional token and the device — is
-//! settled here, before the listener binds.
-//!
-//! The served line has been measured on the ROCm runtime only; the CUDA
-//! runtime and the portable CPU runtime are not measured for this server.
-
-mod config;
-mod device;
-mod encode;
+//! settled in the library before the listener binds.
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
 use axum::Router;
 use burn::tensor::{Device, DeviceError};
+use colcheia_audio_server::config::{Config, ConfigError};
+use colcheia_audio_server::device::{first_present_device, DeviceAbsence};
 use colcheia_whisper::device_configured_for_checkpoint;
 use tokio::net::TcpListener;
-
-use crate::config::{Config, ConfigError};
-use crate::device::{first_present_device, DeviceAbsence};
 
 #[tokio::main]
 async fn main() -> ExitCode {
