@@ -15,7 +15,8 @@ Run the ignored encoder smoke test in a throwaway ROCm container. Set
 `WHISPER_CHECKPOINT` to a host directory containing `model.safetensors`,
 `config.json`, `generation_config.json` and `preprocessor_config.json`,
 `XDG_CACHE_HOME` to a persistent host cache directory,
-`WHISPER_IMAGE` to the ROCm image tag, `ghcr.io/donicrosby/speakeasy:rocm`. `WHISPER_GPU_GID` is the host group
+`WHISPER_IMAGE` to the ROCm image tag `ghcr.io/donicrosby/speakeasy:rocm`.
+`WHISPER_GPU_GID` is the host group
 that can access `/dev/kfd` and `/dev/dri`; `WHISPER_REPO_HOST` is the engine
 repository's checkout and `WHISPER_TOOLING_HOST` the measurement tooling
 directory, and the measurement commands below read both.
@@ -326,9 +327,9 @@ greedy loop in one composition — against the standard's own chunked transcript
 library's VAD defaults), on the same fixture recording in one interleaved
 session: ten warm-ups per arm, five timed repetitions, the quiet window, the
 co-tenant snapshots and the host-memory trip at ninety percent system-memory
-use. The runner first has the baseline image decode the fixture's committed audio with the library's own
-reader and write the `(1, N)` little-endian f32 `.npy` into the run's
-scratch directory, and asserts the window set's committed
+use. The runner first has the baseline image decode the fixture's committed audio
+with the library's own reader and write the `(1, N)` little-endian f32 `.npy`
+into the run's scratch directory, and asserts the window set's committed
 `waveform_f32.npy` byte for byte; both arms read that file through
 `WHISPER_LONG_FORM_WAVEFORM`, and the candidate's detector weights are
 mounted from the host's `WHISPER_DETECTOR_WEIGHTS_HOST` and read through
