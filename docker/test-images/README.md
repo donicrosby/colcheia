@@ -156,10 +156,13 @@ binaries (or all of them) and exits nonzero when a binary fails. The toolchain,
 sources, build tree and package caches stay in the build stage; the toolchain
 check prints nothing in a `--network none` container:
 
-The benchmark target carries its baseline stack in a virtualenv at
-`/opt/bench-venv`: CTranslate2 built from its `v4.8.2` tag with the official
-HIP backend for gfx1151, torch `2.16.0+rocm10.2` from the official ROCm wheel
-index, `faster-whisper` and `numpy`.
+### Benchmark stage
+
+The `bench` target (`FROM tests-build AS bench`) carries the benchmark arms'
+baseline stack in a virtualenv at `/opt/bench-venv`: CTranslate2 built from
+its `v4.8.2` tag (commit `d44d2d0`) with the official HIP backend for gfx1151,
+torch `2.16.0+rocm10.2` from the official ROCm 10.2 wheel index,
+`faster-whisper` 1.2.1 and `numpy` 2.5.2.
 
 Build:
 
