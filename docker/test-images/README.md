@@ -169,12 +169,8 @@ Build:
     git archive HEAD | docker build --target bench -t colcheia-bench-rocm \
         -f docker/test-images/rocm.Dockerfile -
 
-Built image:
-`sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`
-(66.1 GB; the torch wheel declares the ROCm SDK runtime wheels —
-`rocm[device-all,libraries]` — so the stage is close to the tests image's
-size again). Its base is the tests stage's,
-`rocm/dev-ubuntu-24.04:10.2.0-full@sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86`.
+Built image: `colcheia-bench-rocm`. The image's size is recorded beside
+its base's size in the build's evidence, never here.
 
 Scan of the added layers — the publication rules' form list (sha256
 `ec0ac78ec0f9b90f6ab9e489fed2317efcc6600a956668af2bd45a5b156eda1d`) over the
