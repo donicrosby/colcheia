@@ -39,8 +39,8 @@ The runtime user is `uid=1000(tester) gid=1000(tester)`. The final image
 contains no compiler or build tools.
 
 Layer scan rule: scan the image's added files and payloads for credentials,
-host paths, service leftovers, tracking identifiers and publication-form
-patterns. Check text and binary candidates in context; record and exempt stock
+host paths, service leftovers and tracking identifiers, and the full list of
+the stage's own added files, scanned first. Check text and binary candidates in context; record and exempt stock
 third-party text or non-credential structures, and stop on unexplained matches.
 
 Packages added on the build stage, each with its reason:
@@ -140,8 +140,8 @@ resolves it without depending on the environment:
     printf '%s\n' /opt/rocm/lib > /etc/ld.so.conf.d/rocm.conf && ldconfig
 
 The layer scan examines the added layers' Dockerfile, README, record and
-image files. It applies the publication-form list to the stage's own added
-files, then checks dependency text and binary payloads for credential markers,
+image files — the full list of the stage's own added files, scanned first —
+then checks dependency text and binary payloads for credential markers,
 host paths, service leftovers and tracking identifiers. Candidate matches are
 judged in context: stock vendor text and non-credential structures are recorded
 and exempted; unexplained candidates stop the scan.
