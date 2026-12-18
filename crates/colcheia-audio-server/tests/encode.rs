@@ -24,15 +24,14 @@ fn segments() -> Vec<TranscribedSegment> {
 fn json_text_verbose_shapes() {
     let segments = segments();
 
-    let json: serde_json::Value = serde_json::from_str(&json_body(&segments).expect("JSON encodes"))
-        .expect("JSON parses");
+    let json: serde_json::Value =
+        serde_json::from_str(&json_body(&segments).expect("JSON encodes")).expect("JSON parses");
     assert_eq!(json, serde_json::json!({"text": "Hello world!"}));
     assert_eq!(text_body(&segments), "Hello world!");
 
-    let verbose: serde_json::Value = serde_json::from_str(
-        &verbose_json_body(&segments, 4.5).expect("verbose JSON encodes"),
-    )
-    .expect("verbose JSON parses");
+    let verbose: serde_json::Value =
+        serde_json::from_str(&verbose_json_body(&segments, 4.5).expect("verbose JSON encodes"))
+            .expect("verbose JSON parses");
     assert_eq!(
         verbose,
         serde_json::json!({
@@ -48,7 +47,13 @@ fn json_text_verbose_shapes() {
     );
     let verbose_segments = verbose["segments"].as_array().expect("segment array");
     for segment in verbose_segments {
-        for absent in ["seek", "tokens", "avg_logprob", "compression_ratio", "no_speech_prob"] {
+        for absent in [
+            "seek",
+            "tokens",
+            "avg_logprob",
+            "compression_ratio",
+            "no_speech_prob",
+        ] {
             assert!(segment.get(absent).is_none(), "{absent} must be absent");
         }
     }
