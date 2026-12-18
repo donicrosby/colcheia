@@ -233,4 +233,4 @@ spanning the window.
 #### Scenario: The reference's paired segments on the goldens
 - **WHEN** the engine's segment builder runs on each voice fixture's timestamped reference ids
 - **THEN** its segments' starts, ends and texts equal the reference's recorded paired segments
-- Proved by: the decoder-timestamped conformance sub-test against each voice fixture set (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")
+- Proved by: the decoder-timestamped conformance sub-test against each voice fixture set (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run")
