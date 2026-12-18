@@ -49,7 +49,7 @@ speed baseline's service runs, and the choice SHALL be one line of
 configuration.
 
 #### Scenario: Both files load with bidirectional key equality
-- **WHEN** the loader reads the detector release's safetensors file at tag v6.3 (commit 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01; sha256 64cf7fecff23d5f1c4053940a94290b21959efae78b32b6e535f69758591797d, cell rows input/forget/candidate/output) and the speed baseline's bundled ONNX file (sha256 4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2, from the baseline image sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e, cell rows input/output/forget/candidate, fused bias of 1024)
+- **WHEN** the loader reads the detector release's safetensors file at tag v6.3 (commit 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01; sha256 64cf7fecff23d5f1c4053940a94290b21959efae78b32b6e535f69758591797d, cell rows input/forget/candidate/output) and the speed baseline's bundled ONNX file (sha256 4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2, cell rows input/output/forget/candidate, fused bias of 1024)
 - **THEN** every source tensor lands on exactly one module parameter and every parameter is the image of exactly one source tensor, proven header-only before any tensor loads; a partial or renamed key set is refused
 - Proved by: the host test `the_real_files_load_and_prove_their_keys` for both real files, and the loader's missing-key and renamed-key refusal tests
 
@@ -83,7 +83,7 @@ SHALL be settled by that golden, and no device run SHALL precede the
 processor-path proof.
 
 #### Scenario: Each file conforms to its own oracle
-- **WHEN** the port's per-frame probabilities on the committed inputs are compared with the release's own TorchScript export at tag v6.3 (commit 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01) run on CPU in the pinned reference image (sha256:f1c387503d65dd3974494a14d0705965eae9ea6823e376e0e414894523b3f697) for the release file, and with the installed detector in the speed baseline's image (sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e) for the baseline file
+- **WHEN** the port's per-frame probabilities on the committed inputs are compared with the release's own TorchScript export at tag v6.3 (commit 63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01) run on CPU in the pinned reference image for the release file, and with the installed detector in the speed baseline's image for the baseline file
 - **THEN** the chunk list derived from each file's probabilities equals the
   oracle's on every committed fixture, and the maximum absolute difference is
   at most 1e-4 with no NaN or Inf for each file — fourteen times the largest
@@ -107,7 +107,7 @@ witnessed window and runs alone on the GPU under the memory probe.
 #### Scenario: The device run reproduces the processor-path probabilities
 - **WHEN** the detector's device forward runs on the committed input after the processor-path goldens pass, in the documented container invocation with autotune off
 - **THEN** its per-frame probabilities stay within the numeric rule of the same oracle dumps, and the run's summary and memory-probe record are written
-- Proved by: the device conformance record's detector section (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance (2026-12-11)")
+- Proved by: the device conformance record's detector section (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance")
 
 ### Requirement: The detector is independent of the device's default float dtype
 
@@ -116,7 +116,7 @@ The detector SHALL load its weights and compute its probabilities in F32 on a de
 #### Scenario: An F16-configured device scores as the default device does
 - **WHEN** the detector is constructed on a device whose default float dtype was set to F16 before any tensor of the detector's existed
 - **THEN** its weights load, its parameters are F32, and its per-frame probabilities equal the default-configured device's bit for bit on both committed inputs
-- Proved by: the tests on the selected runtime `the_fused_cell_matches_burn_s_step_within_bound` (the fused recurrent step equals burn's own step within the stated max-abs-diff bound, `crates/colcheia-voice-activity/src/recurrent.rs`), `the_default_device_probabilities_are_recorded` (the default-configured device's arrays) and `the_detector_is_the_same_on_a_device_configured_for_f16` (the F16-configured device's arrays equal the default device's bit for bit); the device proof is the conformance record's "Detector on an F16-configured device" subsection (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")
+- Proved by: the tests on the selected runtime `the_fused_cell_matches_burn_s_step_within_bound` (the fused recurrent step equals burn's own step within the stated max-abs-diff bound, `crates/colcheia-voice-activity/src/recurrent.rs`), `the_default_device_probabilities_are_recorded` (the default-configured device's arrays) and `the_detector_is_the_same_on_a_device_configured_for_f16` (the F16-configured device's arrays equal the default device's bit for bit); the device proof is the conformance record's "Detector on an F16-configured device" subsection (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run")
 
 ### Requirement: The detector's cost is attributed by a device profile on the committed fixtures
 
@@ -131,12 +131,12 @@ runs.
 #### Scenario: A profile record exists with the figures for all three fixtures
 - **WHEN** the profiling session completes
 - **THEN** a dated record section under `crates/colcheia-whisper/results/` carries, for each of `librispeech-scarlet-letter`, `kokoro-pride-and-prejudice` and `librispeech-scarlet-letter-window`: the kernel count and names; launches per frame; mean and p50 launch duration; the GPU-busy fraction over the detector's span; HIP API call counts (launches, memcopies) and bytes copied per frame; and the ten largest kernels by total time — beside the sub-stage medians and the session's conditions
-- Proved by: the record's detector cost profile section (`crates/colcheia-whisper/results/rtf.md`, "Detector cost profile (2026-12-15)", with the committed per-fixture JSON summaries under `crates/colcheia-whisper/results/detector-profile-2026-12-15/`)
+- Proved by: the record's detector cost profile section (`crates/colcheia-whisper/results/rtf.md`, "Detector cost profile", with the committed per-fixture JSON summaries under `crates/colcheia-whisper/results/detector-profile-2026-12-15/`)
 
 #### Scenario: The verdict names its evidence
 - **WHEN** the analysis applies the design's decision rule to the attribution table
 - **THEN** the verdict — dispatch-bound, compute-bound or copy-bound — cites the per-fixture figures that satisfy the rule's conditions, and each lever option carries its expected number from the profile's figures
-- Proved by: the record's verdict and lever-option lines (crates/colcheia-whisper/results/rtf.md, "Detector cost profile (2026-12-15)")
+- Proved by: the record's verdict and lever-option lines (crates/colcheia-whisper/results/rtf.md, "Detector cost profile")
 
 #### Scenario: The lever decision is recorded before any implementation item runs
 - **WHEN** an implementation item of this change is wired
@@ -152,7 +152,7 @@ The detector's recurrence SHALL launch at most one kernel per layer per frame, a
 - **THEN** the recurrent cell launches at most one kernel per layer per frame
 - Proved by: the fused recurrent cell's parity test on the selected runtime (`crates/colcheia-voice-activity/src/recurrent.rs`, `the_fused_cell_matches_burn_s_step_within_bound`)
 - Proved by: the recurrence shape gate (the accelerator step calls `fused::forward`, every production call of `forward_per_step` sits in the decline fallback or the portable branch, and `gate_product` stays in the portable expression)
-- Proved by: the device re-measure's per-fixture launches-per-frame record (`crates/colcheia-whisper/results/rtf.md`, the `Measured (2026-12-16)` companions; `crates/colcheia-whisper/results/detector-profile-2026-12-16/`): the fused cell's kernel dispatched exactly once per frame on every fixture — 777, 674 and 188 dispatches for 777, 674 and 188 frames, one layer
+- Proved by: the device re-measure's per-fixture launches-per-frame record (`crates/colcheia-whisper/results/rtf.md`, the `Measured` companions; `crates/colcheia-whisper/results/detector-profile-2026-12-16/`): the fused cell's kernel dispatched exactly once per frame on every fixture — 777, 674 and 188 dispatches for 777, 674 and 188 frames, one layer
 
 #### Scenario: The convolutional stack's launch count is independent of the frame count
 - **WHEN** recordings of different frame counts are scored
