@@ -572,4 +572,4 @@ instrument SHALL be a seam that does nothing when it is not installed.
 #### Scenario: The per-window overhead is reported and the multiplication is not measured
 - **WHEN** the breakdown is recorded on the committed fixtures
 - **THEN** the window-independent part of the per-window stages is reported as the per-window overhead, the six-second cut showing the fixed part against the near-thirty-second clip, and the multiplication across windows is written as not measured
-- Proved by: the breakdown record (record: `crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice fixtures (2026-12-13)")
+- Proved by: the breakdown record (record: `crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice fixtures")

@@ -86,10 +86,10 @@ repository's test instructions show that flow.
 
 ## The harness: criterion, pinned
 
-Chosen: **criterion 0.8.2** (published 2026-02-04; MSRV 1.86; Apache-2.0 OR
+Chosen: **criterion 0.8.2** (MSRV 1.86; Apache-2.0 OR
 MIT). VERIFIED against the crate's own documentation at that version:
 `docs.rs/criterion/0.8.2` (the `Bencher` and `Criterion` structs) and the
-criterion book's Analysis Process page; the release date and MSRV from
+criterion book's Analysis Process page; the MSRV from
 crates.io.
 
 It meets every criterion this change requires:
@@ -125,7 +125,7 @@ It meets every criterion this change requires:
 
 Rejected:
 
-- **divan 0.1.21** (published 2025-04-10; MSRV 1.80). VERIFIED against
+- **divan 0.1.21** (MSRV 1.80). VERIFIED against
   `docs.rs/divan/0.1.21` and the crate README: it reports fastest, slowest,
   median and mean per benchmark, with samples and iterations. It has no median
   absolute deviation, no outlier classification, no bootstrap confidence
