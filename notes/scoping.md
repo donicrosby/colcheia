@@ -1,17 +1,17 @@
-# Scoping notes, 2026-11-27
+# Scoping notes
 
 How big is "vLLM for TTS and STT in Rust, kernels in CubeCL", and what does it take
 to support any family that ships? Condensed from the kickoff research. Sources are
-named inline; versions were read on crates.io and GitHub on this date.
+named inline; versions were read on crates.io and GitHub.
 
 ## Scale anchors
 
 - vLLM's MVP: one model family, one custom kernel, everything else PyTorch, one
-  PhD student, first commit 2023-02-09, v0.1.0 June 2023. Today: 615k lines of
-  Python, 82k of C++/CUDA, 3,251 contributors (Factory "by the numbers", snapshot
-  2026-04-30; State of vLLM 2026 slides). Open-model release cadence is about ten
+  PhD student, first release v0.1.0. 615k lines of
+  Python, 82k of C++/CUDA, 3,251 contributors (Factory "by the numbers";
+  State of vLLM 2026 slides). Open-model release cadence is about ten
   days (same slides). That cadence is the permanent cost of "any family".
-- vLLM-Omni (late 2026) serves 12 TTS architectures and 14 native transcription
+- vLLM-Omni serves 12 TTS architectures and 14 native transcription
   architectures, with two more through the Transformers backend and Parakeet TDT
   through a plugin. The plugin precomputes the greedy TDT transcript and replays
   forced logits through the decode loop (vLLM PR #41708). Streaming RNNT/TDT is
@@ -95,7 +95,7 @@ invariance).
 Eight to fourteen months to a v1 covering four paradigms and 15 to 20 families;
 18 to 24+ months to vLLM-grade robustness; 40k to 80k lines of Rust plus tests.
 Three strong people: four to six months to v1. The estimate blows up on CubeCL
-churn, gfx1151 tuning time, and the streaming STT rabbit hole.
+churn, device tuning time, and the streaming STT rabbit hole.
 
 ## Cut from v1
 
