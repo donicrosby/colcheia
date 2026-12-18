@@ -129,14 +129,12 @@ attention path).
 `frontend-short`, `long-form`, `detector`) on the same container invocation. A
 voice fixture set is selected through
 `CONFORM_GOLDEN_DIR=golden/voice/<name>/`, and the guard reads the golden root's
-`PROVENANCE.json` under `CONFORM_GOLDEN_ROOT` (default `golden`). The full-length
-`golden` sub-test
-peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on the
-`--no-default-features` build (1.70 GB / 1.80 GB with the stem as an F32
-unfold + GEMM), so it fits the smoke budget; the decoder sub-tests peak at
-1.7 GB process-tree RSS and 2.06 GiB (2.21 GB) GTT delta; the decoder line's
-decode run (encoder + greedy decode of the golden mel) peaks at 1.084 GiB
-(1.164 GB) process-tree RSS and 1.930 GiB (2.072 GB) GTT delta. Build it with
+`golden` sub-test peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on
+the `--no-default-features` build (1.70 GB / 1.80 GB with the stem as an F32
+unfold + GEMM); the decoder sub-tests peak at 1.7 GB process-tree RSS and
+2.06 GiB (2.21 GB) GTT delta. The decoder line's decode run (encoder + greedy
+decode of the golden mel) peaks at 1.084 GiB (1.164 GB) process-tree RSS and
+1.930 GiB (2.072 GB) GTT delta. Build it with
 `cargo build --locked --no-default-features --bin whisper-conform` and mount
 the binary at `/conform`; the candidate tensors are written under
 `results/raw/` in the mounted repository.
@@ -339,22 +337,22 @@ share a decoder: the engine's timestamped segments come from its own greedy
 loop and the baseline's from its own search and its own timestamps, so no
 token identity is claimed between them.
 
-Build the candidate binary inside the pinned ROCm image as a release build with
-`--no-default-features` (the autotune-off path every conformance number uses):
+Before running the candidate, build `whisper-rtf` in release mode with
+`--no-default-features` (the autotune-off path used by the conformance
+measurements):
 
 ```sh
 cargo build --locked --no-default-features --release --bin whisper-rtf
 ```
 
 Then run the guarded host runner from the measurement tooling with the same
-host variables the smoke test uses plus the checkpoint's sha256 sidecar; it
-mounts the tooling directory read-only at `/tooling` and starts the baseline
-service script from there, starts the candidate and the baseline container in
-turn, interleaves the arms, applies the quiet-window predicate and the memory
-watchdog to every rep, and writes each run's raw per-rep evidence to its own
-run-id-named file under `results/raw/rtf-host/` plus a summary JSON —
-`timing-summary.json`
-on the encoder line, `decode-timing-summary.json` on the decode line:
+host variables used for the smoke test plus the checkpoint's sha256 sidecar;
+it mounts the tooling directory read-only at `/tooling` and starts the baseline
+service script from there, starts the candidate and baseline containers in
+turn, interleaves the arms, applies the quiet-window predicate and memory
+watchdog to every repetition, and writes raw per-repetition evidence under
+`results/raw/rtf-host/` plus summary JSON files (`timing-summary.json` for the
+encoder line and `decode-timing-summary.json` for the decode line):
 
 ```sh
 WHISPER_REPO_HOST=<repository checkout> \
@@ -368,34 +366,12 @@ WHISPER_RTF_BINARY=/target/release/whisper-rtf \
 python3 "<measurement tooling directory>/run_rtf_measurement.py"
 ```
 
-The runner records RSS and GTT delta in its per-call `watchdog_peak`, while
-its host-memory fraction appears in the same record. Each pre-tune session
-records RSS, GTT delta and the host-memory fraction in `watchdog_peaks`. Both
-watchdogs abort when host memory use exceeds 90 percent of the system's or a
-reading cannot be taken, including during warm-ups and breakdowns.
+The runner records RSS and GTT delta in its per-call `watchdog_peak`; the
+record also includes the host-memory fraction. Pre-tune sessions record RSS,
+GTT delta and host-memory fraction in `watchdog_peaks`. Both watchdogs abort
+when host memory use exceeds 90 percent of the system's or a reading cannot be
+taken, including during warm-ups and breakdowns.
 
-Before a device session whose baseline service script changed, the CPU-only
-ready probe in the measurement tooling exercises the script's ready path
-against the real library — no device flag, no GPU group, no network — and
-prints one JSON line per fact, including the script's sha256, its own peak RSS
-and wall time. It exits nonzero unless both ready records are produced and
-every field the runner reads from them is present. The probe runs from the
-tooling mount, with the repository and the tooling mounted read-only and the
-launcher variables naming the mounts:
-
-```sh
-docker run --rm --network none --memory 8g --memory-swap 8g \
-  -v speakeasy_speakeasy_models:/models:ro \
-  -v "${WHISPER_REPO_HOST}:/repo:ro" \
-  -v "${WHISPER_TOOLING_HOST}:/tooling:ro" \
-  -e WHISPER_REPO_HOST=/repo \
-  -e WHISPER_TOOLING_HOST=/tooling \
-  ghcr.io/donicrosby/speakeasy:rocm@sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e \
-  /app/.venv/bin/python3 /tooling/ready_probe.py
-```
-
-The ready probe is development tooling and is not part of the crate's shipped
-dependency set.
 
 The scripts' host suite runs by discovery and needs `numpy` for one module,
 `test_frontend_rule_derivation.py`, which this image's `python3` does not
