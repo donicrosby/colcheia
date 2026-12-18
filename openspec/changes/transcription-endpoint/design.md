@@ -122,6 +122,32 @@ the field name, and the error-schema page was not reachable as a distinct
 page at read time, so the full field set is confirmed against the schema
 during the validation item.
 
+The shared error type is `colcheia_audio_server::error::ApiError`, the only
+error a handler returns; a module-local error converts into it at the
+module's boundary. One constructor per envelope `type`, each setting its
+status and the `type`, `code` and `param` fields it carries:
+
+| constructor | status | `type` | `code` | `param` |
+|-------------|--------|--------|--------|---------|
+| `ApiError::invalid_request(param, message)` | 400 | `invalid_request_error` | — | the field's name |
+| `ApiError::body_too_large(limit_bytes)` | 413 | `invalid_request_error` | `payload_too_large` | `file` |
+| `ApiError::unsupported_format(message)` | 415 | `invalid_request_error` | `unsupported_audio_format` | `file` |
+| `ApiError::unauthorized(message)` | 401 | as the reference's 401 row [R3] | | |
+| `ApiError::model_not_found(model_id)` | 404 | `invalid_request_error` | `model_not_found` | `model` |
+| `ApiError::rate_limited(retry_after)` | 429 | `rate_limit_error` | `rate_limit_exceeded` | — |
+| `ApiError::unavailable(retry_after)` | 503 | `service_unavailable_error` | — | — |
+| `ApiError::internal(message)` | 500 | `server_error` | — | — |
+
+The two upload codes and `rate_limit_exceeded` are this endpoint's own — the
+reference does not name them, so they are ASSUMED until the validation item
+reads the schema; every other `type` and `code` above is VERIFIED [R3].
+`IntoResponse` writes the envelope above; `rate_limited` and `unavailable`
+also set `Retry-After`; an absent `code` or `param` is JSON `null`. The intake
+item returns `body_too_large` and `unsupported_format`; validation returns
+`invalid_request`, `unauthorized` and `model_not_found`; encode returns
+`internal` for a front-end failure; the router returns `rate_limited` and
+`unavailable`. Every module returns `ApiError` and nothing else.
+
 ### Models listing
 
 `GET /v1/models` answers the reference's list object — VERIFIED [R8]:
@@ -189,6 +215,15 @@ Dependencies, versions read from the crates.io registry API [R7] on
   feature [R7]. The intake item's fixtures remain the behavioral proof (a
   committed file per accepted container that decodes, and an Opus file that
   answers 415).
+  Fixtures are committed files; no test generates one. The generator is
+  ffmpeg: each fixture beyond the engine crate's committed goldens is
+  produced once from its WAV twin, and the command is recorded beside the
+  fixtures in `tests/fixtures/README.md` with no version in it — the oracle
+  makes a fixture valid, not the generator's build. Lossless containers
+  decode to the WAV twin's PCM exactly; lossy ones decode to the twin's
+  duration within one frame, and their samples stay within the codec's
+  expected distortion, stated per fixture; the Opus fixture answers 415
+  because the format table excludes it.
 - `rubato` 5.1.1 — sinc resampling of decoded audio to the frontend's 16 kHz
   mono input; chosen over linear interpolation because resampling quality
   feeds straight into word error rate.
