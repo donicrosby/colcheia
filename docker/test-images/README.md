@@ -302,7 +302,7 @@ CTranslate2 install tree, the ROCm closure and data trees, the python3
 payload and `/etc`), over the text payloads and over the binary payloads.
 The credential marker printed nothing (as the image's user and as root). The patterns printed seven candidates, each judged stock third-party content and exempt: the Python standard library's
 documentation of the shared-address range it defines, a MIOpen tuning database
-whose data spells an AWS-access-key form, the PEM header strings in onnxruntime's and GnuTLS's string tables (the libraries' own parser constants, no key body), an address-range table in GnuTLS, and a degenerate run across libunistring's locale tables.
+whose data spells an AWS-access-key form, the PEM header strings in onnxruntime's and GnuTLS's string tables (the libraries' own parser constants, no key body), an address-range table in GnuTLS, and a degenerate run across libunistring's locale tables. The staged kernel pack (`blas_lib_gfx1151.kpack`, both copies: the ROCm subset's and the bench venv's twin) is in this scope — its bytes are scanned for the same markers with `grep -a`, never `strings(1)`; the scan's output and the size-delta accounting are in the build's evidence.
 
 ## Running a suite
 
