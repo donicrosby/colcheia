@@ -194,9 +194,7 @@ golden-directory variable selects and the files the variable names:
   waveform. `CONFORM_WAVEFORM` names a `(1, N)` little-endian f32 `.npy` of the
   fixture's samples; its data bytes must hash to the input sha256 the set's
   `decoder_timestamped_windows.json` records, or the sub-test refuses before
-  any decode. `VOICE_ACTIVITY_BASELINE_WEIGHTS` names the detector file (an
-  operator-supplied input, never committed). The window set's committed
-  `waveform_f32.npy` is used directly; each other set's waveform is written to
+  any decode.   `waveform_f32.npy` is used directly; each other set's waveform is written to
   scratch from its committed audio by the baseline image's own reader, and
   nothing of it is committed:
 
