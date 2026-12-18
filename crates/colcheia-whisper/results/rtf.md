@@ -3446,10 +3446,16 @@ Session summary: `crates/colcheia-whisper/results/detector-profile-2026-12-15/se
 
 Flamegraph (2026-12-16): not run — the host's `perf` opens no event at all (`kernel.perf_event_paranoid` is 4 and a container's PERFMON capability does not lift it; `perf record -g` prints "Failure to open any events for recording" before the detector starts, and `perf stat -e task-clock` fails the same way), and the host's perf 7.0.14 does not match the 7.3.0-1007-oem kernel, so no host-side stack samples exist to attribute.
 
-## Dedicated test images (2026-12-17)
+## Dedicated test images
 
 The test images are built from each runtime's official base image, pinned by
 registry digest, and run without a network at test time.
+
+The benchmark image's final stage runs the decoder on the device: model load
+5.0 s, transcribe 0.79 s for the 2 s fixture, one segment, and the probe exits
+0. The decoder succeeds because the final stage carries rocBLAS's kernel pack
+at `/opt/rocm/.kpack/blas_lib_<gfx>.kpack` beside `/opt/rocm/lib`; without it,
+the first GEMM fails with `hipErrorInvalidKernelFile`.
 
 - `CPU offline suite:` exit 0 on image
   `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4` —

@@ -227,7 +227,7 @@ stage split.
   the record carries the CPU-suite-pass line for the final image under
   `COLCHEIA_BACKEND=cpu`; size beside the base's; old image removed and
   recorded. Independent of 8.1 (disjoint files).
-- [ ] 8.3 Rework the benchmark image (the `bench` target of
+- [x] 8.3 Rework the benchmark image (the `bench` target of
   `docker/test-images/rocm.Dockerfile`) as a multi-stage build, after 8.1 (the
   benchmark image is layered on the test image, same Dockerfile): the bench
   build stage extends the tests build stage — the CTranslate2 source build, the

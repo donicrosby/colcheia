@@ -257,7 +257,10 @@ extension modules under `/opt/rocm`, kept at the paths the loader asks for,
 staged by the same rule as the test subset, plus the GEMM libraries'
 per-architecture kernel data (rocBLAS's file set and hipBLASLt's directory
 for gfx1151), which the loader never names — and the loader cache over the
-directories they span. The build tree, the sources, the toolchain, cmake,
+directories they span. The final stage also carries rocBLAS's kernel pack at
+`/opt/rocm/.kpack/blas_lib_<gfx>.kpack`, beside `/opt/rocm/lib`. `librocblas`
+loads it at its first kernel launch; without it, the first GEMM fails with
+`hipErrorInvalidKernelFile`. The build tree, the sources, the toolchain, cmake,
 pip and the package caches stay behind; the venv's scripts are not on
 `PATH`, and the caller runs `/opt/bench-venv/bin/python3` explicitly.
 
