@@ -387,32 +387,36 @@ docker build -f docker/test-images/cuda.Dockerfile -t colcheia-tests-cuda docker
 docker build -f docker/test-images/rocm.Dockerfile --target bench -t colcheia-bench-rocm docker/test-images/
 ```
 
-Digest discipline: the base is pinned by registry digest in the FROM line; the
-built image is pinned by its image ID (the config digest,
-`docker image inspect --format '{{.Id}}'`) wherever it is used — the image
-README, the measurement record, and any gate that runs in it. A locally built
-image has no registry digest until pushed; the image ID is its stable
-identity, and a future push re-pins by registry digest in its own change. A
-test gate that uses an image prints the digest it ran on. Reason: the
-rtf-measurement spec already requires the pinned image by digest and the
-loader-path constant cited at the pinned digest; the image ID satisfies both
-for a local build, and the record's figures stay traceable to one environment.
+Digest discipline: the base is pinned by registry digest in the FROM line; a
+document names a built image by its tag, never by its image ID or digest. The
+build's evidence carries the built image's digest, its size beside its base's,
+its build time and its layer-scan output; a test gate that uses an image
+prints the digest it ran on, and the run's output is saved in the build's
+evidence, so the record's figures stay traceable to one environment. A locally
+built image has no registry digest until pushed; a future push re-pins by
+registry digest in its own change. The rtf-measurement spec's digest
+requirements are not document carriage: its probe loads the converted model in
+the baseline image pinned by digest, a run input, and its loader-path constant
+cites the image layout it names at the pinned digest, the provenance of a path
+constant.
 
 ### What is replaced
 
 The replacement removes what it replaces:
 
 - The crate README's "Running on the GPU" invocation names the dedicated ROCm
-  bench image (by image ID) as `WHISPER_IMAGE`'s value and drops the
+  bench image (by tag) as `WHISPER_IMAGE`'s value and drops the
   `/opt/rocm/core-7.13/lib` loader override — the dedicated image sets its own
   loader path, and the base carries one ROCm, not two. The mounts, caps,
   watchdog and device-group form are unchanged.
 - The measurement tooling's references, named in the record as the tooling's
   to change on landing (outside the repository): `IMAGE_CANDIDATE` and
   `IMAGE_BASELINE` (both service images today) become the dedicated bench
-  image's digest; `ROCM_CORE_LIB` and the `HIP_VERSION_COMMAND` derived from
+  image, pinned by the digest the build's evidence carries — a run input of
+  the class the rtf-measurement spec pins, never a value a document names;
+  `ROCM_CORE_LIB` and the `HIP_VERSION_COMMAND` derived from
   it become the dedicated base's `/opt/rocm/lib` and its `hipconfig`, cited at
-  the pinned digest as the rtf-measurement spec requires; the baseline
+  the base's pinned digest as the rtf-measurement spec requires; the baseline
   interpreter `/app/.venv/bin/python3` becomes `/opt/bench-venv/bin/python3`.
   The runner keeps the container contract, the watchdog, the quiet window,
   the co-tenant snapshots and the interleave.
@@ -427,17 +431,14 @@ The replacement removes what it replaces:
 
 ### Image size
 
-Measured on the host's docker on 2026-12-17, each image is a single-stage build
-on a full development base, so the final image carries the toolchain, the
-package caches and everything the build installed:
+As first measured, each image was a single-stage build on a full development
+base, so the final image carried the toolchain, the package caches and
+everything the build installed; the ROCm pair filled the host's disk, and that
+measurement is the stage split's reason. Each build's evidence carries the
+image's size beside its base's, in bytes, with the date and the host measured
+on.
 
-| Image | Size (bytes) | Base | Base size (bytes) |
-|---|---|---|---|
-| `colcheia-tests-rocm` | 33610156036 | `rocm/dev-ubuntu-24.04:10.2.0-full` | 32674500768 |
-| `colcheia-bench-rocm` | 66070663125 | `FROM tests` (same Dockerfile) | — |
-| `colcheia-tests-cpu` | 1470004182 | `rust:1.98.1-slim-bookworm` | 1231934221 |
-
-A toolchain-presence check run the same day in a `--network none` container
+A toolchain-presence check run alongside in a `--network none` container
 from each image prints the installed tools' paths: cargo, rustc, cc, gcc, g++,
 git, pip3, python3 on the ROCm test image, cmake additionally on the benchmark
 image, and cargo, rustc, cc, gcc, g++, git on the CPU image. The check is a
@@ -466,13 +467,13 @@ the `-full` development base is never the final stage.
 
 - **CPU** — `debian:bookworm-slim`, the official base beneath
   `rust:1.98.1-slim-bookworm`: glibc and libgcc-s1, which the Rust test binaries
-  link. Measured 113552730 bytes on the host, 2026-12-17, digest
-  `sha256:5b6c15a777668848d93e56d844a2c7d0a557f79f43d5c65d443e8eb64d79e1bf`.
+  link. The `FROM` line carries its registry-digest pin; the build's evidence
+  carries its measured size in bytes, with the date and the host measured on.
 - **ROCm** — no official runtime-only ROCm image exists at the pinned version:
   the Docker Hub tag listing for `rocm/dev-ubuntu-24.04` read 2026-12-17 carries
   only `10.2.0-full` in the 10.2 series. The final stage therefore starts from
-  `ubuntu:24.04` (measured 117452701 bytes on the host, 2026-12-17, digest
-  `sha256:cc6dd9620a95eb9eb57ab16a59b012fcbf3e10eb3b772987eb5153451b40c152`) and
+  `ubuntu:24.04` (its registry-digest pin in the `FROM` line, its measured
+  size in the build's evidence) and
   copies from the build stage the ROCm userspace the binaries link against —
   the `ldd`-resolved closure plus the device libraries under
   `/opt/rocm/lib/llvm/amdgcn/bitcode`. The exact subset is ASSUMED until the
