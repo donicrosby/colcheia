@@ -146,16 +146,6 @@ host paths, service leftovers and tracking identifiers. Candidate matches are
 judged in context: stock vendor text and non-credential structures are recorded
 and exempted; unexplained candidates stop the scan.
 
-The ROCm runtime userspace inventory includes the HIP runtime, RTC and COMGR
-libraries, HSA runtime, ROCm system libraries, HIP headers, device bitcode,
-compiler builtin headers, and the `hipconfig` and version files required by
-the kernel loader. The final stage also carries the `tester` user (uid 1000,
-gid 1000), `/repo`, and `/opt/tests`: one directory per crate of stripped test
-binaries, a `manifest` listing them, and a `run` script that runs one crate's
-binaries (or all of them) and exits nonzero when a binary fails. The toolchain,
-sources, build tree and package caches stay in the build stage; the toolchain
-check prints nothing in a `--network none` container:
-
 ### Benchmark stage
 
 The `bench` target (`FROM tests-build AS bench`) carries the benchmark arms'
