@@ -254,9 +254,13 @@ RUN python3 -m venv /opt/bench-venv \
 
 # The runtime subset the installed stack loads: the ldd-resolved closure of
 # the CTranslate2 library and of the venv's extension modules, limited to the
-# ROCm tree and kept at the paths the loader asks for. The test final stage
-# carries the rest of the runtime userspace; the torch wheel bundles its own
-# ROCm core inside the venv and resolves nothing from the ROCm tree.
+# ROCm tree and kept at the paths the loader asks for; and the GEMM
+# libraries' kernel data, which the loader never names — rocBLAS keeps one
+# file set per architecture beside its library and hipBLASLt one directory
+# per architecture, for the architecture the CTranslate2 build targets. The
+# test final stage carries the rest of the runtime userspace; the torch wheel
+# bundles its own ROCm core inside the venv and resolves nothing from the
+# ROCm tree.
 RUN python3 - <<'PY'
 import glob
 import os
@@ -264,6 +268,7 @@ import shutil
 import subprocess
 
 SUBSET = "/bench-rocm-subset"
+ARCH = "gfx1151"
 SEEDS = ["/usr/local/lib/libctranslate2.so.4"]
 SEEDS += sorted(glob.glob("/opt/bench-venv/lib/python3.12/site-packages/ctranslate2/*.so"))
 SEEDS += sorted(glob.glob("/opt/bench-venv/lib/python3.12/site-packages/torch/lib/lib*hip*.so"))
@@ -290,13 +295,29 @@ while queue:
     seen.add(current)
     queue.extend(dependency for dependency in dependencies(current) if dependency not in seen)
 
-for path in sorted(seen):
-    if not path.startswith("/opt/rocm/"):
-        continue
-    destination = os.path.join(SUBSET, path.lstrip("/"))
+def stage(source, destination):
     os.makedirs(os.path.dirname(destination), exist_ok=True)
-    shutil.copy2(os.path.realpath(path), destination)
-print("staged", sum(1 for path in seen if path.startswith("/opt/rocm/")), "ROCm closure entries")
+    shutil.copy2(os.path.realpath(source), destination)
+
+
+for path in sorted(seen):
+    if path.startswith("/opt/rocm/"):
+        stage(path, os.path.join(SUBSET, path.lstrip("/")))
+
+rocblas_library = "/opt/rocm/lib/rocblas/library"
+for name in sorted(os.listdir(rocblas_library)):
+    if ARCH in name:
+        source = os.path.join(rocblas_library, name)
+        stage(source, os.path.join(SUBSET, source.lstrip("/")))
+hipblaslt_library = "/opt/rocm/lib/hipblaslt/library"
+os.makedirs(os.path.join(SUBSET, hipblaslt_library.lstrip("/")), exist_ok=True)
+shutil.copytree(
+    os.path.join(hipblaslt_library, ARCH),
+    os.path.join(SUBSET, hipblaslt_library.lstrip("/"), ARCH),
+    symlinks=False,
+)
+print("staged", sum(1 for path in seen if path.startswith("/opt/rocm/")),
+      "ROCm closure entries and the GEMM data trees for", ARCH)
 PY
 
 USER tester
