@@ -15,7 +15,7 @@ Run the ignored encoder smoke test in a throwaway ROCm container. Set
 `WHISPER_CHECKPOINT` to a host directory containing `model.safetensors`,
 `config.json`, `generation_config.json` and `preprocessor_config.json`,
 `XDG_CACHE_HOME` to a persistent host cache directory,
-`WHISPER_IMAGE` to the pinned ROCm image. `WHISPER_GPU_GID` is the host group
+`WHISPER_IMAGE` to the ROCm image tag, `ghcr.io/donicrosby/speakeasy:rocm`. `WHISPER_GPU_GID` is the host group
 that can access `/dev/kfd` and `/dev/dri`; `WHISPER_REPO_HOST` is the engine
 repository's checkout and `WHISPER_TOOLING_HOST` the measurement tooling
 directory, and the measurement commands below read both.
@@ -204,7 +204,7 @@ golden-directory variable selects and the files the variable names:
   docker run --rm --network none --memory 4g --memory-swap 4g \
     -v "<the fixture set's directory>:/audio:ro" \
     -v "<a scratch directory>:/out" \
-    ghcr.io/donicrosby/speakeasy:rocm@sha256:ed64d44ccf5159e35aec4e2de7e86ceb489bdd1b53cf9a0d4f6b66647946cf4e \
+    ghcr.io/donicrosby/speakeasy:rocm \
     /app/.venv/bin/python3 -c '
   import numpy as np
   from faster_whisper.audio import decode_audio
