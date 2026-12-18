@@ -323,7 +323,7 @@ own magnitude.
 
 #### Scenario: Per-element local-ulp form does not hold
 - **WHEN** the block-1 output's differences are measured in local ulps
-- **THEN** the median element differs by about 2 local ulps and near-zero elements by more than a thousand local ulps (1024 in the record's 2026-12-04 diagnostic, 2048 in both compared runs: the 2026-12-05 composed run and the 2026-12-07 fused run), so the absolute bound is the assertion
+- **THEN** the median element differs by about 2 local ulps and near-zero elements by more than a thousand local ulps (1024 in the record's diagnostic, 2048 in both compared runs: the composed run and the fused run), so the absolute bound is the assertion
 - Proved by: the same record (a diagnostic recorded with the run, not a gate)
 
 ### Requirement: Voice fixtures carry a human recording and a synthesized passage in the golden discipline
@@ -413,8 +413,7 @@ The source-specific fields are enumerated in the scenarios.
   US-only limit, the published archive's md5 `32fa31d27d2e1cad72775fee3f4849a9`,
   the clip id `1221-135767-0000`, its duration 24.85 s and sample rate 16000 Hz, the
   FLAC's sha256 and the transcript's sha256
-- Proved by: `golden/PROVENANCE.json` (voice section); the licence sentences read
-  2026-12-08
+- Proved by: `golden/PROVENANCE.json` (voice section)
 
 #### Scenario: The synthesized fixture's provenance
 - **WHEN** the synthesized fixture's provenance is read
@@ -422,8 +421,7 @@ The source-specific fields are enumerated in the scenarios.
   the synthesis service's image digest resolved at generation, the stock voice
   `af_heart`, the speed 1.0, the request JSON's sha256, the returned audio's sha256,
   the resample method and version, and the transcript's sha256 (the input text)
-- Proved by: `golden/PROVENANCE.json` (voice section); the synthesis route proven
-  2026-12-08
+- Proved by: `golden/PROVENANCE.json` (voice section)
 
 #### Scenario: The window fixture's provenance
 - **WHEN** the window fixture's provenance is read
@@ -460,7 +458,7 @@ asserted as an input's is.
 - **WHEN** the synthesized fixture is regenerated
 - **THEN** the generator asserts the committed audio's sha256 and derives every
   array from it, never re-synthesizing (two calls return different bytes: 138734
-  and 138710 for one request, read 2026-12-08)
+  and 138710 for one request)
 - Proved by: the voice path in `scripts/make_golden.py`; the probe's two-call
   observation
 
@@ -581,7 +579,7 @@ pass line.
   4.57.3, `feature_extraction_whisper.py`)
 
 #### Scenario: The line is derived from the measured spread
-- **WHEN** the two committed clips are measured on 2026-12-11 — the
+- **WHEN** the two committed clips are measured — the
   thirty-second waveform and the six-second window fixture — by the
   derivation script over each run's committed arrays
 - **THEN** the ratios are 1.811 on the thirty-second waveform, 2.0606 on the
@@ -591,7 +589,7 @@ pass line.
   against the largest float32 content P50 1.109577e-06, and the rule reads at
   most 2.5× the baseline's P50 and at most 1e-5
 - Proved by: `crates/colcheia-whisper/results/conformance.md`, "Frontend rule
-  re-derived (2026-12-11)", printed by
+  re-derived", printed by
   `crates/colcheia-whisper/scripts/frontend_rule_derivation.py`
 
 #### Scenario: The six-second passage reads 12 dB lower at the peak
@@ -602,7 +600,7 @@ pass line.
   thirty-second waveform's 1.472989, which is
   40 × (1.472989 − 1.168948) = 12.2 dB lower — the observation the line's cap
   rests on
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "The rule's peak difference in dB (2026-12-12)"
+- Proved by: `crates/colcheia-whisper/results/conformance.md`, "The rule's peak difference in dB"
 
 ### Requirement: The timestamped decode sub-test runs against each voice fixture set
 
@@ -621,7 +619,7 @@ equal length and exact equality.
   generated and reference lengths, the first differing position, the stop
   reason and the segment comparison
 - Proved by: the decoder-timestamped sub-test in `src/bin/conform.rs` and the
-  device conformance record's timestamped section (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")
+  device conformance record's timestamped section (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run")
 
 #### Scenario: The synthetic set keeps every existing sub-test
 - **WHEN** the timestamped sub-test is added
@@ -648,4 +646,4 @@ SHALL report the padding region's maximum absolute difference.
   NaN or Inf), and reports the padding region's maximum absolute difference
   beside the whole-mel percentiles
 - Proved by: the frontend-short sub-test in `src/bin/conform.rs` and the
-  device conformance record's short-frontend section (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")
+  device conformance record's short-frontend section (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run")
