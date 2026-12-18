@@ -37,8 +37,10 @@ built by this change; the implementation follows as stages cut from `tasks.md`.
   with the HIP backend, faster-whisper, torch from the official ROCm wheel
   index, numpy). A benchmark stage is never a second lineage.
 - Record the build instruction (one line per runtime and stage) and the digest
-  discipline: the base by registry digest in the Dockerfile, the built image by
-  its image ID wherever it is used; a base update is its own reviewed change.
+  discipline: the base by registry digest in the Dockerfile, the built image
+  named by its tag in documents, its digest, its size beside its base's, its
+  build time and its layer-scan output carried in the build's evidence; a base
+  update is its own reviewed change.
 - Replace the borrowed images: the crate README's GPU invocation names the
   dedicated image, and the measurement tooling's image, loader and interpreter
   references are named in the record as the tooling's to change on landing.
