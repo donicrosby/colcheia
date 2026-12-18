@@ -26,7 +26,8 @@ async fn get_models(router: Router) -> (StatusCode, String, Value) {
     });
 
     let response = tokio::task::spawn_blocking(move || {
-        let mut stream = TcpStream::connect(address).expect("the client reaches the loopback listener");
+        let mut stream =
+            TcpStream::connect(address).expect("the client reaches the loopback listener");
         stream
             .write_all(b"GET /v1/models HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
             .expect("the request is written");
