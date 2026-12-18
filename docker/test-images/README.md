@@ -172,42 +172,6 @@ Build:
 Built image: `colcheia-bench-rocm`. The image's size is recorded beside
 its base's size in the build's evidence, never here.
 
-Scan of the added layers — the publication rules' form list (sha256
-`ec0ac78ec0f9b90f6ab9e489fed2317efcc6600a956668af2bd45a5b156eda1d`) over the
-stage's own files (this Dockerfile, this README and the record), the
-credential-marker, host-path, service-leftover and tracking-identifier
-patterns over the stage's added paths (`/opt/bench-venv`, `/usr/local`, `/etc`
-and the added apt payload), and credential-marker candidates in binary
-payloads judged by context, in a container with no network. Own files: none
-found. Added paths: none under the credential, host-path, service-leftover or
-tracking-identifier patterns. Stock third-party forms, class-exempt and
-listed by file and pattern with their contexts:
-
-- `huggingface_hub`'s `cli/models.py`, `cli/datasets.py`, `cli/spaces.py`,
-  `repocard.py` and `repocard_data.py` — the two phrases `the … card` and
-  `this … card`, in their model-card sense in documentation and command help.
-- `torch`'s `_inductor/config.py` and `_inductor/analysis/device_info.py` —
-  the same phrases, GPU-card sense.
-- `torch`'s bundled `share/cmake/Caffe2/Modules_CUDA_fix/upstream/FindCUDA.cmake`
-  and the added apt payload's `cmake-3.28/Modules/FindCUDA.cmake` — the same
-  phrases, GPU-card sense.
-- `_rocm_sdk_core`'s `bin/rocm-smi`, `libexec/rocm_smi/rocm_smi.py` and
-  `libexec/amdsmi_cli/amdsmi_rocm_smi_compat.py` — the same phrases, GPU-card
-  sense.
-- `_rocm_sdk_libraries/share/miopen/db/gfx942_ConvHipImplicitGemmGroupFwdXdlops_kernel_config_encoder.tn.model`
-  — an `AKIA` prefix followed by sixteen `A` characters, twice, inside a
-  base64 tuning blob.
-- `av.libs/libunistring-b7e520e1.so.5.2.2` — an `AKIA` prefix followed by
-  sixteen mixed-case letters inside a concatenated dictionary word list, with
-  no digits.
-- `av.libs/libgnutls-516e24db.so.30.43.0` — twelve PEM private-key markers of
-  the stock wheel's RSA, EC and DSA test material, beside its cipher and
-  object identifier name tables.
-- `onnxruntime/capi/libonnxruntime.so.1.32.0` and
-  `onnxruntime/capi/onnxruntime_pybind11_state.cpython-312-x86_64-linux-gnu.so`
-  — PEM private-key markers and an encrypted test vector in the stock wheel,
-  beside its PEM and cipher name tables.
-
 The benchmark image's stack is defined by its build recipe and dependency
 pins. The tests image and benchmark image each add runtime-specific libraries
 needed by their binaries; see the relevant Dockerfile and run commands above.
