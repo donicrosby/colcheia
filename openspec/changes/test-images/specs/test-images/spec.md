@@ -5,9 +5,10 @@
 The dedicated test images give the GPU tests and the benchmarks one
 purpose-built environment per runtime, each built from the runtime vendor's
 official base image: a pinned toolchain, the runtime's compilation libraries,
-a non-root network-less run, and a digest recorded wherever the image is
-used. They replace the service images the tests and the measurements borrowed,
-without touching the services.
+and a non-root network-less run. A document names an image by its tag; the
+build's evidence carries the image's digest, its size beside its base's, its
+build time and its layer-scan output. They replace the service images the
+tests and the measurements borrowed, without touching the services.
 
 ## ADDED Requirements
 
@@ -27,11 +28,12 @@ excludes no other.
   image at a registry digest, and `cpu.Dockerfile` is FROM the official
   `rust` image at a registry digest
 - Proved by: the CPU `FROM` line and the CPU inventory in
-  `docker/test-images/README.md` (built 2026-12-17); the ROCm and CUDA `FROM`
+  `docker/test-images/README.md`; the ROCm and CUDA `FROM`
   lines and inventories follow in the same file
 - Proved by: the ROCm `FROM` line and the ROCm inventory in
-  `docker/test-images/README.md` (built 2026-12-17); the CPU and CUDA `FROM`
-  lines and inventories follow in the same file.
+  `docker/test-images/README.md`; the CPU and CUDA `FROM`
+  lines and inventories follow in the same file. Each build's evidence
+  carries the image's digest and build time.
 
 #### Scenario: No service image in any lineage
 
@@ -54,17 +56,20 @@ cited; the CPU base is the official Rust image at the exact channel
 - **WHEN** the ROCm base is chosen
 - **THEN** it is the newest stable release tag on Ubuntu 24.04 whose
   compatibility matrix lists the device with the inbox kernel driver; the
-  matrix, its date and the driver-support evidence are recorded beside the
-  digest, and the device session proves the userspace on the box's driver,
-  with the empirically running release as the stated fallback
-- Proved by: the tag-rule record in `docker/test-images/README.md` (read
-  2026-12-17); the device session's record section extends it.
+  tag-rule record cites the matrix and the driver-support evidence, the
+  build's evidence carries the matrix's date and the capture beside the
+  pinned digest, and the device session proves the userspace on the box's
+  driver, with the empirically running release as the stated fallback
+- Proved by: the tag-rule record in `docker/test-images/README.md`, with the
+  build's evidence carrying the matrix's read date and the driver-support
+  capture; the device session's record section extends it.
 
 #### Scenario: The CUDA rule applied
 
 - **WHEN** the CUDA base is chosen
 - **THEN** it is the newest stable devel tag on the supported Ubuntu LTS, and
-  the minimum driver for its CUDA series is cited beside the digest; a box
+  the minimum driver for its CUDA series is cited in the tag-rule record, the
+  `FROM` line carrying the digest pin; a box
   without the driver builds the image and records the runtime as not measured
 - Proved by: the tag-rule record in `docker/test-images/README.md`
   (planned; not built)
@@ -75,7 +80,7 @@ cited; the CPU base is the official Rust image at the exact channel
 - **THEN** its tag is the exact channel `rust-toolchain.toml` pins, and a gate
   holds the Dockerfile's toolchain default equal to the file's channel
 - Proved by: the toolchain-default gate in `docker/test-images/README.md`'s
-  build instructions (gate printed there, 2026-12-17)
+  build instructions, with the gate's output saved in the build's evidence
 
 #### Scenario: A base update is a reviewed change
 
@@ -83,8 +88,8 @@ cited; the CPU base is the official Rust image at the exact channel
 - **THEN** the move rides its own change: the tag rule re-applied, the digest
   re-pinned, the inventory and the device session re-proven, and the record
   re-baselined in-session
-- Proved by: the base-update rule in `docker/test-images/README.md`
-  (stated there, 2026-12-17)
+- Proved by: the base-update rule in `docker/test-images/README.md`, with
+  each update's re-pin and re-proof in its change's evidence
 
 ### Requirement: The image carries the pinned toolchain and the runtime's compilation libraries
 
@@ -103,14 +108,13 @@ reason; the image carries no service leftovers, credentials or host paths.
   RTC library, the code-object manager and device libraries and the ROCm
   version file, listed at their paths
 - Proved by: the inventory lines in `docker/test-images/README.md` (the ROCm
-  image's, built 2026-12-17; the CPU and CUDA images' follow); the build/final
-  stage split, proved for the CPU image (built 2026-12-17: the build stage
+  image's; the CPU and CUDA images' follow); the build/final
+  stage split, proved for the CPU image (the build stage
   compiles the detector crate's test binaries, the final stage carries them
   and prints nothing for the toolchain check), and recorded for the ROCm test
   image in the `ROCm test image (multi-stage rebuild):` line of the
-  `Dedicated test images` record (2026-12-17), and for the benchmark image in
-  the `Benchmark image (multi-stage rebuild):` line of the same record
-  (2026-12-17).
+  `Dedicated test images` record; each build's evidence carries the image's
+  digest and build time.
 
 #### Scenario: The CUDA compilation stack is present and the driver is not
 
@@ -128,24 +132,22 @@ reason; the image carries no service leftovers, credentials or host paths.
   the reason is a build or run need of the repository's crates or baseline
   stack
 - Proved by: the package-reason lines in the Dockerfiles and
-  `docker/test-images/README.md` (the CPU image's packages and reasons there,
-  2026-12-17; the ROCm and CUDA images follow)
+  `docker/test-images/README.md` (the CPU image's packages and reasons there;
+  the ROCm and CUDA images follow)
 - Proved by: the package-reason lines in the Dockerfiles and
-  `docker/test-images/README.md` (the ROCm image's and its bench stage's, built
-  2026-12-17; the CPU and CUDA images' follow).
+  `docker/test-images/README.md` (the ROCm image's and its bench stage's; the
+  CPU and CUDA images' follow). Each build's evidence carries the image's
+  build time.
 
 #### Scenario: The added layers carry nothing forbidden
 
-- **WHEN** the built image's added layers are scanned for credential markers,
-  host path forms and service leftovers
+- **WHEN** every added path of the built image's final stage and the staged
+  kernel pack (both copies) are scanned for credential markers, host path
+  forms and service leftovers
 - **THEN** the scan reports none
-- Proved by: the scan lines beside the image IDs in
-  `docker/test-images/README.md` — the CPU image
-  `sha256:6ad56e8933b4ec416baaeb6889299145299f0112148e5a78973497f841760c97`,
-  the ROCm image
-  `sha256:a03a1994538ab8cf7f4d94aeccb2a9e6643534af0a88fcd34dfc9a602c30557b`
-  and the benchmark image
-  `sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`
+- Proved by: each build's evidence, which carries the scan's output and its
+  size-delta accounting beside the image's digest — never a document; the
+  documents name the scanned images by their tags
 
 ### Requirement: The image runs non-root with no network at test time
 
@@ -161,12 +163,12 @@ the image.
 - **WHEN** the CPU suite runs in the CPU image as the non-root user with
   `--network none` — the compiled test binaries run directly, the final
   image carrying no cargo and the dependencies resolved at build time
-- **THEN** it passes, and the record carries the exit status beside the
-  image ID
+- **THEN** it passes, and the record carries the exit status and names the
+  image by its tag; the run's evidence carries the digest and the date
 - Proved by: the offline-run line in the record section of
-  `crates/colcheia-whisper/results/rtf.md` (the `CPU offline suite:` line on
-  image `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`,
-  exit 0, 2026-12-17); the CPU rework's record line extends it.
+  `crates/colcheia-whisper/results/rtf.md` (the `CPU offline suite:` line,
+  exit 0, naming the image by its tag); the run's evidence carries the
+  digest; the CPU rework's record line extends it.
 
 #### Scenario: The ROCm run passes the devices and groups
 
@@ -174,7 +176,7 @@ the image.
 - **THEN** it holds `/dev/kfd` and `/dev/dri`, the video and render groups and
   the host GPU group the documented invocation names, and runs as uid 1000
 - Proved by: the run-contract lines in `docker/test-images/README.md` (the
-  ROCm devices and groups, read 2026-12-17); the device session's record
+  ROCm devices and groups); the device session's record
   section extends it.
 
 #### Scenario: The CUDA run receives the driver injection
@@ -193,18 +195,21 @@ the image.
   design states this is deliberate, and the caller supplies the test or
   measurement command
 - Proved by: the ENTRYPOINT and CMD lines of the three Dockerfiles
-  (the CPU Dockerfile's lines, built 2026-12-17; the ROCm and CUDA Dockerfiles
+  (the CPU Dockerfile's lines; the ROCm and CUDA Dockerfiles
   follow)
-- Proved by: the ENTRYPOINT and CMD lines of the ROCm Dockerfile (built
-  2026-12-17); the CPU and CUDA Dockerfiles' lines follow.
+- Proved by: the ENTRYPOINT and CMD lines of the ROCm Dockerfile; the CPU and
+  CUDA Dockerfiles' lines follow. Each build's evidence carries the image's
+  build time.
 
-### Requirement: The build instruction is one line per runtime and the digest is recorded where the image is used
+### Requirement: The build instruction is one line per runtime and the build's evidence carries each image's identity
 
 The repository's test instructions SHALL carry one build line per runtime and
-per stage. The base SHALL be pinned by registry digest in the Dockerfile, and
-the built image by its image ID wherever it is used — the image directory's
-README and the measurement record. A test gate that uses an image SHALL print
-the digest it ran on.
+per stage. The base SHALL be pinned by registry digest in the Dockerfile. A
+document SHALL name a built image by its tag, never by its image ID or
+digest; the build's evidence SHALL carry the built image's digest, its size
+beside its base's, its build time and its layer-scan output. A test gate that
+uses an image SHALL print the digest it ran on, and the run's output is saved
+in the build's evidence.
 
 #### Scenario: The build lines exist
 
@@ -212,21 +217,24 @@ the digest it ran on.
 - **THEN** it carries one build line per runtime and one for the ROCm
   benchmark stage, each naming the Dockerfile, the target and the image name
 - Proved by: the build lines in `docker/test-images/README.md` (the CPU
-  build line there, 2026-12-17; the ROCm build line and its bench build line,
-  built 2026-12-17; the CUDA build line follows).
+  build line there; the ROCm build line and its bench build line; the CUDA
+  build line follows). Each build's evidence carries the image's digest and
+  build time.
 
 #### Scenario: The digests are recorded
 
 - **WHEN** an image is built and used
-- **THEN** the README and the record carry its image ID beside the base's
-  registry digest, and a gate that runs in the image prints the digest it ran
-  on
-- Proved by: the digest lines in `docker/test-images/README.md` and the record
-  section of `crates/colcheia-whisper/results/rtf.md` (the CPU base digests
-  there, read 2026-12-17; the ROCm and CUDA digests follow)
-- Proved by: the digest lines in `docker/test-images/README.md` and the record
-  section of `crates/colcheia-whisper/results/rtf.md` (the ROCm image's and its
-  bench image's, built 2026-12-17; the CPU and CUDA images' follow).
+- **THEN** the README and the record name the image by its tag, the build's
+  evidence carries its digest beside the base's registry digest, and a gate
+  that runs in the image prints the digest it ran on
+- Proved by: the image names in `docker/test-images/README.md` and the record
+  section of `crates/colcheia-whisper/results/rtf.md` (the CPU image's name
+  there; the ROCm and CUDA images' follow), each build's evidence carrying
+  the digest lines
+- Proved by: the image names in `docker/test-images/README.md` and the record
+  section of `crates/colcheia-whisper/results/rtf.md` (the ROCm image's and
+  its bench image's; the CPU and CUDA images' follow), each build's evidence
+  carrying the digest lines.
 
 ### Requirement: The benchmark stage is a later stage of the same image
 
@@ -242,7 +250,8 @@ at the base's ROCm version, and numpy, each at an exact pin.
 - **THEN** the bench stage is FROM the tests stage of the same Dockerfile, and
   the build line names the target
 - Proved by: the bench stage's FROM line and the build line in
-  `docker/test-images/README.md` (built 2026-12-17)
+  `docker/test-images/README.md`; the build's evidence carries the image's
+  digest and build time
 
 #### Scenario: The baseline stack is pinned
 
@@ -252,8 +261,8 @@ at the base's ROCm version, and numpy, each at an exact pin.
   installed at exact pins from the stated sources, in the venv the tooling's
   interpreter reference names
 - Proved by: the bench stage's install lines and the stack-version line in
-  the record section of `crates/colcheia-whisper/results/rtf.md`
-  (built 2026-12-17)
+  the record section of `crates/colcheia-whisper/results/rtf.md`; the build's
+  evidence carries the image's digest and build time
 
 #### Scenario: A runtime without a wired benchmark has no bench stage
 
@@ -261,7 +270,8 @@ at the base's ROCm version, and numpy, each at an exact pin.
 - **THEN** it carries no bench stage until a benchmark on that runtime is
   wired, and the later-stage rule governs the addition
 - Proved by: the Dockerfiles and the later-stage rule in
-  `docker/test-images/README.md` (built 2026-12-17)
+  `docker/test-images/README.md`; each build's evidence carries the image's
+  build time
 
 ### Requirement: The service images stop being used for tests and benchmarks
 
@@ -275,7 +285,8 @@ SHALL never be touched.
 #### Scenario: The crate README names the dedicated image
 
 - **WHEN** the crate README's GPU invocation is read
-- **THEN** its image is the dedicated ROCm benchmark image by digest, and the
+- **THEN** its image is the dedicated ROCm benchmark image, named by its tag
+  with the build's evidence carrying the digest, and the
   service image's loader-path override is gone
 - Proved by: the invocation in `crates/colcheia-whisper/README.md`
   (planned; not built)
@@ -312,16 +323,16 @@ Each image SHALL be proven where it runs: the CUDA image SHALL build on a
 machine with no NVIDIA driver and its named-runtime tests SHALL fail loudly
 with the declared-backends selector's driver-library-absent message, never a
 skip or a fallback; the ROCm image's tests SHALL pass on the device; the CPU
-suite SHALL pass offline. Each proof SHALL be recorded with the image digest
-it ran on.
+suite SHALL pass offline. Each proof SHALL be recorded naming the image by
+its tag, with the run's evidence carrying the digest it ran on.
 
 #### Scenario: The CUDA image fails loudly where its driver is absent
 
 - **WHEN** the suite runs in the CUDA image on a machine with no NVIDIA
   driver, the selector naming `cuda`
 - **THEN** every test fails with the driver-library-absent message naming the
-  runtime and the remedy, and the record carries the message as printed
-  beside the image ID
+  runtime and the remedy, and the record carries the message as printed and
+  names the image by its tag; the run's evidence carries the digest
 - Proved by: the CUDA loud-failure line in the record section of
   `crates/colcheia-whisper/results/rtf.md` (planned; not built)
 
@@ -330,7 +341,8 @@ it ran on.
 - **WHEN** the device session runs the suite in the ROCm tests image with the
   selector naming `hip`, and the baseline ready probe in the bench image
 - **THEN** the suite passes on the device, the ready probe reports the
-  stack's versions, and the record carries the counts and the image digests
+  stack's versions, and the record carries the counts and names the images
+  by their tags; the run's evidence carries the digests
 - Proved by: the device-session line in the record section of
   `crates/colcheia-whisper/results/rtf.md` (planned; not built)
 
@@ -338,18 +350,19 @@ it ran on.
 
 - **WHEN** the CPU suite runs in the CPU image with no network
 - **THEN** it passes as the non-root user, and the record carries the exit
-  status beside the image ID
+  status and names the image by its tag; the run's evidence carries the
+  digest and the date
 - Proved by: the offline-run line in the record section of
-  `crates/colcheia-whisper/results/rtf.md` (the `CPU offline suite:` line on
-  image `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`,
-  exit 0, 2026-12-17); the CPU rework's record line extends it.
+  `crates/colcheia-whisper/results/rtf.md` (the `CPU offline suite:` line,
+  exit 0, naming the image by its tag); the run's evidence carries the
+  digest; the CPU rework's record line extends it.
 
 ### Requirement: Images are minimal
 Every test and benchmark image SHALL be a multi-stage build whose final stage
 carries only what the run needs — never the toolchain, the sources, the build
 directory or package caches. Each image's size SHALL be recorded beside its
-base's size, and a smaller rebuild SHALL remove the image it replaces from the
-host.
+base's size, in the build's evidence, never in a document, and a smaller
+rebuild SHALL remove the image it replaces from the host.
 
 #### Scenario: Every image is a multi-stage build
 
@@ -358,12 +371,11 @@ host.
   the toolchain and a final stage on a smaller official base cited at a tag and
   pinned by digest, and the development base is never the final stage
 - Proved by: the reworked Dockerfiles under `docker/test-images/`, each read for
-  its stage split — the CPU image's `cpu.Dockerfile` (built 2026-12-17: a
+  its stage split — the CPU image's `cpu.Dockerfile` (a
   `rust:1.98.1-slim-bookworm` build stage and a `debian:bookworm-slim` final
-  stage), the ROCm test image's in the `ROCm test image (multi-stage
-  rebuild):` line of the `Dedicated test images` record (2026-12-17), and the
-  benchmark image's in the `Benchmark image (multi-stage rebuild):` line of
-  the same record (2026-12-17).
+  stage), and the ROCm test image's, in the `ROCm test image (multi-stage
+  rebuild):` line of the `Dedicated test images` record; each build's
+  evidence carries the image's digest, size and build time.
 
 #### Scenario: The final stage carries no build tooling
 
@@ -373,39 +385,34 @@ host.
 - **THEN** it prints nothing — the list covers what the build stage installs,
   and the benchmark final image's python3 is the baseline venv's interpreter, a
   runtime dependency, not a build tool; the same check on the pre-rework images
-  prints paths (measured 2026-12-17: cargo, rustc, cc, gcc, g++, git, pip3,
+  prints paths (the positive control's output, in the build's evidence:
+  cargo, rustc, cc, gcc, g++, git, pip3,
   python3 on the ROCm test image, cmake additionally on the benchmark image,
   cargo, rustc, cc, gcc, g++, git on the CPU image), and the check is a loop
   because dash's multi-argument `command -v` reports only its first operand
-- Proved by: each rework's toolchain-check output, saved with its record — the
+- Proved by: each rework's toolchain-check output, saved in the build's
+  evidence — the
   CPU image's prints nothing for `cargo`, `rustc`, `cc`, `gcc`, `g++`, `git`,
-  `pip3`, `cmake` and `python3` (2026-12-17); the ROCm test image's is in its
-  `ROCm test image (multi-stage rebuild):` line (2026-12-17); the benchmark
-  image's, its loop without `python3`, is in its `Benchmark image (multi-stage
-  rebuild):` line (2026-12-17).
+  `pip3`, `cmake` and `python3`; the ROCm test image's result is named in its
+  `ROCm test image (multi-stage rebuild):` record line.
 
 #### Scenario: Sizes are recorded beside their bases
 
 - **WHEN** an image is built or rebuilt
-- **THEN** its size is recorded beside its base's size in the change's measured
-  records, in bytes, with the date and the host measured on
-- Proved by: the reworks' record lines in the `Dedicated test images` record
-  section of `crates/colcheia-whisper/results/rtf.md` and the image README —
-  the CPU image's carry 1398294100 bytes beside its base's 113552730 bytes
-  (host, 2026-12-17); the ROCm test image's `ROCm test image (multi-stage
-  rebuild):` line records its size beside its base's (2026-12-17); the
-  benchmark image's `Benchmark image (multi-stage rebuild):` line records its
-  size beside its base's (2026-12-17).
+- **THEN** its size is recorded beside its base's size in the build's
+  evidence, in bytes, with the date and the host measured on
+- Proved by: each build's evidence, which carries the image's size beside
+  its base's in bytes with the date and the host measured on; the documents
+  name the images by their tags.
 
 #### Scenario: A replaced image is removed from the host
 
 - **WHEN** a smaller rebuild replaces an image
 - **THEN** the previous image is removed from the host and the removal is
-  recorded beside the new size
-- Proved by: each rework's removal record — the CPU image's new line records
-  the previous `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`
-  image removed from the host after its gates passed (2026-12-17); the ROCm
-  test image's line records the previous image's ID and size beside the new
-  one (2026-12-17); the benchmark image's line records the previous image's
-  ID and size beside the new one, and what the removal step found
-  (2026-12-17).
+  recorded in the build's evidence beside the new size
+- Proved by: each rework's removal line in the `Dedicated test images`
+  record — the CPU image's line records the previous image removed from the
+  host after its gates passed, and the ROCm test image's line records the
+  previous image's removal beside the new one, and the benchmark image's line
+  records the same for its rework with the kernel pack staged; each build's
+  evidence carries the removed image's digest and size.

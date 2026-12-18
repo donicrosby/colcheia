@@ -8,7 +8,7 @@ and the charter (README.md line 50-54).
 Evidence cited below: spikes 001, 002, 004, 005, 005a and 006, source-read
 at the pinned versions (cubecl 0.11.4 / cubek 0.3.1 / burn-cubecl 0.22.1);
 spikes 005, 005a and 006 evidence from their records, summarised under
-Sources cited; scoping notes and NPU research of 2026-11-27; the perf gate
+Sources cited; the scoping notes and the NPU research; the perf gate
 spec §1-9.
 
 ---
@@ -133,7 +133,7 @@ Reasoning:
 **Cost.** 2-4 weeks for the upstream lowering change: a partial-wait sync
 intrinsic in cubecl-core, its IR node, the AMD-backend lowering that emits
 `s_waitcnt lgkmcnt(N)` instead of `lgkmcnt(0)` + `s_barrier` +
-`buffer_gl0_inv`, and ring-depth support in the lowering. Tested on gfx1151
+`buffer_gl0_inv`, and ring-depth support in the lowering. Tested on the project's iGPU
 and at least one discrete RDNA 3 GPU. Plus 1 day to re-run spike 001 with
 the fix. The owned kernel (a) is 3-5 days of CubeCL kernel engineering
 (the spike 006 kernel is ~300 lines and correct; adapting it to the fixed
@@ -215,7 +215,7 @@ consistent with load-use latency on staged operands; runtime occupancy and
 stall counters were not measured, so that mechanism remains **ASSUMED**.
 The baseline selected a Composable Kernel XDL/CShuffle matrix-core kernel
 (**VERIFIED** from the conv1d kernel spike's per-cell results, generated-kernel
-evidence and MIOpen probe, 2026-11-28). These measurements and the
+evidence and MIOpen probe). These measurements and the
 INVALIDATED verdict are **VERIFIED** in that spike's record.
 
 At the bumped pins, Burn's stock `conv1d` measured median-of-pairs
@@ -223,7 +223,7 @@ baseline/candidate ratios of 2.262 (conv1 bf16), 1.288 (conv1 f32), 0.763
 (conv2 bf16) and 1.183 (conv2 f32), batch 8; all four cells passed numerics
 with zero non-finite outputs. The paired matrix has nine pairs per cell and
 is **VALIDATED** under its recorded 0.5 minimum-ratio rule (**VERIFIED**:
-the conv-retime spike's record and its committed pairs matrix, 2026-12-01). This supports stock Burn conv1d at the bumped pins for
+the conv-retime spike's record and its committed pairs matrix). This supports stock Burn conv1d at the bumped pins for
 the measured stem shapes. The historical timing matrix's exact MIOpen
 version, image digest and dispatch were not recorded; its attribution to
 MIOpen is **ASSUMED / unrecorded**. The separate probe verifies the f32
@@ -238,7 +238,7 @@ add a vendor-library route. The old-pin custom-kernel result misses its
 2×-everywhere criterion on conv2, while the bumped-pin stock path meets its
 recorded criterion on all four cells. Keeping the existing CubeCL/Burn path
 also avoids a new AMD-only FFI seam (**VERIFIED**: root `README.md`,
-section "Locked decisions (kickoff, 2026-11-27)"). The encoder-line
+section "Locked decisions (kickoff)"). The encoder-line
 breakdown at M1.4 is the reversal measurement:
 reopen evaluation of a vendor-library route if the stem consumes more than
 1.0% of the 30-second window (more than 300 ms) at batch 1 or batch 16.
@@ -246,7 +246,7 @@ This 1.0% materiality threshold is **ASSUMED**; the actual stem share is
 **not measured** until M1.4, and crossing it reopens evaluation rather than
 automatically selecting a vendor route.
 
-**Addendum (2026-12-03): the reversal condition fired.** The encoder-line
+**Addendum: the reversal condition fired.** The encoder-line
 breakdown measures the stem (both `conv1d` layers plus the positional-embedding
 add) at 0.305493 s median at batch 1 and 4.389749 s median at batch 16 — 48.80 %
 and 46.83 % of the forward, or 1.018 % and 14.63 % of the 30-second window
@@ -259,7 +259,7 @@ does NOT select a route — whether the stem becomes a kernel lane or takes a
 vendor route is an owner decision, still open, taken up in the performance lane
 that Decision 6 orders ahead of M2.
 
-**Addendum (2026-12-04): the vendor-route evaluation is closed; the in-tree F32
+**Addendum: the vendor-route evaluation is closed; the in-tree F32
 unfold + GEMM is the stem's route.** The performance lane's stem spike measured
 the two stem cells as an F32 unfold plus one matmul at 11.716 ms against
 274.143 ms for stock Burn `conv1d` (0.043×), its error at or below stock's own,
@@ -272,7 +272,7 @@ unfold + GEMM (autotune off)"). The stem no longer crosses Decision 2's
 1.0 % / 300 ms reversal line at batch 1. The F16 comparison the spike recorded
 (both F16 arms failing the baseline-relative numerics rule) selects nothing, so
 the F16 stem stays off under the current numerics rule. This addendum closes the
-evaluation the 2026-12-03 addendum reopened and selects the in-tree
+evaluation the earlier addendum reopened and selects the in-tree
 construction; a vendor route would be reopened only by a new materiality
 crossing, not by the earlier one.
 
@@ -310,7 +310,7 @@ Reasoning:
    Bluestein's algorithm as a planned follow-up — the change is orchestration
    only (relax the assertions, wrap the existing kernels), not a new kernel.
    VERIFIED
-   (the Bluestein spike's upstream note, 2026-11-28: it quotes the panic from
+   (the Bluestein spike's upstream note: it quotes the panic from
    burn-signal 0.22.1 `fft.rs` and `stft.rs`, and the spike's lockfile shows
    burn-cubecl 0.22.1 → cubek 0.3.1 → `cubek-fft` 0.3.1).
 2. **The Bluestein path composes from public ops.** Two `rfft` plus two
@@ -329,7 +329,7 @@ Reasoning:
    numbers were recomputed from its committed evidence during review; PASS on
    both criteria).
 4. **Frontend cost is not yet measured.** The GPU was held by the lowering
-   work's bench throughout (`gpu_busy_percent` 99–100, GTT 41–49 GB). The
+   work's bench throughout. The
    engine milestone measures it against the padded path at batch 1 and 16
    before any claim. ASSUMED: the frontend is a small fraction of the encoder
    window (one STFT per 30-second window versus 32 transformer blocks); the
@@ -355,7 +355,7 @@ frontend share of a 30-second window above 1 %, or token identity drops
 below 95 % on the engine's own run, fall back to (b) — the padded frontend,
 which is verified and acceptable: WER neutral (Δ −0.25 points),
 token identity 86.7 % (104/120), 12 of 16 differing clips
-casing/punctuation only. VERIFIED (the pad-512 spike's record, 2026-11-28).
+casing/punctuation only. VERIFIED (the pad-512 spike's record).
 If upstream
 refuses the Bluestein contribution and maintaining the orchestration locally
 proves untenable, also fall back to (b). Path (c) is the hard reversal if
@@ -403,7 +403,7 @@ batch sizes above 8 (e.g., >8 concurrent streams peaking at batch 16 during
 peak load), then batch 16 throughput matters for v1. The scheduler can cap
 batch size and the cap's impact can be measured in production before deciding.
 
-**Measured (2026-12-03).** The encoder-line RTF run measures the candidate at
+**Measured.** The encoder-line RTF run measures the candidate at
 batch 16: 9.368637 s median for sixteen windows, or 0.585540 s per window
 against 0.622206 s at batch 1 — 0.941×, a 5.9 % batching gain
 (`crates/colcheia-whisper/results/rtf.md`). The CTranslate2 baseline's batch 16
@@ -420,7 +420,7 @@ point (VERIFIED — `crates/colcheia-whisper/results/rtf.md`;
 same Strix Halo APU is a third device for the scheduler — a low-power tier
 (the research note quotes vendor measurements of ~2 W vs ~25 W for the iGPU;
 these are not our measurements — see N1 below). The NPU lane (spikes N1-N3,
-defined in `notes/2026-11-27-npu-research.md` §5) was explored in parallel
+defined in `notes/npu-research.md` §5) was explored in parallel
 with the GPU engine build and is now parked.
 
 **Recommendation: parked.**
@@ -433,7 +433,7 @@ behind our scheduler) stays parked: slower than the iGPU on our workloads
 (1.4–3.0× per N1), heavy toolchain, no verified power win.
 
 - **N1** (stack + baseline, 1 day) is **done** (the NPU stack spike,
-  VALIDATED, 2026-11-27). FLM v1.0.14 Whisper-large-v3-turbo RTF medians: 0.306 / 0.215 /
+  VALIDATED). FLM v1.0.14 Whisper-large-v3-turbo RTF medians: 0.306 / 0.215 /
   0.195 / 0.190 (6 / 30 / 80 / 300 s clips) vs faster-whisper on the iGPU
   0.129 / 0.078 / 0.065 / 0.136 — the NPU is 1.4–3× slower. Package power is
   **not measurable** on this host (intel-rapl reads a flat ~100 W, Δ0.031 W at
@@ -441,14 +441,14 @@ behind our scheduler) stays parked: slower than the iGPU on our workloads
   argument needs a bench with a working power counter before it is
   load-bearing.
 - **N2** (open-path IRON GEMM on the full `npu2` array) is **done**
-  (the IRON GEMM spike, VALIDATED, 2026-11-28): 5.53 TOPS median (10.83 % of the
+  (the IRON GEMM spike, VALIDATED): 5.53 TOPS median (10.83 % of the
   51 TOPS peak) on S2 batch 4 INT8 at `tile_n=128` — an out-of-domain tiling
   that IRON's shipped autotune pins out. The kill line (≥5 TOPS INT8) passes.
   The Rust XRT driver runs the kernel and reads C back bit-exactly, but
   `xrtBOAllocUserPtr` (zero-copy userptr over pinned host memory) was not
   tried.
 - **N3** (NPU↔GPU handoff + power-tier routing policy) is **parked** as a
-  direct-kernel item (the NPU handoff spike, VALIDATED, 2026-11-28). Its design work —
+  direct-kernel item (the NPU handoff spike, VALIDATED). Its design work —
   zero-copy handoff via `xrt::bo` userptr over `hipHostMalloc` memory
   (byte-identical, no sync call; the reverse `hipHostRegister` over XRT BO
   is refused), the partition-boundary rule, and a three-device routing
@@ -465,7 +465,7 @@ owner decision.
 
 ### 6. Revised milestone list
 
-The original scoping estimate (notes/2026-11-27-scoping.md, "Time, solo,
+The original scoping estimate (notes/scoping.md, "Time, solo,
 full-time") started the engine at week 3 after the perf gate. The gate is
 complete (2 days), but the gate CLOSED, so one new milestone precedes any
 engine code.
@@ -479,14 +479,13 @@ engine code.
 | M0.1 | CubeCL AMD-lowering fix (upstream) | Decision 1 | 2-4 w | PR to cubecl: partial-wait sync intrinsic + exact-counter waits in AMD lowering for GFX11/RDNA3 |
 | M0.2 | Conv1d stem disposition | Decision 2 | done | the conv1d kernel spike (INVALIDATED performance hypothesis); stock Burn conv1d at the bumped pins per the conv-retime spike (VALIDATED); no kernel crate promoted |
 | M0.3 | STFT frontend: Bluestein 400-point DFT | Decision 3 | done | the Bluestein spike VALIDATED; token identity 99.2 %, WER 0.00 Δ; cost measured at M1 |
-| M0.4 | GEMM re-gate (spike 001 re-run) | M0.1 lands, Decision 4 | done | Passed inside the pin bump (the pin-bump spike, 2026-12-01): `min_ratio` medians 0.903 at batch 4 and 0.903 at batch 16 against the 0.75 line, 21/21 numerics; `min_ratio_b16` informational per Decision 4 |
+| M0.4 | GEMM re-gate (spike 001 re-run) | M0.1 lands, Decision 4 | done | Passed inside the pin bump (the pin-bump spike): `min_ratio` medians 0.903 at batch 4 and 0.903 at batch 16 against the 0.75 line, 21/21 numerics; `min_ratio_b16` informational per Decision 4 |
 | M0.5 | NPU N2 (IRON GEMM) | N1 done, NPU window | done | the IRON GEMM spike VALIDATED; 5.53 TOPS INT8, kill line PASS |
 
 M0.2 is dispositioned; M0.3, M0.4 and M0.5 are done. M0.3
 (STFT frontend) is done — spike 010 VALIDATED, exact 400-point DFT via
 Bluestein.
-M0.4 (GEMM re-gate) passed inside the pin bump (the pin-bump spike,
-2026-12-01): `min_ratio`
+M0.4 (GEMM re-gate) passed inside the pin bump (the pin-bump spike): `min_ratio`
 medians 0.903 at batch 4 and 0.903 at batch 16 against the 0.75 line, 21/21
 numerics.
 M0.5 (NPU N2) is done (the IRON GEMM spike, VALIDATED; 5.53 TOPS
@@ -516,7 +515,7 @@ and the frontend runs on burn-signal's native 400-point path, Decision 3's
 "upstream ships the same" condition met and measured at 1.811× its baseline
 (`crates/colcheia-whisper/results/conformance.md` §6.2).
 
-**Ordering (owner, 2026-12-03).** The next lane is decided, not open: a
+**Ordering (owner).** The next lane is decided, not open: a
 performance lane first, then M2.1. The performance lane leads because the
 encoder line measures 2.840× the CTranslate2 baseline at batch 1 with the stem
 at about half the forward — Decision 2's reversal condition, now fired — and
@@ -525,7 +524,7 @@ measured RTF is the autotune-off build, no autotune-on RTF was obtained, and a
 cold-cache autotune-on forward is compile-bound. M2.1, the decoder module,
 follows the performance lane.
 
-**Attention attribution (2026-12-04).** The M1 figures' attention is burn's
+**Attention attribution.** The M1 figures' attention is burn's
 composed fallback: with the autotune feature off, the default
 `AttentionStrategy` is `Fallback`, which materializes the scores, not the
 fused tile-DSL routine the autotuner would race
@@ -610,27 +609,23 @@ spike records live in the project's spike repository and are not cited by
 path.
 
 - Spike 001 (the GEMM parity spike, INVALIDATED — the gate closed at
-  `min_ratio_b4 = 0.784` and `min_ratio_b16 = 0.704`), measured 2026-11-27
+  `min_ratio_b4 = 0.784` and `min_ratio_b16 = 0.704`)
 - Spike 002 (the kernel-comparison spike, PARTIAL — attention 0.80, conv1d
-  0.02, STFT 0.89 and decode-shaped GEMM 0.73 median ratios), measured
-  2026-11-27
-- Spike 004 (the GEMM root-cause spike, VALIDATED), measured 2026-11-28
-- Spike 005 (the GEMM pipeline fork spike, INVALIDATED), measured 2026-11-28
-- Spike 005a (the HIP backend comparison spike, INVALIDATED), measured
-  2026-11-28
-- Spike 006 (the pure-CubeCL GEMM spike, INVALIDATED), measured 2026-11-28
+  0.02, STFT 0.89 and decode-shaped GEMM 0.73 median ratios)
+- Spike 004 (the GEMM root-cause spike, VALIDATED)
+- Spike 005 (the GEMM pipeline fork spike, INVALIDATED)
+- Spike 005a (the HIP backend comparison spike, INVALIDATED)
+- Spike 006 (the pure-CubeCL GEMM spike, INVALIDATED)
 - Spike 008 (the padded-frontend spike, INVALIDATED; padded frontend WER
-  neutral, token identity 86.7 %), measured 2026-11-28
+  neutral, token identity 86.7 %)
 - Spike 010 (the Bluestein spike, VALIDATED; exact 400-point DFT via
-  Bluestein, token identity 99.2 %, WER 0.00 Δ), measured 2026-11-28
+  Bluestein, token identity 99.2 %, WER 0.00 Δ)
 - Spike 007 (the conv1d kernel spike, INVALIDATED; the hand-written conv1d is
-  correct on every cell but 2.4-2.5x off on the deep stride-2 shape),
-  measured 2026-11-28
+  correct on every cell but 2.4-2.5x off on the deep stride-2 shape)
 - Spike 014 (the conv-retime spike, VALIDATED; stock Burn conv1d within the
-  recorded 0.5 ratio line on all four stem cells at the bumped pins),
-  measured 2026-12-01
+  recorded 0.5 ratio line on all four stem cells at the bumped pins)
 - Spec: `openspec/specs/performance-gate/spec.md`; records in
   `openspec/changes/archive/2026-12-05-performance-gate/design.md`
-- Scoping: `notes/2026-11-27-scoping.md` on `main`
-- NPU research: `notes/2026-11-27-npu-research.md` on `main`
+- Scoping: `notes/scoping.md` on `main`
+- NPU research: `notes/npu-research.md` on `main`
 - Charter: `README.md` on `main`
