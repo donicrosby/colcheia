@@ -177,6 +177,17 @@ mod tests {
             error.to_string(),
             "refusing to bind 0.0.0.0:8000 without COLCHEIA_API_TOKEN: a non-loopback bind requires a bearer token"
         );
+        assert_eq!(
+            Config::from_values(
+                checkpoint(),
+                Some(OsString::from("0.0.0.0:8000")),
+                Some(OsString::new())
+            )
+            .expect_err("an empty token counts as unset, so the exposed bind is refused"),
+            ConfigError::ExposureWithoutAuthentication {
+                bind: SocketAddr::from(([0, 0, 0, 0], 8000)),
+            }
+        );
         assert!(
             Config::from_values(checkpoint(), Some(exposed), Some(OsString::from("token")))
                 .expect("a token admits the same bind")
