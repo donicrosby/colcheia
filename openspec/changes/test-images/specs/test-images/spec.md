@@ -106,7 +106,9 @@ reason; the image carries no service leftovers, credentials or host paths.
   image's, built 2026-12-17; the CPU and CUDA images' follow); the build/final
   stage split, proved for the CPU image (built 2026-12-17: the build stage
   compiles the detector crate's test binaries, the final stage carries them
-  and prints nothing for the toolchain check).
+  and prints nothing for the toolchain check), and recorded for the ROCm test
+  image in the `ROCm test image (multi-stage rebuild):` line of the
+  `Dedicated test images` record (2026-12-17).
 
 #### Scenario: The CUDA compilation stack is present and the driver is not
 
@@ -139,7 +141,7 @@ reason; the image carries no service leftovers, credentials or host paths.
   `docker/test-images/README.md` — the CPU image
   `sha256:6ad56e8933b4ec416baaeb6889299145299f0112148e5a78973497f841760c97`,
   the ROCm image
-  `sha256:50b7837c4afdf55d1cb3e7d9c0dfe794c57004fc89aafe0b1f280814be4c9641`
+  `sha256:a03a1994538ab8cf7f4d94aeccb2a9e6643534af0a88fcd34dfc9a602c30557b`
   and the benchmark image
   `sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`
 
@@ -356,7 +358,8 @@ host.
 - Proved by: the reworked Dockerfiles under `docker/test-images/`, each read for
   its stage split — the CPU image's `cpu.Dockerfile` (built 2026-12-17: a
   `rust:1.98.1-slim-bookworm` build stage and a `debian:bookworm-slim` final
-  stage).
+  stage), and the ROCm test image's, in the `ROCm test image (multi-stage
+  rebuild):` line of the `Dedicated test images` record (2026-12-17).
 
 #### Scenario: The final stage carries no build tooling
 
@@ -372,7 +375,8 @@ host.
   because dash's multi-argument `command -v` reports only its first operand
 - Proved by: each rework's toolchain-check output, saved with its record — the
   CPU image's prints nothing for `cargo`, `rustc`, `cc`, `gcc`, `g++`, `git`,
-  `pip3`, `cmake` and `python3` (2026-12-17).
+  `pip3`, `cmake` and `python3` (2026-12-17); the ROCm test image's is in its
+  `ROCm test image (multi-stage rebuild):` line (2026-12-17).
 
 #### Scenario: Sizes are recorded beside their bases
 
@@ -382,7 +386,8 @@ host.
 - Proved by: the reworks' record lines in the `Dedicated test images` record
   section of `crates/colcheia-whisper/results/rtf.md` and the image README —
   the CPU image's carry 1398294100 bytes beside its base's 113552730 bytes
-  (host, 2026-12-17).
+  (host, 2026-12-17); the ROCm test image's `ROCm test image (multi-stage
+  rebuild):` line records its size beside its base's (2026-12-17).
 
 #### Scenario: A replaced image is removed from the host
 
@@ -391,4 +396,6 @@ host.
   recorded beside the new size
 - Proved by: each rework's removal record — the CPU image's new line records
   the previous `sha256:8a640e23891a4f3e6cb35f85d9a32ac0bde252c3c8bae15f654fd81548c7b7c4`
-  image removed from the host after its gates passed (2026-12-17).
+  image removed from the host after its gates passed (2026-12-17); the ROCm
+  test image's line records the previous image's ID and size beside the new
+  one (2026-12-17).
