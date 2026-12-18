@@ -41,17 +41,17 @@ as a path.
 #### Scenario: The honored fields take their defaults and allowed values
 - **WHEN** a request omits `response_format`, `temperature`, `stream` and `language`, or sets them to `json`, `0`, `false` and `en`
 - **THEN** the request is served with the json body, greedy decode, no streaming and the English line
-- Proved by: host test `unsupported_field_is_400`'s allowed rows in `crates/colcheia-audio-server/tests/validate.rs` (planned; not built)
+- Proved by: host test `unsupported_field_is_400`'s allowed rows in `crates/colcheia-audio-server/tests/validate.rs`
 
 #### Scenario: Fields the line cannot honor are rejected, not ignored
 - **WHEN** a request carries a non-empty `prompt`, any `include[]`, any `chunking_strategy`, `known_speaker_names[]` or `known_speaker_references[]`, `timestamp_granularities[]=word`, a `language` other than `en`, a `temperature` other than 0, or `timestamp_granularities` without `verbose_json`
 - **THEN** the response is 400 `invalid_request_error` with `error.param` naming the field
-- Proved by: host test `unsupported_field_is_400` (one row per rejected field) in `crates/colcheia-audio-server/tests/validate.rs` (planned; not built)
+- Proved by: host test `unsupported_field_is_400` (one row per rejected field) in `crates/colcheia-audio-server/tests/validate.rs`
 
 #### Scenario: An unknown model is the reference's not-found
 - **WHEN** the `model` field is not an id the served-model constant names
 - **THEN** the response is 404 with `error.code` `model_not_found`; the accepted ids are the constant's listed ids and aliases — `whisper-1` and the engine's own model id `whisper-large-v3-turbo` — hard-coded, with no configuration override
-- Proved by: host test `unknown_model_is_404` in `crates/colcheia-audio-server/tests/validate.rs` (planned; not built)
+- Proved by: host test `unknown_model_is_404` in `crates/colcheia-audio-server/tests/validate.rs`
 
 ### Requirement: The server lists its served models
 
@@ -80,7 +80,7 @@ constant does not name SHALL be refused with the reference's not-found.
 #### Scenario: An unknown id is the reference's not-found
 - **WHEN** the `model` field is any id the served-model constant does not name
 - **THEN** the response is 404 with `error.code` `model_not_found` in the reference's error envelope (design §2 Errors)
-- Proved by: host test `unknown_model_is_404` in `crates/colcheia-audio-server/tests/validate.rs` (planned; not built)
+- Proved by: host test `unknown_model_is_404` in `crates/colcheia-audio-server/tests/validate.rs`
 
 #### Scenario: One constant behind the list and the validation
 - **WHEN** the list's ids and the validation's accepted ids are compared

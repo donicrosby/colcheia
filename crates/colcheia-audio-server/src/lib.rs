@@ -11,3 +11,4 @@ pub mod config;
 pub mod device;
 pub mod encode;
 pub mod models;
+pub mod validate;

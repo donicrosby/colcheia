@@ -118,8 +118,9 @@ single `error` key and the fields `type`, `param` and `code` are VERIFIED
 its 404 row names `error.code` `model_not_found`). The `message` field name is
 the SDK error shape: the page describes a returned message without spelling
 the field name, and the error-schema page was not reachable as a distinct
-page at read time, so the full field set is confirmed against the schema
-during the validation item.
+page at read time, so the full field set is confirmed against the API reference's Errors schema
+during the validation item. The reference names `message`, `type`, `param`,
+and `code` as the complete `Error` object's fields.
 
 The shared error type is `colcheia_audio_server::error::ApiError`, the only
 error a handler returns; a module-local error converts into it at the
