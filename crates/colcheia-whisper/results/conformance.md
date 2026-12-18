@@ -66,9 +66,11 @@ tables those figures come from.
 ### Decoder oracles on the golden mel
 
 The logits oracles compare position-wise row-wise RFE against `decoder_logits_fp32.npy` with the baseline
-`decoder_logits_f16.npy`, under §6.1's rule. The production `greedy_decode` loop is one incremental forward
-pass per generated step, one blocking readback per step for the argmax, `suppress_tokens` applied at every
-step and `begin_suppress_tokens` at the first.
+`decoder_logits_f16.npy`, under §6.1's rule. The `decoder-golden` and `decoder-golden-incremental` rows are
+separate measurements, not one number read off two grids: the batched forward and the one-row incremental
+step select different GEMM configurations, so their F16 accumulation orders differ. The production
+`greedy_decode` loop is one incremental forward pass per generated step, one blocking readback per step for
+the argmax, `suppress_tokens` applied at every step and `begin_suppress_tokens` at the first.
 
 | sub-test | compared against | figure | bound | verdict |
 |---|---|---|---|---|
