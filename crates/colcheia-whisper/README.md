@@ -175,6 +175,8 @@ device sub-test alone on the GPU, with a co-tenant snapshot before and after
 and `gpu_busy_percent` under `/sys/class/drm/card*/device`): the GTT delta is
 recorded, but it does not trip the host-memory watchdog.
 
+The ready probe checks that the measurement container can see the GPU and the weights before a measurement starts: inside the running container, `/app/.venv/bin/python3 /tooling/ready_probe.py` prints the device it sees and the weights it finds, and exits non-zero when either is missing. Run it once before the first measurement of a session; a probe that fails means the container was started without the device or the weights bind, not that the device is busy.
+
 ### The long-form sub-tests
 
 The four long-form sub-tests read their references from the fixture set the
@@ -323,8 +325,8 @@ greedy loop in one composition — against the standard's own chunked transcript
 (`WhisperModel.transcribe` with `language="en"`, `vad_filter=True` and the
 library's VAD defaults), on the same fixture recording in one interleaved
 session: ten warm-ups per arm, five timed repetitions, the quiet window, the
-co-tenant snapshots and the memory watchdogs. The runner first has the
-baseline image decode the fixture's committed audio with the library's own
+co-tenant snapshots and the host-memory trip at ninety percent system-memory
+use. The runner first has the baseline image decode the fixture's committed audio with the library's own
 reader and write the `(1, N)` little-endian f32 `.npy` into the run's
 scratch directory, and asserts the window set's committed
 `waveform_f32.npy` byte for byte; both arms read that file through
