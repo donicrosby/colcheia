@@ -16,9 +16,9 @@ repository code: the run contract mounts a checkout read-only at `/repo`.
 Base tag rule: the build stage runs the official Rust image at the
 `rust-toolchain.toml` channel on the base's Debian release,
 `rust:<channel>-slim-bookworm`, so the compiler is exactly the pinned channel
-and a channel change moves the tag with it; the final stage runs
-`debian:bookworm-slim`, the official base beneath it, which carries the C
-library the compiled test binaries link against.
+and a channel change moves the tag with it. The final stage runs
+`debian:bookworm-slim`, which provides the C library linked by the compiled test
+binaries.
 
 The `FROM` tag and `rust-toolchain.toml` must name one channel; this gate holds
 them together:
