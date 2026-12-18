@@ -169,8 +169,11 @@ The default (autotune-on) build of the same sub-test does not complete in
 45 minutes at a 12 GiB budget on this box, and aborts the 6 GiB budget at
 6.46 GB RSS; `results/conformance.md` carries the measured numbers.
 
-Run device sub-tests individually on the GPU. GTT deltas are recorded, but do
-not trip the host-memory watchdog.
+Substitute any sub-test name for `golden` in the same invocation. Run each
+device sub-test alone on the GPU, with a co-tenant snapshot before and after
+(`docker stats --no-stream` plus `mem_info_vram_used`, `mem_info_gtt_used`
+and `gpu_busy_percent` under `/sys/class/drm/card*/device`): the GTT delta is
+recorded, but it does not trip the host-memory watchdog.
 
 ### The long-form sub-tests
 
@@ -191,10 +194,11 @@ golden-directory variable selects and the files the variable names:
   waveform. `CONFORM_WAVEFORM` names a `(1, N)` little-endian f32 `.npy` of the
   fixture's samples; its data bytes must hash to the input sha256 the set's
   `decoder_timestamped_windows.json` records, or the sub-test refuses before
-  any decode. Run `long-form` with the fixture set's waveform and detector weights as inputs.
-The window set's committed `waveform_f32.npy` is used directly; other sets'
-waveforms can be written to scratch from their committed audio by the baseline
-image's reader. These generated inputs are not committed:
+  any decode. `VOICE_ACTIVITY_BASELINE_WEIGHTS` names the detector file (an
+  operator-supplied input, never committed). The window set's committed
+  `waveform_f32.npy` is used directly; each other set's waveform is written to
+  scratch from its committed audio by the baseline image's own reader, and
+  nothing of it is committed:
 
   ```sh
   docker run --rm --network none --memory 4g --memory-swap 4g \
