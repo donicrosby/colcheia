@@ -211,38 +211,6 @@ pinned `cubecl-hip-sys` derives its bindings selection from
 supported set (`41134` through `60850`), so the override selects the highest
 supported binding set instead of one the crate has no bindings for.
 
-`COLCHEIA_BACKEND` names the runtime the tests select; leave it unset or set it
-to `cpu` for the CPU runtime. The memory cap is set per purpose by the
-invocation, not baked into the image. The Dockerfile resets `ENTRYPOINT` to
-empty and leaves `CMD ["bash"]`, so the command above is the command that runs.
-
-The images that carry no compiled test binaries run the contract in two steps,
-both as `tester` (uid 1000): first `cargo fetch --locked` with the network on
-and `CARGO_HOME` on a mounted cache owned by uid 1000, then the suite or the
-benchmark with `--network none`. The image's entrypoint is empty, so the
-command runs directly.
-
-The ROCm test image carries its test binaries: its suite is one step, with no
-fetch and no compile —
-
-    docker run --rm --network none --user 1000:1000 \
-        --device /dev/kfd --device /dev/dri \
-        --group-add video --group-add render \
-        -v <checkout>:/repo:ro -v <models>:/models:ro \
-        colcheia-tests-rocm /opt/tests/run colcheia-voice-activity --nocapture
-
-— and it reads the checkout's committed golden data through the path the
-binaries were compiled against. `/dev/kfd` and `/dev/dri` are the runtime's
-documented minimum; the video and render groups grant access to them. The
-memory cap belongs to the invocation: 6 GiB for a smoke, 12 GiB for
-conformance, 12 GiB and 4 CPUs for the measurement arms.
-
-Builds inside the image set `CUBECL_HIP_SYS_HIP_VERSION_OVERRIDE=60850`: the
-pinned `cubecl-hip-sys` derives its bindings selection from
-`hipconfig --version`, and the image's HIP patch `26434` is not in the crate's
-supported set (`41134` through `60850`), so the override selects the highest
-supported binding set instead of one the crate has no bindings for.
-
 ## Base updates
 
 When updating a base, apply the tag rule, pin the selected image in the
