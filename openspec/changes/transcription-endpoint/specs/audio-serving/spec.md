@@ -136,12 +136,12 @@ engine does not produce rather than fabricate them.
 #### Scenario: The three json-and-text shapes
 - **WHEN** `response_format` is `json`, `text` or `verbose_json`
 - **THEN** the bodies are respectively `{"text": …}`, the plain transcript, and the object with `task: "transcribe"`, `language: "english"`, `duration`, `text` and segments carrying `id`, `start`, `end`, `text`, `temperature: 0.0` — with `seek`, `tokens`, `avg_logprob`, `compression_ratio` and `no_speech_prob` absent
-- Proved by: host test `json_text_verbose_shapes` in `crates/colcheia-audio-server/tests/encode.rs` (planned; not built)
+- Proved by: host test `json_text_verbose_shapes` in `crates/colcheia-audio-server/tests/encode.rs`
 
 #### Scenario: The subtitle formats follow their conventions
 - **WHEN** `response_format` is `srt` or `vtt`
 - **THEN** the srt body numbers blocks from 1 with `HH:MM:SS,mmm --> HH:MM:SS,mmm` lines and blank-line ends, and the vtt body opens with `WEBVTT` and uses `HH:MM:SS.mmm --> HH:MM:SS.mmm` cue lines, both from the segments' recording-relative times floored to milliseconds
-- Proved by: host tests `srt_matches_subrip_convention` and `vtt_matches_webvtt_convention` (golden strings) in `crates/colcheia-audio-server/tests/encode.rs` (planned; not built)
+- Proved by: host tests `srt_matches_subrip_convention` and `vtt_matches_webvtt_convention` in `crates/colcheia-audio-server/tests/encode.rs`
 
 ### Requirement: Streaming delivers segment deltas as windows complete
 
