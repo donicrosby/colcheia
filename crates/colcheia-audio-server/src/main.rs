@@ -4,6 +4,14 @@
 //! The transcription routes arrive with the endpoint; the startup policy they
 //! depend on — the bind address, the optional token and the device — is
 //! settled in the library before the listener binds.
+//!
+//! The served line has been measured on the ROCm runtime only; the CUDA
+//! runtime and the portable CPU runtime are not measured for this server.
+
+mod config;
+mod device;
+mod encode;
+mod intake;
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
