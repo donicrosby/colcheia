@@ -644,10 +644,6 @@ where
 /// # Errors
 ///
 /// The errors of [`LongFormError`], as its variants name.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the sink is additive to the existing composition arguments"
-)]
 pub fn transcribe_long_form_reporting<Score, Decode>(
     samples: &[f32],
     config: &WhisperCheckpointConfig,
