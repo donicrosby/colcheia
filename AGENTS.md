@@ -70,17 +70,16 @@
   against, the non-root user, the binaries.
 - A toolchain, source tree, build directory or package cache never ships in a
   final image.
-- Each image's size is recorded beside its base's size in the image record
-  (`docker/test-images/record.md`), never in a README.
+- Each image's size is recorded beside its base's size.
 
 ## READMEs
 
 - A README is evergreen. It carries what someone using the repository needs:
   what the thing is, how to build, run and test it, and the results as they
   stand. It carries nothing that changes with the next build or the next
-  day — no image digests or sizes, no dates, no scan provenance, no
-  co-tenant state, no driver or device details of a measurement. Those are
-  written in the record beside the results, with their conditions and date.
+  day — no image digests or sizes, no dates, no build details, no device or
+  co-tenant state. A figure a spec or result needs is written there, with
+  its conditions and date; a README never carries them.
 
 ## Benchmarks
 
