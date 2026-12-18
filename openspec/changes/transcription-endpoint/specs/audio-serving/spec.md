@@ -64,7 +64,7 @@ constant does not name SHALL be refused with the reference's not-found.
 
 #### Scenario: The list answers the reference's shape
 - **WHEN** a client requests `GET /v1/models`
-- **THEN** the models module's handler returns 200 `application/json` with the reference's list-object shape: `data` is an array of model objects, each carrying `id`, `object` `"model"`, `created` (integer Unix seconds), `owned_by` and `shutdown_date` (a date string or `null`)
+- **THEN** the response is 200 `application/json` and the body is an object `"list"` whose `data` is an array of model objects, each carrying `id`, `object` `"model"`, `created` (integer Unix seconds), `owned_by` and `shutdown_date` (a date string or `null`)
 - Proved by: host test `models_list_shape_and_entry` in `crates/colcheia-audio-server/tests/models.rs`
 
 #### Scenario: The interim list holds the one whisper-1 entry
