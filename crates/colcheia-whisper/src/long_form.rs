@@ -1135,7 +1135,8 @@ mod tests {
     /// recording-relative segments after their silence-map restoration: on the
     /// two-chunk recording cut at a 0.4 s window maximum the composition makes
     /// two windows, and the calls equal the windows' restored segments exactly
-    /// once each.
+    /// once each. The decode stub and the sink share one order log, so each
+    /// window's sink call is pinned ahead of the next window's decode start.
     ///
     /// Arithmetic as [`windows_decode_independently`]: the chunks `[0, 7424)`
     /// and `[27392, 34816)` become two windows under the 0.4 s maximum. The
@@ -1168,6 +1169,7 @@ mod tests {
         assert_eq!(windows.len(), 2, "the recording is cut into two windows");
 
         let mut calls: Vec<Vec<TranscribedSegment>> = Vec::new();
+        let order = std::cell::RefCell::new(Vec::new());
         let reported = transcribe_long_form_reporting(
             &samples,
             &config,
@@ -1175,14 +1177,23 @@ mod tests {
             options,
             |samples| Ok(two_chunk_probabilities(samples)),
             |_mel, prefix, _max_length| {
+                order.borrow_mut().push("decode");
                 let mut ids = prefix.to_vec();
                 ids.extend_from_slice(&FIXED_IDS);
                 Ok(ids)
             },
-            &mut |segments| calls.push(segments.to_vec()),
+            &mut |segments| {
+                order.borrow_mut().push("sink");
+                calls.push(segments.to_vec());
+            },
         )
         .expect("the reporting composition runs");
 
+        assert_eq!(
+            order.borrow().as_slice(),
+            ["decode", "sink", "decode", "sink"].as_slice(),
+            "each window's sink call runs before the next window's decode begins"
+        );
         assert_eq!(calls.len(), windows.len(), "one call per window");
         for (call, window) in calls.iter().zip(&windows) {
             assert_eq!(

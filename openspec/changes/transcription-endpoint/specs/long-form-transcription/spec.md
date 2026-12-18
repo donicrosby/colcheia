@@ -14,7 +14,7 @@ the production entry points and the timing observer seam SHALL be unchanged.
 #### Scenario: A no-op sink composes byte-identical output
 - **WHEN** the reporting entry point runs with a no-op sink on the same recording, detector and options as the production call
 - **THEN** the returned recording — segments, times and text — is byte-identical to the production call's, and the timing observer seam's events are unchanged
-- Proved by: host test `reporting_entry_point_matches_production_output` in `crates/colcheia-whisper/src/long_form.rs`
+- Proved by: host tests `reporting_entry_point_matches_production_output` and `the_instrumented_path_pins_its_boundaries` in `crates/colcheia-whisper/src/long_form.rs`
 
 #### Scenario: The sink receives each window's segments exactly once, in order
 - **WHEN** the reporting entry point composes a multi-window recording
