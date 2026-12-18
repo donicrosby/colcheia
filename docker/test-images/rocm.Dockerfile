@@ -326,8 +326,11 @@ shutil.copytree(
 for tree in ["/opt/rocm/lib/hipblaslt/rocisa", "/opt/rocm/share/hipblaslt",
              "/opt/rocm/lib/llvm/lib/x86_64-unknown-linux-gnu"]:
     shutil.copytree(tree, os.path.join(SUBSET, tree.lstrip("/")), symlinks=False)
+rocblas_real = os.path.realpath("/opt/rocm/lib/librocblas.so.5")
+kpack = os.path.join(os.path.dirname(rocblas_real), "..", ".kpack", f"blas_lib_{ARCH}.kpack")
+stage(kpack, os.path.join(SUBSET, "opt/rocm/.kpack", os.path.basename(kpack)))
 print("staged", sum(1 for path in seen if path.startswith("/opt/rocm/")),
-      "ROCm closure entries and the GEMM data trees for", ARCH)
+      "ROCm closure entries, the GEMM data trees and the rocBLAS kernel pack for", ARCH)
 PY
 
 USER tester
