@@ -129,24 +129,39 @@ status and the `type`, `code` and `param` fields it carries:
 
 | constructor | status | `type` | `code` | `param` |
 |-------------|--------|--------|--------|---------|
-| `ApiError::invalid_request(param, message)` | 400 | `invalid_request_error` | — | the field's name |
-| `ApiError::body_too_large(limit_bytes)` | 413 | `invalid_request_error` | `payload_too_large` | `file` |
-| `ApiError::unsupported_format(message)` | 415 | `invalid_request_error` | `unsupported_audio_format` | `file` |
-| `ApiError::unauthorized(message)` | 401 | as the reference's 401 row [R3] | | |
-| `ApiError::model_not_found(model_id)` | 404 | `invalid_request_error` | `model_not_found` | `model` |
-| `ApiError::rate_limited(retry_after)` | 429 | `rate_limit_error` | `rate_limit_exceeded` | — |
-| `ApiError::unavailable(retry_after)` | 503 | `service_unavailable_error` | — | — |
-| `ApiError::internal(message)` | 500 | `server_error` | — | — |
+| `ApiError::invalid_request(param, message)` | 400 | `invalid_request_error` VERIFIED [R3] | — | the field's name |
+| `ApiError::body_too_large(limit_bytes)` | 413 | `invalid_request_error` ASSUMED | `payload_too_large` ASSUMED | `file` |
+| `ApiError::unsupported_format(message)` | 415 | `invalid_request_error` ASSUMED | `unsupported_audio_format` ASSUMED | `file` |
+| `ApiError::unauthorized(message)` | 401 | `invalid_request_error` ASSUMED | — | — |
+| `ApiError::model_not_found(model_id)` | 404 | `invalid_request_error` ASSUMED | `model_not_found` VERIFIED [R3] | `model` |
+| `ApiError::invalid_url(path)` | 404 | `invalid_request_error` ASSUMED | — | — |
+| `ApiError::rate_limited(retry_after)` | 429 | `rate_limit_error` VERIFIED [R3] | `rate_limit_exceeded` ASSUMED | — |
+| `ApiError::unavailable(retry_after)` | 503 | `service_unavailable_error` VERIFIED [R3] | — | — |
+| `ApiError::internal(message)` | 500 | `server_error` ASSUMED | — | — |
 
-The two upload codes and `rate_limit_exceeded` are this endpoint's own — the
-reference does not name them, so they are ASSUMED until the validation item
-reads the schema; every other `type` and `code` above is VERIFIED [R3].
+VERIFIED [R3] is what the reference's error-codes page attaches to its own
+rows: the 400 `type`, the 429 `type`, the 503 `type`, the 404 `code`. Every
+other `type` and `code` in the table is this endpoint's own and is ASSUMED
+until the validation item reads the schema — the three upload and 404
+`type`s, the 500 `type`, the two upload codes, the rate-limit code, and
+the 401 row, whose `type` the page does not give. The page pairs its 429
+with the code `slow_down`; this endpoint names its own. The page pairs its
+503 with `server_is_overloaded`; this endpoint's 503 answers admission
+deadlines and the fault latch, not model overload, so it sends no code.
 `IntoResponse` writes the envelope above; `rate_limited` and `unavailable`
-also set `Retry-After`; an absent `code` or `param` is JSON `null`. The intake
-item returns `body_too_large` and `unsupported_format`; validation returns
-`invalid_request`, `unauthorized` and `model_not_found`; encode returns
-`internal` for a front-end failure; the router returns `rate_limited` and
-`unavailable`. Every module returns `ApiError` and nothing else.
+also set `Retry-After`; an absent `code` or `param` is JSON `null`.
+
+The items own the returns as follows. Intake (§4) returns `body_too_large`,
+`invalid_request` for the non-file field caps and for decoded duration over
+the cap, `rate_limited` for a third concurrent intake, and
+`unsupported_format`. Validation (§5) returns `invalid_request` and
+`model_not_found`. Auth (§9) returns `unauthorized`. Admission (§10) returns
+`rate_limited` for a full queue and a queue-wait deadline, `unavailable` for
+an inference deadline and after the latch, and `internal` for an engine-call
+error, which latches. Encode (§6) returns none: it builds the five response
+bodies. The router (§7) returns `invalid_url` for an unknown path and
+`invalid_request` for a missing file part. Every module returns `ApiError`
+and nothing else.
 
 ### Models listing
 
