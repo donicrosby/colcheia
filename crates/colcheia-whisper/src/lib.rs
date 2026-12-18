@@ -42,8 +42,8 @@ pub use loader::{
     load_encoder_report, LoadCounts,
 };
 pub use long_form::{
-    transcribe_long_form, transcribe_long_form_observed, transcribe_long_form_windows,
-    transcribe_long_form_windows_observed, transcribe_long_form_with, LongFormError,
-    LongFormLoadError, LongFormOptions, LongFormPieces, LongFormTimingEvent, TranscribedSegment,
-    TranscribedWindow,
+    transcribe_long_form, transcribe_long_form_observed, transcribe_long_form_reporting,
+    transcribe_long_form_windows, transcribe_long_form_windows_observed, transcribe_long_form_with,
+    LongFormError, LongFormLoadError, LongFormOptions, LongFormPieces, LongFormTimingEvent,
+    TranscribedSegment, TranscribedWindow,
 };
