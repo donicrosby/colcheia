@@ -134,6 +134,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn probe_list_holds_only_accelerator_runtimes() {
+        // The real probe list, not a fabricated one: no entry may name the
+        // portable CPU runtime, the silent fallback this factory refuses.
+        for accelerator in &ACCELERATORS {
+            assert!(
+                matches!(
+                    accelerator.runtime,
+                    RuntimeId::Cuda | RuntimeId::Hip | RuntimeId::Metal | RuntimeId::Wgpu
+                ),
+                "probe list entry names the portable runtime: {:?}",
+                accelerator.runtime
+            );
+        }
+    }
+
+    #[test]
     fn device_absence_is_a_typed_error() {
         // Arrange: a build that links neither accelerator runtime.
         let absent: [Accelerator; 2] = [
