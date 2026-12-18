@@ -153,7 +153,7 @@ measurement item.
 
 ## 6. Response encoding: json, text, verbose_json, srt, vtt — host
 
-- [ ] Add `crates/colcheia-audio-server/src/encode.rs`: the five response
+- [x] Add `crates/colcheia-audio-server/src/encode.rs`: the five response
   bodies of the design §2 over the engine's segments — json `{"text"}`, plain
   text, the verbose_json subset (`task`, `language: "english"`, `duration`,
   `text`, segments with `id`, `start`, `end`, `text`, `temperature: 0.0`),
