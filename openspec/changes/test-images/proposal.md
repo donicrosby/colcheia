@@ -94,9 +94,10 @@ built by this change; the implementation follows as stages cut from `tasks.md`.
 
 - New directory `docker/test-images/` (three Dockerfiles and a README) at
   implementation; the crate README's "Running on the GPU" invocation updated to
-  the dedicated image; a dated section in
-  `crates/colcheia-whisper/results/rtf.md` carrying the image digests, the
-  inventory, the proofs and the tooling reference list.
+  the dedicated image; a record section in
+  `crates/colcheia-whisper/results/rtf.md` naming the images by their tags and
+  carrying the inventory, the proofs and the tooling reference list, the image
+  digests in the builds' and runs' evidence.
 - The store: the new `test-images` capability. No existing capability's spec is
   edited.
 - Dependencies: none added to the workspace. The images carry the toolchain and
