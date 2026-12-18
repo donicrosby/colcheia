@@ -191,9 +191,9 @@ measurement item.
   Gate:
   `git grep -n -F '/v1/audio/transcriptions' main -- crates/colcheia-audio-server`
   prints nothing today (exit 1), at the tip at least one line;
-  `git grep -n -F '.route("/v1/models"' main -- crates/colcheia-audio-server/src`
+  `git grep -n -F 'route("/v1/models"' main -- crates/colcheia-audio-server/src`
   prints nothing today (exit 1);
-  `git grep -n -F '.route("/v1/models"' HEAD -- crates/colcheia-audio-server/src`
+  `git grep -n -F 'route("/v1/models"' HEAD -- crates/colcheia-audio-server/src`
   prints at least one line at the tip;
   `cargo test -p colcheia-audio-server --test endpoint end_to_end_librispeech_fixture_json`
   prints `test result: ok. 1 passed` at the tip (fails on `main`).
