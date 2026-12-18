@@ -323,7 +323,8 @@ shutil.copytree(
     os.path.join(SUBSET, hipblaslt_library.lstrip("/"), ARCH),
     symlinks=False,
 )
-for tree in ["/opt/rocm/lib/hipblaslt/rocisa", "/opt/rocm/share/hipblaslt"]:
+for tree in ["/opt/rocm/lib/hipblaslt/rocisa", "/opt/rocm/share/hipblaslt",
+             "/opt/rocm/lib/llvm/lib/x86_64-unknown-linux-gnu"]:
     shutil.copytree(tree, os.path.join(SUBSET, tree.lstrip("/")), symlinks=False)
 print("staged", sum(1 for path in seen if path.startswith("/opt/rocm/")),
       "ROCm closure entries and the GEMM data trees for", ARCH)
