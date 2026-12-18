@@ -65,17 +65,17 @@ constant does not name SHALL be refused with the reference's not-found.
 #### Scenario: The list answers the reference's shape
 - **WHEN** a client requests `GET /v1/models`
 - **THEN** the response is 200 `application/json` and the body is an object `"list"` whose `data` is an array of model objects, each carrying `id`, `object` `"model"`, `created` (integer Unix seconds), `owned_by` and `shutdown_date` (a date string or `null`)
-- Proved by: host test `models_list_shape_and_entry` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
+- Proved by: host test `models_list_shape_and_entry` in `crates/colcheia-audio-server/tests/models.rs`
 
 #### Scenario: The interim list holds the one whisper-1 entry
 - **WHEN** the models list is read
 - **THEN** `data` holds exactly one entry: `id` `whisper-1`, `object` `"model"`, `created` `1797206400`, `owned_by` `"colcheia"`, `shutdown_date` `null`
-- Proved by: host test `models_list_shape_and_entry` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
+- Proved by: host test `models_list_shape_and_entry` in `crates/colcheia-audio-server/tests/models.rs`
 
 #### Scenario: The alias and the engine's own id are accepted
 - **WHEN** a transcription request carries `model=whisper-1` or `model=whisper-large-v3-turbo`
 - **THEN** the model field passes validation and the request proceeds to the served line
-- Proved by: host test `served_ids_accept_alias_and_engine_id` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
+- Proved by: host test `served_ids_accept_alias_and_engine_id` in `crates/colcheia-audio-server/tests/models.rs`
 
 #### Scenario: An unknown id is the reference's not-found
 - **WHEN** the `model` field is any id the served-model constant does not name
@@ -85,7 +85,7 @@ constant does not name SHALL be refused with the reference's not-found.
 #### Scenario: One constant behind the list and the validation
 - **WHEN** the list's ids and the validation's accepted ids are compared
 - **THEN** every listed id is accepted, and every accepted id is a listed id or an alias of an entry of the same constant
-- Proved by: host test `listed_ids_are_accepted_ids` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
+- Proved by: host test `listed_ids_are_accepted_ids` in `crates/colcheia-audio-server/tests/models.rs`
 
 ### Requirement: Uploads are bounded and decoded to the engine's input
 
@@ -136,12 +136,12 @@ engine does not produce rather than fabricate them.
 #### Scenario: The three json-and-text shapes
 - **WHEN** `response_format` is `json`, `text` or `verbose_json`
 - **THEN** the bodies are respectively `{"text": …}`, the plain transcript, and the object with `task: "transcribe"`, `language: "english"`, `duration`, `text` and segments carrying `id`, `start`, `end`, `text`, `temperature: 0.0` — with `seek`, `tokens`, `avg_logprob`, `compression_ratio` and `no_speech_prob` absent
-- Proved by: host test `json_text_verbose_shapes` in `crates/colcheia-audio-server/tests/encode.rs` (planned; not built)
+- Proved by: host test `json_text_verbose_shapes` in `crates/colcheia-audio-server/tests/encode.rs`
 
 #### Scenario: The subtitle formats follow their conventions
 - **WHEN** `response_format` is `srt` or `vtt`
 - **THEN** the srt body numbers blocks from 1 with `HH:MM:SS,mmm --> HH:MM:SS,mmm` lines and blank-line ends, and the vtt body opens with `WEBVTT` and uses `HH:MM:SS.mmm --> HH:MM:SS.mmm` cue lines, both from the segments' recording-relative times floored to milliseconds
-- Proved by: host tests `srt_matches_subrip_convention` and `vtt_matches_webvtt_convention` (golden strings) in `crates/colcheia-audio-server/tests/encode.rs` (planned; not built)
+- Proved by: host tests `srt_matches_subrip_convention` and `vtt_matches_webvtt_convention` in `crates/colcheia-audio-server/tests/encode.rs`
 
 ### Requirement: Streaming delivers segment deltas as windows complete
 

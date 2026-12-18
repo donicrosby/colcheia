@@ -7,10 +7,9 @@ detection, windowing and windowed timestamped greedy decode into one call,
 `transcribe_long_form`, returning segments in recording time. It is proven on
 the committed fixtures and measured under the `rtf-measurement` capability;
 the long-form line's recorded RTF is 0.037663 (median, candidate arm) on the
-24.85 s LibriSpeech clip — the 2026-12-14 re-measure in
-`crates/colcheia-whisper/results/rtf.md`, on gfx1151, the candidate arm on
-HIP 7.13.99004 and the baseline arm on HIP 7.16.26385 over one kernel
-driver, with co-tenants live, interleaved with the faster-whisper baseline,
+24.85 s LibriSpeech clip — the re-measure in
+`crates/colcheia-whisper/results/rtf.md`, the candidate and baseline arms
+over one kernel driver, interleaved with the faster-whisper baseline,
 autotune off.
 The committed voice fixtures are all single-window (24.85 s, 21.54 s, 6.0 s);
 the record carries no multi-window fixture, so cost beyond one window is
@@ -28,17 +27,17 @@ reporting seam for segments and does not touch the timing one.
 
 ## 2. The API contract, cited
 
-Source pages, all read 2026-12-16 unless noted:
+Source pages:
 
 - [R1] `https://platform.openai.com/docs/api-reference/audio/createTranscription`
 - [R2] `https://platform.openai.com/docs/guides/speech-to-text`
 - [R3] `https://platform.openai.com/docs/guides/error-codes`
-- [R4] `https://en.wikipedia.org/wiki/SubRip` (read 2026-12-17)
-- [R5] `https://developer.mozilla.org/en-US/docs/Web/API/WebVTT_API` (read 2026-12-17)
-- [R6] Symphonia README at the v0.6.1 tag, `https://raw.githubusercontent.com/pdeljanov/Symphonia/v0.6.1/README.md` (read 2026-12-17)
-- [R7] crates.io registry API, `https://crates.io/api/v1/crates/<name>` (read 2026-12-17)
-- [R8] `https://platform.openai.com/docs/api-reference/models/list` (read 2026-12-17)
-- [R9] `https://platform.openai.com/docs/api-reference/models/object` (read 2026-12-17)
+- [R4] `https://en.wikipedia.org/wiki/SubRip`
+- [R5] `https://developer.mozilla.org/en-US/docs/Web/API/WebVTT_API`
+- [R6] Symphonia README at the v0.6.1 tag, `https://raw.githubusercontent.com/pdeljanov/Symphonia/v0.6.1/README.md`
+- [R7] crates.io registry API, `https://crates.io/api/v1/crates/<name>`
+- [R8] `https://platform.openai.com/docs/api-reference/models/list`
+- [R9] `https://platform.openai.com/docs/api-reference/models/object`
 
 ### Request
 
@@ -122,6 +121,47 @@ the field name, and the error-schema page was not reachable as a distinct
 page at read time, so the full field set is confirmed against the schema
 during the validation item.
 
+The shared error type is `colcheia_audio_server::error::ApiError`, the only
+error a handler returns; a module-local error converts into it at the
+module's boundary. One constructor per envelope `type`, each setting its
+status and the `type`, `code` and `param` fields it carries:
+
+| constructor | status | `type` | `code` | `param` |
+|-------------|--------|--------|--------|---------|
+| `ApiError::invalid_request(param, message)` | 400 | `invalid_request_error` VERIFIED [R3] | — | the field's name |
+| `ApiError::body_too_large(limit_bytes)` | 413 | `invalid_request_error` ASSUMED | `payload_too_large` ASSUMED | `file` |
+| `ApiError::unsupported_format(message)` | 415 | `invalid_request_error` ASSUMED | `unsupported_audio_format` ASSUMED | `file` |
+| `ApiError::unauthorized(message)` | 401 | `invalid_request_error` ASSUMED | — | — |
+| `ApiError::model_not_found(model_id)` | 404 | `invalid_request_error` ASSUMED | `model_not_found` VERIFIED [R3] | `model` |
+| `ApiError::invalid_url(path)` | 404 | `invalid_request_error` ASSUMED | — | — |
+| `ApiError::rate_limited(retry_after)` | 429 | `rate_limit_error` VERIFIED [R3] | `rate_limit_exceeded` ASSUMED | — |
+| `ApiError::unavailable(retry_after)` | 503 | `service_unavailable_error` VERIFIED [R3] | — | — |
+| `ApiError::internal(message)` | 500 | `server_error` ASSUMED | — | — |
+
+VERIFIED [R3] is what the reference's error-codes page attaches to its own
+rows: the 400 `type`, the 429 `type`, the 503 `type`, the 404 `code`. Every
+other `type` and `code` in the table is this endpoint's own and is ASSUMED
+until the validation item reads the schema — the three upload and 404
+`type`s, the 500 `type`, the two upload codes, the rate-limit code, and
+the 401 row, whose `type` the page does not give. The page pairs its 429
+with the code `slow_down`; this endpoint names its own. The page pairs its
+503 with `server_is_overloaded`; this endpoint's 503 answers admission
+deadlines and the fault latch, not model overload, so it sends no code.
+`IntoResponse` writes the envelope above; `rate_limited` and `unavailable`
+also set `Retry-After`; an absent `code` or `param` is JSON `null`.
+
+The items own the returns as follows. Intake (§4) returns `body_too_large`,
+`invalid_request` for the non-file field caps and for decoded duration over
+the cap, `rate_limited` for a third concurrent intake, and
+`unsupported_format`. Validation (§5) returns `invalid_request` and
+`model_not_found`. Auth (§9) returns `unauthorized`. Admission (§10) returns
+`rate_limited` for a full queue and a queue-wait deadline, `unavailable` for
+an inference deadline and after the latch, and `internal` for an engine-call
+error, which latches. Encode (§6) returns none: it builds the five response
+bodies. The router (§7) returns `invalid_url` for an unknown path and
+`invalid_request` for a missing file part. Every module returns `ApiError`
+and nothing else.
+
 ### Models listing
 
 `GET /v1/models` answers the reference's list object — VERIFIED [R8]:
@@ -133,13 +173,12 @@ when no shutdown is announced) — VERIFIED [R8, R9]. The route sits behind
 the same auth gate as every route (§4.2).
 
 The interim list is hard-coded: one entry, `id` `whisper-1`, `object`
-`"model"`, `created` `1797206400` (the Unix timestamp of
-2026-12-14T00:00:00Z, the date the served line was first measured; a
-hard-coded entry carries a fixed timestamp, stated here once), `owned_by`
+`"model"`, `created` `1797206400` (a hard-coded entry carries a fixed
+timestamp, stated here once), `owned_by`
 `"colcheia"` (the project), `shutdown_date` `null` (this engine's serving
 announces none). The reference's transcription surface still lists
-`whisper-1` among its model options and announces its shutdown there for
-2027-02-26 — VERIFIED [R1, re-read 2026-12-17]; the alias keeps clients
+`whisper-1` among its model options and announces its shutdown there — VERIFIED [R1];
+the alias keeps clients
 written for that id transcribing against this engine. The list renders
 from one served-model constant (§4.9), and the transcription endpoint
 accepts `whisper-1` as the alias of the served model beside the engine's
@@ -164,8 +203,7 @@ detection, windowing, decode, segment pairing and the silence map stay in
 `AGENTS.md`: the server is an application crate over the engine, and any future
 serving surface reuses the engine, not this crate's internals.
 
-Dependencies, versions read from the crates.io registry API [R7] on
-2026-12-17:
+Dependencies, versions read from the crates.io registry API [R7]:
 
 - `axum` 0.8.9 — the HTTP stack: multipart extraction, SSE responses, body
   limits, routing over tokio/hyper. Chosen over a hand-rolled hyper service
@@ -189,6 +227,15 @@ Dependencies, versions read from the crates.io registry API [R7] on
   feature [R7]. The intake item's fixtures remain the behavioral proof (a
   committed file per accepted container that decodes, and an Opus file that
   answers 415).
+  Fixtures are committed files; no test generates one. The generator is
+  ffmpeg: each fixture beyond the engine crate's committed goldens is
+  produced once from its WAV twin, and the command is recorded beside the
+  fixtures in `tests/fixtures/README.md` with no version in it — the oracle
+  makes a fixture valid, not the generator's build. Lossless containers
+  decode to the WAV twin's PCM exactly; lossy ones decode to the twin's
+  duration within one frame, and their samples stay within the codec's
+  expected distortion, stated per fixture; the Opus fixture answers 415
+  because the format table excludes it.
 - `rubato` 5.1.1 — sinc resampling of decoded audio to the frontend's 16 kHz
   mono input; chosen over linear interpolation because resampling quality
   feeds straight into word error rate.
@@ -267,8 +314,7 @@ and its reason.
    write deadline hit mid-stream ends the stream (the status is already sent,
    so no error body follows). Reason: each
    phase gets a bound a client can rely on; the numbers sit far above the
-   recorded line's cost — at the re-measured RTF median 0.037663 (the
-   2026-12-14 session, 24.85 s single-window clip), 1800 s of audio projects
+   recorded line's cost — at the re-measured RTF median 0.037663 (24.85 s single-window clip), 1800 s of audio projects
    to about 68 s of composition if the per-second cost holds across windows,
    an extrapolation from single-window fixtures rather than a long-form
    measurement — so a healthy request never trips them. The inference
@@ -353,8 +399,7 @@ audio rides the same path as one window; there is no second served line.
 - **Latency each cadence implies.** Per-segment at window completion: first
   delta ≈ upload + decode/resample + detection + windowing + the first
   window's frontend, encoder, decode and restoration; later deltas follow at
-  roughly one window's cost. At the re-measured RTF median 0.037663 (the
-  2026-12-14 session, 24.85 s single-window clip) a 30 s window projects to
+  roughly one window's cost. At the re-measured RTF median 0.037663 (24.85 s single-window clip) a 30 s window projects to
   about 1.1 s of device work, so deltas would flow about once a second after
   the first — ASSUMED as an endpoint figure until the measurement item
   records the real first-byte latency, and an extrapolation: the committed

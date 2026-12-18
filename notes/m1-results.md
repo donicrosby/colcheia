@@ -96,7 +96,7 @@ stem per-layer ratio at 1.0003 (`crates/colcheia-whisper/results/conformance.md`
   instrumented forward at batch 1 and 95.93 % at batch 16. The attention in
   those figures is burn's composed fallback — the autotune-off build's default
   strategy, which materializes the scores — not the fused tile-DSL routine
-  (`openspec/specs/whisper-encoder/spec.md`, 2026-12-04).
+  (`openspec/specs/whisper-encoder/spec.md`).
 - **Batching is an 11.2 % penalty at batch 16** — 0.363331 s per window
   against 0.326819 s at batch 1, 1.112×; the stock `conv1d` stem's 5.9 % gain
   (0.585540 s against 0.622206 s, 0.941×) does not survive the stem's removal
@@ -118,13 +118,13 @@ stem per-layer ratio at 1.0003 (`crates/colcheia-whisper/results/conformance.md`
 
 ## The next lane
 
-The ordering was decided (2026-12-03): a performance lane first, then M2.1.
+The ordering was decided: a performance lane first, then M2.1.
 The performance lane answered both of its questions and is complete. No tuned
 RTF exists at the pins, because the attention tuner's candidates never finish
 compiling, so autotune-off is the production path
 (`crates/colcheia-whisper/results/rtf.md`, "Pre-tune (autotune on)"); and the
 stem's route is settled — the in-tree F32 unfold + GEMM construction
-(`notes/roadmap-replan.md`, Decision 2 addendum, 2026-12-04), which took the
+(`notes/roadmap-replan.md`, Decision 2 addendum), which took the
 encoder line from 2.840× to 1.455× the CTranslate2 baseline at batch 1 and
 moved the decision rule from ASSESS to "worth building". The next lane is
 **M2.1, the decoder module** (cross-attention decoder with KV cache and token

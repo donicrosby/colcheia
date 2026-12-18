@@ -1,23 +1,20 @@
 # NPU research: what the Ryzen AI Max+ 395's XDNA 2 block could do for Colcheia
 
-Research note, 2026-11-27. Nothing here is scheduled; this is the record for
+Research note. Nothing here is scheduled; this is the record for
 when the perf gate is decided. Facts are sourced; estimates are labelled.
 
-## 1. What is on the box (probed 2026-11-27)
+## 1. What is on the box
 
 | Item | Value | How verified |
 |---|---|---|
-| APU | AMD Ryzen AI Max+ 395 (Strix Halo), 16C/32T Zen 5, Radeon 8060S (gfx1151, 40 CU RDNA 3.5) | `/proc/cpuinfo`, PCI 1022:1586 |
+| APU | AMD Ryzen AI Max+ 395 (Strix Halo), 16C/32T Zen 5, Radeon 8060S (40 CU RDNA 3.5) | `/proc/cpuinfo`, PCI 1022:1586 |
 | NPU | XDNA 2, `aie2p`, name `RyzenAI-npu5`, PCI `1022:17f0` rev `0x11`, class 0x118000 | `/sys/bus/pci/devices/0000:c3:00.1/{device,revision}`, sysfs `vbnv` |
 | Topology | 6 rows x 8 columns: 4 compute rows x 8 = 32 AIE2P cores, 1 mem-tile row, 1 shim-DMA row | mlir-aie `docs/Devices.md` (`npu2`), `xrt-smi` docs ("all 32 cores") |
 | Peak | 50 TOPS INT8 (AMD spec); `xrt-smi validate --run gemm` reports 51 TOPS on Strix Halo | AMD product page; three independent Strix Halo reports (halo project, ROG Flow guide, BudEcosystem) |
 | Memory | shared LPDDR5X-8000, 256-bit, 256 GB/s theoretical (8000 MT/s x 256 bit); AMD lists speed, not bandwidth | AMD spec; derivation |
-| Driver | in-tree `amdxdna`, kernel 7.0.0-43-generic, bound, `/dev/accel/accel0` (root:993, host group render) | `/proc/modules`, sysfs, `ls /dev/accel` |
-| Firmware | 1.1.2.65 | `/sys/class/accel/accel0/device/fw_version` |
-| Live tenant | `lemonade-server` container has `/dev/accel/accel0` passed through, `memlock` unlimited, groups incl. 993; it runs `flm-real serve qwen3.5:9b --ctx-len 262144` on the NPU (started 2026-11-27 19:40) | `docker inspect lemonade-server`, `ps` inside |
+| Driver | in-tree `amdxdna`, bound, `/dev/accel/accel0` | `/proc/modules`, sysfs, `ls /dev/accel` |
 
-The driver/firmware/XRT tuple on this host (in-tree 7.0 driver, firmware
-1.1.2.65, XRT inside the container) is the tuple three community write-ups
+The driver/firmware/XRT tuple on this host is the tuple three community write-ups
 report as working without the out-of-tree driver. The classic failure is a
 three-way version skew: an in-tree driver with an older fixed protocol check
 plus newer XRT userspace aborts every kernel (`ERT_CMD_STATE_ABORT`,
@@ -59,8 +56,8 @@ workload today.
 
 Against the iGPU on the same APU: a Strix Halo owner measured single-stream
 LLM decode at 12.8 tok/s on the NPU versus 53 tok/s on the iGPU
-(llama.cpp/Vulkan), 4.1x (ROG Flow Z13 guide, 2026-07-15). Our own GPU
-number for the encoder comes from spike 003 (CTranslate2 on gfx1151); expect
+(llama.cpp/Vulkan), 4.1x (ROG Flow Z13 guide). Our own GPU
+number for the encoder comes from spike 003 (CTranslate2 on the iGPU); expect
 the iGPU several times faster than the NPU. The NPU is not a speed play.
 
 Power is the play: FastFlowLM quotes under 2 W (CPU+NPU) for chat workloads
@@ -82,8 +79,7 @@ low-power mode, and use it as the NPU baseline in the perf gate.
 
 Limits: closed kernels, only their model list, text out only (no encoder
 outputs for our own decoder), one ASR model per server, and it shares the
-16-context budget with whatever LLM is already on the NPU (on this box,
-lemonade's qwen3.5:9b).
+16-context budget with whatever LLM is already on the NPU.
 
 ### B. ONNX Runtime Vitis AI EP (weeks; closed compiler, our models)
 
@@ -107,7 +103,7 @@ latency slack.
 
 ### C. Open path: IRON / MLIR-AIE kernels plus a Rust XRT runtime (months)
 
-IRON (amd/IRON, built on Xilinx/mlir-aie v1.4.5, 2026-11-03) is the open
+IRON (amd/IRON, built on Xilinx/mlir-aie v1.4.5) is the open
 route to the array: operators (GEMM, GEMV, attention, norm, RoPE,
 activations) declared in Python, a model's graph recorded once per input
 shape and compiled into one xclbin plus instruction stream, autotuned per
@@ -163,9 +159,9 @@ though full-ELF dispatch on NPU2 amortises it inside one image).
 
 ## 5. Spikes, when wanted (each with a kill criterion)
 
-N1, stack and baseline, about a day. In a throwaway container off the
-lemonade image (it already carries XRT, FLM and the device setup), never
-inside the live one: `xrt-smi examine` and `validate --run all` (needs the
+N1, stack and baseline, about a day. In a throwaway container that
+carries XRT, FLM and the device setup, never inside the live one:
+`xrt-smi examine` and `validate --run all` (needs the
 NPU idle: coordinate with the live FLM process and the context budget),
 then `flm serve --asr whisper-v3:turbo` on our audio set for RTF and the
 `WHISPER_PROFILE=1` stage breakdown; package power via the AMD energy
@@ -181,10 +177,9 @@ the NPU needs a kernel project, not an integration.
 
 N3, partition and handoff, one week, only if N2 lives. NPU-to-GPU handoff
 through pinned memory, a power-tier routing policy for a three-device
-engine (CPU, iGPU, NPU), and the context budget with lemonade's LLM
-co-resident.
+engine (CPU, iGPU, NPU), and the context budget with a co-resident LLM.
 
-## 6. Decision (owner, 2026-11-27)
+## 6. Decision (owner)
 
 Not now. The NPU spikes are created after the perf gate's initial tests are
 done, and only if the project is worth doing (`Decision: BUILD` in the
@@ -196,8 +191,8 @@ override on every task; `DRY_RUN=1` renders the task bodies only.
 
 Lane shape: N1 (the NPU stack spike) and N2 (the IRON GEMM spike)
 start together as roots; both need the same NPU measurement window, which
-requires pausing the live FLM process inside lemonade-server
-(cards ask through the board, never act). N3 (the NPU handoff spike) is
+requires pausing the live FLM process (cards ask through the board,
+never act). N3 (the NPU handoff spike) is
 gated on N2's kill line: best full-array GEMM at least 5 TOPS INT8 (10
 percent of the synthetic 51) on S2 or S3 at batch 4 after IRON's autotune.
 One implementation review closes the lane; landing on `main` is a separate step after review.

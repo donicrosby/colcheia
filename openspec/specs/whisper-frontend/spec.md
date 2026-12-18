@@ -105,7 +105,7 @@ tracks the content maximum.
 #### Scenario: A six-second waveform yields the whole log-mel
 - **WHEN** a 96 000-sample waveform runs through the frontend with the committed preprocessor record (n_samples 480 000)
 - **THEN** the output is (1, 128, 3000) and its padding region is the constant silence floor the reference's extractor produces for that content, not zero
-- Proved by: a host test on a constructed short waveform and the frontend-short conformance sub-test on the window fixture (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run (2026-12-11)")
+- Proved by: a host test on a constructed short waveform and the frontend-short conformance sub-test on the window fixture (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run")
 
 #### Scenario: The thirty-second path is unchanged
 - **WHEN** the committed 480 000-sample waveform runs through the padded frontend

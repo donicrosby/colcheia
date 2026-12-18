@@ -53,7 +53,7 @@ warm-up and five repetitions.
 
 #### Scenario: The recorded baseline versions
 - **WHEN** the recorded sessions ran
-- **THEN** the baseline was CTranslate2 4.8.2, faster-whisper 1.2.1, torch 2.14.0+rocm10.1.0, HIP 7.16.26385, on the faster-whisper-large-v3-turbo snapshot with the models volume mounted read-only
+- **THEN** the baseline was CTranslate2 4.8.2, faster-whisper 1.2.1, on the faster-whisper-large-v3-turbo snapshot with the models volume mounted read-only
 - Proved by: `crates/colcheia-whisper/results/rtf.md`, "Protocol"
 
 ### Requirement: The ratio is same-session and the baseline's batch 16 is not measured
@@ -347,7 +347,7 @@ different conditions whose gap is not yet explained.
 
 #### Scenario: The conformance record's step time is a different build profile
 - **WHEN** the conformance record's single un-timed run of the debug-profile `whisper-conform` binary is read
-- **THEN** its 117.8 ms per step (52.285 s for 444 steps) is labelled an unoptimized-binary figure against the release harness's 12.737 ms, the same quantity 9.2× apart, and the harness-versus-conform warm gap is attributed in the record: measured 2026-12-05 in one session and one build, no named practice moves the step by more than 0.14 ms, and the remainder — 4.4-4.6 ms a step between a fresh process and a long-lived one — is not explained
+- **THEN** its 117.8 ms per step (52.285 s for 444 steps) is labelled an unoptimized-binary figure against the release harness's 12.737 ms, the same quantity 9.2× apart, and the harness-versus-conform warm gap is attributed in the record: in one session and one build, no named practice moves the step by more than 0.14 ms, and the remainder — 4.4-4.6 ms a step between a fresh process and a long-lived one — is not explained
 - Proved by: `results/rtf.md`, "The step against the conformance record"; `results/conformance.md`, "End-to-end greedy transcription through the production loop"
 
 ### Requirement: A decoder-line repetition runs alone on the accelerator
@@ -358,7 +358,7 @@ protocol's rules for repetitions, the co-tenant snapshot and the quiet window.
 
 #### Scenario: Co-tenant record for the decoder line
 - **WHEN** the five candidate and five baseline reps are snapshotted
-- **THEN** every rep passes the quiet-window gate (`co_tenant_cpu_violations` empty), `gpu_busy_percent` reads 99–100, the clock 2866–2900 MHz, GTT used 82 726 907 904 bytes constant, VRAM used 533 168 128–533 172 224 bytes, host `MemAvailable` 16.2–17.2 GB
+- **THEN** every rep passes the quiet-window gate (`co_tenant_cpu_violations` empty)
 - Proved by: each of the ten reps' recorded snapshot — `docker stats` for the GPU-holding containers, the amdgpu sysfs counters, the active clock level and the host memory and load figures per rep; the raw JSONL is not published (record: `results/rtf.md`, "Co-tenant snapshots per rep", decoder line)
 
 ### Requirement: The decoder line runs autotune off and records its memory peaks
@@ -473,8 +473,8 @@ Every decoder-line record SHALL state, per repetition, each arm's generated toke
 
 #### Scenario: Arms that end at different lengths
 - **WHEN** a decoder-line session's arms generate different token counts in a repetition
-- **THEN** the record's dated subsection states both arms' generated counts for that repetition from the raw's `generated` field and says the line compares two transcriptions of the same audio, not the same decode; in the session of 2026-12-08 the candidate generated 444 in every repetition and the baseline 221 in its first repetition and 224 in each of the other four
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Decoder line with the fused LayerNorm (2026-12-08)", the paragraph stating each arm's generated tokens; the session's raw JSONL is not published
+- **THEN** the record's dated subsection states both arms' generated counts for that repetition from the raw's `generated` field and says the line compares two transcriptions of the same audio, not the same decode; in that session the candidate generated 444 in every repetition and the baseline 221 in its first repetition and 224 in each of the other four
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Decoder line with the fused LayerNorm", the paragraph stating each arm's generated tokens; the session's raw JSONL is not published
 
 #### Scenario: Equal counts are still stated
 - **WHEN** a decoder-line session's arms generate equal token counts in every repetition
@@ -828,7 +828,7 @@ instrument SHALL be a seam that does nothing when it is not installed.
 #### Scenario: The per-window overhead is reported and the multiplication is not measured
 - **WHEN** the breakdown is recorded on the committed fixtures
 - **THEN** the window-independent part of the per-window stages is reported as the per-window overhead, the six-second cut showing the fixed part against the near-thirty-second clip, and the multiplication across windows is written as not measured
-- Proved by: the breakdown record (record: `crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice fixtures (2026-12-13)")
+- Proved by: the breakdown record (record: `crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice fixtures")
 
 ### Requirement: The long-form line runs autotune off and is timed autotune on only after a bounded pre-tune
 
@@ -846,7 +846,7 @@ with the pre-tune's own record of where it stopped.
 #### Scenario: Both pre-tune outcomes are written
 - **WHEN** a fixture's pre-tune completes
 - **THEN** its autotune-on line is timed; and when a fixture's pre-tune does not complete, its autotune-on line is listed as not measured with the pre-tune's stop record
-- Proved by: the pre-tune record and the timing record (record: `crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice fixtures (2026-12-13)")
+- Proved by: the pre-tune record and the timing record (record: `crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice fixtures")
 
 #### Scenario: The autotune-off build is the measured one
 - **WHEN** the long-form line is timed
@@ -864,12 +864,12 @@ userspace versions.
 #### Scenario: Three arms in one session
 - **WHEN** a fix stage measures
 - **THEN** the base build, the fixed build and the standard run in one session and the record states the before and after ratios against the standard
-- Proved by: the fix stage's dated record section (record: `crates/colcheia-whisper/results/rtf.md`, "The detector scores the whole recording in one upload (2026-12-13)"); and the tokenizer stage's dated record section (same record, "The tokenizer is parsed once per process (2026-12-14)")
+- Proved by: the fix stage's dated record section (record: `crates/colcheia-whisper/results/rtf.md`, "The detector scores the whole recording in one upload"); and the tokenizer stage's dated record section (same record, "The tokenizer is parsed once per process")
 
 #### Scenario: After every fix the outputs are unchanged
 - **WHEN** a fix lands
 - **THEN** each fixture's ids, segments, texts and restored times equal what the path returned before it under its oracles
-- Proved by: the fix stage's conformance guard (record: `crates/colcheia-whisper/results/rtf.md`, "The detector scores the whole recording in one upload (2026-12-13)"); and the tokenizer stage's conformance guard (record: `crates/colcheia-whisper/results/rtf.md`, "The tokenizer is parsed once per process (2026-12-14)")
+- Proved by: the fix stage's conformance guard (record: `crates/colcheia-whisper/results/rtf.md`, "The detector scores the whole recording in one upload"); and the tokenizer stage's conformance guard (record: `crates/colcheia-whisper/results/rtf.md`, "The tokenizer is parsed once per process")
 
 ### Requirement: A long-form speed record states what remains to parity and lists what lies beyond the stock levers
 
@@ -882,9 +882,9 @@ token.
 #### Scenario: The remainder is stated per fixture
 - **WHEN** the re-measure record is written
 - **THEN** each fixture's ratio and the seconds remaining to parity are stated
-- Proved by: the dated section "Long-form re-measure" of `crates/colcheia-whisper/results/rtf.md` (2026-12-14)
+- Proved by: the dated section "Long-form re-measure" of `crates/colcheia-whisper/results/rtf.md`
 
 #### Scenario: The beyond-stock list carries numbers
 - **WHEN** the record lists what lies beyond the stock levers
 - **THEN** each entry carries its number, measured or labelled arithmetic
-- Proved by: the dated section "Long-form re-measure" of `crates/colcheia-whisper/results/rtf.md` (2026-12-14)
+- Proved by: the dated section "Long-form re-measure" of `crates/colcheia-whisper/results/rtf.md`

@@ -42,7 +42,7 @@ need CUDA and WGPU hardware.
 The niche is portability, streaming and no-Python. It is not beating vLLM
 throughput on an H100.
 
-## Locked decisions (kickoff, 2026-11-27)
+## Locked decisions (kickoff)
 
 - Stack: CubeCL for kernels, CubeK reused for GEMM, attention, convolution and
   quantization, Burn for model code. Only kernels CubeK lacks get written here
