@@ -67,7 +67,7 @@ measurement item.
 
 ## 3. The served-model constant and the models endpoint — host
 
-- [ ] Add `crates/colcheia-audio-server/src/models.rs`: the served-model
+- [x] Add `crates/colcheia-audio-server/src/models.rs`: the served-model
   constant `SERVED_MODELS` — one entry: listed id `whisper-1`, alias
   `whisper-large-v3-turbo` (the engine's own model id), `created` 1797206400,
   `owned_by` `colcheia`, `shutdown_date` null — the list and model object
@@ -87,10 +87,9 @@ measurement item.
   unknown-id proof is the validation item's).
   Gate:
   `git grep -n -F 'SERVED_MODELS' main -- crates` prints nothing today
-  (exit 1; the crate is absent), at the tip at least one line;
+  (exit 1), at the tip at least one line;
   `cargo test -p colcheia-audio-server --test models` prints
-  `test result: ok. 3 passed` at the tip (fails on `main`, the package
-  absent).
+  `test result: ok. 3 passed` at the tip (fails on `main`).
 
 ## 4. Audio intake: multipart, caps, decode, resample — host
 
@@ -192,8 +191,10 @@ measurement item.
   Gate:
   `git grep -n -F '/v1/audio/transcriptions' main -- crates/colcheia-audio-server`
   prints nothing today (exit 1), at the tip at least one line;
-  `git grep -n -F '/v1/models' main -- crates/colcheia-audio-server`
-  prints nothing today (exit 1), at the tip at least one line;
+  `git grep -n -F 'route("/v1/models"' main -- crates/colcheia-audio-server/src`
+  prints nothing today (exit 1);
+  `git grep -n -F 'route("/v1/models"' HEAD -- crates/colcheia-audio-server/src`
+  prints at least one line at the tip;
   `cargo test -p colcheia-audio-server --test endpoint end_to_end_librispeech_fixture_json`
   prints `test result: ok. 1 passed` at the tip (fails on `main`).
 

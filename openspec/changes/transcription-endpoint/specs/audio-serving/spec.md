@@ -65,17 +65,17 @@ constant does not name SHALL be refused with the reference's not-found.
 #### Scenario: The list answers the reference's shape
 - **WHEN** a client requests `GET /v1/models`
 - **THEN** the response is 200 `application/json` and the body is an object `"list"` whose `data` is an array of model objects, each carrying `id`, `object` `"model"`, `created` (integer Unix seconds), `owned_by` and `shutdown_date` (a date string or `null`)
-- Proved by: host test `models_list_shape_and_entry` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
+- Proved by: host test `models_list_shape_and_entry` in `crates/colcheia-audio-server/tests/models.rs`
 
 #### Scenario: The interim list holds the one whisper-1 entry
 - **WHEN** the models list is read
 - **THEN** `data` holds exactly one entry: `id` `whisper-1`, `object` `"model"`, `created` `1797206400`, `owned_by` `"colcheia"`, `shutdown_date` `null`
-- Proved by: host test `models_list_shape_and_entry` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
+- Proved by: host test `models_list_shape_and_entry` in `crates/colcheia-audio-server/tests/models.rs`
 
 #### Scenario: The alias and the engine's own id are accepted
 - **WHEN** a transcription request carries `model=whisper-1` or `model=whisper-large-v3-turbo`
 - **THEN** the model field passes validation and the request proceeds to the served line
-- Proved by: host test `served_ids_accept_alias_and_engine_id` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
+- Proved by: host test `served_ids_accept_alias_and_engine_id` in `crates/colcheia-audio-server/tests/models.rs`
 
 #### Scenario: An unknown id is the reference's not-found
 - **WHEN** the `model` field is any id the served-model constant does not name
@@ -85,7 +85,7 @@ constant does not name SHALL be refused with the reference's not-found.
 #### Scenario: One constant behind the list and the validation
 - **WHEN** the list's ids and the validation's accepted ids are compared
 - **THEN** every listed id is accepted, and every accepted id is a listed id or an alias of an entry of the same constant
-- Proved by: host test `listed_ids_are_accepted_ids` in `crates/colcheia-audio-server/tests/models.rs` (planned; not built)
+- Proved by: host test `listed_ids_are_accepted_ids` in `crates/colcheia-audio-server/tests/models.rs`
 
 ### Requirement: Uploads are bounded and decoded to the engine's input
 
