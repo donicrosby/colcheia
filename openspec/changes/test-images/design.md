@@ -387,32 +387,36 @@ docker build -f docker/test-images/cuda.Dockerfile -t colcheia-tests-cuda docker
 docker build -f docker/test-images/rocm.Dockerfile --target bench -t colcheia-bench-rocm docker/test-images/
 ```
 
-Digest discipline: the base is pinned by registry digest in the FROM line; the
-built image is pinned by its image ID (the config digest,
-`docker image inspect --format '{{.Id}}'`) wherever it is used — the image
-README, the measurement record, and any gate that runs in it. A locally built
-image has no registry digest until pushed; the image ID is its stable
-identity, and a future push re-pins by registry digest in its own change. A
-test gate that uses an image prints the digest it ran on. Reason: the
-rtf-measurement spec already requires the pinned image by digest and the
-loader-path constant cited at the pinned digest; the image ID satisfies both
-for a local build, and the record's figures stay traceable to one environment.
+Digest discipline: the base is pinned by registry digest in the FROM line; a
+document names a built image by its tag, never by its image ID or digest. The
+build's evidence carries the built image's digest, its size beside its base's,
+its build time and its layer-scan output; a test gate that uses an image
+prints the digest it ran on, and the run's output is saved in the build's
+evidence, so the record's figures stay traceable to one environment. A locally
+built image has no registry digest until pushed; a future push re-pins by
+registry digest in its own change. The rtf-measurement spec's digest
+requirements are not document carriage: its probe loads the converted model in
+the baseline image pinned by digest, a run input, and its loader-path constant
+cites the image layout it names at the pinned digest, the provenance of a path
+constant.
 
 ### What is replaced
 
 The replacement removes what it replaces:
 
 - The crate README's "Running on the GPU" invocation names the dedicated ROCm
-  bench image (by image ID) as `WHISPER_IMAGE`'s value and drops the
+  bench image (by tag) as `WHISPER_IMAGE`'s value and drops the
   `/opt/rocm/core-7.13/lib` loader override — the dedicated image sets its own
   loader path, and the base carries one ROCm, not two. The mounts, caps,
   watchdog and device-group form are unchanged.
 - The measurement tooling's references, named in the record as the tooling's
   to change on landing (outside the repository): `IMAGE_CANDIDATE` and
   `IMAGE_BASELINE` (both service images today) become the dedicated bench
-  image's digest; `ROCM_CORE_LIB` and the `HIP_VERSION_COMMAND` derived from
+  image, pinned by the digest the build's evidence carries — a run input of
+  the class the rtf-measurement spec pins, never a value a document names;
+  `ROCM_CORE_LIB` and the `HIP_VERSION_COMMAND` derived from
   it become the dedicated base's `/opt/rocm/lib` and its `hipconfig`, cited at
-  the pinned digest as the rtf-measurement spec requires; the baseline
+  the base's pinned digest as the rtf-measurement spec requires; the baseline
   interpreter `/app/.venv/bin/python3` becomes `/opt/bench-venv/bin/python3`.
   The runner keeps the container contract, the watchdog, the quiet window,
   the co-tenant snapshots and the interleave.
