@@ -257,10 +257,11 @@ RUN python3 -m venv /opt/bench-venv \
 # ROCm tree and kept at the paths the loader asks for; and the GEMM
 # libraries' kernel data, which the loader never names — rocBLAS keeps one
 # file set per architecture beside its library and hipBLASLt one directory
-# per architecture, for the architecture the CTranslate2 build targets. The
-# test final stage carries the rest of the runtime userspace; the torch wheel
-# bundles its own ROCm core inside the venv and resolves nothing from the
-# ROCm tree.
+# per architecture, for the architecture the CTranslate2 build targets, and
+# hipBLASLt's run-time kernel generator (`rocisa`) with its TensileLite data
+# under `share/hipblaslt`. The test final stage carries the rest of the
+# runtime userspace; the torch wheel bundles its own ROCm core inside the venv
+# and resolves nothing from the ROCm tree.
 RUN python3 - <<'PY'
 import glob
 import os
@@ -322,6 +323,8 @@ shutil.copytree(
     os.path.join(SUBSET, hipblaslt_library.lstrip("/"), ARCH),
     symlinks=False,
 )
+for tree in ["/opt/rocm/lib/hipblaslt/rocisa", "/opt/rocm/share/hipblaslt"]:
+    shutil.copytree(tree, os.path.join(SUBSET, tree.lstrip("/")), symlinks=False)
 print("staged", sum(1 for path in seen if path.startswith("/opt/rocm/")),
       "ROCm closure entries and the GEMM data trees for", ARCH)
 PY
