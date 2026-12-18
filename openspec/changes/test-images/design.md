@@ -431,17 +431,14 @@ The replacement removes what it replaces:
 
 ### Image size
 
-Measured on the host's docker on 2026-12-17, each image is a single-stage build
-on a full development base, so the final image carries the toolchain, the
-package caches and everything the build installed:
+As first measured, each image was a single-stage build on a full development
+base, so the final image carried the toolchain, the package caches and
+everything the build installed; the ROCm pair filled the host's disk, and that
+measurement is the stage split's reason. Each build's evidence carries the
+image's size beside its base's, in bytes, with the date and the host measured
+on.
 
-| Image | Size (bytes) | Base | Base size (bytes) |
-|---|---|---|---|
-| `colcheia-tests-rocm` | 33610156036 | `rocm/dev-ubuntu-24.04:10.2.0-full` | 32674500768 |
-| `colcheia-bench-rocm` | 66070663125 | `FROM tests` (same Dockerfile) | — |
-| `colcheia-tests-cpu` | 1470004182 | `rust:1.98.1-slim-bookworm` | 1231934221 |
-
-A toolchain-presence check run the same day in a `--network none` container
+A toolchain-presence check run alongside in a `--network none` container
 from each image prints the installed tools' paths: cargo, rustc, cc, gcc, g++,
 git, pip3, python3 on the ROCm test image, cmake additionally on the benchmark
 image, and cargo, rustc, cc, gcc, g++, git on the CPU image. The check is a
@@ -470,13 +467,13 @@ the `-full` development base is never the final stage.
 
 - **CPU** — `debian:bookworm-slim`, the official base beneath
   `rust:1.98.1-slim-bookworm`: glibc and libgcc-s1, which the Rust test binaries
-  link. Measured 113552730 bytes on the host, 2026-12-17, digest
-  `sha256:5b6c15a777668848d93e56d844a2c7d0a557f79f43d5c65d443e8eb64d79e1bf`.
+  link. The `FROM` line carries its registry-digest pin; the build's evidence
+  carries its measured size in bytes, with the date and the host measured on.
 - **ROCm** — no official runtime-only ROCm image exists at the pinned version:
   the Docker Hub tag listing for `rocm/dev-ubuntu-24.04` read 2026-12-17 carries
   only `10.2.0-full` in the 10.2 series. The final stage therefore starts from
-  `ubuntu:24.04` (measured 117452701 bytes on the host, 2026-12-17, digest
-  `sha256:cc6dd9620a95eb9eb57ab16a59b012fcbf3e10eb3b772987eb5153451b40c152`) and
+  `ubuntu:24.04` (its registry-digest pin in the `FROM` line, its measured
+  size in the build's evidence) and
   copies from the build stage the ROCm userspace the binaries link against —
   the `ldd`-resolved closure plus the device libraries under
   `/opt/rocm/lib/llvm/amdgcn/bitcode`. The exact subset is ASSUMED until the
