@@ -111,7 +111,8 @@ itself, and the decoded transcript is the fixture's accepted text.
 
 ### Beam
 
-The `beam_decode` loop on `colcheia-beam-search`, the cache's beam batching and the per-step beam reorder.
+The `decoder-beam <width>` sub-test — the `beam_decode` loop on `colcheia-beam-search`, the cache's beam
+batching and the per-step beam reorder; the table's rows are `decoder-beam <width>` runs at widths 5, 2 and 1.
 Rule: generated ids equal the committed beam references elementwise (`decoder_beam_w5_fp32.npy`,
 `decoder_beam_w2_fp32.npy`; at width 1 the committed greedy array, with `matches_greedy`), and the normalized
 beam score is within `beam_score_difference` 1e-3 of the reference score. Widths 5 and 2 generate identical
