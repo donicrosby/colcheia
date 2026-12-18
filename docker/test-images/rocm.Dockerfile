@@ -305,10 +305,16 @@ for path in sorted(seen):
         stage(path, os.path.join(SUBSET, path.lstrip("/")))
 
 rocblas_library = "/opt/rocm/lib/rocblas/library"
+os.makedirs(os.path.join(SUBSET, rocblas_library.lstrip("/")), exist_ok=True)
 for name in sorted(os.listdir(rocblas_library)):
-    if ARCH in name:
-        source = os.path.join(rocblas_library, name)
-        stage(source, os.path.join(SUBSET, source.lstrip("/")))
+    if ARCH not in name:
+        continue
+    source = os.path.join(rocblas_library, name)
+    destination = os.path.join(SUBSET, source.lstrip("/"))
+    if os.path.isdir(source):
+        shutil.copytree(source, destination, symlinks=False)
+    else:
+        stage(source, destination)
 hipblaslt_library = "/opt/rocm/lib/hipblaslt/library"
 os.makedirs(os.path.join(SUBSET, hipblaslt_library.lstrip("/")), exist_ok=True)
 shutil.copytree(
