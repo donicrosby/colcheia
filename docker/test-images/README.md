@@ -221,8 +221,8 @@ The previous image
 (33,616,462,173 bytes, inspected before the rebuild) is gone from the host:
 the new image took the tag and the image store leaves no dangling object, so
 the old image was reclaimed at that point rather than by a separate removal.
-The benchmark image `sha256:eb541f05…` still references its layers until its
-own rework.
+The earlier benchmark image `sha256:eb541f05…` was replaced by the multi-stage
+rebuild under "Benchmark stage" and is no longer on the host.
 
 ### Benchmark stage
 
@@ -269,16 +269,17 @@ Build (from the repository root, the tracked tree as the context):
 
     git archive HEAD | docker build -f docker/test-images/rocm.Dockerfile --target bench -t colcheia-bench-rocm -
 
-Built 2026-12-17: `sha256:fee1de146ca8c44100adbbce51b6498888a3e1ca170a2aca8beeb183e13347cd` — 38,535,224,001 bytes, beside its final stage's base
+First multi-stage build, since replaced by the rebuilt image below: `sha256:fee1de146ca8c44100adbbce51b6498888a3e1ca170a2aca8beeb183e13347cd` — 38,535,224,001 bytes, beside its final stage's base
 `ubuntu:24.04@sha256:b70dd3c4…` (117,452,701 bytes), both measured on the
-host on 2026-12-17. A build from a cold test build stage took 17 min 10 s; the
-build that produced this image, every earlier stage cached, took 0 min 29 s.
-The build's output and error streams were captured in full and kept with the
-run's evidence; reproducibility is not claimed — a second build from the
-same tree was not run. The previous single-stage image `sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`
+host. A build from a cold test build stage took 17 min 10 s; the build that
+produced this image, every earlier stage cached, took 0 min 29 s.
+Reproducibility is not claimed — a second build from the same tree was not
+run. The previous single-stage image `sha256:eb541f058e27119844403edac9522050d63cf3f883bbe7c6cb3a1c3652b0b557`
 (66,070,663,125 bytes) is no longer on the host after the rebuild: `docker
 images -a` lists no tagged or dangling image of that ID, and the removal
 step found nothing to remove.
+
+Rebuilt with rocBLAS's kernel pack staged — the fix for the decoder's first GEMM: the tag `colcheia-bench-rocm` now carries the rebuilt image, and the image it replaced was reclaimed when the tag moved. The rebuilt image's digest, its size beside the same base's, the build time and the pack's layer scan are in the build's evidence, not here; this README names the image by its tag and carries what a reader needs to build, check and run it. The toolchain check and the stack smoke were re-run on the rebuilt image and hold as below.
 
 Toolchain check (`--network none`, the final image, as `tester`): `for b in
 cargo rustc cc gcc g++ git pip3 cmake; do command -v "$b"; done` prints
@@ -291,7 +292,7 @@ Stack smoke (`--network none`, no device): ctranslate2 4.8.2, torch
 library the CTranslate2 library and its python extension name resolves
 (24 from `/opt/rocm`), none missing.
 
-On the device (2026-12-17): the model loads and the encoder pass runs in this image, and the decoder's first GEMM fails — rocBLAS finds no kernel for that shape and architecture in the module it loads (`hipErrorInvalidKernelFile`); the same probe passes in the full build stage, and the build stage with this image's `/opt/rocm` substituted fails the same way, so the final stage's ROCm subset lacks a piece of the full tree that is not yet isolated. The record's `Benchmark baseline probe` line carries the bisect. The image does not yet run the baseline end to end.
+On the device: the first multi-stage build loaded the model (`mobiuslabsgmbh/faster-whisper-large-v3-turbo`, the models volume mounted read-only) in float16 through the CUDA compatibility name and ran the encoder pass over two seconds of silence fed as features, but its decoder's first GEMM — the vocabulary projection, 51872 by 1 by 1280, half in and single out — failed: rocBLAS found no kernel for this shape and architecture in the module it loaded (`hipErrorInvalidKernelFile`). The same probe passes in the full build stage, and the build stage with that image's `/opt/rocm` substituted failed the same way, which narrowed the missing piece to rocBLAS's per-architecture kernel pack, `/opt/rocm/.kpack/blas_lib_<gfx>.kpack`, loaded at the first kernel launch and never named by the loader; the final stage stages it now. On the rebuilt image the model loads in 5.01 s and the encoder-and-decoder pass runs over the same two seconds of features in 0.79 s, one segment, exit 0. Not run: the stack's audio decoder — faster-whisper 1.2.1's `decode_audio` calls the venv's PyAV with `metadata_errors=`, an argument the unpinned `av` 19.1.0 installed here no longer takes, so the probe fed features directly; the decoder's pin is the baseline stack's to correct. The baseline harness has not run in this image: no bench target exists at this tip.
 Scan of the added layers (2026-12-17, network-less, from the final image) — the
 publication rules' form list over the stage's own files (the Dockerfile, this
 README and the record) is the publication scan's own pass over the commits;
