@@ -28,7 +28,7 @@
 
 ## Stack
 
-- Pins: cubecl 0.12.0-pre.2 (`1f933c32852973c052e2eac3ae08eb62235aa725`), cubek 0.4.0-pre.2 (`736edc96064e5a5e8ac3cd19d47dd41dfef842dd`), burn 0.23.0-pre.3 (`b4c723732f2819c5952df1a54b9f587b6a3e477a`). The parity and gate evidence at these pins is this repository's own: `openspec/specs/performance-gate/spec.md` (the pin-bump spike's record, measured 2026-12-01 — gate open at 0.903 at batch 4 and 0.903 at batch 16, 21/21 numerics cases passing).
+- Pins: cubecl 0.12.0-pre.2 (`1f933c32852973c052e2eac3ae08eb62235aa725`), cubek 0.4.0-pre.2 (`736edc96064e5a5e8ac3cd19d47dd41dfef842dd`), burn 0.23.0-pre.3 (`b4c723732f2819c5952df1a54b9f587b6a3e477a`). The parity and gate evidence at these pins is this repository's own: `openspec/specs/performance-gate/spec.md` (the pin-bump spike's record — gate open at 0.903 at batch 4 and 0.903 at batch 16, 21/21 numerics cases passing).
 - Cite the exact upstream tag or commit for every API you rely on. "Latest" is
   not a source.
 - Mark every external-behaviour claim in a spec or a result as VERIFIED (source
@@ -70,16 +70,19 @@
   against, the non-root user, the binaries.
 - A toolchain, source tree, build directory or package cache never ships in a
   final image.
-- Each image's size is recorded beside its base's size.
+- Each image's size is recorded beside its base's size, in the build's
+  evidence, never in a document.
 
-## READMEs
+## Documentation
 
-- A README is evergreen. It carries what someone using the repository needs:
-  what the thing is, how to build, run and test it, and the results as they
-  stand. It carries nothing that changes with the next build or the next
-  day — no image digests or sizes, no dates, no build details, no device or
-  co-tenant state. A figure a spec or result needs is written there, with
-  its conditions and date; a README never carries them.
+- Every document is evergreen: a README, a spec, a record, a doc comment.
+  It carries what a reader needs — what the thing is, how to build, run and
+  test it, the results as they stand, and the conditions a reader needs to
+  read a number (model, batch, precision, window). It carries nothing that
+  changes with the next build or the next day — no dates, no image digests
+  or sizes, no driver, userspace or co-tenant state, no build details. Those
+  are captured once, in the run's or build's evidence, and never written
+  into a document.
 
 ## Benchmarks
 
@@ -87,23 +90,24 @@
   the host docker socket. Never run anything on a billable resource.
 - The GPU is shared with live services (a CTranslate2 ROCm server, a PyTorch
   ROCm whisper server, an LLM server resident in GTT). Never stop, restart or
-  reconfigure a live container. Record co-tenant state with every number:
-  `docker stats --no-stream` for the GPU-using containers, plus
-  `mem_info_vram_used`, `mem_info_gtt_used` and `gpu_busy_percent` from the
-  amdgpu sysfs directory, and the ROCm or bundled-HIP version of the container
-  you ran in.
+  reconfigure a live container. Co-tenant state is captured once per run,
+  in the run's evidence (`docker stats --no-stream` for the GPU-using
+  containers, `mem_info_vram_used`, `mem_info_gtt_used` and
+  `gpu_busy_percent` from the amdgpu sysfs directory, the container's ROCm
+  or bundled-HIP version), and never written into a document.
 - Repeat every measurement at least five times after one warm-up. Report min and
   median, never a single run. Report the ratio against the baseline measured in
   the same session on the same GPU, not a number from the internet.
 - A baseline and its candidate measured in different containers are comparable
-  only because they share one kernel driver and one GPU. Say so in the result,
-  and name both userspace versions.
+  only because they share one kernel driver and one GPU. Say so in the result;
+  the userspace versions stay in the evidence.
 
 ## Spikes
 
 Spikes run in a repository of their own, one directory per spike at its root.
-Documents in this repository cite nothing outside it: a figure a document
-needs is written into the document, with its conditions and its date.
+- Documents in this repository cite nothing outside it: a figure a document
+  needs is written into the document, with its conditions — never its date,
+  digests or co-tenant state; those stay in the spike's own logs.
 
 - One directory per spike, named by number and topic. Code is throwaway; do not
   clean it up for production.
