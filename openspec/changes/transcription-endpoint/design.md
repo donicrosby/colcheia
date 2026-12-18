@@ -7,10 +7,9 @@ detection, windowing and windowed timestamped greedy decode into one call,
 `transcribe_long_form`, returning segments in recording time. It is proven on
 the committed fixtures and measured under the `rtf-measurement` capability;
 the long-form line's recorded RTF is 0.037663 (median, candidate arm) on the
-24.85 s LibriSpeech clip — the 2026-12-14 re-measure in
-`crates/colcheia-whisper/results/rtf.md`, on gfx1151, the candidate arm on
-HIP 7.13.99004 and the baseline arm on HIP 7.16.26385 over one kernel
-driver, with co-tenants live, interleaved with the faster-whisper baseline,
+24.85 s LibriSpeech clip — the re-measure in
+`crates/colcheia-whisper/results/rtf.md`, the candidate and baseline arms
+over one kernel driver, interleaved with the faster-whisper baseline,
 autotune off.
 The committed voice fixtures are all single-window (24.85 s, 21.54 s, 6.0 s);
 the record carries no multi-window fixture, so cost beyond one window is
@@ -28,17 +27,17 @@ reporting seam for segments and does not touch the timing one.
 
 ## 2. The API contract, cited
 
-Source pages, all read 2026-12-16 unless noted:
+Source pages:
 
 - [R1] `https://platform.openai.com/docs/api-reference/audio/createTranscription`
 - [R2] `https://platform.openai.com/docs/guides/speech-to-text`
 - [R3] `https://platform.openai.com/docs/guides/error-codes`
-- [R4] `https://en.wikipedia.org/wiki/SubRip` (read 2026-12-17)
-- [R5] `https://developer.mozilla.org/en-US/docs/Web/API/WebVTT_API` (read 2026-12-17)
-- [R6] Symphonia README at the v0.6.1 tag, `https://raw.githubusercontent.com/pdeljanov/Symphonia/v0.6.1/README.md` (read 2026-12-17)
-- [R7] crates.io registry API, `https://crates.io/api/v1/crates/<name>` (read 2026-12-17)
-- [R8] `https://platform.openai.com/docs/api-reference/models/list` (read 2026-12-17)
-- [R9] `https://platform.openai.com/docs/api-reference/models/object` (read 2026-12-17)
+- [R4] `https://en.wikipedia.org/wiki/SubRip`
+- [R5] `https://developer.mozilla.org/en-US/docs/Web/API/WebVTT_API`
+- [R6] Symphonia README at the v0.6.1 tag, `https://raw.githubusercontent.com/pdeljanov/Symphonia/v0.6.1/README.md`
+- [R7] crates.io registry API, `https://crates.io/api/v1/crates/<name>`
+- [R8] `https://platform.openai.com/docs/api-reference/models/list`
+- [R9] `https://platform.openai.com/docs/api-reference/models/object`
 
 ### Request
 
@@ -174,13 +173,12 @@ when no shutdown is announced) — VERIFIED [R8, R9]. The route sits behind
 the same auth gate as every route (§4.2).
 
 The interim list is hard-coded: one entry, `id` `whisper-1`, `object`
-`"model"`, `created` `1797206400` (the Unix timestamp of
-2026-12-14T00:00:00Z, the date the served line was first measured; a
-hard-coded entry carries a fixed timestamp, stated here once), `owned_by`
+`"model"`, `created` `1797206400` (a hard-coded entry carries a fixed
+timestamp, stated here once), `owned_by`
 `"colcheia"` (the project), `shutdown_date` `null` (this engine's serving
 announces none). The reference's transcription surface still lists
-`whisper-1` among its model options and announces its shutdown there for
-2027-02-26 — VERIFIED [R1, re-read 2026-12-17]; the alias keeps clients
+`whisper-1` among its model options and announces its shutdown there — VERIFIED [R1];
+the alias keeps clients
 written for that id transcribing against this engine. The list renders
 from one served-model constant (§4.9), and the transcription endpoint
 accepts `whisper-1` as the alias of the served model beside the engine's
@@ -205,8 +203,7 @@ detection, windowing, decode, segment pairing and the silence map stay in
 `AGENTS.md`: the server is an application crate over the engine, and any future
 serving surface reuses the engine, not this crate's internals.
 
-Dependencies, versions read from the crates.io registry API [R7] on
-2026-12-17:
+Dependencies, versions read from the crates.io registry API [R7]:
 
 - `axum` 0.8.9 — the HTTP stack: multipart extraction, SSE responses, body
   limits, routing over tokio/hyper. Chosen over a hand-rolled hyper service
@@ -317,8 +314,7 @@ and its reason.
    write deadline hit mid-stream ends the stream (the status is already sent,
    so no error body follows). Reason: each
    phase gets a bound a client can rely on; the numbers sit far above the
-   recorded line's cost — at the re-measured RTF median 0.037663 (the
-   2026-12-14 session, 24.85 s single-window clip), 1800 s of audio projects
+   recorded line's cost — at the re-measured RTF median 0.037663 (24.85 s single-window clip), 1800 s of audio projects
    to about 68 s of composition if the per-second cost holds across windows,
    an extrapolation from single-window fixtures rather than a long-form
    measurement — so a healthy request never trips them. The inference
@@ -403,8 +399,7 @@ audio rides the same path as one window; there is no second served line.
 - **Latency each cadence implies.** Per-segment at window completion: first
   delta ≈ upload + decode/resample + detection + windowing + the first
   window's frontend, encoder, decode and restoration; later deltas follow at
-  roughly one window's cost. At the re-measured RTF median 0.037663 (the
-  2026-12-14 session, 24.85 s single-window clip) a 30 s window projects to
+  roughly one window's cost. At the re-measured RTF median 0.037663 (24.85 s single-window clip) a 30 s window projects to
   about 1.1 s of device work, so deltas would flow about once a second after
   the first — ASSUMED as an endpoint figure until the measurement item
   records the real first-byte latency, and an extrapolation: the committed
