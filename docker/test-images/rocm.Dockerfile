@@ -200,9 +200,11 @@ USER tester
 ENTRYPOINT []
 CMD ["bash"]
 
-# The benchmark stage: the benchmark arms' baseline stack on the test build
-# stage. Only a runtime whose benchmark is wired carries a bench stage.
-FROM tests-build AS bench
+# The benchmark build stage: the benchmark arms' baseline stack built on the
+# test build stage. The CTranslate2 source build, the venv creation, cmake and
+# the compiler stay here. Only a runtime whose benchmark is wired carries a
+# bench stage.
+FROM tests-build AS bench-build
 
 USER root
 
@@ -216,7 +218,9 @@ RUN apt-get update \
 # CTranslate2 is built from its tag with the official HIP backend for this
 # device's architecture: its Python package ships no HIP build. pybind11==2.11.1
 # is the tag's exact build pin; setuptools and wheel are the PEP 517 build
-# backend a Python 3.12 venv does not carry.
+# backend a Python 3.12 venv does not carry. The install runs a second time
+# under a staging root: the final stage copies that tree, so it carries the
+# install exactly as the build installed it rather than a listed subset of it.
 RUN python3 -m venv /opt/bench-venv \
     && /opt/bench-venv/bin/pip install --no-cache-dir \
         pybind11==2.11.1 setuptools wheel numpy==2.5.2 \
@@ -236,6 +240,7 @@ RUN python3 -m venv /opt/bench-venv \
         -DCMAKE_HIP_ARCHITECTURES=gfx1151 \
     && cmake --build /tmp/CTranslate2/build -j"$(nproc)" \
     && cmake --install /tmp/CTranslate2/build \
+    && DESTDIR=/bench-ctranslate2 cmake --install /tmp/CTranslate2/build \
     && printf '%s\n' /usr/local/lib > /etc/ld.so.conf.d/ctranslate2.conf \
     && ldconfig \
     && CTRANSLATE2_ROOT=/usr/local /opt/bench-venv/bin/pip install \
@@ -246,5 +251,79 @@ RUN python3 -m venv /opt/bench-venv \
     && /opt/bench-venv/bin/pip install --no-cache-dir \
         faster-whisper==1.2.1 \
     && rm -rf /tmp/CTranslate2 /root/.cache/pip
+
+# The runtime subset the installed stack loads: the ldd-resolved closure of
+# the CTranslate2 library and of the venv's extension modules, limited to the
+# ROCm tree and kept at the paths the loader asks for. The test final stage
+# carries the rest of the runtime userspace; the torch wheel bundles its own
+# ROCm core inside the venv and resolves nothing from the ROCm tree.
+RUN python3 - <<'PY'
+import glob
+import os
+import shutil
+import subprocess
+
+SUBSET = "/bench-rocm-subset"
+SEEDS = ["/usr/local/lib/libctranslate2.so.4"]
+SEEDS += sorted(glob.glob("/opt/bench-venv/lib/python3.12/site-packages/ctranslate2/*.so"))
+SEEDS += sorted(glob.glob("/opt/bench-venv/lib/python3.12/site-packages/torch/lib/lib*hip*.so"))
+
+
+def dependencies(path):
+    result = subprocess.run(["ldd", path], capture_output=True, text=True, check=False)
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if "=>" in line:
+            target = line.split("=>", 1)[1].strip().split(" ")[0]
+        else:
+            target = line.split(" ")[0]
+        if target.startswith("/"):
+            yield target
+
+
+seen = set()
+queue = list(SEEDS)
+while queue:
+    current = queue.pop()
+    if current in seen:
+        continue
+    seen.add(current)
+    queue.extend(dependency for dependency in dependencies(current) if dependency not in seen)
+
+for path in sorted(seen):
+    if not path.startswith("/opt/rocm/"):
+        continue
+    destination = os.path.join(SUBSET, path.lstrip("/"))
+    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    shutil.copy2(os.path.realpath(path), destination)
+print("staged", sum(1 for path in seen if path.startswith("/opt/rocm/")), "ROCm closure entries")
+PY
+
+USER tester
+
+# The benchmark final stage: the test final stage plus the installed stack —
+# the venv, the CTranslate2 install tree, the ROCm libraries the stack loads
+# and the python3 interpreter the venv's symlinks resolve to. The build tree,
+# the build tools, cmake and the package caches stay behind.
+FROM tests AS bench
+
+USER root
+
+# python3 is the interpreter /opt/bench-venv/bin/python3 resolves to: the venv
+# symlinks the base's interpreter instead of copying it, and the final stage's
+# base carries none (the Ubuntu archive is the fetch).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=bench-build /opt/bench-venv /opt/bench-venv
+COPY --from=bench-build /bench-ctranslate2/usr/local/ /usr/local/
+COPY --from=bench-build /bench-rocm-subset/opt /opt
+
+# The loader resolves the stack's libraries by soname through this cache: the
+# ROCm directories the subsets span, and the CTranslate2 install prefix.
+RUN find /opt/rocm -type f -name '*.so*' -printf '%h\n' | sort -u > /etc/ld.so.conf.d/rocm.conf \
+    && echo /usr/local/lib > /etc/ld.so.conf.d/ctranslate2.conf \
+    && ldconfig
 
 USER tester
