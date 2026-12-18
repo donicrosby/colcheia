@@ -10,6 +10,7 @@
 
 mod config;
 mod device;
+mod encode;
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
