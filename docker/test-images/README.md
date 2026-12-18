@@ -176,7 +176,6 @@ The benchmark image's stack is defined by its build recipe and dependency
 pins. The tests image and benchmark image each add runtime-specific libraries
 needed by their binaries; see the relevant Dockerfile and run commands above.
 
-
 ## Running a suite
 
 The CPU image builds the tests with the Rust channel in `rust-toolchain.toml`.
@@ -190,12 +189,10 @@ docker run --rm --network none --memory=6g \
   sh -c 'for t in /tests/*; do "$t" || exit 1; done'
 ```
 
-
 `COLCHEIA_BACKEND` names the runtime the tests select; leave it unset or set it
 to `cpu` for the CPU runtime. The memory cap is set per purpose by the
 invocation, not baked into the image. The Dockerfile resets `ENTRYPOINT` to
 empty and leaves `CMD ["bash"]`, so the command above is the command that runs.
-
 
 The images that carry no compiled test binaries run the contract in two steps,
 both as `tester` (uid 1000): first `cargo fetch --locked` with the network on
@@ -228,7 +225,6 @@ supported binding set instead of one the crate has no bindings for.
 to `cpu` for the CPU runtime. The memory cap is set per purpose by the
 invocation, not baked into the image. The Dockerfile resets `ENTRYPOINT` to
 empty and leaves `CMD ["bash"]`, so the command above is the command that runs.
-
 
 The images that carry no compiled test binaries run the contract in two steps,
 both as `tester` (uid 1000): first `cargo fetch --locked` with the network on
