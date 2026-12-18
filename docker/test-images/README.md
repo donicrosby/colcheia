@@ -163,12 +163,13 @@ and `/opt/tests`: one directory per crate of stripped test binaries, a
 sources, the build tree and the package caches stay in the build stage; the
 toolchain check prints nothing in a `--network none` container:
 
-    docker run --rm --network none colcheia-tests-rocm \
+    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+        colcheia-tests-rocm \
         sh -c 'for b in cargo rustc cc gcc g++ git pip3 cmake python3; do command -v "$b"; done'
 
 A suite runs the compiled binaries — no fetch step, no compile, no network:
 
-    docker run --rm --network none --user 1000:1000 \
+    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
         --device /dev/kfd --device /dev/dri \
         --group-add video --group-add render \
         -v <checkout>:/repo:ro -v <models>:/models:ro \
@@ -309,7 +310,7 @@ is one step: no network, no toolchain, and the checkout mounted read-only at
 `/repo` supplies the fixtures and the sources the unit tests scan:
 
 ```sh
-docker run --rm --network none --memory=6g \
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --memory=6g \
   -v "$PWD:/repo:ro" colcheia-tests-cpu \
   sh -c 'for t in /tests/*; do "$t" || exit 1; done'
 ```
@@ -329,7 +330,7 @@ command runs directly.
 The ROCm test image carries its test binaries: its suite is one step, with no
 fetch and no compile —
 
-    docker run --rm --network none --user 1000:1000 \
+    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
         --device /dev/kfd --device /dev/dri \
         --group-add video --group-add render \
         -v <checkout>:/repo:ro -v <models>:/models:ro \
