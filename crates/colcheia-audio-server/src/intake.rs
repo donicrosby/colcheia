@@ -213,7 +213,7 @@ impl IntakeError {
     }
 
     /// Consume the refusal into its envelope message, parameter and code.
-    fn into_envelope_fields(self) -> (String, Option<String>, Option<&'static str>) {
+    pub(crate) fn into_envelope_fields(self) -> (String, Option<String>, Option<&'static str>) {
         match self {
             Self::BodyTooLarge { limit_bytes } => (
                 format!("the upload exceeds the {limit_bytes} byte body cap"),
