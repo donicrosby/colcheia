@@ -1,14 +1,8 @@
 //! The transcription endpoint's error envelope.
 //!
-//! The reference answers errors with one `error` object carrying `message`,
-//! `type`, `param`, and `code`. The nesting under a single `error` key and
-//! the field names `type`, `param`, and `code` are documented by the
-//! error-codes page; the API reference's `Error` schema names that full field
-//! set. A field that does not apply is JSON `null`; the rate-limited and
-//! unavailable answers also set `Retry-After`.
+//! The error-codes page documents the nesting and `type`, `param`, and `code` [R3]. The exact Error-object field set is ASSUMED because no cited reference page states the complete schema. Fields that do not apply are JSON `null`; rate-limited and unavailable responses also set `Retry-After`.
 //!
-//! References: OpenAI API reference for `createTranscription` (Errors
-//! schema) and OpenAI API guide for error codes.
+//! References: OpenAI API guide for error codes.
 
 use std::fmt;
 
@@ -137,12 +131,12 @@ impl ApiError {
         }
     }
 
-    /// Build a 500 error for a server fault.
+    /// Build a 500 error for a server fault without exposing internal details.
     #[must_use]
-    pub fn internal(message: impl Into<String>) -> Self {
+    pub fn internal() -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: message.into(),
+            message: "The server had an error while processing your request".to_owned(),
             error_type: "server_error",
             param: None,
             code: None,
