@@ -93,7 +93,7 @@ measurement item.
 
 ## 4. Audio intake: multipart, caps, decode, resample — host
 
-- [ ] Add `crates/colcheia-audio-server/src/intake.rs` and
+- [x] Add `crates/colcheia-audio-server/src/intake.rs` and
   `crates/colcheia-audio-server/tests/fixtures/` (the engine crate's committed
   golden voice fixtures copied in — the 24.85 s LibriSpeech clip (FLAC) and
   the 21.54 s synthesized passage (WAV) — one small file per other accepted
