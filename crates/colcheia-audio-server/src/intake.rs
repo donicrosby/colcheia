@@ -245,8 +245,8 @@ impl IntakeError {
                 None,
                 None,
             ),
-            // The decoder's reason stays in the variant for the log line; the
-            // client is told only that the upload cannot be decoded.
+            // The decoder's reason stays in the variant for the route's log;
+            // the client is told only that the upload cannot be decoded.
             Self::Unsupported { .. } => (
                 "the upload cannot be decoded: unsupported container or codec".to_owned(),
                 Some(FILE_FIELD.to_owned()),

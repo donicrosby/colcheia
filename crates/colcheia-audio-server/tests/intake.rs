@@ -483,8 +483,8 @@ fn resampled_passage_keeps_its_duration() {
 
 // ---- admission ----
 
-#[test]
-fn admission_refuses_the_third_intake_with_retry_after() {
+#[tokio::test]
+async fn admission_refuses_the_third_intake_with_retry_after() {
     let admission = IntakeAdmission::default();
     let _first = admission.try_acquire().expect("first slot");
     let _second = admission.try_acquire().expect("second slot");
