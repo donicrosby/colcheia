@@ -17,7 +17,8 @@
 
 use axum::Json;
 use axum::extract::Multipart;
-use axum::http::StatusCode;
+use axum::http::header::RETRY_AFTER;
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{
@@ -26,6 +27,7 @@ use rubato::{
 };
 use serde::Serialize;
 use std::io::Cursor;
+use std::sync::Arc;
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as DecodeFailure;
@@ -33,6 +35,7 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// The multipart part that carries the audio upload.
 const FILE_FIELD: &str = "file";
@@ -73,9 +76,56 @@ impl Default for IntakeLimits {
     }
 }
 
+/// How many upload requests may read and decode at once.
+pub const MAX_CONCURRENT_INTAKES: usize = 2;
+
+/// The shared admission gate for upload reads and decoding.
+#[derive(Clone, Debug)]
+pub struct IntakeAdmission {
+    slots: std::sync::Arc<Semaphore>,
+}
+
+impl Default for IntakeAdmission {
+    fn default() -> Self {
+        Self::new(MAX_CONCURRENT_INTAKES)
+    }
+}
+
+impl IntakeAdmission {
+    /// Create an admission gate with `limit` concurrent intake slots.
+    #[must_use]
+    pub fn new(limit: usize) -> Self {
+        assert!(
+            limit > 0,
+            "an intake admission gate needs at least one slot"
+        );
+        Self {
+            slots: Arc::new(Semaphore::new(limit)),
+        }
+    }
+
+    /// Try to reserve an intake slot without waiting for an in-flight request.
+    ///
+    /// The returned guard holds the slot until dropped, normally when intake
+    /// and decoding finish or the request future is cancelled.
+    pub fn try_acquire(&self) -> Result<IntakePermit, IntakeError> {
+        self.slots
+            .clone()
+            .try_acquire_owned()
+            .map(IntakePermit)
+            .map_err(|_| IntakeError::CapacityExceeded)
+    }
+}
+
+/// An intake slot held until the request ends.
+#[derive(Debug)]
+pub struct IntakePermit(OwnedSemaphorePermit);
+
 /// Why an upload was refused.
 #[derive(Debug)]
 pub enum IntakeError {
+    /// All intake slots are in use.
+    CapacityExceeded,
     /// The parts yielded more bytes than the body cap allows.
     BodyTooLarge {
         /// The cap the body exceeded, in bytes.
@@ -119,6 +169,7 @@ impl IntakeError {
     #[must_use]
     pub fn status(&self) -> StatusCode {
         match self {
+            Self::CapacityExceeded => StatusCode::TOO_MANY_REQUESTS,
             Self::BodyTooLarge { .. } => StatusCode::PAYLOAD_TOO_LARGE,
             Self::MissingFile
             | Self::SecondFile
@@ -182,6 +233,11 @@ impl IntakeError {
                 None,
                 Some("resample_failed"),
             ),
+            Self::CapacityExceeded => (
+                "every intake slot is in use; retry shortly".to_owned(),
+                None,
+                Some("capacity_exceeded"),
+            ),
         }
     }
 }
@@ -189,6 +245,7 @@ impl IntakeError {
 impl IntoResponse for IntakeError {
     fn into_response(self) -> Response {
         let status = self.status();
+        let retry_after = matches!(self, Self::CapacityExceeded);
         let (message, param, code) = self.into_envelope_fields();
         let envelope = ErrorEnvelope {
             error: ErrorBody {
@@ -202,7 +259,16 @@ impl IntoResponse for IntakeError {
                 code,
             },
         };
-        (status, Json(envelope)).into_response()
+        let response = (status, Json(envelope)).into_response();
+        if retry_after {
+            let mut response = response;
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from_static("1"));
+            response
+        } else {
+            response
+        }
     }
 }
 

@@ -1,13 +1,18 @@
 //! Tests for the intake module's multipart reading and request-shape caps.
 
-#[path = "../src/intake.rs"]
-mod intake;
-
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart};
-use axum::http::{Request, StatusCode, header::CONTENT_TYPE};
+use axum::http::{
+    Request, StatusCode,
+    header::{CONTENT_TYPE, RETRY_AFTER},
+};
 use axum::response::IntoResponse;
-use intake::{DecodedAudio, IntakeError, IntakeLimits, decode, read_upload, resample};
+use intake::{
+    DecodedAudio, IntakeAdmission, IntakeError, IntakeLimits, decode, read_upload, resample,
+};
+
+#[path = "../src/intake.rs"]
+mod intake;
 
 const BOUNDARY: &str = "colcheia-intake-test-boundary";
 
@@ -511,5 +516,32 @@ fn resampled_passage_keeps_its_duration() {
         (out.samples.len() as f64 - expected).abs() <= 1.0,
         "{} output frames for {expected} expected",
         out.samples.len()
+    );
+}
+
+// ---- admission ----
+
+#[test]
+fn admission_refuses_the_third_intake_with_retry_after() {
+    let admission = IntakeAdmission::default();
+    let _first = admission.try_acquire().expect("first slot");
+    let _second = admission.try_acquire().expect("second slot");
+    let error = admission.try_acquire().expect_err("both slots are held");
+    assert!(matches!(error, IntakeError::CapacityExceeded), "{error:?}");
+    assert_eq!(error.status(), StatusCode::TOO_MANY_REQUESTS);
+    let response = error.into_response();
+    assert_eq!(response.headers()[RETRY_AFTER], "1");
+}
+
+#[test]
+fn admission_returns_a_slot_when_the_request_ends() {
+    let admission = IntakeAdmission::default();
+    let first = admission.try_acquire().expect("first slot");
+    let _second = admission.try_acquire().expect("second slot");
+    assert!(admission.try_acquire().is_err(), "both slots are held");
+    drop(first);
+    assert!(
+        admission.try_acquire().is_ok(),
+        "a released slot admits again"
     );
 }
