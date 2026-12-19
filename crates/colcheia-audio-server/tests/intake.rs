@@ -879,15 +879,6 @@ async fn intake_concurrency_is_bounded() {
 }
 
 #[tokio::test]
-async fn request_without_a_file_is_400() {
-    let error = read(&[field("model", b"tiny")], &limits())
-        .await
-        .expect_err("no file field");
-    assert!(matches!(error, IntakeError::MissingFile), "{error:?}");
-    assert_eq!(error.status(), StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test]
 async fn slow_intake_is_408() {
     // A deadline of zero: the intake's first await outlives it, the slot goes
     // back, and the client is told the request took too long.
@@ -917,6 +908,15 @@ async fn slow_intake_is_408() {
         admission.try_acquire().is_ok(),
         "the slow intake kept its slot"
     );
+}
+
+#[tokio::test]
+async fn request_without_a_file_is_400() {
+    let error = read(&[field("model", b"tiny")], &limits())
+        .await
+        .expect_err("no file field");
+    assert!(matches!(error, IntakeError::MissingFile), "{error:?}");
+    assert_eq!(error.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

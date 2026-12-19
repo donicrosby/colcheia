@@ -11,7 +11,6 @@
 mod config;
 mod device;
 mod encode;
-mod intake;
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
