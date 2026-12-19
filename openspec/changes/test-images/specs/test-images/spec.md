@@ -413,5 +413,6 @@ rebuild SHALL remove the image it replaces from the host.
 - Proved by: each rework's removal line in the `Dedicated test images`
   record — the CPU image's line records the previous image removed from the
   host after its gates passed, and the ROCm test image's line records the
-  previous image's removal beside the new one; each build's evidence carries
-  the removed image's digest and size.
+  previous image's removal beside the new one, and the benchmark image's line
+  records the same for its rework with the kernel pack staged; each build's
+  evidence carries the removed image's digest and size.

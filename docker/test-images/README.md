@@ -118,12 +118,13 @@ and `/opt/tests`: one directory per crate of stripped test binaries, a
 sources, the build tree and the package caches stay in the build stage; the
 toolchain check prints nothing in a `--network none` container:
 
-    docker run --rm --network none colcheia-tests-rocm \
+    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+        colcheia-tests-rocm \
         sh -c 'for b in cargo rustc cc gcc g++ git pip3 cmake python3; do command -v "$b"; done'
 
 A suite runs the compiled binaries — no fetch step, no compile, no network:
 
-    docker run --rm --network none --user 1000:1000 \
+    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
         --device /dev/kfd --device /dev/dri \
         --group-add video --group-add render \
         -v <checkout>:/repo:ro -v <models>:/models:ro \
@@ -144,7 +145,7 @@ image files — the full list of the stage's own added files, scanned first —
 then checks dependency text and binary payloads for credential markers,
 host paths, service leftovers and tracking identifiers. Candidate matches are
 judged in context: stock vendor text and non-credential structures are recorded
-and exempted; unexplained candidates stop the scan.
+and exempted; unexplained candidates stop the scan. The staged kernel pack (`blas_lib_gfx1151.kpack`, both copies: the ROCm subset's and the bench venv's twin) is in this scope — its bytes are scanned for the same markers with `grep -a`, never `strings(1)`; the scan's output and the size-delta accounting are in the build's evidence.
 
 ### Benchmark stage
 
@@ -162,6 +163,15 @@ Build:
 Built image: `colcheia-bench-rocm`. The image's size is recorded beside
 its base's size in the build's evidence, never here.
 
+Rebuilt with rocBLAS's kernel pack staged — the fix for the decoder's first GEMM: the tag `colcheia-bench-rocm` now carries the rebuilt image, and the image it replaced was reclaimed when the tag moved. The rebuilt image's digest, its size beside the same base's, the build time and the pack's layer scan are in the build's evidence, not here; this README names the image by its tag and carries what a reader needs to build, check and run it. The toolchain check and the stack smoke were re-run on the rebuilt image; the smoke's result is below and the check's is in the build's evidence.
+
+Stack smoke (`--network none`, no device): ctranslate2 4.8.2, torch
+2.16.0+rocm10.2 (HIP 7.17.26434), faster-whisper 1.2.1, numpy 2.5.2; every
+library the CTranslate2 library and its python extension name resolves
+(24 from `/opt/rocm`), none missing.
+
+On the device: the first multi-stage build loaded the model (`mobiuslabsgmbh/faster-whisper-large-v3-turbo`, the models volume mounted read-only) in float16 through the CUDA compatibility name and ran the encoder pass over two seconds of silence fed as features, but its decoder's first GEMM — the vocabulary projection, 51872 by 1 by 1280, half in and single out — failed: rocBLAS found no kernel for this shape and architecture in the module it loaded (`hipErrorInvalidKernelFile`). The same probe passes in the full build stage, and the build stage with that image's `/opt/rocm` substituted failed the same way, which narrowed the missing piece to rocBLAS's per-architecture kernel pack, `/opt/rocm/.kpack/blas_lib_<gfx>.kpack`, loaded at the first kernel launch and never named by the loader; the final stage stages it now. On the rebuilt image the model loads in 5.01 s and the encoder-and-decoder pass runs over the same two seconds of features in 0.79 s, one segment, exit 0. Not run: the stack's audio decoder — faster-whisper 1.2.1's `decode_audio` calls the venv's PyAV with `metadata_errors=`, an argument the unpinned `av` 19.1.0 installed here no longer takes, so the probe fed features directly; the decoder's pin is the baseline stack's to correct. The baseline harness has not run in this image: no bench target exists at this tip.
+
 The benchmark image's stack is defined by its build recipe and dependency
 pins. The tests image and benchmark image each add runtime-specific libraries
 needed by their binaries; see the relevant Dockerfile and run commands above.
@@ -174,7 +184,7 @@ is one step: no network, no toolchain, and the checkout mounted read-only at
 `/repo` supplies the fixtures and the sources the unit tests scan:
 
 ```sh
-docker run --rm --network none --memory=6g \
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --memory=6g \
   -v "$PWD:/repo:ro" colcheia-tests-cpu \
   sh -c 'for t in /tests/*; do "$t" || exit 1; done'
 ```
@@ -193,7 +203,7 @@ command runs directly.
 The ROCm test image carries its test binaries: its suite is one step, with no
 fetch and no compile —
 
-    docker run --rm --network none --user 1000:1000 \
+    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
         --device /dev/kfd --device /dev/dri \
         --group-add video --group-add render \
         -v <checkout>:/repo:ro -v <models>:/models:ro \

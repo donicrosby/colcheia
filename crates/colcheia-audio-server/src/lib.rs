@@ -10,4 +10,5 @@
 pub mod config;
 pub mod device;
 pub mod encode;
+pub mod intake;
 pub mod models;
