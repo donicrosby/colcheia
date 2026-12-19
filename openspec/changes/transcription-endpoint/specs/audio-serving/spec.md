@@ -36,7 +36,7 @@ The server SHALL validate `model`, `language`, `response_format`, `temperature`,
 
 #### Scenario: The honored fields take their defaults and allowed values
 - **WHEN** a request omits `response_format`, `temperature`, `stream` and `language`, or sets them to `json`, `0`, `false` and `en`
-- **THEN** the request is served with the json body, greedy decode, no streaming and the English line
+- **THEN** validation selects the json response format and leaves streaming disabled
 - Proved by: host test `allowed_fields_and_types_are_accepted` in `crates/colcheia-audio-server/tests/validate.rs`
 
 #### Scenario: Fields the line cannot honor are rejected, not ignored
