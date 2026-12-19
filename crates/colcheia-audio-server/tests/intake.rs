@@ -469,20 +469,18 @@ fn resampled_sine_keeps_its_pitch() {
 fn resampled_passage_keeps_its_duration() {
     let decoded = decode(fixture("passage.wav"), &limits())
         .expect("the twin decodes")
-        .audio
-        .expect("audio");
+        .audio;
     assert_eq!(decoded.rate, 24_000);
-    let expected = decoded.samples.len() as f64 * 16_000.0 / 24_000.0;
+    let expected = (decoded.samples.len() as f64 * 16_000.0 / 24_000.0).ceil() as usize;
     let out = resample(decoded).expect("the passage resamples");
     assert_eq!(out.rate, 16_000);
-    // The chunked resampler's output count lands within a few dozen frames of
-    // the whole-clip convention (measured: 17 frames short on this clip, one
-    // millisecond of its 21.5 seconds); it never runs long.
-    let shortfall = (expected - out.samples.len() as f64).max(0.0);
-    assert!(
-        shortfall <= 64.0 && out.samples.len() as f64 <= expected,
-        "{} output frames for {expected} expected",
-        out.samples.len()
+    // The whole-clip convention, exactly: the ceiling of the input frames
+    // times the ratio. The streaming site reaches it by flushing the
+    // resampler's tail with zero chunks, as a whole-clip pass does.
+    assert_eq!(
+        out.samples.len(),
+        expected,
+        "output frames against the whole-clip convention"
     );
 }
 
