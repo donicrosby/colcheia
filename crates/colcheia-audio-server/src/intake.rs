@@ -28,6 +28,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
+use rubato::audioadapter_buffers::owned::InterleavedOwned;
 use rubato::{
     Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
     WindowFunction,
@@ -173,8 +174,12 @@ pub enum IntakeError {
     Unsupported { detail: String },
     /// The decoded audio runs past the duration cap. Counted as packets
     /// arrive; the refusal comes as soon as the running total crosses the cap,
-    /// before the rest is decoded.
-    TooLong { seconds: f64, limit_seconds: f64 },
+    /// before the rest is decoded, with the packets consumed so far.
+    TooLong {
+        seconds: f64,
+        limit_seconds: f64,
+        packets_consumed: usize,
+    },
     /// The resampler could not be built for, or could not process, audio that
     /// decoded. Not the client's fault: a server error.
     ResampleFailed,
@@ -391,45 +396,125 @@ struct ErrorBody {
     param: Option<String>,
     code: Option<&'static str>,
 }
-
-/// Audio decoded from an upload: mono, f32, at the container's own rate.
+/// Audio at the engine's rate: mono f32 at [`ENGINE_RATE`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct DecodedAudio {
     /// The samples, one per frame, in [-1, 1] for every format symphonia
     /// converts from.
     pub samples: Vec<f32>,
-    /// The sample rate the container carries, in Hz.
+    /// The sample rate, in Hz: [`ENGINE_RATE`] for everything the request
+    /// path produces; the source rate for what [`decode`] returns.
     pub rate: u32,
 }
 
-/// What one [`decode`] call produced.
+/// What one [`decode`] or [`decode_and_resample`] call produced.
 #[derive(Debug, Default)]
 pub struct DecodeOutcome {
-    /// The audio, `None` when the duration cap refused the upload.
+    /// The audio, `None` never on the request path: a refusal is an error.
     pub audio: Option<DecodedAudio>,
     /// How many audio packets were consumed before decoding stopped.
     pub packets_consumed: usize,
     /// The duration refusal, when the cap refused the upload.
     pub refusal: Option<IntakeError>,
+    /// The largest number of source-rate frames held at once while decoding
+    /// and resampling: one packet, or the resampler's input chunk, whichever
+    /// is larger. The whole clip is never held at its source rate.
+    pub peak_source_frames: usize,
 }
 
-/// Decode an upload to mono f32 at its own rate, refusing it as soon as its
-/// decoded duration passes the cap.
+/// Decode an upload to mono f32 at its own rate.
 ///
-/// Every failure to probe or decode is an [`IntakeError::Unsupported`]: a
-/// container or codec this server does not carry, a stream that fails to
-/// decode, or one whose parameters change mid-stream. A stream that probes
-/// and decodes but yields no audio is refused the same way.
-///
-/// A WAV written through a pipe carries the streaming marker in its `data`
-/// chunk size (every byte set) because its writer did not know the length;
-/// its sizes are repaired to the upload's own length before probing, so such
-/// a file decodes as the audio it is. No other chunk size is touched.
+/// This holds the whole clip at its source rate and exists for the tests and
+/// for callers that already hold the audio; the request path uses
+/// [`decode_and_resample`], which never does.
 ///
 /// # Errors
 ///
 /// - [`IntakeError::Unsupported`] when the bytes cannot become audio.
+/// - [`IntakeError::TooLong`] when the decoded duration passes the cap.
 pub fn decode(bytes: Vec<u8>, limits: &IntakeLimits) -> Result<DecodeOutcome, IntakeError> {
+    let mut samples = Vec::new();
+    let mut rate = 0;
+    let (packets_consumed, peak_source_frames) = run_decoder(bytes, limits, |mono, chunk_rate| {
+        rate = chunk_rate;
+        samples.extend_from_slice(mono);
+        Ok(())
+    })?;
+    Ok(DecodeOutcome {
+        audio: Some(DecodedAudio { samples, rate }),
+        packets_consumed,
+        refusal: None,
+        peak_source_frames,
+    })
+}
+
+/// Decode an upload and resample it to [`ENGINE_RATE`] as it decodes, so
+/// that only the resampled output is held: the source-rate audio exists one
+/// packet at a time, and the resampler holds one input chunk.
+///
+/// Audio already at the engine's rate is kept as it decodes. Every failure
+/// to probe or decode is an [`IntakeError::Unsupported`]; the duration cap
+/// refuses as soon as the running total crosses it, before the rest is
+/// decoded.
+///
+/// # Errors
+///
+/// - [`IntakeError::Unsupported`] when the bytes cannot become audio.
+/// - [`IntakeError::TooLong`] when the decoded duration passes the cap.
+/// - [`IntakeError::ResampleFailed`] when the resampler fails on audio that
+///   decoded.
+pub fn decode_and_resample(
+    bytes: Vec<u8>,
+    limits: &IntakeLimits,
+) -> Result<DecodeOutcome, IntakeError> {
+    let mut samples = Vec::new();
+    let mut downsampler: Option<StreamingResampler> = None;
+    let (packets_consumed, peak_source_frames) = run_decoder(bytes, limits, |mono, rate| {
+        if rate == ENGINE_RATE {
+            samples.extend_from_slice(mono);
+            return Ok(());
+        }
+        match downsampler {
+            Some(ref mut resampler) if resampler.source_rate == rate => {}
+            Some(_) => {
+                return Err(IntakeError::Unsupported {
+                    detail: "the sample rate changed mid-stream".to_owned(),
+                });
+            }
+            None => downsampler = Some(StreamingResampler::new(rate)?),
+        }
+        downsampler
+            .as_mut()
+            .expect("a resampler was just built for this rate")
+            .push(mono, &mut samples)
+    })?;
+    if let Some(resampler) = downsampler.as_mut() {
+        resampler.finish(&mut samples)?;
+    }
+    if samples.is_empty() {
+        return Err(IntakeError::Unsupported {
+            detail: "no audio decoded".to_owned(),
+        });
+    }
+    Ok(DecodeOutcome {
+        audio: Some(DecodedAudio {
+            samples,
+            rate: ENGINE_RATE,
+        }),
+        packets_consumed,
+        refusal: None,
+        peak_source_frames,
+    })
+}
+
+/// Probe and decode the upload, handing every packet's mono frames to
+/// `on_chunk` with the stream's rate, under the duration cap. Returns the
+/// packets consumed and the peak source-rate frames held at once.
+fn run_decoder(
+    bytes: Vec<u8>,
+    limits: &IntakeLimits,
+    mut on_chunk: impl FnMut(&[f32], u32) -> Result<(), IntakeError>,
+) -> Result<(usize, usize), IntakeError> {
     let mut bytes = bytes;
     repair_streamed_wav_sizes(&mut bytes);
     let probed = symphonia::default::get_probe().probe(
@@ -461,11 +546,12 @@ pub fn decode(bytes: Vec<u8>, limits: &IntakeLimits) -> Result<DecodeOutcome, In
         .map_err(undecodable)?;
     let track_id = track.id;
 
-    let mut samples: Vec<f32> = Vec::new();
-    let mut scratch: Vec<f32> = Vec::new();
+    let mut interleaved: Vec<f32> = Vec::new();
     let mut duration_seconds = 0.0_f64;
     let mut rate = 0_u32;
     let mut packets_consumed = 0_usize;
+    let mut decoded_any = false;
+    let mut peak_source_frames = 0_usize;
 
     while let Some(packet) = format.next_packet().map_err(undecodable)? {
         if packet.track_id != track_id {
@@ -484,40 +570,39 @@ pub fn decode(bytes: Vec<u8>, limits: &IntakeLimits) -> Result<DecodeOutcome, In
         }
         duration_seconds += frames as f64 / f64::from(rate);
         if duration_seconds > limits.max_duration_seconds {
-            return Ok(DecodeOutcome {
-                audio: None,
+            return Err(IntakeError::TooLong {
+                seconds: duration_seconds,
+                limit_seconds: limits.max_duration_seconds,
                 packets_consumed,
-                refusal: Some(IntakeError::TooLong {
-                    seconds: duration_seconds,
-                    limit_seconds: limits.max_duration_seconds,
-                }),
             });
         }
+        interleaved.clear();
+        decoded.copy_to_vec_interleaved::<f32>(&mut interleaved);
         let channels = spec.channels().count();
-        scratch.clear();
-        decoded.copy_to_vec_interleaved::<f32>(&mut scratch);
-        if channels <= 1 {
-            samples.extend_from_slice(&scratch);
+        let mono = if channels <= 1 {
+            &interleaved[..]
         } else {
-            // Average the channels to mono, frame by frame.
-            for frame in scratch.chunks_exact(channels) {
-                let sum: f32 = frame.iter().sum();
-                samples.push(sum / channels as f32);
+            // Average the channels to mono, in place, frame by frame.
+            for frame in 0..frames {
+                let sum: f32 = interleaved[frame * channels..(frame + 1) * channels]
+                    .iter()
+                    .sum();
+                interleaved[frame] = sum / channels as f32;
             }
-        }
+            &interleaved[..frames]
+        };
+        decoded_any = true;
+        peak_source_frames = peak_source_frames.max(mono.len());
+        on_chunk(mono, rate)?;
     }
 
-    if rate == 0 || samples.is_empty() {
+    if !decoded_any {
         return Err(IntakeError::Unsupported {
             detail: "no audio decoded".to_owned(),
         });
     }
 
-    Ok(DecodeOutcome {
-        audio: Some(DecodedAudio { samples, rate }),
-        packets_consumed,
-        refusal: None,
-    })
+    Ok((packets_consumed, peak_source_frames))
 }
 
 /// Repair a streamed WAV's sizes: when the `data` chunk declares the streaming
@@ -572,13 +657,122 @@ fn undecodable(failure: DecodeFailure) -> IntakeError {
 /// The rate the engine runs at, in Hz: every upload is resampled to it.
 pub const ENGINE_RATE: u32 = 16_000;
 
-/// Resample decoded mono audio to [`ENGINE_RATE`].
+/// The resampler's input chunk, in source frames: the largest amount of
+/// source-rate audio the request path holds at once besides one packet.
+const RESAMPLE_CHUNK_FRAMES: usize = 1024;
+
+/// A sinc downsampler fed chunk by chunk, holding one input chunk and the
+/// resampler's state — never the whole clip.
+struct StreamingResampler {
+    resampler: Async<f32>,
+    source_rate: u32,
+    input: Vec<f32>,
+    /// The resampler's filter delay in output frames, trimmed from the start
+    /// of the output across chunks exactly as a whole-clip pass would.
+    frames_to_trim: usize,
+    output_frames_so_far: usize,
+    /// Every source frame fed so far, and the output rate over the input rate.
+    input_frames_so_far: usize,
+    ratio: f64,
+}
+
+impl StreamingResampler {
+    /// Build the resampler for one source rate.
+    fn new(source_rate: u32) -> Result<Self, IntakeError> {
+        let ratio = f64::from(ENGINE_RATE) / f64::from(source_rate);
+        // The crate's own documented starting points: a 256-tap Blackman-Harris
+        // sinc with the cutoff it picks for that length, cubic interpolation
+        // between the oversampled filter points.
+        let parameters = SincInterpolationParameters {
+            sinc_len: 256,
+            f_cutoff: None,
+            oversampling_factor: 256,
+            interpolation: SincInterpolationType::Cubic,
+            window: WindowFunction::BlackmanHarris,
+        };
+        // The ratio never varies; a wide bound keeps the resampler permissive.
+        let resampler = Async::<f32>::new_sinc(
+            ratio,
+            1.0,
+            &parameters,
+            RESAMPLE_CHUNK_FRAMES,
+            1,
+            FixedAsync::Input,
+        )
+        .map_err(|_| IntakeError::ResampleFailed)?;
+        let frames_to_trim = resampler.output_delay();
+        Ok(Self {
+            resampler,
+            source_rate,
+            input: Vec::with_capacity(RESAMPLE_CHUNK_FRAMES),
+            frames_to_trim,
+            output_frames_so_far: 0,
+            input_frames_so_far: 0,
+            ratio,
+        })
+    }
+
+    /// Feed one packet's mono frames; whole chunks are resampled as they
+    /// fill, and their output appended to `out`.
+    fn push(&mut self, mono: &[f32], out: &mut Vec<f32>) -> Result<(), IntakeError> {
+        self.input_frames_so_far += mono.len();
+        self.input.extend_from_slice(mono);
+        while self.input.len() >= RESAMPLE_CHUNK_FRAMES {
+            let (produced, data) = self.process(RESAMPLE_CHUNK_FRAMES)?;
+            self.emit(produced, &data, out);
+            self.input.drain(..RESAMPLE_CHUNK_FRAMES);
+        }
+        Ok(())
+    }
+
+    /// Resample the final partial chunk, zero-padded to a full one, and append
+    /// its output to `out`, cut to the frames the whole clip accounts for: the
+    /// ceiling of the input frames times the ratio, the convention a
+    /// whole-clip pass keeps. The padding lets the filter's tail ring out past
+    /// the last real frame instead of being cut off.
+    fn finish(&mut self, out: &mut Vec<f32>) -> Result<(), IntakeError> {
+        if self.input.is_empty() {
+            return Ok(());
+        }
+        self.input.resize(RESAMPLE_CHUNK_FRAMES, 0.0);
+        let (produced, data) = self.process(RESAMPLE_CHUNK_FRAMES)?;
+        self.emit(produced, &data, out);
+        self.input.clear();
+        let expected = (self.input_frames_so_far as f64 * self.ratio).ceil() as usize;
+        if out.len() > expected {
+            out.truncate(expected);
+        }
+        Ok(())
+    }
+
+    /// Resample one full chunk of `frames` source frames from the input buffer.
+    fn process(&mut self, frames: usize) -> Result<(usize, Vec<f32>), IntakeError> {
+        let input = InterleavedSlice::new(&self.input[..frames], 1, frames)
+            .map_err(|_| IntakeError::ResampleFailed)?;
+        let mut buffer = InterleavedOwned::new(0.0, 1, self.resampler.output_frames_max());
+        let (_, produced) = self
+            .resampler
+            .process_into_buffer(&input, &mut buffer, None)
+            .map_err(|_| IntakeError::ResampleFailed)?;
+        Ok((produced, buffer.take_data()))
+    }
+
+    /// Append one chunk's output, less the filter delay still to trim.
+    fn emit(&mut self, produced: usize, data: &[f32], out: &mut Vec<f32>) {
+        let skip = self
+            .frames_to_trim
+            .saturating_sub(self.output_frames_so_far)
+            .min(produced);
+        self.output_frames_so_far += produced;
+        out.extend_from_slice(&data[skip..produced]);
+    }
+}
+
+/// Resample audio already in memory to [`ENGINE_RATE`].
 ///
-/// Audio already at the engine's rate is returned as it came. Everything else
-/// goes through rubato's asynchronous sinc resampler with cubic interpolation
-/// in one pass over the whole clip: the resampler is reset, every input frame
-/// is processed, and the output is trimmed to its valid frames, so the result
-/// carries neither the filter's delay nor trailing garbage.
+/// This holds the whole clip, and exists for callers that already do; the
+/// request path uses [`decode_and_resample`], which never does. Audio at the
+/// engine's rate is returned as it came.
 ///
 /// # Errors
 ///
@@ -588,37 +782,15 @@ pub fn resample(audio: DecodedAudio) -> Result<DecodedAudio, IntakeError> {
     if audio.rate == ENGINE_RATE {
         return Ok(audio);
     }
-    let ratio = f64::from(ENGINE_RATE) / f64::from(audio.rate);
-    let frames = audio.samples.len();
-    // The crate's own documented starting points: a 256-tap windowed sinc
-    // with the cutoff it picks for that length, cubic interpolation between
-    // the oversampled filter points.
-    let parameters = SincInterpolationParameters {
-        sinc_len: 256,
-        f_cutoff: None,
-        oversampling_factor: 256,
-        interpolation: SincInterpolationType::Cubic,
-        window: WindowFunction::BlackmanHarris,
-    };
-    // A fixed input chunk; the whole clip goes through in one call.
-    let chunk_size = 1024;
-    let mut resampler = Async::<f32>::new_sinc(
-        ratio,
-        // The ratio never varies; a wide bound keeps the resampler permissive.
-        1.0,
-        &parameters,
-        chunk_size,
-        1,
-        FixedAsync::Input,
-    )
-    .map_err(|_| IntakeError::ResampleFailed)?;
-    let input = InterleavedSlice::new(&audio.samples, 1, frames)
-        .map_err(|_| IntakeError::ResampleFailed)?;
-    let output = resampler
-        .process_all(&input, frames, None)
-        .map_err(|_| IntakeError::ResampleFailed)?;
+    let DecodedAudio { samples, rate } = audio;
+    let mut resampler = StreamingResampler::new(rate)?;
+    let mut out = Vec::new();
+    for chunk in samples.chunks(RESAMPLE_CHUNK_FRAMES) {
+        resampler.push(chunk, &mut out)?;
+    }
+    resampler.finish(&mut out)?;
     Ok(DecodedAudio {
-        samples: output.take_data(),
+        samples: out,
         rate: ENGINE_RATE,
     })
 }
@@ -636,7 +808,7 @@ pub fn resample(audio: DecodedAudio) -> Result<DecodedAudio, IntakeError> {
 ///
 /// Every [`IntakeError`] the intake steps produce: a full gate (429), a
 /// refused body (400 or 413), an undecodable upload (415), an overlong one
-/// (400), or a resampler failure (500).
+/// (400), a slow one (408), or a resampler failure (500).
 pub async fn intake(
     multipart: Multipart,
     admission: &IntakeAdmission,

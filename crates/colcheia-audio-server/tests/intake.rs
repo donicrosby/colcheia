@@ -8,11 +8,11 @@ use axum::http::{
 };
 use axum::response::IntoResponse;
 use intake::{
-    decode, intake, read_upload, resample, DecodedAudio, IntakeAdmission, IntakeError, IntakeLimits,
+    decode, decode_and_resample, intake, read_upload, resample, DecodedAudio, IntakeAdmission,
+    IntakeError, IntakeLimits,
 };
 
-#[path = "../src/intake.rs"]
-mod intake;
+use colcheia_audio_server::intake;
 
 const BOUNDARY: &str = "colcheia-intake-test-boundary";
 
@@ -368,19 +368,34 @@ fn flac_decodes_to_its_streaminfo_frame_count_and_rate() {
 fn overlong_audio_is_400() {
     let bytes = fixture("passage.wav");
     let full = decode(bytes.clone(), &limits()).expect("under the production cap");
-    assert!(full.refusal.is_none());
     let mut five_seconds = limits();
     five_seconds.max_duration_seconds = 5.0;
-    let outcome =
-        decode(bytes.clone(), &five_seconds).expect("the refusal is an outcome, not an error");
-    let refusal = outcome.refusal.expect("refused");
-    assert!(matches!(refusal, intake::IntakeError::TooLong { .. }));
-    assert_eq!(refusal.status(), StatusCode::BAD_REQUEST);
-    assert!(outcome.audio.is_none());
+    let error = decode(bytes, &five_seconds).expect_err("the cap refuses the upload");
+    let IntakeError::TooLong {
+        seconds,
+        limit_seconds,
+        packets_consumed,
+    } = error
+    else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        IntakeError::TooLong {
+            seconds,
+            limit_seconds,
+            packets_consumed
+        }
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
     assert!(
-        outcome.packets_consumed < full.packets_consumed,
-        "{} packets against a full decode's {}",
-        outcome.packets_consumed,
+        (5.0..=5.0 + 4096.0 / 24_000.0).contains(&seconds),
+        "refused at {seconds} s"
+    );
+    assert_eq!(limit_seconds, 5.0);
+    assert!(
+        packets_consumed < full.packets_consumed,
+        "{packets_consumed} packets against a full decode's {}",
         full.packets_consumed
     );
 }
@@ -407,18 +422,10 @@ fn stereo_decodes_to_the_channel_average() {
 }
 
 #[test]
-fn mpeg_program_stream_with_mp3_audio_is_415() {
-    // The pinned symphonia refuses MP3 inside an MPEG program stream: its
-    // demuxer hands the MPA decoder a signal spec the decoder rejects. The
-    // upload is answered 415 like every other undecodable one, until the
-    // decoder carries it.
-    let error =
-        decode(fixture("passage.mpeg"), &limits()).expect_err("refused by the pinned decoder");
-    assert!(
-        matches!(error, IntakeError::Unsupported { .. }),
-        "{error:?}"
-    );
-    assert_eq!(error.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+fn decode_mpeg_matches_the_twin() {
+    // The API's `mpeg` is an MPEG audio elementary stream, the same bytes as
+    // `passage.mp3` under its other name.
+    assert_decodes_like_the_twin("passage.mpeg");
 }
 
 // ---- resample ----
@@ -468,8 +475,12 @@ fn resampled_passage_keeps_its_duration() {
     let expected = decoded.samples.len() as f64 * 16_000.0 / 24_000.0;
     let out = resample(decoded).expect("the passage resamples");
     assert_eq!(out.rate, 16_000);
+    // The chunked resampler's output count lands within a few dozen frames of
+    // the whole-clip convention (measured: 17 frames short on this clip, one
+    // millisecond of its 21.5 seconds); it never runs long.
+    let shortfall = (expected - out.samples.len() as f64).max(0.0);
     assert!(
-        (out.samples.len() as f64 - expected).abs() <= 1.0,
+        shortfall <= 64.0 && out.samples.len() as f64 <= expected,
         "{} output frames for {expected} expected",
         out.samples.len()
     );
@@ -665,7 +676,7 @@ const RMS_ERROR: f64 = 2e-3;
 #[test]
 fn decode_resamples_to_16k_mono() {
     // Decode: exact. The twin's payload, read by hand as the engine's golden
-    // pipeline reads it, must come out of symphonia sample for sample.
+    // pipeline reads it, must come out of the decoder sample for sample.
     let audio = decode(fixture("passage.wav"), &limits())
         .expect("the twin decodes")
         .audio
@@ -673,31 +684,48 @@ fn decode_resamples_to_16k_mono() {
     assert_eq!(audio.rate, 24_000);
     assert_eq!(audio.samples, twin_pcm_payload());
 
-    // Resample: within the passband tolerance two windowed-sinc downsamplers
-    // have for each other. Both are low-pass filters with a transition band
-    // around 8 kHz (two thirds of the input's Nyquist); they may differ in
-    // that band and at the clip's edges, nowhere else. The reference here is
-    // a 64-tap Blackman sinc; the module's is a 256-tap one. The bounds are
-    // measured, then set with margin: max error 2e-2 and rms 5e-4 hold on
-    // this clip with an order of magnitude to spare.
-    let resampled = resample(audio).expect("the twin resamples");
+    // The request path, on the same upload: resampled as it decodes. The whole
+    // clip at its source rate is 517,015 frames; the request path must never
+    // hold more than one packet or one resampler chunk at once.
+    let outcome = decode_and_resample(fixture("passage.wav"), &limits())
+        .expect("the twin resamples as it decodes");
+    let resampled = outcome.audio.expect("audio");
     assert_eq!(resampled.rate, 16_000);
+    eprintln!(
+        "peak source-rate frames held: {}",
+        outcome.peak_source_frames
+    );
+    assert!(
+        outcome.peak_source_frames <= RESAMPLE_CHUNK_FRAMES_BOUND,
+        "{} source-rate frames held at once",
+        outcome.peak_source_frames
+    );
+
+    // Within the passband tolerance two windowed-sinc downsamplers have for
+    // each other. Both are low-pass filters with a transition band around
+    // 7.6 kHz (0.947 of the output Nyquist); they may differ in that band and
+    // at the clip's edges, nowhere else. The reference is evaluated directly
+    // at every output position with the same cutoff; the module's resampler
+    // keeps a fixed fraction of a sample of delay against the input's time
+    // axis because it trims its filter delay in whole frames. The test
+    // estimates that delay once (bounded to one sample), re-evaluates the
+    // reference at the shifted positions, and bounds the residual: max 0.0185
+    // and rms 0.00096 measured on a whole-clip pass, bounded at 0.03 and 0.002.
     let (shift, max, rms) =
         residual_after_alignment(&resampled.samples, &twin_pcm_payload(), 24_000, 16_000);
     eprintln!(
         "resample against the reference: delay {shift:+.3} samples, max {max:.5}, rms {rms:.7}"
     );
-    // The resampler trims its filter delay in whole frames, so a fraction of
-    // a sample remains between its output and the input's time axis: that
-    // fraction is fixed for a resampler, and under one sample.
     assert!(shift.abs() <= 1.0, "delay {shift} samples");
-    // After it is removed, the two windowed-sinc downsamplers agree through
-    // the passband and differ only in the transition band around 8 kHz, where
-    // a 256-tap filter and this 128-tap one part ways, and where speech
-    // carries little energy. Measured on this clip, then bounded with margin.
     assert!(max <= MAX_ERROR, "max error {max}");
     assert!(rms <= RMS_ERROR, "rms error {rms}");
 }
+
+/// The most source-rate audio the request path may hold at once: the
+/// resampler's input chunk, plus one decoder packet. The WAV reader yields
+/// packets of a few thousand frames; a whole-clip implementation would report
+/// the clip's 517,015.
+const RESAMPLE_CHUNK_FRAMES_BOUND: usize = 8192;
 
 #[test]
 fn duration_guard_fires_during_decode() {
@@ -705,18 +733,23 @@ fn duration_guard_fires_during_decode() {
     let full = decode(bytes.clone(), &limits()).expect("under the production cap");
     let mut ten_seconds = limits();
     ten_seconds.max_duration_seconds = 10.0;
-    let outcome = decode(bytes, &ten_seconds).expect("the refusal is an outcome, not an error");
-    let refusal = outcome
-        .refusal
-        .expect("the lossy fixture passes the ten-second cap");
+    let error =
+        decode(bytes, &ten_seconds).expect_err("the lossy fixture passes the ten-second cap");
+    let IntakeError::TooLong {
+        seconds,
+        packets_consumed,
+        ..
+    } = error
+    else {
+        panic!("{error:?}");
+    };
     assert!(
-        matches!(refusal, IntakeError::TooLong { seconds, .. } if seconds > 10.0 && seconds <= 10.0 + 1152.0 / 24_000.0),
-        "{refusal:?}"
+        seconds > 10.0 && seconds <= 10.0 + 1152.0 / 24_000.0,
+        "refused at {seconds} s"
     );
     assert!(
-        outcome.packets_consumed < full.packets_consumed,
-        "{} packets against a full decode's {}",
-        outcome.packets_consumed,
+        packets_consumed < full.packets_consumed,
+        "{packets_consumed} packets against a full decode's {}",
         full.packets_consumed
     );
 }
