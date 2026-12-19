@@ -71,6 +71,19 @@ async fn unknown_model_is_404() {
 }
 
 #[tokio::test]
+async fn internal_error_uses_fixed_message() {
+    let (status, body) = error_json(ApiError::internal()).await;
+    assert_eq!(status, axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        body["error"]["message"],
+        "The server had an error while processing your request"
+    );
+    assert_eq!(body["error"]["type"], "server_error");
+    assert!(body["error"]["param"].is_null());
+    assert!(body["error"]["code"].is_null());
+}
+
+#[tokio::test]
 async fn missing_model_is_400() {
     let error =
         validate_request(&fields(&[("language", "en")])).expect_err("the model field is required");
@@ -115,7 +128,6 @@ async fn invalid_types_and_duplicate_fields_are_400() {
             ("timestamp_granularities[]", "word"),
         ]),
         fields(&[("model", "whisper-1"), ("stream", "invalid")]),
-        fields(&[("model", "whisper-1"), ("language", "fr"), ("language", "en")]),
     ] {
         let error =
             validate_request(&request_fields).expect_err("invalid field forms are rejected");
@@ -124,4 +136,16 @@ async fn invalid_types_and_duplicate_fields_are_400() {
         assert_eq!(body["error"]["type"], "invalid_request_error");
         assert!(body["error"]["param"].is_string());
     }
+    let duplicate_fields = fields(&[
+        ("model", "whisper-1"),
+        ("language", "fr"),
+        ("language", "en"),
+    ]);
+    let error = validate_request(&duplicate_fields)
+        .expect_err("repeated scalar fields are rejected");
+    assert_eq!(error.param(), Some("language"));
+    let (status, body) = error_json(error).await;
+    assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["type"], "invalid_request_error");
+    assert_eq!(body["error"]["param"], "language");
 }
