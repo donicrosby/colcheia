@@ -1,122 +1,11 @@
-//! Request validation and the transcription error envelope.
+//! Transcription request validation.
 //!
-//! The reference error object has an `error` object with `message`, `type`,
-//! `param`, and `code` fields. Its error-codes page documents the nesting and
-//! field references ([R3]); the API schema confirms the full field set ([R1]).
-//!
-//! References: OpenAI API reference for `createTranscription` (Error schema)
-//! and OpenAI API guide for error codes.
+//! The reference error object nests `message`, `type`, `param`, and `code` in
+//! an `error` object. The nesting is verified against the API error-codes page;
+//! the complete field set is verified against the API schema.
 
-use std::fmt;
-
-use axum::http::StatusCode;
-use serde::Serialize;
-
+pub use crate::error::ApiError;
 use crate::models::accepts_model_id;
-
-/// An HTTP error serialized using the transcription API error envelope.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApiError {
-    status: StatusCode,
-    message: String,
-    error_type: &'static str,
-    param: Option<String>,
-    code: Option<String>,
-}
-
-impl ApiError {
-    /// Build a 400 invalid-request error for a named field.
-    #[must_use]
-    pub fn invalid_request(param: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::BAD_REQUEST,
-            message: message.into(),
-            error_type: "invalid_request_error",
-            param: Some(param.into()),
-            code: None,
-        }
-    }
-
-    /// Build a 404 error for a model id not in the served-model list.
-    #[must_use]
-    pub fn model_not_found(model_id: &str) -> Self {
-        Self {
-            status: StatusCode::NOT_FOUND,
-            message: format!(
-                "The model `{model_id}` does not exist or you do not have access to it."
-            ),
-            error_type: "invalid_request_error",
-            param: Some("model".to_owned()),
-            code: Some("model_not_found".to_owned()),
-        }
-    }
-
-    /// Return the HTTP status for this error.
-    #[must_use]
-    pub const fn status(&self) -> StatusCode {
-        self.status
-    }
-
-    /// Return the category used in the error envelope.
-    #[must_use]
-    pub const fn error_type(&self) -> &'static str {
-        self.error_type
-    }
-
-    /// Return the parameter associated with this error, if any.
-    #[must_use]
-    pub fn param(&self) -> Option<&str> {
-        self.param.as_deref()
-    }
-
-    /// Return the machine-readable code, if any.
-    #[must_use]
-    pub fn code(&self) -> Option<&str> {
-        self.code.as_deref()
-    }
-
-    /// Return the human-readable message.
-    #[must_use]
-    pub fn message(&self) -> &str {
-        &self.message
-    }
-}
-
-impl fmt::Display for ApiError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for ApiError {}
-
-impl axum::response::IntoResponse for ApiError {
-    fn into_response(self) -> axum::response::Response {
-        let body = ErrorResponse {
-            error: ErrorBody {
-                message: self.message,
-                error_type: self.error_type,
-                param: self.param,
-                code: self.code,
-            },
-        };
-        (self.status, axum::Json(body)).into_response()
-    }
-}
-
-#[derive(Serialize)]
-struct ErrorResponse {
-    error: ErrorBody,
-}
-
-#[derive(Serialize)]
-struct ErrorBody {
-    message: String,
-    #[serde(rename = "type")]
-    error_type: &'static str,
-    param: Option<String>,
-    code: Option<String>,
-}
 
 /// Validated request options used by the transcription handler.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +14,8 @@ pub struct TranscriptionOptions {
     pub model: String,
     /// Requested output format.
     pub response_format: ResponseFormat,
+    /// Whether the caller requested server-sent-event streaming.
+    pub stream: bool,
 }
 
 /// Supported transcription response formats.
@@ -137,21 +28,19 @@ pub enum ResponseFormat {
     Vtt,
 }
 
-/// Validate request fields against the served line's supported options.
-///
-/// Unknown fields are ignored. Unsupported values are rejected. Model ids
-/// are checked against the models module's shared predicate and never used
-/// as paths.
+/// Validate the request's text fields against the endpoint's allow-lists.
 ///
 /// # Errors
 ///
-/// Returns an API error when a supported field has an invalid value or the
-/// requested model id is not served.
+/// Returns a 400 naming the field for an unsupported value or a missing
+/// `model`, and the reference's 404 not-found for a model id the
+/// served-model constant does not name.
 pub fn validate_request(fields: &[(String, String)]) -> Result<TranscriptionOptions, ApiError> {
     let mut model = None;
     let mut language = None;
     let mut temperature = None;
     let mut response_format_value = None;
+    let mut stream = None;
     let mut timestamp_granularities = Vec::new();
 
     for (name, value) in fields {
@@ -160,9 +49,17 @@ pub fn validate_request(fields: &[(String, String)]) -> Result<TranscriptionOpti
             "language" => language = Some(value.as_str()),
             "temperature" => temperature = Some(value.as_str()),
             "response_format" => response_format_value = Some(value.as_str()),
+            "stream" => stream = Some(value.as_str()),
             "timestamp_granularities[]" => timestamp_granularities.push(value.as_str()),
-            "prompt"
-            | "include[]"
+            "prompt" => {
+                if !value.is_empty() {
+                    return Err(ApiError::invalid_request(
+                        "prompt",
+                        "The prompt field is not supported.",
+                    ));
+                }
+            }
+            "include[]"
             | "chunking_strategy"
             | "known_speaker_names[]"
             | "known_speaker_references[]"
@@ -176,7 +73,12 @@ pub fn validate_request(fields: &[(String, String)]) -> Result<TranscriptionOpti
         }
     }
 
-    let model = model.unwrap_or("whisper-1");
+    let Some(model) = model else {
+        return Err(ApiError::invalid_request(
+            "model",
+            "The model field is required.",
+        ));
+    };
     if !accepts_model_id(model) {
         return Err(ApiError::model_not_found(model));
     }
@@ -191,13 +93,32 @@ pub fn validate_request(fields: &[(String, String)]) -> Result<TranscriptionOpti
     }
 
     if let Some(value) = temperature {
-        if value.parse::<f64>().ok() != Some(0.0) {
+        let value = value.parse::<f64>().map_err(|_| {
+            ApiError::invalid_request(
+                "temperature",
+                "Temperature must be a number; only 0 is supported.",
+            )
+        })?;
+        if value != 0.0 {
             return Err(ApiError::invalid_request(
                 "temperature",
                 "Only temperature 0 is supported.",
             ));
         }
     }
+
+    let stream = match stream {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(_) => {
+            return Err(ApiError::invalid_request(
+                "stream",
+                "Expected a boolean (`true` or `false`).",
+            ));
+        }
+    };
+
+    let response_format = response_format(response_format_value)?;
 
     if !timestamp_granularities.is_empty() {
         for granularity in timestamp_granularities {
@@ -208,22 +129,18 @@ pub fn validate_request(fields: &[(String, String)]) -> Result<TranscriptionOpti
                 ));
             }
         }
-        let format = response_format(response_format_value)?;
-        if format != ResponseFormat::VerboseJson {
+        if response_format != ResponseFormat::VerboseJson {
             return Err(ApiError::invalid_request(
                 "timestamp_granularities[]",
-                "Timestamp granularities require `verbose_json` response format.",
+                "Timestamp granularities require the `verbose_json` response format.",
             ));
         }
-        return Ok(TranscriptionOptions {
-            model: model.to_owned(),
-            response_format: format,
-        });
     }
 
     Ok(TranscriptionOptions {
         model: model.to_owned(),
-        response_format: response_format(response_format_value)?,
+        response_format,
+        stream,
     })
 }
 
