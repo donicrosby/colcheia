@@ -46,8 +46,8 @@ Source pages:
 | Field | Reference behavior | This endpoint |
 |---|---|---|
 | `file` | required audio file; flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm — VERIFIED [R1] | required; the same container list accepted; decode support per §3; over-cap → 413, undecodable codec → 415 |
-| `model` | required string; `whisper-1` among the listed ids — VERIFIED [R1] | required; the served-model constant's listed ids and aliases (§4.9): `whisper-1` and `whisper-large-v3-turbo`; any other → 404 `model_not_found`; if repeated, the last value is validated |
-| `language` | optional ISO-639-1 hint, whisper-1 only — VERIFIED [R1] | honored only as `en` (the forced prefix's language) or omitted; any other value → 400; if repeated, the last value is validated |
+| `model` | required string; `whisper-1` among the listed ids — VERIFIED [R1] | required; the served-model constant's listed ids and aliases (§4.9): `whisper-1` and `whisper-large-v3-turbo`; any other → 404 `model_not_found` |
+| `language` | optional ISO-639-1 hint, whisper-1 only — VERIFIED [R1] | honored only as `en` (the forced prefix's language) or omitted; any other value → 400 |
 | `languages` | optional array of ISO-639-1 hints for gpt-transcribe — VERIFIED [R1] | not honored: the served line accepts only one forced language; any value → 400 naming `languages` |
 | `prompt` | optional conditioning text, whisper-1 only — VERIFIED [R1] | not honored: the engine has no conditioning path; non-empty → 400 |
 | `keywords` | optional array of words or phrases for gpt-transcribe — VERIFIED [R1] | not honored: the served line has no keyword conditioning path; any value → 400 naming `keywords` |
