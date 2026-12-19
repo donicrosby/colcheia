@@ -32,16 +32,12 @@ field, and SHALL answer a minimal valid request with the `json` body
 
 ### Requirement: Request fields are validated against allow-lists
 
-The server SHALL validate `model`, `language`, `response_format`,
-`temperature`, `stream` and `timestamp_granularities` against the allow-lists
-of the design's contract table, SHALL reject the fields the served line
-cannot honor with 400 naming the field, and SHALL never use a validated value
-as a path.
+The server SHALL validate `model`, `language`, `response_format`, `temperature`, `stream` and `timestamp_granularities` against the allow-lists of the design's contract table, SHALL reject documented fields the served line cannot honor with 400 naming the field, and SHALL never use a validated value as a path.
 
 #### Scenario: The honored fields take their defaults and allowed values
 - **WHEN** a request omits `response_format`, `temperature`, `stream` and `language`, or sets them to `json`, `0`, `false` and `en`
 - **THEN** the request is served with the json body, greedy decode, no streaming and the English line
-- Proved by: host test `unsupported_field_is_400`'s allowed rows in `crates/colcheia-audio-server/tests/validate.rs`
+- Proved by: host test `allowed_fields_and_types_are_accepted` in `crates/colcheia-audio-server/tests/validate.rs`
 
 #### Scenario: Fields the line cannot honor are rejected, not ignored
 - **WHEN** a request carries a non-empty `prompt`, any `include[]`, any `chunking_strategy`, `known_speaker_names[]` or `known_speaker_references[]`, `timestamp_granularities[]=word`, a `language` other than `en`, a `temperature` other than 0, or `timestamp_granularities` without `verbose_json`
