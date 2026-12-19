@@ -15,7 +15,7 @@ keeps the output quiet.
 | `librispeech.flac` | byte copy of `crates/colcheia-whisper/golden/voice/librispeech-scarlet-letter/1221-135767-0000.flac` | the FLAC container: 16 kHz mono, 24.85 s; decodes to its own samples exactly |
 | `passage.mp3` | `ffmpeg -y -loglevel error -i passage.wav -c:a libmp3lame -b:a 64k passage.mp3` | the MP3 container (MPEG audio layer III) |
 | `passage.mpga` | `ffmpeg -y -loglevel error -i passage.wav -c:a libmp3lame -b:a 64k -f mp3 passage.mpga` | a bare MPEG-audio stream (the upload API's `mpga`) — the MP3 demuxer without an ID3 header |
- `passage.mpeg` | `ffmpeg -y -loglevel error -i passage.wav -c:a libmp3lame -b:a 64k -f mp3 passage.mpeg` | the MPEG audio elementary stream the upload API names `mpeg`: the same bytes as `passage.mp3` under its other name. An MPEG program stream wrapping MP3 is a different container, one the pinned decoder refuses; the API does not name it |
+| `passage.mpeg` | `ffmpeg -y -loglevel error -i passage.wav -c:a libmp3lame -b:a 64k -f mp3 passage.mpeg` | the MPEG audio elementary stream the upload API names `mpeg`: the same bytes as `passage.mp3` under its other name. An MPEG program stream wrapping MP3 is a different container, one the pinned decoder refuses; the API does not name it |
 | `passage.m4a` | `ffmpeg -y -loglevel error -i passage.wav -c:a aac -b:a 64k passage.m4a` | the ISO media container with AAC-LC (the upload API's `m4a`) |
 | `passage.mp4` | `ffmpeg -y -loglevel error -i passage.wav -c:a aac -b:a 64k passage.mp4` | the same container under the upload API's `mp4` name |
 | `passage.ogg` | `ffmpeg -y -loglevel error -i passage.wav -c:a libvorbis -q:a 4 passage.ogg` | the Ogg container with Vorbis |
