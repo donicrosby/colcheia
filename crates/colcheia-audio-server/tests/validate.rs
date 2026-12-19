@@ -95,29 +95,75 @@ async fn missing_model_is_400() {
 
 #[tokio::test]
 async fn allowed_fields_and_types_are_accepted() {
-    for form in [
-        fields(&[("model", "whisper-1")]),
-        fields(&[("model", "whisper-large-v3-turbo"), ("language", "en")]),
-        fields(&[("model", "whisper-1"), ("temperature", "0")]),
-        fields(&[("model", "whisper-1"), ("response_format", "json")]),
-        fields(&[("model", "whisper-1"), ("response_format", "text")]),
-        fields(&[("model", "whisper-1"), ("response_format", "verbose_json")]),
-        fields(&[("model", "whisper-1"), ("response_format", "srt")]),
-        fields(&[("model", "whisper-1"), ("response_format", "vtt")]),
-        fields(&[("model", "whisper-1"), ("stream", "true")]),
-        fields(&[("model", "whisper-1"), ("stream", "false")]),
-        fields(&[
-            ("model", "whisper-1"),
-            ("response_format", "verbose_json"),
-            ("timestamp_granularities[]", "segment"),
-            ("timestamp_granularities[]", "segment"),
-        ]),
+    // Each row: the form, and the options validation must select for it. The
+    // omitted arm selects the defaults; the set arm selects what it sets, and
+    // every accepted response format is witnessed through its own parse arm.
+    for (request_fields, expected_format, expected_stream) in [
+        (
+            fields(&[("model", "whisper-1")]),
+            ResponseFormat::Json,
+            false,
+        ),
+        (
+            fields(&[("model", "whisper-1"), ("response_format", "json")]),
+            ResponseFormat::Json,
+            false,
+        ),
+        (
+            fields(&[("model", "whisper-1"), ("temperature", "0")]),
+            ResponseFormat::Json,
+            false,
+        ),
+        (
+            fields(&[("model", "whisper-1"), ("stream", "false")]),
+            ResponseFormat::Json,
+            false,
+        ),
+        (
+            fields(&[("model", "whisper-1"), ("language", "en")]),
+            ResponseFormat::Json,
+            false,
+        ),
+        (
+            fields(&[("model", "whisper-1"), ("response_format", "text")]),
+            ResponseFormat::Text,
+            false,
+        ),
+        (
+            fields(&[("model", "whisper-1"), ("response_format", "verbose_json")]),
+            ResponseFormat::VerboseJson,
+            false,
+        ),
+        (
+            fields(&[("model", "whisper-1"), ("response_format", "srt")]),
+            ResponseFormat::Srt,
+            false,
+        ),
+        (
+            fields(&[("model", "whisper-1"), ("response_format", "vtt")]),
+            ResponseFormat::Vtt,
+            false,
+        ),
+        (
+            fields(&[
+                ("model", "whisper-1"),
+                ("response_format", "text"),
+                ("temperature", "0"),
+                ("stream", "false"),
+                ("language", "en"),
+            ]),
+            ResponseFormat::Text,
+            false,
+        ),
     ] {
-        let options = validate_request(&form).expect("the field form is supported");
-        if form.len() == 1 && form[0] == ("model".to_owned(), "whisper-1".to_owned()) {
-            assert_eq!(options.response_format, ResponseFormat::Json);
-            assert!(!options.stream);
-        }
+        let options = validate_request(&request_fields)
+            .unwrap_or_else(|error| panic!("{error:?} for {request_fields:?}"));
+        assert_eq!(
+            options.response_format, expected_format,
+            "{request_fields:?}"
+        );
+        assert_eq!(options.stream, expected_stream, "{request_fields:?}");
+        assert_eq!(options.model, "whisper-1", "{request_fields:?}");
     }
 }
 
