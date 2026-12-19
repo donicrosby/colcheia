@@ -82,6 +82,28 @@ pub fn validate_request(fields: &[(String, String)]) -> Result<TranscriptionOpti
     if !accepts_model_id(model) {
         return Err(ApiError::model_not_found(model));
     }
+    if let Some((field, _)) = fields
+        .iter()
+        .find(|(name, _)| matches!(name.as_str(), "keywords" | "languages"))
+    {
+        return Err(ApiError::invalid_request(
+            field,
+            "This field is not supported.",
+        ));
+    }
+    for field in ["model", "language", "response_format", "temperature", "stream"] {
+        if fields
+            .iter()
+            .filter(|(name, _)| name == field)
+            .count()
+            > 1
+        {
+            return Err(ApiError::invalid_request(
+                field,
+                "This field must not be repeated.",
+            ));
+        }
+    }
 
     if let Some(language) = language {
         if language != "en" {

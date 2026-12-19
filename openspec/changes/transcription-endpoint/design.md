@@ -46,12 +46,14 @@ Source pages:
 | Field | Reference behavior | This endpoint |
 |---|---|---|
 | `file` | required audio file; flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm — VERIFIED [R1] | required; the same container list accepted; decode support per §3; over-cap → 413, undecodable codec → 415 |
-| `model` | required string; `whisper-1` among the listed ids — VERIFIED [R1] | required; the served-model constant's listed ids and aliases (§4.9): `whisper-1` and `whisper-large-v3-turbo`; any other → 404 `model_not_found` |
-| `language` | optional ISO-639-1 hint, whisper-1 only — VERIFIED [R1] | honored only as `en` (the forced prefix's language) or omitted; any other value → 400 |
+| `model` | required string; `whisper-1` among the listed ids — VERIFIED [R1] | required; the served-model constant's listed ids and aliases (§4.9): `whisper-1` and `whisper-large-v3-turbo`; any other → 404 `model_not_found`; if repeated, the last value is validated |
+| `language` | optional ISO-639-1 hint, whisper-1 only — VERIFIED [R1] | honored only as `en` (the forced prefix's language) or omitted; any other value → 400; if repeated, the last value is validated |
+| `languages` | optional array of ISO-639-1 hints for gpt-transcribe — VERIFIED [R1] | not honored: the served line accepts only one forced language; any value → 400 naming `languages` |
 | `prompt` | optional conditioning text, whisper-1 only — VERIFIED [R1] | not honored: the engine has no conditioning path; non-empty → 400 |
-| `response_format` | `json` (default), `text`, `srt`, `verbose_json`, `vtt`; `diarized_json` for the diarize model — VERIFIED [R1] | the five non-diarized formats honored; `diarized_json` or any other value → 400 |
-| `temperature` | number 0..1, default 0 — VERIFIED [R1] | honored only as 0 or omitted (the served line is greedy); any other value → 400 |
-| `stream` | boolean, default false; whisper-1 does not support streaming — VERIFIED [R1] | honored; true streams SSE (§5). Streaming on the whisper line is this endpoint's extension beyond the reference's whisper-1, which the roadmap requires |
+| `keywords` | optional array of words or phrases for gpt-transcribe — VERIFIED [R1] | not honored: the served line has no keyword conditioning path; any value → 400 naming `keywords` |
+| `response_format` | `json` (default), `text`, `srt`, `verbose_json`, `vtt`; `diarized_json` for the diarize model — VERIFIED [R1] | the five non-diarized formats honored; `diarized_json` or any other value → 400; if repeated, the last value is validated |
+| `temperature` | number 0..1, default 0 — VERIFIED [R1] | honored only as 0 or omitted (the served line is greedy); any other value → 400; if repeated, the last value is validated |
+| `stream` | boolean, default false; whisper-1 does not support streaming — VERIFIED [R1] | honored; true streams SSE (§5). Streaming on the whisper line is this endpoint's extension beyond the reference's whisper-1, which the roadmap requires; if repeated, the last value is validated |
 | `timestamp_granularities[]` | `segment` (default) or `word`; requires `verbose_json` — VERIFIED [R1] | `segment` honored; `word` → 400 (no word timestamps); present without `verbose_json` → 400, as the reference requires |
 | `include[]` | `logprobs` adds token logprobs — VERIFIED [R1] | not honored: no logprobs on the served line; any value → 400 |
 | `chunking_strategy` | `"auto"` or a `server_vad` object — VERIFIED [R1] | not honored: the served line always uses the long-form spec's published segmentation defaults; any value → 400 |
@@ -115,12 +117,7 @@ codec (standard HTTP statuses for the two upload failures the reference's
 single `error` key and the fields `type`, `param` and `code` are VERIFIED
 [R3] — the page names `error.param`, `error.type` and `error.code` throughout
 (its 400 section returns an `invalid_request_error` with `error.param` set,
-its 404 row names `error.code` `model_not_found`). The `message` field name is
-the SDK error shape: the page describes a returned message without spelling
-the field name, and the error-schema page was not reachable as a distinct
-page at read time, so the full field set is confirmed against the API reference's Errors schema
-during the validation item. The reference names `message`, `type`, `param`,
-and `code` as the complete `Error` object's fields.
+its 404 row names `error.code` `model_not_found`). The `message` field name is supported by the API guide's 500 error description [R3], but that page does not state the complete Error-object schema. The exact emitted field set, including `message`, `type`, `param` and `code`, is ASSUMED from the documented error properties; no cited reference page names these as the complete object fields.
 
 The shared error type is `colcheia_audio_server::error::ApiError`, the only
 error a handler returns; a module-local error converts into it at the
@@ -137,7 +134,7 @@ status and the `type`, `code` and `param` fields it carries:
 | `ApiError::invalid_url(path)` | 404 | `invalid_request_error` ASSUMED | — | — |
 | `ApiError::rate_limited(retry_after)` | 429 | `rate_limit_error` VERIFIED [R3] | `rate_limit_exceeded` ASSUMED | — |
 | `ApiError::unavailable(retry_after)` | 503 | `service_unavailable_error` VERIFIED [R3] | — | — |
-| `ApiError::internal(message)` | 500 | `server_error` ASSUMED | — | — |
+| `ApiError::internal()` | 500 | `server_error` ASSUMED | — | —; message is the fixed string `The server had an error while processing your request`. Internal details are not returned to clients. |
 
 VERIFIED [R3] is what the reference's error-codes page attaches to its own
 rows: the 400 `type`, the 429 `type`, the 503 `type`, the 404 `code`. Every

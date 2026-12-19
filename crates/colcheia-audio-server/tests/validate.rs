@@ -115,6 +115,7 @@ async fn invalid_types_and_duplicate_fields_are_400() {
             ("timestamp_granularities[]", "word"),
         ]),
         fields(&[("model", "whisper-1"), ("stream", "invalid")]),
+        fields(&[("model", "whisper-1"), ("language", "fr"), ("language", "en")]),
     ] {
         let error =
             validate_request(&request_fields).expect_err("invalid field forms are rejected");
