@@ -1,6 +1,6 @@
 use axum::body::to_bytes;
 use axum::response::IntoResponse;
-use colcheia_audio_server::validate::{validate_request, ApiError};
+use colcheia_audio_server::validate::{validate_request, ApiError, ResponseFormat};
 use serde_json::Value;
 
 fn fields(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -113,7 +113,11 @@ async fn allowed_fields_and_types_are_accepted() {
             ("timestamp_granularities[]", "segment"),
         ]),
     ] {
-        validate_request(&form).expect("the field form is supported");
+        let options = validate_request(&form).expect("the field form is supported");
+        if form.len() == 1 && form[0] == ("model".to_owned(), "whisper-1".to_owned()) {
+            assert_eq!(options.response_format, ResponseFormat::Json);
+            assert!(!options.stream);
+        }
     }
 }
 
