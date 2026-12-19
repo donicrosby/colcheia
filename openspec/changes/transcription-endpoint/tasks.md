@@ -127,7 +127,7 @@ measurement item.
 
 ## 5. Request validation and the error envelope — host
 
-- [ ] Add `crates/colcheia-audio-server/src/validate.rs`: the allow-lists and
+- [x] Add `crates/colcheia-audio-server/src/validate.rs`: the allow-lists and
   rejections of the design §2 (model ids outside the served-model constant →
   404 `model_not_found`, through the models module's acceptance predicate;
   language `en`/omitted; temperature 0/omitted; response_format five formats;
@@ -136,8 +136,8 @@ measurement item.
   language or temperature → 400; unknown fields ignored), and the error
   envelope `{"error":{"message","type","param","code"}}` with the statuses of
   the design §2. Record the cited envelope shape in the module doc; the
-  nesting is verified against the error-codes page, and the schema page, if
-  reachable at build time, is read for the full field set, not the nesting.
+  nesting is verified against the error-codes page, and the schema page's full
+  field set is verified in the design's §2 Errors verification note.
   Add the table-driven
   host test `unsupported_field_is_400` (one row per rejected field, asserting
   status, type and param) and `unknown_model_is_404`. Acceptance: both pass;
