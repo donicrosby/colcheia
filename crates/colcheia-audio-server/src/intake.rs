@@ -15,11 +15,11 @@
 //! The body cap counts the bytes the parts yield, not the multipart framing
 //! between them; the HTTP layer's body limit bounds the wire body.
 
-use axum::Json;
 use axum::extract::Multipart;
 use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::Json;
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{
     Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
@@ -28,8 +28,8 @@ use rubato::{
 use serde::Serialize;
 use std::io::Cursor;
 use std::sync::Arc;
-use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::CodecParameters;
 use symphonia::core::errors::Error as DecodeFailure;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
@@ -593,4 +593,31 @@ pub fn resample(audio: DecodedAudio) -> Result<DecodedAudio, IntakeError> {
         samples: output.take_data(),
         rate: ENGINE_RATE,
     })
+}
+
+/// Read, decode and resample one upload, holding an intake slot throughout.
+///
+/// The slot is taken before the first byte of the body is read, so a request
+/// that finds every slot in use is refused without reading its body, and the
+/// slot is held until the request ends, when the permit drops.
+///
+/// # Errors
+///
+/// Every [`IntakeError`] the intake steps produce: a full gate (429), a
+/// refused body (400 or 413), an undecodable upload (415), an overlong one
+/// (400), or a resampler failure (500).
+pub async fn intake(
+    multipart: Multipart,
+    admission: &IntakeAdmission,
+    limits: &IntakeLimits,
+) -> Result<DecodedAudio, IntakeError> {
+    let _permit = admission.try_acquire()?;
+    let bytes = read_upload(multipart, limits).await?;
+    let outcome = decode(bytes, limits)?;
+    match outcome.audio {
+        Some(audio) => resample(audio),
+        None => Err(outcome
+            .refusal
+            .expect("a refused outcome carries its refusal")),
+    }
 }

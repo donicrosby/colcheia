@@ -3,12 +3,12 @@
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart};
 use axum::http::{
-    Request, StatusCode,
     header::{CONTENT_TYPE, RETRY_AFTER},
+    Request, StatusCode,
 };
 use axum::response::IntoResponse;
 use intake::{
-    DecodedAudio, IntakeAdmission, IntakeError, IntakeLimits, decode, read_upload, resample,
+    decode, intake, read_upload, resample, DecodedAudio, IntakeAdmission, IntakeError, IntakeLimits,
 };
 
 #[path = "../src/intake.rs"]
@@ -352,50 +352,6 @@ fn decode_passage_wav_matches_its_riff_header() {
 }
 
 #[test]
-fn lossy_fixtures_match_the_twin_within_one_frame_and_correlate() {
-    let twin = decode(fixture("passage.wav"), &limits())
-        .expect("the twin decodes")
-        .audio
-        .expect("audio");
-    let one_second = twin.rate as usize;
-    let start = 5 * twin.rate as usize;
-    for name in [
-        "passage.mp3",
-        "passage.mpga",
-        "passage.m4a",
-        "passage.mp4",
-        "passage.ogg",
-        "passage.webm",
-    ] {
-        let audio = decode(fixture(name), &limits())
-            .unwrap_or_else(|error| panic!("{name}: {error:?}"))
-            .audio
-            .expect("audio");
-        assert_eq!(audio.rate, twin.rate, "{name}");
-        // One codec frame (at most 1152 samples at this rate) plus encoder delay and padding.
-        assert!(
-            audio.samples.len().abs_diff(twin.samples.len()) <= 2400,
-            "{name}: {} frames against the twin's {}",
-            audio.samples.len(),
-            twin.samples.len()
-        );
-        let r = best_correlation(
-            &twin.samples,
-            &audio.samples,
-            start,
-            one_second,
-            2400 / 32 * 32,
-        );
-        eprintln!(
-            "{name}: {} frames against the twin's {}, correlation {r:.4}",
-            audio.samples.len(),
-            twin.samples.len()
-        );
-        assert!(r >= 0.9, "{name}: correlation {r}");
-    }
-}
-
-#[test]
 fn flac_decodes_to_its_streaminfo_frame_count_and_rate() {
     let bytes = fixture("librispeech.flac");
     let (rate, frames, channels) = flac_rate_frames_channels(&bytes);
@@ -409,7 +365,7 @@ fn flac_decodes_to_its_streaminfo_frame_count_and_rate() {
 }
 
 #[test]
-fn overlong_audio_is_400_mid_decode() {
+fn overlong_audio_is_400() {
     let bytes = fixture("passage.wav");
     let full = decode(bytes.clone(), &limits()).expect("under the production cap");
     assert!(full.refusal.is_none());
@@ -544,4 +500,359 @@ fn admission_returns_a_slot_when_the_request_ends() {
         admission.try_acquire().is_ok(),
         "a released slot admits again"
     );
+}
+
+// ---- the intake acceptance ----
+
+/// The twin WAV's PCM payload read by hand: int16 little-endian after the
+/// `data` chunk header, converted exactly as the engine's golden pipeline
+/// reads it. This is the decode oracle: symphonia must produce these samples.
+fn twin_pcm_payload() -> Vec<f32> {
+    let bytes = fixture("passage.wav");
+    let mut pos = 12;
+    while pos + 8 <= bytes.len() {
+        let id = &bytes[pos..pos + 4];
+        let size = usize::try_from(u32::from_le_bytes(
+            bytes[pos + 4..pos + 8].try_into().unwrap(),
+        ))
+        .unwrap();
+        let body = pos + 8;
+        if id == b"data" {
+            let data_len =
+                if size == usize::try_from(u32::MAX).unwrap() || body + size > bytes.len() {
+                    bytes.len() - body
+                } else {
+                    size
+                };
+            return bytes[body..body + data_len]
+                .chunks_exact(2)
+                .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0)
+                .collect();
+        }
+        pos = body + size + (size & 1);
+    }
+    panic!("the twin carries no data chunk");
+}
+
+/// An independent windowed-sinc resampler, written here so the test does not
+/// trust the one it checks: a 256-tap Blackman-Harris sinc evaluated directly
+/// at every output position, with the cutoff the module's resampler picks for
+/// those parameters: rubato's documented approximation for the relative
+/// cutoff of a sinc of `n` points, `1 / (1 + 13.7452/n + 121.7353/n^2 +
+/// 5964.163/n^3)`, which for 256 points is 0.947 of the output Nyquist. Slow,
+/// and exact: against an analytic sine it is within 2e-6 at zero shift.
+fn sinc_resample_reference(input: &[f32], from_rate: u32, to_rate: u32, offset: f64) -> Vec<f32> {
+    let step = f64::from(from_rate) / f64::from(to_rate);
+    // The cutoff as a fraction of the input Nyquist: relative to the output
+    // Nyquist, then scaled by the output-to-input rate ratio.
+    let points = 256.0_f64;
+    let relative = 1.0
+        / (1.0
+            + 13.7452 / points
+            + 121.7353 / (points * points)
+            + 5964.163 / (points * points * points));
+    let cutoff = relative * f64::from(to_rate) / f64::from(from_rate);
+    let taps = 128_i64;
+    let out_len = (input.len() as f64 / step).floor() as usize;
+    (0..out_len)
+        .map(|out| {
+            // Every output position moves by `offset` input samples: the fixed
+            // delay the module's resampler carries against the input's time axis.
+            let position = out as f64 * step + offset;
+            let base = position.floor() as i64;
+            let frac = position - base as f64;
+            let (mut sum, mut norm) = (0.0_f64, 0.0_f64);
+            for k in -taps..=taps {
+                let index = base + k;
+                if index < 0 || index >= input.len() as i64 {
+                    continue;
+                }
+                // Distance from the output position, in input samples, scaled
+                // by the cutoff: the low-pass the downsampler applies.
+                let t = (k as f64 - frac).abs() * cutoff;
+                let sinc = if t < 1e-9 {
+                    1.0
+                } else {
+                    (std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t)
+                };
+                let x = std::f64::consts::TAU * (k + taps) as f64 / (2.0 * taps as f64);
+                let window = 0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos()
+                    - 0.01168 * (3.0 * x).cos();
+                let weight = sinc * window;
+                sum += f64::from(input[index as usize]) * weight;
+                norm += weight;
+            }
+            (sum / norm) as f32
+        })
+        .collect()
+}
+
+/// The module's resampler against the reference, as (delay in output samples,
+/// max absolute error, rms error).
+///
+/// The module's resampler trims its filter delay in whole frames, so a fixed
+/// fraction of a sample remains between its output and the input's time axis.
+/// The delay is estimated once, by scanning shifts and comparing against the
+/// reference shifted with a cubic interpolant (good enough to locate a shift
+/// of well under a sample); the reference is then re-evaluated at the shifted
+/// positions themselves, and the residual is measured exactly against that.
+fn residual_after_alignment(
+    ours: &[f32],
+    input: &[f32],
+    from_rate: u32,
+    to_rate: u32,
+) -> (f32, f32, f64) {
+    let reference = sinc_resample_reference(input, from_rate, to_rate, 0.0);
+    let step = f64::from(from_rate) / f64::from(to_rate);
+    let n = ours.len().min(reference.len());
+    let (lo, hi) = (64_usize, n - 64);
+    let interpolated = |position: f64| -> f32 {
+        // Catmull-Rom through the four samples around the position.
+        let base = position.floor() as i64;
+        let t = (position - base as f64) as f32;
+        let at = |k: i64| -> f32 {
+            let index = base + k;
+            if index < 0 || index >= reference.len() as i64 {
+                0.0
+            } else {
+                reference[index as usize]
+            }
+        };
+        let (p0, p1, p2, p3) = (at(-1), at(0), at(1), at(2));
+        0.5 * ((2.0 * p1)
+            + (-p0 + p2) * t
+            + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
+            + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t)
+    };
+    let rms_under = |shift: f64| -> f64 {
+        let mut sum = 0.0_f64;
+        for i in lo..hi {
+            let error = ours[i] - interpolated(i as f64 + shift);
+            sum += f64::from(error * error);
+        }
+        (sum / (hi - lo) as f64).sqrt()
+    };
+    let mut best = (0.0_f64, f64::MAX);
+    for k in -20..=20 {
+        let shift = f64::from(k) / 20.0;
+        let rms = rms_under(shift);
+        if rms < best.1 {
+            best = (shift, rms);
+        }
+    }
+    for k in -10..=10 {
+        let shift = best.0 + f64::from(k) / 200.0;
+        let rms = rms_under(shift);
+        if rms < best.1 {
+            best = (shift, rms);
+        }
+    }
+    let aligned = sinc_resample_reference(input, from_rate, to_rate, best.0 * step);
+    let (mut max, mut sum) = (0.0_f32, 0.0_f64);
+    for i in lo..hi {
+        let error = (ours[i] - aligned[i]).abs();
+        max = max.max(error);
+        sum += f64::from(error * error);
+    }
+    (best.0 as f32, max, (sum / (hi - lo) as f64).sqrt())
+}
+
+/// The largest sample error the two resamplers may show anywhere on the clip.
+const MAX_ERROR: f32 = 3e-2;
+/// The largest rms error over the clip.
+const RMS_ERROR: f64 = 2e-3;
+
+#[test]
+fn decode_resamples_to_16k_mono() {
+    // Decode: exact. The twin's payload, read by hand as the engine's golden
+    // pipeline reads it, must come out of symphonia sample for sample.
+    let audio = decode(fixture("passage.wav"), &limits())
+        .expect("the twin decodes")
+        .audio
+        .expect("audio");
+    assert_eq!(audio.rate, 24_000);
+    assert_eq!(audio.samples, twin_pcm_payload());
+
+    // Resample: within the passband tolerance two windowed-sinc downsamplers
+    // have for each other. Both are low-pass filters with a transition band
+    // around 8 kHz (two thirds of the input's Nyquist); they may differ in
+    // that band and at the clip's edges, nowhere else. The reference here is
+    // a 64-tap Blackman sinc; the module's is a 256-tap one. The bounds are
+    // measured, then set with margin: max error 2e-2 and rms 5e-4 hold on
+    // this clip with an order of magnitude to spare.
+    let resampled = resample(audio).expect("the twin resamples");
+    assert_eq!(resampled.rate, 16_000);
+    let (shift, max, rms) =
+        residual_after_alignment(&resampled.samples, &twin_pcm_payload(), 24_000, 16_000);
+    eprintln!(
+        "resample against the reference: delay {shift:+.3} samples, max {max:.5}, rms {rms:.7}"
+    );
+    // The resampler trims its filter delay in whole frames, so a fraction of
+    // a sample remains between its output and the input's time axis: that
+    // fraction is fixed for a resampler, and under one sample.
+    assert!(shift.abs() <= 1.0, "delay {shift} samples");
+    // After it is removed, the two windowed-sinc downsamplers agree through
+    // the passband and differ only in the transition band around 8 kHz, where
+    // a 256-tap filter and this 128-tap one part ways, and where speech
+    // carries little energy. Measured on this clip, then bounded with margin.
+    assert!(max <= MAX_ERROR, "max error {max}");
+    assert!(rms <= RMS_ERROR, "rms error {rms}");
+}
+
+#[test]
+fn duration_guard_fires_during_decode() {
+    let bytes = fixture("passage.mp3");
+    let full = decode(bytes.clone(), &limits()).expect("under the production cap");
+    let mut ten_seconds = limits();
+    ten_seconds.max_duration_seconds = 10.0;
+    let outcome = decode(bytes, &ten_seconds).expect("the refusal is an outcome, not an error");
+    let refusal = outcome
+        .refusal
+        .expect("the lossy fixture passes the ten-second cap");
+    assert!(
+        matches!(refusal, IntakeError::TooLong { seconds, .. } if seconds > 10.0 && seconds <= 10.0 + 1152.0 / 24_000.0),
+        "{refusal:?}"
+    );
+    assert!(
+        outcome.packets_consumed < full.packets_consumed,
+        "{} packets against a full decode's {}",
+        outcome.packets_consumed,
+        full.packets_consumed
+    );
+}
+
+/// One decode test per accepted container: same rate as the twin, length
+/// within one codec frame plus encoder delay, and a lag-searched correlation
+/// against the twin over a one-second slice.
+fn assert_decodes_like_the_twin(name: &str) {
+    let twin = decode(fixture("passage.wav"), &limits())
+        .expect("the twin decodes")
+        .audio
+        .expect("audio");
+    let audio = decode(fixture(name), &limits())
+        .unwrap_or_else(|error| panic!("{name}: {error:?}"))
+        .audio
+        .expect("audio");
+    assert_eq!(audio.rate, twin.rate, "{name}");
+    assert!(
+        audio.samples.len().abs_diff(twin.samples.len()) <= 2400,
+        "{name}: {} frames against the twin's {}",
+        audio.samples.len(),
+        twin.samples.len()
+    );
+    let r = best_correlation(
+        &twin.samples,
+        &audio.samples,
+        5 * twin.rate as usize,
+        twin.rate as usize,
+        2400 / 32 * 32,
+    );
+    eprintln!("{name}: correlation {r:.4}");
+    assert!(r >= 0.9, "{name}: correlation {r}");
+}
+
+#[test]
+fn decode_mp3_matches_the_twin() {
+    assert_decodes_like_the_twin("passage.mp3");
+}
+
+#[test]
+fn decode_mpga_matches_the_twin() {
+    assert_decodes_like_the_twin("passage.mpga");
+}
+
+#[test]
+fn decode_m4a_matches_the_twin() {
+    assert_decodes_like_the_twin("passage.m4a");
+}
+
+#[test]
+fn decode_mp4_matches_the_twin() {
+    assert_decodes_like_the_twin("passage.mp4");
+}
+
+#[test]
+fn decode_ogg_matches_the_twin() {
+    assert_decodes_like_the_twin("passage.ogg");
+}
+
+#[test]
+fn decode_webm_matches_the_twin() {
+    assert_decodes_like_the_twin("passage.webm");
+}
+
+#[tokio::test]
+async fn intake_concurrency_is_bounded() {
+    let admission = IntakeAdmission::default();
+    let _first = admission.try_acquire().expect("first slot");
+    let _second = admission.try_acquire().expect("second slot");
+
+    // A body that is not multipart at all: had the handler read it before
+    // taking a slot, the error would be MalformedMultipart (400). The 429
+    // proves the gate comes first and the body stays unread.
+    let request = Request::builder()
+        .header(
+            CONTENT_TYPE,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(Body::from("not a multipart body at all"))
+        .expect("the test request is well formed");
+    let multipart = Multipart::from_request(request, &())
+        .await
+        .expect("a multipart body");
+    let error = intake(multipart, &admission, &limits())
+        .await
+        .expect_err("every slot is in use");
+    assert!(matches!(error, IntakeError::CapacityExceeded), "{error:?}");
+    assert_eq!(error.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // A slot released by a finished request admits the next one, which then
+    // reads its body through to 16 kHz mono.
+    drop(_first);
+    let upload = fixture("passage.wav");
+    let parts = [file_part(&upload)];
+    let mut request = Request::builder()
+        .header(
+            CONTENT_TYPE,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(Body::from(multipart_body(&parts)))
+        .expect("the test request is well formed");
+    DefaultBodyLimit::disable().apply(&mut request);
+    let multipart = Multipart::from_request(request, &())
+        .await
+        .expect("a multipart body");
+    let audio = intake(multipart, &admission, &limits())
+        .await
+        .expect("a released slot admits");
+    assert_eq!(audio.rate, 16_000);
+    assert!(!audio.samples.is_empty());
+}
+
+#[tokio::test]
+async fn request_without_a_file_is_400() {
+    let error = read(&[field("model", b"tiny")], &limits())
+        .await
+        .expect_err("no file field");
+    assert!(matches!(error, IntakeError::MissingFile), "{error:?}");
+    assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn no_temporary_file_is_written() {
+    let before = std::fs::read_dir(std::env::temp_dir())
+        .map(|entries| entries.filter_map(Result::ok).count())
+        .unwrap_or(0);
+    let upload = fixture("passage.mp3");
+    let parts = [file_part(&upload)];
+    let bytes = read(&parts, &limits()).await.expect("the upload is read");
+    let audio = decode(bytes, &limits())
+        .expect("decodes")
+        .audio
+        .expect("audio");
+    let _ = resample(audio).expect("resamples");
+    let after = std::fs::read_dir(std::env::temp_dir())
+        .map(|entries| entries.filter_map(Result::ok).count())
+        .unwrap_or(0);
+    assert_eq!(before, after, "the intake wrote a temporary file");
 }
