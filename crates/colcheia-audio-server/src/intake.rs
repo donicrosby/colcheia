@@ -1,4 +1,5 @@
-//! Multipart reading for the transcription request's audio upload.
+//! The transcription request's audio upload: read, decoded and resampled to
+//! the engine's rate, under caps that bound what one request can hold.
 //!
 //! A request carries exactly one `file` part and a bounded set of small
 //! non-file fields. [`read_upload`] reads the multipart stream into memory —
@@ -136,6 +137,10 @@ impl IntakeAdmission {
 
 /// An intake slot held until the request ends.
 #[derive(Debug)]
+#[expect(
+    dead_code,
+    reason = "the permit's value is its Drop: it releases the slot when the request ends"
+)]
 pub struct IntakePermit(OwnedSemaphorePermit);
 
 /// Why an upload was refused.
