@@ -855,6 +855,38 @@ async fn request_without_a_file_is_400() {
 }
 
 #[tokio::test]
+async fn slow_intake_is_408() {
+    // A deadline of zero: the intake's first await outlives it, the slot goes
+    // back, and the client is told the request took too long.
+    let admission = IntakeAdmission::default();
+    let mut no_time = limits();
+    no_time.max_intake_seconds = 0.0;
+    let upload = fixture("passage.mp3");
+    let parts = [file_part(&upload)];
+    let mut request = Request::builder()
+        .header(
+            CONTENT_TYPE,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(Body::from(multipart_body(&parts)))
+        .expect("the test request is well formed");
+    DefaultBodyLimit::disable().apply(&mut request);
+    let multipart = Multipart::from_request(request, &())
+        .await
+        .expect("a multipart body");
+    let error = intake(multipart, &admission, &no_time)
+        .await
+        .expect_err("no intake finishes in no time");
+    assert!(matches!(error, IntakeError::TooSlow { .. }), "{error:?}");
+    assert_eq!(error.status(), StatusCode::REQUEST_TIMEOUT);
+    // The slot went back with the refusal.
+    assert!(
+        admission.try_acquire().is_ok(),
+        "the slow intake kept its slot"
+    );
+}
+
+#[tokio::test]
 async fn no_temporary_file_is_written() {
     let before = std::fs::read_dir(std::env::temp_dir())
         .map(|entries| entries.filter_map(Result::ok).count())

@@ -6,14 +6,21 @@
 //! parts may yield at most [`IntakeLimits::DEFAULT_MAX_BODY_BYTES`] together,
 //! exactly one part must be named `file`, and there may be at most
 //! [`IntakeLimits::DEFAULT_MAX_NON_FILE_FIELDS`] non-file fields of at most
-//! [`IntakeLimits::DEFAULT_MAX_FIELD_BYTES`] each; a decoded duration past
+//! [`IntakeLimits::DEFAULT_MAX_FIELD_BYTES`] each. A decoded duration past
 //! [`IntakeLimits::DEFAULT_MAX_DURATION_SECONDS`] is refused as soon as the
-//! running total crosses the cap. The audio is then resampled to the
-//! engine's rate, [`ENGINE_RATE`], with a sinc resampler; a resampler that
-//! fails on audio that decoded is a server error, not a refusal.
+//! running total crosses the cap, before the rest is decoded.
+//!
+//! The request path, [`intake`], never holds the whole clip at its source
+//! rate: each packet is downmixed as it decodes and fed to a sinc resampler
+//! that holds one input chunk, so only the resampled output — mono f32 at
+//! [`ENGINE_RATE`] — accumulates. A resampler that fails on audio that
+//! decoded is a server error, not a refusal. Two intakes run at a time
+//! ([`IntakeAdmission`]); a request that finds both slots in use is refused
+//! before its body is read, and an intake must finish within
+//! [`IntakeLimits::max_intake_seconds`].
 //!
 //! The body cap counts the bytes the parts yield, not the multipart framing
-//! between them; the HTTP layer's body limit bounds the wire body.
+//! between them; the wire body is bounded by the route's own body limit.
 
 use axum::extract::Multipart;
 use axum::http::header::RETRY_AFTER;
@@ -51,6 +58,9 @@ pub struct IntakeLimits {
     pub max_field_bytes: usize,
     /// The longest decoded audio the request may carry, in seconds.
     pub max_duration_seconds: f64,
+    /// How long one intake may take to read, decode and resample its upload,
+    /// in seconds, before its slot is returned and it is refused.
+    pub max_intake_seconds: f64,
 }
 
 impl IntakeLimits {
@@ -63,6 +73,11 @@ impl IntakeLimits {
 
     /// The production cap on decoded duration, in seconds.
     pub const DEFAULT_MAX_DURATION_SECONDS: f64 = 1800.0;
+
+    /// The production deadline on one intake, in seconds: generous for a
+    /// 25 MB upload on any real network, short enough that a client dribbling
+    /// its body cannot hold a slot for long.
+    pub const DEFAULT_MAX_INTAKE_SECONDS: f64 = 30.0;
 }
 
 impl Default for IntakeLimits {
@@ -72,6 +87,7 @@ impl Default for IntakeLimits {
             max_non_file_fields: Self::DEFAULT_MAX_NON_FILE_FIELDS,
             max_field_bytes: Self::DEFAULT_MAX_FIELD_BYTES,
             max_duration_seconds: Self::DEFAULT_MAX_DURATION_SECONDS,
+            max_intake_seconds: Self::DEFAULT_MAX_INTAKE_SECONDS,
         }
     }
 }
@@ -162,6 +178,9 @@ pub enum IntakeError {
     /// The resampler could not be built for, or could not process, audio that
     /// decoded. Not the client's fault: a server error.
     ResampleFailed,
+    /// The intake did not finish reading, decoding and resampling within the
+    /// intake deadline; its slot is returned.
+    TooSlow { seconds: f64 },
 }
 
 impl IntakeError {
@@ -179,6 +198,7 @@ impl IntakeError {
             | Self::TooLong { .. } => StatusCode::BAD_REQUEST,
             Self::Unsupported { .. } => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::ResampleFailed => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::TooSlow { .. } => StatusCode::REQUEST_TIMEOUT,
         }
     }
 
@@ -607,7 +627,10 @@ pub fn resample(audio: DecodedAudio) -> Result<DecodedAudio, IntakeError> {
 ///
 /// The slot is taken before the first byte of the body is read, so a request
 /// that finds every slot in use is refused without reading its body, and the
-/// slot is held until the request ends, when the permit drops.
+/// slot is held until the request ends, when the permit drops. The whole
+/// intake — reading, decoding and resampling — must finish within
+/// [`IntakeLimits::max_intake_seconds`]; a client that dribbles its body
+/// releases its slot at that deadline instead of holding it indefinitely.
 ///
 /// # Errors
 ///
@@ -620,12 +643,27 @@ pub async fn intake(
     limits: &IntakeLimits,
 ) -> Result<DecodedAudio, IntakeError> {
     let _permit = admission.try_acquire()?;
-    let bytes = read_upload(multipart, limits).await?;
-    let outcome = decode(bytes, limits)?;
-    match outcome.audio {
-        Some(audio) => resample(audio),
-        None => Err(outcome
-            .refusal
-            .expect("a refused outcome carries its refusal")),
+    let deadline =
+        tokio::time::Instant::now() + std::time::Duration::from_secs_f64(limits.max_intake_seconds);
+    let too_slow = || IntakeError::TooSlow {
+        seconds: limits.max_intake_seconds,
+    };
+    // Reading yields on the network; decoding does not yield at all, so it
+    // runs off the async worker thread. A decode that outlives the deadline
+    // finishes in the background under the duration cap and is dropped.
+    let bytes = tokio::time::timeout_at(deadline, read_upload(multipart, limits))
+        .await
+        .map_err(|_| too_slow())??;
+    let decode_limits = *limits;
+    let decoded = tokio::task::spawn_blocking(move || decode_and_resample(bytes, &decode_limits));
+    match tokio::time::timeout_at(deadline, decoded).await {
+        Ok(joined) => joined
+            .map_err(|_| IntakeError::ResampleFailed)?
+            .map(|outcome| {
+                outcome
+                    .audio
+                    .expect("the request path refuses rather than returning no audio")
+            }),
+        Err(_) => Err(too_slow()),
     }
 }

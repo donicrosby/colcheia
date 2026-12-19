@@ -137,6 +137,7 @@ status and the `type`, `code` and `param` fields it carries:
 | `ApiError::rate_limited(retry_after)` | 429 | `rate_limit_error` VERIFIED [R3] | `rate_limit_exceeded` ASSUMED | — |
 | `ApiError::unavailable(retry_after)` | 503 | `service_unavailable_error` VERIFIED [R3] | — | — |
 | `ApiError::internal(message)` | 500 | `server_error` ASSUMED | — | — |
+| `ApiError::intake_timeout(seconds)` | 408 | `invalid_request_error` ASSUMED | — | `file` |
 
 VERIFIED [R3] is what the reference's error-codes page attaches to its own
 rows: the 400 `type`, the 429 `type`, the 503 `type`, the 404 `code`. Every
@@ -298,7 +299,10 @@ and its reason.
    25 MiB lossy payload can hold hours of audio; the wire cap alone never sees
    the decoded size). Intake concurrency is bounded at 2, a semaphore over
    body-read and decode: a request that finds both slots busy is answered 429
-   with `Retry-After` before its body is read. Reason: no disk lifetime to
+   with `Retry-After` before its body is read, and an intake must finish
+   reading, decoding and resampling within 30 s or its slot is returned and
+   it is answered 408 — otherwise a client that dribbles its body holds a
+   slot for as long as it likes. Reason: no disk lifetime to
    manage, no residue to clean, and a bound that holds at every stage — each
    request retains at most 1800 s × 16000 Hz × 4 bytes = 115.2 MB of samples,
    and the bounded population (2 intakes, 8 queued, 1 in inference) holds at
