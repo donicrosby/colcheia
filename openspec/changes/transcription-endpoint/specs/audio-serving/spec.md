@@ -44,6 +44,11 @@ The server SHALL validate `model`, `language`, `response_format`, `temperature`,
 - **THEN** the response is 400 `invalid_request_error` with `error.param` naming the field
 - Proved by: host test `unsupported_field_is_400` (one row per rejected field) in `crates/colcheia-audio-server/tests/validate.rs`
 
+#### Scenario: A repeated scalar field is refused
+- **WHEN** a request sends a scalar field more than once
+- **THEN** validation returns 400 `invalid_request_error` with `error.param` equal to the field name
+- Proved by: host test `repeated_scalar_field_is_400_with_field_param` in `crates/colcheia-audio-server/tests/validate.rs`
+
 #### Scenario: An unknown model is the reference's not-found
 - **WHEN** the `model` field is not an id the served-model constant names
 - **THEN** the response is 404 with `error.code` `model_not_found`; the accepted ids are the constant's listed ids and aliases — `whisper-1` and the engine's own model id `whisper-large-v3-turbo` — hard-coded, with no configuration override

@@ -6,6 +6,7 @@
 
 pub use crate::error::ApiError;
 use crate::models::accepts_model_id;
+use std::collections::HashSet;
 
 /// Validated request options used by the transcription handler.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,8 +43,16 @@ pub fn validate_request(fields: &[(String, String)]) -> Result<TranscriptionOpti
     let mut response_format_value = None;
     let mut stream = None;
     let mut timestamp_granularities = Vec::new();
+    let mut seen_scalar_fields = HashSet::new();
 
     for (name, value) in fields {
+        if !name.ends_with("[]") && !seen_scalar_fields.insert(name.as_str()) {
+            return Err(ApiError::invalid_request(
+                name.as_str(),
+                format!("The `{name}` field may be sent only once"),
+            ));
+        }
+
         match name.as_str() {
             "model" => model = Some(value.as_str()),
             "language" => language = Some(value.as_str()),

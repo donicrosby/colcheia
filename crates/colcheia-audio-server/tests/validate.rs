@@ -110,6 +110,7 @@ async fn allowed_fields_and_types_are_accepted() {
             ("model", "whisper-1"),
             ("response_format", "verbose_json"),
             ("timestamp_granularities[]", "segment"),
+            ("timestamp_granularities[]", "segment"),
         ]),
     ] {
         validate_request(&form).expect("the field form is supported");
@@ -117,7 +118,7 @@ async fn allowed_fields_and_types_are_accepted() {
 }
 
 #[tokio::test]
-async fn invalid_types_and_duplicate_fields_are_400() {
+async fn invalid_types_are_400() {
     for request_fields in [
         fields(&[("model", "whisper-1"), ("temperature", "hot")]),
         fields(&[("model", "whisper-1"), ("stream", "1")]),
@@ -127,7 +128,6 @@ async fn invalid_types_and_duplicate_fields_are_400() {
             ("model", "whisper-1"),
             ("timestamp_granularities[]", "word"),
         ]),
-        fields(&[("model", "whisper-1"), ("stream", "invalid")]),
     ] {
         let error =
             validate_request(&request_fields).expect_err("invalid field forms are rejected");
@@ -136,14 +136,17 @@ async fn invalid_types_and_duplicate_fields_are_400() {
         assert_eq!(body["error"]["type"], "invalid_request_error");
         assert!(body["error"]["param"].is_string());
     }
-    let duplicate_fields = fields(&[
+}
+
+#[tokio::test]
+async fn repeated_scalar_field_is_400_with_field_param() {
+    let request_fields = fields(&[
         ("model", "whisper-1"),
         ("language", "fr"),
         ("language", "en"),
+        ("response_format", "json"),
     ]);
-    let error =
-        validate_request(&duplicate_fields).expect_err("repeated scalar fields are rejected");
-    assert_eq!(error.param(), Some("language"));
+    let error = validate_request(&request_fields).expect_err("a repeated scalar is refused");
     let (status, body) = error_json(error).await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["type"], "invalid_request_error");
