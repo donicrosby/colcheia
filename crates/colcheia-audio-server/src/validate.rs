@@ -91,13 +91,14 @@ pub fn validate_request(fields: &[(String, String)]) -> Result<TranscriptionOpti
             "This field is not supported.",
         ));
     }
-    for field in ["model", "language", "response_format", "temperature", "stream"] {
-        if fields
-            .iter()
-            .filter(|(name, _)| name == field)
-            .count()
-            > 1
-        {
+    for field in [
+        "model",
+        "language",
+        "response_format",
+        "temperature",
+        "stream",
+    ] {
+        if fields.iter().filter(|(name, _)| name == field).count() > 1 {
             return Err(ApiError::invalid_request(
                 field,
                 "This field must not be repeated.",

@@ -141,8 +141,8 @@ async fn invalid_types_and_duplicate_fields_are_400() {
         ("language", "fr"),
         ("language", "en"),
     ]);
-    let error = validate_request(&duplicate_fields)
-        .expect_err("repeated scalar fields are rejected");
+    let error =
+        validate_request(&duplicate_fields).expect_err("repeated scalar fields are rejected");
     assert_eq!(error.param(), Some("language"));
     let (status, body) = error_json(error).await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
