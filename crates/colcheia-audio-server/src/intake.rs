@@ -76,10 +76,10 @@ impl IntakeLimits {
     /// The production cap on decoded duration, in seconds.
     pub const DEFAULT_MAX_DURATION_SECONDS: f64 = 1800.0;
 
-    /// The production deadline on one intake, in seconds: generous for a
-    /// 25 MB upload on any real network, short enough that a client dribbling
-    /// its body cannot hold a slot for long.
-    pub const DEFAULT_MAX_INTAKE_SECONDS: f64 = 30.0;
+    /// The production deadline on one intake, in seconds: a 25 MB upload
+    /// fits on a 4 Mbps link, and a client dribbling its body cannot hold a
+    /// slot for long.
+    pub const DEFAULT_MAX_INTAKE_SECONDS: f64 = 60.0;
 }
 
 impl Default for IntakeLimits {

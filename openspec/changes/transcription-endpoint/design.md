@@ -300,9 +300,10 @@ and its reason.
    the decoded size). Intake concurrency is bounded at 2, a semaphore over
    body-read and decode: a request that finds both slots busy is answered 429
    with `Retry-After` before its body is read, and an intake must finish
-   reading, decoding and resampling within 30 s or its slot is returned and
-   it is answered 408 — otherwise a client that dribbles its body holds a
-   slot for as long as it likes. Reason: no disk lifetime to
+   reading, decoding and resampling within 60 s for the whole intake —
+   first body byte through decoded, resampled audio — or its slot is
+   returned and it is answered 408 — otherwise a client that dribbles its
+   body holds a slot for as long as it likes. Reason: no disk lifetime to
    manage, no residue to clean, and a bound that holds at every stage — each
    request retains at most 1800 s × 16000 Hz × 4 bytes = 115.2 MB of samples,
    and the bounded population (2 intakes, 8 queued, 1 in inference) holds at
@@ -310,7 +311,7 @@ and its reason.
    applies to the wire body; no request-content-decoding layer exists, and if
    one is ever added the caps must re-apply post-decode. Audio bytes and
    transcript text are never logged.
-5. **Timeouts.** Upload: 60 s from first to last body byte. Queue wait: 30 s
+5. **Timeouts.** Upload: 60 s for the whole intake — first body byte through decoded, resampled audio; at the deadline the slot is returned and the request is answered 408. Queue wait: 30 s
    (§6). Inference: 600 s per request. Response write: 30 s per write — the
    deadline bounds a single stalled write to the client, never the stream's
    total life: a healthy stream writing deltas over minutes is not abandoned

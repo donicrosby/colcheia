@@ -93,8 +93,9 @@ The server SHALL cap the request body at 25 MiB, SHALL accept exactly one
 `file` part within the multipart field limits, SHALL decode and resample the
 audio to 16 kHz mono, SHALL refuse decoded audio over 1800 s, and SHALL hold
 the audio in memory only for the request's life. The duration cap SHALL be
-enforced incrementally during decode, and concurrent upload-and-decode
-intakes SHALL be bounded.
+enforced incrementally during decode, concurrent upload-and-decode
+intakes SHALL be bounded, and an intake SHALL be bounded in time: one that
+runs past 60 s is refused and returns its slot.
 
 #### Scenario: An over-cap body is refused before decode
 - **WHEN** the request body exceeds 26,214,400 bytes
@@ -114,7 +115,12 @@ intakes SHALL be bounded.
 #### Scenario: The duration guard fires during decode
 - **WHEN** an upload's decoded duration passes 1800 s while packets are still arriving
 - **THEN** the request is refused 400 naming the duration limit as soon as the cap is passed, the remaining audio is never decoded, and only incrementally resampled 16 kHz mono samples were retained — no whole native-rate buffer is materialized
-- Proved by: host test `duration_guard_fires_during_decode` (a lossy fixture whose decoded duration passes the cap; the refusal fires with fewer packets consumed than the payload holds) in `crates/colcheia-audio-server/tests/intake.rs`
+- Proved by: host test `duration_guard_fires_during_decode` (a lossy fixture whose decoded duration passes the cap; the refusal fires with fewer packets consumed than the payload holds) and, for the retention conjunct, `decode_resamples_to_16k_mono` (the peak source-rate frames held, bounded at one chunk plus a packet against the clip's length) in `crates/colcheia-audio-server/tests/intake.rs`
+
+#### Scenario: An intake that runs past its deadline is answered 408 and its slot returns
+- **WHEN** an intake — reading, decoding and resampling — runs past 60 s
+- **THEN** the request is answered 408 `invalid_request_error` with `param` `file` and no code, and its slot is returned for the next request
+- Proved by: host test `slow_intake_is_408` (an intake deadline of zero: the first await outlives it, the slot goes back) in `crates/colcheia-audio-server/tests/intake.rs`
 
 #### Scenario: Intake concurrency is bounded
 - **WHEN** two requests hold the intake slots (body read or decode in progress) and a third request arrives
