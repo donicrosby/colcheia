@@ -18,3 +18,6 @@ tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "s
 # and no device. Not part of the shipped dependency set above.
 [dev-dependencies]
 burn = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["flex", "std"] }
+
+# Enables in-process router tests.
+tower = { version = "=0.5.3", features = ["util"] }

@@ -144,6 +144,19 @@ impl ApiError {
         }
     }
 
+    /// Build a 408 error for an upload that exceeds the intake deadline.
+    #[must_use]
+    pub fn intake_timeout(seconds: f64) -> Self {
+        Self {
+            status: StatusCode::REQUEST_TIMEOUT,
+            message: format!("the upload did not finish within {seconds:.0} s"),
+            error_type: "invalid_request_error",
+            param: Some("file".to_owned()),
+            code: None,
+            retry_after: None,
+        }
+    }
+
     /// Return the HTTP status for this error.
     #[must_use]
     pub const fn status(&self) -> StatusCode {
@@ -178,6 +191,27 @@ impl ApiError {
     #[must_use]
     pub const fn retry_after(&self) -> Option<u64> {
         self.retry_after
+    }
+}
+
+impl From<crate::intake::IntakeError> for ApiError {
+    fn from(error: crate::intake::IntakeError) -> Self {
+        let status = error.status();
+        let (message, param, code) = error.into_envelope_fields();
+        let error_type = match status.as_u16() {
+            500..=599 => "server_error",
+            429 => "rate_limit_error",
+            _ => "invalid_request_error",
+        };
+        let retry_after = (status == StatusCode::TOO_MANY_REQUESTS).then_some(1);
+        Self {
+            status,
+            message,
+            error_type,
+            param,
+            code,
+            retry_after,
+        }
     }
 }
 

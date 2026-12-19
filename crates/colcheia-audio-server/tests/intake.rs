@@ -67,6 +67,15 @@ fn multipart_body(parts: &[Part<'_>]) -> Vec<u8> {
 }
 
 async fn read(parts: &[Part<'_>], limits: &IntakeLimits) -> Result<Vec<u8>, IntakeError> {
+    read_upload_request(parts, limits)
+        .await
+        .map(|(audio, _fields)| audio)
+}
+
+async fn read_upload_request(
+    parts: &[Part<'_>],
+    limits: &IntakeLimits,
+) -> Result<(Vec<u8>, Vec<(String, String)>), IntakeError> {
     let mut request = Request::builder()
         .header(
             CONTENT_TYPE,
@@ -77,6 +86,23 @@ async fn read(parts: &[Part<'_>], limits: &IntakeLimits) -> Result<Vec<u8>, Inta
     // The module enforces the body cap itself; the test request carries no
     // wire-level limit of its own.
     DefaultBodyLimit::disable().apply(&mut request);
+    let multipart = Multipart::from_request(request, &())
+        .await
+        .expect("the test body is a well-formed multipart body");
+    read_upload(multipart, limits).await
+}
+
+async fn read_with_fields(
+    parts: &[Part<'_>],
+    limits: &IntakeLimits,
+) -> Result<(Vec<u8>, Vec<(String, String)>), IntakeError> {
+    let request = Request::builder()
+        .header(
+            CONTENT_TYPE,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(Body::from(multipart_body(parts)))
+        .expect("the test request is well formed");
     let multipart = Multipart::from_request(request, &())
         .await
         .expect("the test body is a well-formed multipart body");
@@ -877,7 +903,7 @@ async fn intake_concurrency_is_bounded() {
     let multipart = Multipart::from_request(request, &())
         .await
         .expect("a multipart body");
-    let audio = intake(multipart, &admission, &limits())
+    let (audio, _fields, _permit) = intake(multipart, &admission, &limits())
         .await
         .expect("a released slot admits");
     assert_eq!(audio.rate, 16_000);
