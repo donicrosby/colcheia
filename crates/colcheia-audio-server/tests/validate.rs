@@ -95,54 +95,78 @@ async fn missing_model_is_400() {
 
 #[tokio::test]
 async fn allowed_fields_and_types_are_accepted() {
-    // Each row: the form, and the options validation must select for it. The
-    // omitted arm selects the defaults; the set arm selects what it sets, and
-    // every accepted response format is witnessed through its own parse arm.
-    for (request_fields, expected_format, expected_stream) in [
+    // Each row: the form, and the options validation must select for it — the
+    // response format, the streaming flag and the model id. The omitted arm
+    // selects the defaults; the set arm selects what it sets; every accepted
+    // response format is witnessed through its own parse arm; and the two
+    // accepted shapes that are not about defaults — streaming on, and the
+    // verbose format with its granularity list — keep their witnesses.
+    for (request_fields, expected_format, expected_stream, expected_model) in [
         (
             fields(&[("model", "whisper-1")]),
             ResponseFormat::Json,
             false,
+            "whisper-1",
         ),
         (
             fields(&[("model", "whisper-1"), ("response_format", "json")]),
             ResponseFormat::Json,
             false,
+            "whisper-1",
         ),
         (
             fields(&[("model", "whisper-1"), ("temperature", "0")]),
             ResponseFormat::Json,
             false,
+            "whisper-1",
         ),
         (
             fields(&[("model", "whisper-1"), ("stream", "false")]),
             ResponseFormat::Json,
             false,
+            "whisper-1",
         ),
         (
             fields(&[("model", "whisper-1"), ("language", "en")]),
             ResponseFormat::Json,
             false,
+            "whisper-1",
+        ),
+        (
+            fields(&[("model", "whisper-1"), ("stream", "true")]),
+            ResponseFormat::Json,
+            true,
+            "whisper-1",
         ),
         (
             fields(&[("model", "whisper-1"), ("response_format", "text")]),
             ResponseFormat::Text,
             false,
+            "whisper-1",
         ),
         (
-            fields(&[("model", "whisper-1"), ("response_format", "verbose_json")]),
+            rows_with_granularities(&[("model", "whisper-1"), ("response_format", "verbose_json")]),
             ResponseFormat::VerboseJson,
             false,
+            "whisper-1",
         ),
         (
             fields(&[("model", "whisper-1"), ("response_format", "srt")]),
             ResponseFormat::Srt,
             false,
+            "whisper-1",
         ),
         (
             fields(&[("model", "whisper-1"), ("response_format", "vtt")]),
             ResponseFormat::Vtt,
             false,
+            "whisper-1",
+        ),
+        (
+            fields(&[("model", "whisper-large-v3-turbo"), ("language", "en")]),
+            ResponseFormat::Json,
+            false,
+            "whisper-large-v3-turbo",
         ),
         (
             fields(&[
@@ -154,6 +178,7 @@ async fn allowed_fields_and_types_are_accepted() {
             ]),
             ResponseFormat::Text,
             false,
+            "whisper-1",
         ),
     ] {
         let options = validate_request(&request_fields)
@@ -163,8 +188,17 @@ async fn allowed_fields_and_types_are_accepted() {
             "{request_fields:?}"
         );
         assert_eq!(options.stream, expected_stream, "{request_fields:?}");
-        assert_eq!(options.model, "whisper-1", "{request_fields:?}");
+        assert_eq!(options.model, expected_model, "{request_fields:?}");
     }
+}
+
+/// A form with the given fields plus the segment granularity named twice,
+/// the way a client that wants segment timestamps sends it.
+fn rows_with_granularities(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    let mut form = fields(pairs);
+    form.push(("timestamp_granularities[]".to_owned(), "segment".to_owned()));
+    form.push(("timestamp_granularities[]".to_owned(), "segment".to_owned()));
+    form
 }
 
 #[tokio::test]
