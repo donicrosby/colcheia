@@ -23,7 +23,7 @@
 //! The body cap counts the bytes the parts yield, not the multipart framing
 //! between them; the wire body is bounded by the route's own body limit.
 
-use axum::extract::Multipart;
+use axum::extract::multipart::{Multipart, MultipartError};
 use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -310,6 +310,20 @@ impl IntoResponse for IntakeError {
     }
 }
 
+/// Map a multipart stream failure onto the intake's refusal.
+///
+/// The route's body limit surfaces here as a 413 from the multipart reader;
+/// it is the same refusal as the body cap, so it keeps that status and code.
+fn map_multipart_error(error: MultipartError, limits: &IntakeLimits) -> IntakeError {
+    if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        IntakeError::BodyTooLarge {
+            limit_bytes: limits.max_body_bytes,
+        }
+    } else {
+        IntakeError::MalformedMultipart
+    }
+}
+
 /// Read the multipart upload into memory, enforcing the request-shape caps.
 ///
 /// The returned bytes are the content of the single `file` part. Non-file
@@ -318,7 +332,6 @@ impl IntoResponse for IntakeError {
 /// # Errors
 ///
 /// Returns [`IntakeError`] when the parts break the body, field or file caps.
-///
 pub async fn read_upload(
     mut multipart: Multipart,
     limits: &IntakeLimits,
@@ -331,7 +344,7 @@ pub async fn read_upload(
     while let Some(mut field) = multipart
         .next_field()
         .await
-        .map_err(|_| IntakeError::MalformedMultipart)?
+        .map_err(|error| map_multipart_error(error, limits))?
     {
         let name = field.name().unwrap_or_default().to_owned();
 
@@ -343,7 +356,7 @@ pub async fn read_upload(
             while let Some(chunk) = field
                 .chunk()
                 .await
-                .map_err(|_| IntakeError::MalformedMultipart)?
+                .map_err(|error| map_multipart_error(error, limits))?
             {
                 total_bytes = total_bytes.saturating_add(chunk.len());
                 if total_bytes > limits.max_body_bytes {
@@ -367,7 +380,7 @@ pub async fn read_upload(
             while let Some(chunk) = field
                 .chunk()
                 .await
-                .map_err(|_| IntakeError::MalformedMultipart)?
+                .map_err(|error| map_multipart_error(error, limits))?
             {
                 total_bytes = total_bytes.saturating_add(chunk.len());
                 if total_bytes > limits.max_body_bytes {
