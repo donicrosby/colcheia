@@ -2,7 +2,7 @@
 //!
 //! The reference error object nests `message`, `type`, `param`, and `code` in
 //! an `error` object. The nesting is verified against the API error-codes page;
-//! the complete field set is verified against the API schema.
+//! the complete field set is ASSUMED because no cited reference names the full schema.
 
 pub use crate::error::ApiError;
 use crate::models::accepts_model_id;
