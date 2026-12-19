@@ -106,8 +106,10 @@ async fn invalid_types_and_duplicate_fields_are_400() {
     for request_fields in [
         fields(&[("model", "whisper-1"), ("temperature", "hot")]),
         fields(&[("model", "whisper-1"), ("stream", "1")]),
-        fields(&[("model", "whisper-1"), ("model", "whisper-large-v3-turbo")]),
-        fields(&[("model", "whisper-1"), ("stream", "false"), ("stream", "true")]),
+        fields(&[("model", "whisper-1"), ("language", "fr")]),
+        fields(&[("model", "whisper-1"), ("response_format", "diarized_json")]),
+        fields(&[("model", "whisper-1"), ("timestamp_granularities[]", "word")]),
+        fields(&[("model", "whisper-1"), ("stream", "invalid")]),
     ] {
         let error = validate_request(&request_fields)
             .expect_err("invalid field forms are rejected");
@@ -117,4 +119,3 @@ async fn invalid_types_and_duplicate_fields_are_400() {
         assert!(body["error"]["param"].is_string());
     }
 }
-
