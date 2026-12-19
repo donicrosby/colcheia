@@ -345,10 +345,9 @@ fn decode_passage_wav_matches_its_riff_header() {
     let bytes = fixture("passage.wav");
     let (rate, frames) = riff_rate_and_frames(&bytes);
     let outcome = decode(bytes.clone(), &limits()).expect("the twin decodes");
-    let audio = outcome.audio.expect("under the cap");
+    let audio = outcome.audio;
     assert_eq!(audio.rate, rate);
     assert_eq!(audio.samples.len(), frames);
-    assert!(outcome.refusal.is_none());
 }
 
 #[test]
@@ -357,8 +356,7 @@ fn flac_decodes_to_its_streaminfo_frame_count_and_rate() {
     let (rate, frames, channels) = flac_rate_frames_channels(&bytes);
     let audio = decode(bytes.clone(), &limits())
         .expect("flac decodes")
-        .audio
-        .expect("audio");
+        .audio;
     assert_eq!(audio.rate, rate);
     assert_eq!(audio.samples.len(), frames);
     assert_eq!(channels, 1);
@@ -411,8 +409,7 @@ fn stereo_decodes_to_the_channel_average() {
     let bytes = wav_bytes(16_000, 2, &samples);
     let audio = decode(bytes.clone(), &limits())
         .expect("stereo decodes")
-        .audio
-        .expect("audio");
+        .audio;
     assert_eq!(audio.rate, 16_000);
     assert_eq!(audio.samples.len(), frames);
     assert!(
@@ -691,8 +688,7 @@ fn decode_resamples_to_16k_mono() {
     // pipeline reads it, must come out of the decoder sample for sample.
     let audio = decode(fixture("passage.wav"), &limits())
         .expect("the twin decodes")
-        .audio
-        .expect("audio");
+        .audio;
     assert_eq!(audio.rate, 24_000);
     assert_eq!(audio.samples, twin_pcm_payload());
 
@@ -701,7 +697,7 @@ fn decode_resamples_to_16k_mono() {
     // hold more than one packet or one resampler chunk at once.
     let outcome = decode_and_resample(fixture("passage.wav"), &limits())
         .expect("the twin resamples as it decodes");
-    let resampled = outcome.audio.expect("audio");
+    let resampled = outcome.audio;
     assert_eq!(resampled.rate, 16_000);
     eprintln!(
         "peak source-rate frames held: {}",
@@ -772,12 +768,10 @@ fn duration_guard_fires_during_decode() {
 fn assert_decodes_like_the_twin(name: &str) {
     let twin = decode(fixture("passage.wav"), &limits())
         .expect("the twin decodes")
-        .audio
-        .expect("audio");
+        .audio;
     let audio = decode(fixture(name), &limits())
         .unwrap_or_else(|error| panic!("{name}: {error:?}"))
-        .audio
-        .expect("audio");
+        .audio;
     assert_eq!(audio.rate, twin.rate, "{name}");
     assert!(
         audio.samples.len().abs_diff(twin.samples.len()) <= 2400,
@@ -954,10 +948,7 @@ async fn no_temporary_file_is_written() {
     let upload = fixture("passage.mp3");
     let parts = [file_part(&upload)];
     let bytes = read(&parts, &limits()).await.expect("the upload is read");
-    let audio = decode(bytes, &limits())
-        .expect("decodes")
-        .audio
-        .expect("audio");
+    let audio = decode(bytes, &limits()).expect("decodes").audio;
     let _ = resample(audio).expect("resamples");
     let after = std::fs::read_dir(std::env::temp_dir())
         .map(|entries| entries.filter_map(Result::ok).count())

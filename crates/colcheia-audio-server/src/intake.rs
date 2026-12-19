@@ -413,17 +413,16 @@ pub struct DecodedAudio {
 }
 
 /// What one [`decode`] or [`decode_and_resample`] call produced.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct DecodeOutcome {
-    /// The audio, `None` never on the request path: a refusal is an error.
-    pub audio: Option<DecodedAudio>,
+    /// The audio.
+    pub audio: DecodedAudio,
     /// How many audio packets were consumed before decoding stopped.
     pub packets_consumed: usize,
-    /// The duration refusal, when the cap refused the upload.
-    pub refusal: Option<IntakeError>,
-    /// The largest number of source-rate frames held at once while decoding
-    /// and resampling: one packet, or the resampler's input chunk, whichever
-    /// is larger. The whole clip is never held at its source rate.
+    /// The largest number of source-rate frames one packet handed over, while
+    /// decoding and resampling; the resampler separately holds fewer than one
+    /// input chunk of leftover. The whole clip is never held at its source
+    /// rate.
     pub peak_source_frames: usize,
 }
 
@@ -446,9 +445,8 @@ pub fn decode(bytes: Vec<u8>, limits: &IntakeLimits) -> Result<DecodeOutcome, In
         Ok(())
     })?;
     Ok(DecodeOutcome {
-        audio: Some(DecodedAudio { samples, rate }),
+        audio: DecodedAudio { samples, rate },
         packets_consumed,
-        refusal: None,
         peak_source_frames,
     })
 }
@@ -502,12 +500,11 @@ pub fn decode_and_resample(
         });
     }
     Ok(DecodeOutcome {
-        audio: Some(DecodedAudio {
+        audio: DecodedAudio {
             samples,
             rate: ENGINE_RATE,
-        }),
+        },
         packets_consumed,
-        refusal: None,
         peak_source_frames,
     })
 }
@@ -852,11 +849,7 @@ pub async fn intake(
     match tokio::time::timeout_at(deadline, decoded).await {
         Ok(joined) => joined
             .map_err(|_| IntakeError::ResampleFailed)?
-            .map(|outcome| {
-                outcome
-                    .audio
-                    .expect("the request path refuses rather than returning no audio")
-            }),
+            .map(|outcome| outcome.audio),
         Err(_) => Err(too_slow()),
     }
 }
