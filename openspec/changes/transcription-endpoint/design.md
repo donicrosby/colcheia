@@ -153,8 +153,9 @@ also set `Retry-After`; an absent `code` or `param` is JSON `null`.
 
 The items own the returns as follows. Intake (§4) returns `body_too_large`,
 `invalid_request` for the non-file field caps and for decoded duration over
-the cap, `rate_limited` for a third concurrent intake, and
-`unsupported_format`. Validation (§5) returns `invalid_request` and
+the cap, `rate_limited` for a third concurrent intake,
+`unsupported_format`, and `intake_timeout` for an intake past its deadline.
+Validation (§5) returns `invalid_request` and
 `model_not_found`. Auth (§9) returns `unauthorized`. Admission (§10) returns
 `rate_limited` for a full queue and a queue-wait deadline, `unavailable` for
 an inference deadline and after the latch, and `internal` for an engine-call

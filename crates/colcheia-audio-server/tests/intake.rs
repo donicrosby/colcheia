@@ -496,6 +496,20 @@ fn admission_refuses_the_third_intake_with_retry_after() {
     assert_eq!(error.status(), StatusCode::TOO_MANY_REQUESTS);
     let response = error.into_response();
     assert_eq!(response.headers()[RETRY_AFTER], "1");
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let envelope: serde_json::Value = serde_json::from_slice(&body).expect("a JSON envelope");
+    assert_eq!(envelope["error"]["type"], "rate_limit_error", "{envelope}");
+    assert_eq!(
+        envelope["error"]["code"], "rate_limit_exceeded",
+        "{envelope}"
+    );
+    assert_eq!(
+        envelope["error"]["param"],
+        serde_json::Value::Null,
+        "{envelope}"
+    );
 }
 
 #[test]
@@ -878,8 +892,8 @@ async fn intake_concurrency_is_bounded() {
 
 #[tokio::test]
 async fn slow_intake_is_408() {
-    // A deadline of zero: the intake's first await outlives it, the slot goes
-    // back, and the client is told the request took too long.
+    // An intake deadline of zero: the intake's first await outlives it, the
+    // slot goes back, and the client is told the request took too long.
     let admission = IntakeAdmission::default();
     let mut no_time = limits();
     no_time.max_intake_seconds = 0.0;
@@ -901,6 +915,21 @@ async fn slow_intake_is_408() {
         .expect_err("no intake finishes in no time");
     assert!(matches!(error, IntakeError::TooSlow { .. }), "{error:?}");
     assert_eq!(error.status(), StatusCode::REQUEST_TIMEOUT);
+    let response = error.into_response();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let envelope: serde_json::Value = serde_json::from_slice(&body).expect("a JSON envelope");
+    assert_eq!(
+        envelope["error"]["type"], "invalid_request_error",
+        "{envelope}"
+    );
+    assert_eq!(envelope["error"]["param"], "file", "{envelope}");
+    assert_eq!(
+        envelope["error"]["code"],
+        serde_json::Value::Null,
+        "{envelope}"
+    );
     // The slot went back with the refusal.
     assert!(
         admission.try_acquire().is_ok(),
