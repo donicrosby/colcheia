@@ -32,6 +32,8 @@ async fn unsupported_field_is_400() {
         ("timestamp_granularities[]", "word"),
         ("timestamp_granularities[]", "segment"),
         ("prompt", "condition this request"),
+        ("keywords", "Coltrane"),
+        ("languages", "en"),
         ("include[]", "logprobs"),
         ("chunking_strategy", "auto"),
         ("known_speaker_names[]", "speaker"),
@@ -70,8 +72,8 @@ async fn unknown_model_is_404() {
 
 #[tokio::test]
 async fn missing_model_is_400() {
-    let error = validate_request(&fields(&[("language", "en")]))
-        .expect_err("the model field is required");
+    let error =
+        validate_request(&fields(&[("language", "en")])).expect_err("the model field is required");
     let (status, body) = error_json(error).await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["type"], "invalid_request_error");
@@ -108,11 +110,14 @@ async fn invalid_types_and_duplicate_fields_are_400() {
         fields(&[("model", "whisper-1"), ("stream", "1")]),
         fields(&[("model", "whisper-1"), ("language", "fr")]),
         fields(&[("model", "whisper-1"), ("response_format", "diarized_json")]),
-        fields(&[("model", "whisper-1"), ("timestamp_granularities[]", "word")]),
+        fields(&[
+            ("model", "whisper-1"),
+            ("timestamp_granularities[]", "word"),
+        ]),
         fields(&[("model", "whisper-1"), ("stream", "invalid")]),
     ] {
-        let error = validate_request(&request_fields)
-            .expect_err("invalid field forms are rejected");
+        let error =
+            validate_request(&request_fields).expect_err("invalid field forms are rejected");
         let (status, body) = error_json(error).await;
         assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
         assert_eq!(body["error"]["type"], "invalid_request_error");
