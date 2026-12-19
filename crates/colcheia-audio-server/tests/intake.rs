@@ -805,6 +805,22 @@ async fn intake_concurrency_is_bounded() {
         .expect_err("every slot is in use");
     assert!(matches!(error, IntakeError::CapacityExceeded), "{error:?}");
     assert_eq!(error.status(), StatusCode::TOO_MANY_REQUESTS);
+    let response = error.into_response();
+    assert_eq!(response.headers()[RETRY_AFTER], "1");
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let envelope: serde_json::Value = serde_json::from_slice(&body).expect("a JSON envelope");
+    assert_eq!(envelope["error"]["type"], "rate_limit_error", "{envelope}");
+    assert_eq!(
+        envelope["error"]["code"], "rate_limit_exceeded",
+        "{envelope}"
+    );
+    assert_eq!(
+        envelope["error"]["param"],
+        serde_json::Value::Null,
+        "{envelope}"
+    );
 
     // A slot released by a finished request admits the next one, which then
     // reads its body through to 16 kHz mono.

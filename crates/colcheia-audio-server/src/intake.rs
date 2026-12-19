@@ -215,14 +215,17 @@ impl IntakeError {
                 None,
                 None,
             ),
-            Self::Unsupported { detail } => (
-                format!("the upload cannot be decoded: {detail}"),
+            // The decoder's reason stays in the variant for the log line; the
+            // client is told only that the upload cannot be decoded.
+            Self::Unsupported { .. } => (
+                "the upload cannot be decoded: unsupported container or codec".to_owned(),
                 Some(FILE_FIELD.to_owned()),
                 Some("unsupported_audio_format"),
             ),
             Self::TooLong {
                 seconds,
                 limit_seconds,
+                ..
             } => (
                 format!("the audio runs {seconds:.1} s, past the {limit_seconds:.0} s cap"),
                 Some(FILE_FIELD.to_owned()),
@@ -231,12 +234,17 @@ impl IntakeError {
             Self::ResampleFailed => (
                 "the decoded audio could not be resampled".to_owned(),
                 None,
-                Some("resample_failed"),
+                None,
             ),
             Self::CapacityExceeded => (
                 "every intake slot is in use; retry shortly".to_owned(),
                 None,
-                Some("capacity_exceeded"),
+                Some("rate_limit_exceeded"),
+            ),
+            Self::TooSlow { seconds } => (
+                format!("the upload did not finish within {seconds:.0} s"),
+                Some(FILE_FIELD.to_owned()),
+                None,
             ),
         }
     }
@@ -250,10 +258,10 @@ impl IntoResponse for IntakeError {
         let envelope = ErrorEnvelope {
             error: ErrorBody {
                 message,
-                error_type: if status.is_server_error() {
-                    "server_error"
-                } else {
-                    "invalid_request_error"
+                error_type: match status.as_u16() {
+                    500..=599 => "server_error",
+                    429 => "rate_limit_error",
+                    _ => "invalid_request_error",
                 },
                 param,
                 code,
