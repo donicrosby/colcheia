@@ -8,7 +8,9 @@
 //! [`IntakeLimits::DEFAULT_MAX_NON_FILE_FIELDS`] non-file fields of at most
 //! [`IntakeLimits::DEFAULT_MAX_FIELD_BYTES`] each; a decoded duration past
 //! [`IntakeLimits::DEFAULT_MAX_DURATION_SECONDS`] is refused as soon as the
-//! running total crosses the cap.
+//! running total crosses the cap. The audio is then resampled to the
+//! engine's rate, [`ENGINE_RATE`], with a sinc resampler; a resampler that
+//! fails on audio that decoded is a server error, not a refusal.
 //!
 //! The body cap counts the bytes the parts yield, not the multipart framing
 //! between them; the HTTP layer's body limit bounds the wire body.
@@ -17,6 +19,11 @@ use axum::Json;
 use axum::extract::Multipart;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use rubato::audioadapter_buffers::direct::InterleavedSlice;
+use rubato::{
+    Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction,
+};
 use serde::Serialize;
 use std::io::Cursor;
 use symphonia::core::codecs::CodecParameters;
@@ -102,6 +109,9 @@ pub enum IntakeError {
     /// arrive; the refusal comes as soon as the running total crosses the cap,
     /// before the rest is decoded.
     TooLong { seconds: f64, limit_seconds: f64 },
+    /// The resampler could not be built for, or could not process, audio that
+    /// decoded. Not the client's fault: a server error.
+    ResampleFailed,
 }
 
 impl IntakeError {
@@ -117,6 +127,7 @@ impl IntakeError {
             | Self::MalformedMultipart
             | Self::TooLong { .. } => StatusCode::BAD_REQUEST,
             Self::Unsupported { .. } => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::ResampleFailed => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 
@@ -166,6 +177,11 @@ impl IntakeError {
                 Some(FILE_FIELD.to_owned()),
                 None,
             ),
+            Self::ResampleFailed => (
+                "the decoded audio could not be resampled".to_owned(),
+                None,
+                Some("resample_failed"),
+            ),
         }
     }
 }
@@ -177,7 +193,11 @@ impl IntoResponse for IntakeError {
         let envelope = ErrorEnvelope {
             error: ErrorBody {
                 message,
-                error_type: "invalid_request_error",
+                error_type: if status.is_server_error() {
+                    "server_error"
+                } else {
+                    "invalid_request_error"
+                },
                 param,
                 code,
             },
@@ -453,4 +473,58 @@ fn undecodable(failure: DecodeFailure) -> IntakeError {
         _ => "undecodable".to_owned(),
     };
     IntakeError::Unsupported { detail }
+}
+
+/// The rate the engine runs at, in Hz: every upload is resampled to it.
+pub const ENGINE_RATE: u32 = 16_000;
+
+/// Resample decoded mono audio to [`ENGINE_RATE`].
+///
+/// Audio already at the engine's rate is returned as it came. Everything else
+/// goes through rubato's asynchronous sinc resampler with cubic interpolation
+/// in one pass over the whole clip: the resampler is reset, every input frame
+/// is processed, and the output is trimmed to its valid frames, so the result
+/// carries neither the filter's delay nor trailing garbage.
+///
+/// # Errors
+///
+/// - [`IntakeError::ResampleFailed`] when the resampler cannot be built for
+///   the source rate or fails while processing.
+pub fn resample(audio: DecodedAudio) -> Result<DecodedAudio, IntakeError> {
+    if audio.rate == ENGINE_RATE {
+        return Ok(audio);
+    }
+    let ratio = f64::from(ENGINE_RATE) / f64::from(audio.rate);
+    let frames = audio.samples.len();
+    // The crate's own documented starting points: a 256-tap windowed sinc
+    // with the cutoff it picks for that length, cubic interpolation between
+    // the oversampled filter points.
+    let parameters = SincInterpolationParameters {
+        sinc_len: 256,
+        f_cutoff: None,
+        oversampling_factor: 256,
+        interpolation: SincInterpolationType::Cubic,
+        window: WindowFunction::BlackmanHarris,
+    };
+    // A fixed input chunk; the whole clip goes through in one call.
+    let chunk_size = 1024;
+    let mut resampler = Async::<f32>::new_sinc(
+        ratio,
+        // The ratio never varies; a wide bound keeps the resampler permissive.
+        1.0,
+        &parameters,
+        chunk_size,
+        1,
+        FixedAsync::Input,
+    )
+    .map_err(|_| IntakeError::ResampleFailed)?;
+    let input = InterleavedSlice::new(&audio.samples, 1, frames)
+        .map_err(|_| IntakeError::ResampleFailed)?;
+    let output = resampler
+        .process_all(&input, frames, None)
+        .map_err(|_| IntakeError::ResampleFailed)?;
+    Ok(DecodedAudio {
+        samples: output.take_data(),
+        rate: ENGINE_RATE,
+    })
 }

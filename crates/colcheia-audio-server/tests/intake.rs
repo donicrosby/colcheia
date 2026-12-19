@@ -7,7 +7,7 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, FromRequest, Multipart};
 use axum::http::{Request, StatusCode, header::CONTENT_TYPE};
 use axum::response::IntoResponse;
-use intake::{IntakeError, IntakeLimits, decode, read_upload};
+use intake::{DecodedAudio, IntakeError, IntakeLimits, decode, read_upload, resample};
 
 const BOUNDARY: &str = "colcheia-intake-test-boundary";
 
@@ -458,4 +458,58 @@ fn mpeg_program_stream_with_mp3_audio_is_415() {
         "{error:?}"
     );
     assert_eq!(error.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+// ---- resample ----
+
+#[test]
+fn sixteen_kilohertz_audio_passes_through_unchanged() {
+    let audio = DecodedAudio {
+        samples: vec![0.1, -0.2, 0.3],
+        rate: 16_000,
+    };
+    let out = resample(audio).expect("already at the engine rate");
+    assert_eq!(out.rate, 16_000);
+    assert_eq!(out.samples, vec![0.1, -0.2, 0.3]);
+}
+
+#[test]
+fn resampled_sine_keeps_its_pitch() {
+    let rate = 48_000_u32;
+    let samples = (0..rate)
+        .map(|frame| (std::f32::consts::TAU * 440.0 * frame as f32 / rate as f32).sin())
+        .collect();
+    let out = resample(DecodedAudio { samples, rate }).expect("the sine resamples");
+    let out = out.samples;
+    assert!(
+        out.len().abs_diff(rate as usize / 3) <= 1,
+        "{} output frames for {} input frames",
+        out.len(),
+        rate
+    );
+    let positive_crossings = out
+        .windows(2)
+        .filter(|pair| pair[0] <= 0.0 && pair[1] > 0.0)
+        .count();
+    assert!(
+        positive_crossings.abs_diff(440) <= 1,
+        "{positive_crossings} positive zero crossings in one second"
+    );
+}
+
+#[test]
+fn resampled_passage_keeps_its_duration() {
+    let decoded = decode(fixture("passage.wav"), &limits())
+        .expect("the twin decodes")
+        .audio
+        .expect("audio");
+    assert_eq!(decoded.rate, 24_000);
+    let expected = decoded.samples.len() as f64 * 16_000.0 / 24_000.0;
+    let out = resample(decoded).expect("the passage resamples");
+    assert_eq!(out.rate, 16_000);
+    assert!(
+        (out.samples.len() as f64 - expected).abs() <= 1.0,
+        "{} output frames for {expected} expected",
+        out.samples.len()
+    );
 }
