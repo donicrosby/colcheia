@@ -472,19 +472,24 @@ pub fn decode_and_resample(
 ) -> Result<DecodeOutcome, IntakeError> {
     let mut samples = Vec::new();
     let mut downsampler: Option<StreamingResampler> = None;
+    // The stream's first-seen rate; any later change is refused, whichever
+    // side of the engine's rate it crosses.
+    let mut stream_rate = 0_u32;
     let (packets_consumed, peak_source_frames) = run_decoder(bytes, limits, |mono, rate| {
-        if rate == ENGINE_RATE {
+        if stream_rate == 0 {
+            stream_rate = rate;
+        }
+        if rate != stream_rate {
+            return Err(IntakeError::Unsupported {
+                detail: "the sample rate changed mid-stream".to_owned(),
+            });
+        }
+        if stream_rate == ENGINE_RATE {
             samples.extend_from_slice(mono);
             return Ok(());
         }
-        match downsampler {
-            Some(ref mut resampler) if resampler.source_rate == rate => {}
-            Some(_) => {
-                return Err(IntakeError::Unsupported {
-                    detail: "the sample rate changed mid-stream".to_owned(),
-                });
-            }
-            None => downsampler = Some(StreamingResampler::new(rate)?),
+        if downsampler.is_none() {
+            downsampler = Some(StreamingResampler::new(stream_rate)?);
         }
         downsampler
             .as_mut()
@@ -667,7 +672,6 @@ const RESAMPLE_CHUNK_FRAMES: usize = 1024;
 /// resampler's state — never the whole clip.
 struct StreamingResampler {
     resampler: Async<f32>,
-    source_rate: u32,
     input: Vec<f32>,
     /// The resampler's filter delay in output frames: trimmed from the start
     /// of the output across chunks, and the mark the raw output must reach
@@ -707,7 +711,6 @@ impl StreamingResampler {
         let frames_to_trim = resampler.output_delay();
         Ok(Self {
             resampler,
-            source_rate,
             input: Vec::with_capacity(RESAMPLE_CHUNK_FRAMES),
             delay: frames_to_trim,
             frames_to_trim,
