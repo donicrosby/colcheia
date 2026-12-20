@@ -196,8 +196,12 @@ entries in the lock).
   takes that directory with no hub interaction, so the `Config` field
   becomes optional and its absence stops being a startup refusal; the
   server's model-home setting (`MODEL_HOME`, a `Config` field) is the
-  precedence's second tier. Each architecture's source — the hub repository
-  id, the full revision commit sha and the loader's files — is published as
+  precedence's second tier. The endpoint override is configuration surface
+  only: the endpoint is read once at startup from the same environment
+  snapshot the home precedence reads, and nothing on a request path can
+  name an endpoint — the loaded engine carries no hub client. Each
+  architecture's source — the hub repository id, the full revision commit
+  sha and the loader's files — is published as
   typed constants by the model crate, which names no client, and carried by
   the registration into the registry entry; the registry refuses a revision
   that is not a full commit sha. Tests run against a fake hub on a loopback
