@@ -12,6 +12,8 @@ pub mod encode;
 pub mod error;
 pub mod intake;
 pub mod models;
+#[cfg(feature = "real-engine")]
+pub mod transcriber;
 pub mod validate;
 
 use axum::extract::multipart::MultipartRejection;
