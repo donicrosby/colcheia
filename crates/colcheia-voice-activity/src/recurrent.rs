@@ -26,31 +26,7 @@
 use burn::nn::{Lstm, LstmState};
 use burn::tensor::{DType, Tensor, TensorData};
 
-/// An error produced when the recurrent accelerator path cannot continue.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RecurrentError {
-    /// A buffer allocation failed after the fused path launched its first step.
-    StepAllocation,
-    /// The fused path's input, state and weights are not all on one device.
-    DeviceMismatch,
-}
-
-impl std::fmt::Display for RecurrentError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::StepAllocation => write!(
-                formatter,
-                "the fused recurrent step could not allocate a buffer after launching"
-            ),
-            Self::DeviceMismatch => write!(
-                formatter,
-                "the fused recurrent step needs its input, state and weights on one device"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for RecurrentError {}
+pub use crate::error::RecurrentError;
 
 #[cfg(any(feature = "accel", test))]
 #[derive(Debug)]

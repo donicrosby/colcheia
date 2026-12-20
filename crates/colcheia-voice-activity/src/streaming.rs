@@ -6,37 +6,12 @@ use std::path::Path;
 
 use burn::tensor::{DType, Device, Tensor, TensorData};
 
+use crate::error::LoadError;
 use crate::framing::{DetectorConfig, FramingConfig, WeightsFile};
-use crate::loader::{load_network, load_network_from_bytes, LoadError};
+use crate::loader::{load_network, load_network_from_bytes};
 use crate::network::VoiceActivityNetwork;
 
-/// An error a detector returns while scoring samples.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DetectorError {
-    /// The device refused the recording's tensor or the forward's result.
-    Tensor {
-        /// The failure the tensor layer reported.
-        message: String,
-    },
-    /// The fused recurrent step could not allocate after a device launch.
-    Recurrent {
-        /// The allocation failure reported by the tensor backend.
-        message: String,
-    },
-}
-
-impl std::fmt::Display for DetectorError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Tensor { message } => {
-                write!(formatter, "the tensor layer refused the input: {message}")
-            }
-            Self::Recurrent { message } => write!(formatter, "{message}"),
-        }
-    }
-}
-
-impl std::error::Error for DetectorError {}
+pub use crate::error::DetectorError;
 
 /// A streaming voice-activity detector.
 ///

@@ -18,6 +18,7 @@ use std::path::Path;
 use burn::tensor::Device;
 use burn_store::{ModuleSnapshot, PyTorchToBurnAdapter};
 
+pub use crate::error::LoadError;
 use crate::framing::{DetectorConfig, WeightsFile};
 use crate::network::VoiceActivityNetwork;
 
@@ -38,202 +39,6 @@ pub struct KeyProof {
     /// fused tensor's gate blocks counting separately.
     pub destinations: usize,
 }
-
-/// A weights-file load error.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LoadError {
-    /// The weights file could not be read.
-    Io {
-        /// The failure the file system reported.
-        message: String,
-    },
-    /// The file's header is not the layout the file choice expects.
-    Header {
-        /// The file whose header was read.
-        weights_file: WeightsFile,
-        /// The failure the header reader reported.
-        message: String,
-    },
-    /// A source tensor the file's layout requires is absent.
-    MissingSourceTensor {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-    },
-    /// A source tensor the file's layout does not name.
-    UnknownSourceTensor {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-    },
-    /// A source tensor appears more than once.
-    DuplicateSourceTensor {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-    },
-    /// A source tensor's dtype is not the layout's.
-    SourceDType {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-        /// The dtype the layout declares.
-        expected: &'static str,
-        /// The dtype the file declares.
-        found: String,
-    },
-    /// A source tensor's shape is not the layout's.
-    SourceShape {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-        /// The shape the layout declares.
-        expected: Vec<usize>,
-        /// The shape the file declares.
-        found: Vec<usize>,
-    },
-    /// Two source tensors land on one module parameter.
-    DuplicateParameter {
-        /// The module parameter's path.
-        path: String,
-        /// The first source tensor that lands there.
-        first: String,
-        /// The second source tensor that lands there.
-        second: String,
-    },
-    /// A source tensor lands on a module parameter the network does not have.
-    UnfilledSourceTensor {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-        /// The module parameter the layout expects.
-        parameter: String,
-    },
-    /// A module parameter has no source tensor.
-    MissingParameter {
-        /// The module parameter's path.
-        path: String,
-        /// The parameter's shape.
-        shape: Vec<usize>,
-    },
-    /// A module parameter's shape differs from its source tensor's image.
-    ParameterShape {
-        /// The module parameter's path.
-        path: String,
-        /// The shape the module declares.
-        expected: Vec<usize>,
-        /// The shape the source tensor's image would carry.
-        found: Vec<usize>,
-    },
-    /// A module parameter's dtype is not F32.
-    ParameterDType {
-        /// The module parameter's path.
-        path: String,
-        /// The dtype the loader writes.
-        expected: &'static str,
-        /// The dtype the module carries.
-        found: String,
-    },
-    /// A tensor payload could not be read after the key proof.
-    Payload {
-        /// The file whose payload failed.
-        weights_file: WeightsFile,
-        /// The failure the payload reader reported.
-        message: String,
-    },
-    /// The framework refused to apply the proven tensor set.
-    Apply {
-        /// The application result's failure summary.
-        message: String,
-    },
-}
-
-impl std::fmt::Display for LoadError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Io { message } => write!(formatter, "the weights file could not be read: {message}"),
-            Self::Header {
-                weights_file,
-                message,
-            } => write!(formatter, "{weights_file}'s header is unusable: {message}"),
-            Self::MissingSourceTensor { weights_file, name } => {
-                write!(formatter, "{weights_file} holds no tensor named {name}")
-            }
-            Self::UnknownSourceTensor { weights_file, name } => write!(
-                formatter,
-                "{weights_file} names the tensor {name}, which its layout does not know"
-            ),
-            Self::DuplicateSourceTensor { weights_file, name } => {
-                write!(formatter, "{weights_file} names the tensor {name} twice")
-            }
-            Self::SourceDType {
-                weights_file,
-                name,
-                expected,
-                found,
-            } => write!(
-                formatter,
-                "{weights_file}'s tensor {name} is {found}, but the layout declares {expected}"
-            ),
-            Self::SourceShape {
-                weights_file,
-                name,
-                expected,
-                found,
-            } => write!(
-                formatter,
-                "{weights_file}'s tensor {name} has shape {found:?}, but the layout declares {expected:?}"
-            ),
-            Self::DuplicateParameter { path, first, second } => write!(
-                formatter,
-                "the tensors {first} and {second} both land on the parameter {path}"
-            ),
-            Self::UnfilledSourceTensor {
-                weights_file,
-                name,
-                parameter,
-            } => write!(
-                formatter,
-                "{weights_file}'s tensor {name} lands on the parameter {parameter}, which the network does not have"
-            ),
-            Self::MissingParameter { path, shape } => write!(
-                formatter,
-                "the network parameter {path} with shape {shape:?} has no source tensor"
-            ),
-            Self::ParameterShape {
-                path,
-                expected,
-                found,
-            } => write!(
-                formatter,
-                "the network parameter {path} has shape {expected:?}, but its source tensor's image has {found:?}"
-            ),
-            Self::ParameterDType {
-                path,
-                expected,
-                found,
-            } => write!(
-                formatter,
-                "the network parameter {path} is {found}, but the loader writes {expected}"
-            ),
-            Self::Payload {
-                weights_file,
-                message,
-            } => write!(formatter, "{weights_file}'s payload could not be read: {message}"),
-            Self::Apply { message } => {
-                write!(formatter, "the framework refused the proven tensor set: {message}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for LoadError {}
 
 /// A file's parsed header, in the format its layout uses.
 enum Header {
@@ -310,7 +115,7 @@ pub fn load_network(
 ) -> Result<(VoiceActivityNetwork, KeyProof), LoadError> {
     let path = path.as_ref();
     let file = std::fs::File::open(path).map_err(|error| LoadError::Io {
-        message: format!("open {}: {error}", path.display()),
+        message: error.to_string(),
     })?;
     let mut reader = std::io::BufReader::new(file);
     load_network_from_reader(&mut reader, device, config)
