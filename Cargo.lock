@@ -1226,6 +1226,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "burn",
+ "colcheia-executor",
  "colcheia-whisper",
  "rubato",
  "serde",
@@ -1237,6 +1238,14 @@ dependencies = [
 [[package]]
 name = "colcheia-beam-search"
 version = "0.1.0"
+
+[[package]]
+name = "colcheia-executor"
+version = "0.1.0"
+dependencies = [
+ "burn",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "colcheia-speech-windowing"
