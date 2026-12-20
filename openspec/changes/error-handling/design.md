@@ -79,10 +79,11 @@ output of the command beside it.
    added for the sites this change converts. The whisper stage follows the
    same shape at the layout the repository-structure change leaves.
 
-3. **Per-site panic dispositions for the leaf crates.** Input validation
-   becomes a typed `Result`; a caller contract becomes a typed `Result`
-   where the violating state arrives from runtime data, and a documented
-   `debug_assert!` where a legal call sequence cannot reach it:
+3. **Per-site panic dispositions for the leaf crates and the test-runtime
+   selector.** Input validation becomes a typed `Result`; a caller contract
+   becomes a typed `Result` where the violating state arrives from runtime
+   data, and a documented `debug_assert!` where a legal call sequence
+   cannot reach it:
    - `recurrent.rs`, four flag asserts (batch-first, cell clip, coupled
      input-forget, reversed): typed `RecurrentError` variants returned from
      `forward`, which already returns `Result`. The flags describe a module
@@ -111,6 +112,14 @@ output of the command beside it.
      Once stepping a stopped search is a typed refusal, no legal call
      sequence reaches the overrun — the search marks every beam finished at
      the cap — so the guard only catches internal count corruption.
+   - test-backends `lib.rs:107,118`, the runtime selector's two explicit
+     refusal `panic!`s (`Backend::selected`, `Backend::device`): stay,
+     documented. Each turns an already-typed `BackendError` into a panic so
+     that a run with an unusable backend selection fails every test with
+     that one message instead of reporting a result from a fallback — a
+     whole-program fault at the scale of the test run, and the crate's doc
+     comments already record it. No stage edits this crate; the census
+     counts the sites and this line is their recorded decision.
 
 4. **`#[must_use]` is narrowed, not deleted, and the census keeps none.**
    The rule: it marks a result expensive or unsafe to drop, and nothing
