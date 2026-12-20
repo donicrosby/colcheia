@@ -45,7 +45,8 @@ needs are applied with tooling kept outside the repository.
 - [ ] 4. Move the decode loop and the long-form stages into the engine.
   The loop machinery and the generic pipeline stages (windows, encode,
   decode, segments, timing instrumentation) become modules of the executor
-  crate over the scorer, transcriber and speech-activity seams; the whisper
+  crate over the transcriber and speech-activity seams, the search machinery
+  used directly from the shared beam-search crate; the whisper
   crate keeps model policy, pieces loading and glue; no literal name
   crosses a seam. Sweep: greedy-decoding and whisper-decoder blocks citing
   the decode loop's old home. Gate: golden per-layer and end-to-end runs

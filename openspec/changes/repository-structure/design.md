@@ -17,7 +17,7 @@ crate (the repository rule file, Code layout).
 | `colcheia-layers` (new) | the key-value cache with its in-place aliasing guard, the direct attention and layernorm kernels | burn, cubek | no model |
 | `colcheia-audio-frontend` (new) | container decode, resample, log-mel feature extraction, parameterized by plain numeric config values | burn, speech-windowing, symphonia, rubato | no model |
 | `colcheia-speech-windowing`, `colcheia-beam-search`, `colcheia-test-backends` (unchanged) | window functions, beam search, test runtime selection | burn | no model |
-| `colcheia-executor` (the engine; extended) | startup and device selection, the transcriber trait, cache-slot ownership, warmup, the decode loop machinery, the long-form pipeline stages, the speech-activity provider seam, engine knobs | layers, audio-frontend, speech-windowing, burn | no model |
+| `colcheia-executor` (the engine; extended) | startup and device selection, the transcriber trait, cache-slot ownership, warmup, the decode loop machinery, the long-form pipeline stages, the speech-activity provider seam, engine knobs | layers, audio-frontend, speech-windowing, beam-search, burn | no model |
 | `colcheia-whisper` (slimmed) | the model file only: encoder and decoder graphs, tokenizer, loader, provenance, model configuration, sampling policy | executor, layers, audio-frontend, beam-search, speech-windowing, voice-activity | whisper |
 | `colcheia-voice-activity` (unchanged home) | the VAD model | the engine's seam trait when the pipeline binds it, test-backends | the VAD model |
 | `colcheia` (new; the facade) | the architecture registry — one explicit list — and re-exports of the engine's handles | executor, whisper, later model crates | every model it registers |
@@ -69,7 +69,7 @@ names the migration stage that moves the module (section 8).
 | `colcheia-whisper/src/attention_direct.rs` (404) | `colcheia-layers` | layers |
 | `colcheia-whisper/src/layernorm_direct.rs` (310) | `colcheia-layers` | layers |
 | `colcheia-whisper/src/decoder/cache.rs` (563) | `colcheia-layers` cache module; the in-place aliasing guard travels with the cache | layers |
-| `colcheia-whisper/src/decoder/generate.rs`, loop machinery (2,629 total) | executor crate decode module, generic over the scorer seam | engine |
+| `colcheia-whisper/src/decoder/generate.rs`, loop machinery (2,629 total) | executor crate decode module: the loop searches through the shared beam-search crate it already imports and calls the model through the transcriber trait | engine |
 | `colcheia-whisper/src/decoder/generate.rs`, sampling and suppression policy | stays in `colcheia-whisper` as model policy behind the seam | engine |
 | `colcheia-whisper/src/long_form.rs`, generic stages — windows, encode, decode, segment assembly, timing instrumentation (2,017 total; the entry point is already generic over `<Score, Decode>`) | executor crate pipeline module, generic over the transcriber and speech-activity seams | engine |
 | `colcheia-whisper/src/long_form.rs`, pieces loading and whisper glue | stays in `colcheia-whisper` | engine |
