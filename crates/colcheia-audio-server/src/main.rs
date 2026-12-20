@@ -18,9 +18,6 @@ use axum::Router;
 use burn::tensor::Device;
 #[cfg(feature = "real-engine")]
 use burn::tensor::DeviceError;
-#[cfg(feature = "real-engine")]
-use colcheia_audio_server::config::{Config, ConfigError};
-#[cfg(not(feature = "real-engine"))]
 use colcheia_audio_server::config::{Config, ConfigError};
 #[cfg(feature = "real-engine")]
 use colcheia_audio_server::device::{first_present_device, DeviceAbsence};

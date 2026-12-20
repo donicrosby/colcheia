@@ -92,23 +92,6 @@ async fn read_upload_request(
     read_upload(multipart, limits).await
 }
 
-async fn read_with_fields(
-    parts: &[Part<'_>],
-    limits: &IntakeLimits,
-) -> Result<(Vec<u8>, Vec<(String, String)>), IntakeError> {
-    let request = Request::builder()
-        .header(
-            CONTENT_TYPE,
-            format!("multipart/form-data; boundary={BOUNDARY}"),
-        )
-        .body(Body::from(multipart_body(parts)))
-        .expect("the test request is well formed");
-    let multipart = Multipart::from_request(request, &())
-        .await
-        .expect("the test body is a well-formed multipart body");
-    read_upload(multipart, limits).await
-}
-
 async fn assert_refusal(
     error: IntakeError,
     expected_status: StatusCode,
@@ -570,9 +553,11 @@ fn twin_pcm_payload() -> Vec<f32> {
                 } else {
                     size
                 };
-            return bytes[body..body + data_len]
-                .chunks_exact(2)
-                .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0)
+            let payload = &bytes[body..body + data_len];
+            let (samples, _) = payload.as_chunks::<2>();
+            return samples
+                .iter()
+                .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0)
                 .collect();
         }
         pos = body + size + (size & 1);
@@ -672,8 +657,8 @@ fn residual_after_alignment(
     };
     let rms_under = |shift: f64| -> f64 {
         let mut sum = 0.0_f64;
-        for i in lo..hi {
-            let error = ours[i] - interpolated(i as f64 + shift);
+        for (index, actual) in ours.iter().enumerate().take(hi).skip(lo) {
+            let error = actual - interpolated(index as f64 + shift);
             sum += f64::from(error * error);
         }
         (sum / (hi - lo) as f64).sqrt()
