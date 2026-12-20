@@ -211,8 +211,10 @@ entries in the lock).
   revision and the home, the corrupt-bytes load refusal, the unsafe-home
   refusals — a planted tree under a world-writable, repository-internal or
   symlinked home never loaded, and the local-directory escape held to the
-  same check — and the token's absence from every error text and log
-  line. The real-checkpoint host tests in both crates
+  same check — the token's absence from every error text and log line, the
+  home tree laid by hub tooling served without a request, a second
+  architecture sharing the one home, and no endpoint traffic after the
+  startup returns. The real-checkpoint host tests in both crates
   take their directory from the escape when set and otherwise resolve
   cache-only from the home, passing without assertions only on the typed
   not-in-home answer. A cold home means the first start also pays the
