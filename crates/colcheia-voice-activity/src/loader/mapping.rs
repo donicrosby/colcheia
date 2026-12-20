@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use burn::tensor::DType;
 use burn_store::burn_pack::{Bytes, DType as PackDType, Tensor as PackTensor};
 
-use crate::framing::{CellTransform, FramingConfig, WeightsFile};
+use crate::framing::{CellRowOrder, CellTransform, FramingConfig, WeightsFile};
 use crate::network::ParameterCensusEntry;
 
 use super::{KeyProof, LoadError};
@@ -102,7 +102,6 @@ impl SourceDType {
         }
     }
 }
-
 /// One source tensor's header metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceTensor {
@@ -199,82 +198,127 @@ const CELL_BIAS_FUSED: &[usize] = &[1, 1024];
 const CELL_ROWS: usize = 128;
 const CELL_COLUMNS: usize = 128;
 
+const STFT_CONV_WEIGHT: &str = "stft_conv.weight";
+const CONV1_WEIGHT_NAME: &str = "conv1.weight";
+const CONV1_BIAS_NAME: &str = "conv1.bias";
+const CONV2_WEIGHT_NAME: &str = "conv2.weight";
+const CONV2_BIAS_NAME: &str = "conv2.bias";
+const CONV3_WEIGHT_NAME: &str = "conv3.weight";
+const CONV3_BIAS_NAME: &str = "conv3.bias";
+const CONV4_WEIGHT_NAME: &str = "conv4.weight";
+const CONV4_BIAS_NAME: &str = "conv4.bias";
+const LSTM_CELL_WEIGHT_IH: &str = "lstm_cell.weight_ih";
+const LSTM_CELL_WEIGHT_HH: &str = "lstm_cell.weight_hh";
+const LSTM_CELL_BIAS_IH: &str = "lstm_cell.bias_ih";
+const LSTM_CELL_BIAS_HH: &str = "lstm_cell.bias_hh";
+const FINAL_CONV_WEIGHT: &str = "final_conv.weight";
+const FINAL_CONV_BIAS: &str = "final_conv.bias";
+
+const ONNX_FORWARD_BASIS_BUFFER: &str = "encoder.feature_extractor.forward_basis_buffer";
+const ONNX_CONV0_WEIGHT: &str = "encoder.conv_layers.0.weight";
+const ONNX_CONV0_BIAS: &str = "encoder.conv_layers.0.bias";
+const ONNX_CONV1_WEIGHT: &str = "encoder.conv_layers.1.weight";
+const ONNX_CONV1_BIAS: &str = "encoder.conv_layers.1.bias";
+const ONNX_CONV2_WEIGHT: &str = "encoder.conv_layers.2.weight";
+const ONNX_CONV2_BIAS: &str = "encoder.conv_layers.2.bias";
+const ONNX_CONV3_WEIGHT: &str = "encoder.conv_layers.3.weight";
+const ONNX_CONV3_BIAS: &str = "encoder.conv_layers.3.bias";
+const ONNX_LSTM_209: &str = "onnx::LSTM_209";
+const ONNX_LSTM_210: &str = "onnx::LSTM_210";
+const ONNX_LSTM_211: &str = "onnx::LSTM_211";
+const ONNX_DECODER_CONV_WEIGHT: &str = "decoder.conv1d.weight";
+const ONNX_DECODER_CONV_BIAS: &str = "decoder.conv1d.bias";
+
+const ONNX_PADDING_CONSTANT_4: &str = "/encoder/feature_extractor/padding/Constant_4_output_0";
+const ONNX_FEATURE_CONSTANT: &str = "/encoder/feature_extractor/Constant_output_0";
+const ONNX_FEATURE_CONSTANT_17: &str = "/encoder/feature_extractor/Constant_17_output_0";
+const ONNX_PADDING_RESHAPE_CONSTANT: &str = "/encoder/feature_extractor/padding/Reshape_1_output_0";
+const ONNX_V_142: &str = "_v_142";
+const ONNX_V_143: &str = "_v_143";
+const ONNX_V_144: &str = "_v_144";
+const ONNX_V_145: &str = "_v_145";
+const ONNX_V_147: &str = "_v_147";
+const ONNX_V_148: &str = "_v_148";
+
+const WEIGHT_PARAMETER: &str = "weight";
+const BIAS_PARAMETER: &str = "bias";
+
 /// The release safetensors file's fifteen parameter tensors.
 const RELEASE_PARAMETERS: &[SourceSpec] = &[
     SourceSpec {
-        name: "stft_conv.weight",
+        name: STFT_CONV_WEIGHT,
         dtype: SourceDType::F32,
         shape: SPECTRAL_SHAPE,
         rule: SourceRule::Whole {
-            target: "stft_conv.weight",
+            target: STFT_CONV_WEIGHT,
         },
     },
     SourceSpec {
-        name: "conv1.weight",
+        name: CONV1_WEIGHT_NAME,
         dtype: SourceDType::F32,
         shape: CONV1_WEIGHT,
         rule: SourceRule::Whole {
-            target: "conv1.weight",
+            target: CONV1_WEIGHT_NAME,
         },
     },
     SourceSpec {
-        name: "conv1.bias",
+        name: CONV1_BIAS_NAME,
         dtype: SourceDType::F32,
         shape: &[128],
         rule: SourceRule::Whole {
-            target: "conv1.bias",
+            target: CONV1_BIAS_NAME,
         },
     },
     SourceSpec {
-        name: "conv2.weight",
+        name: CONV2_WEIGHT_NAME,
         dtype: SourceDType::F32,
         shape: CONV2_WEIGHT,
         rule: SourceRule::Whole {
-            target: "conv2.weight",
+            target: CONV2_WEIGHT_NAME,
         },
     },
     SourceSpec {
-        name: "conv2.bias",
+        name: CONV2_BIAS_NAME,
         dtype: SourceDType::F32,
         shape: &[64],
         rule: SourceRule::Whole {
-            target: "conv2.bias",
+            target: CONV2_BIAS_NAME,
         },
     },
     SourceSpec {
-        name: "conv3.weight",
+        name: CONV3_WEIGHT_NAME,
         dtype: SourceDType::F32,
         shape: CONV3_WEIGHT,
         rule: SourceRule::Whole {
-            target: "conv3.weight",
+            target: CONV3_WEIGHT_NAME,
         },
     },
     SourceSpec {
-        name: "conv3.bias",
+        name: CONV3_BIAS_NAME,
         dtype: SourceDType::F32,
         shape: &[64],
         rule: SourceRule::Whole {
-            target: "conv3.bias",
+            target: CONV3_BIAS_NAME,
         },
     },
     SourceSpec {
-        name: "conv4.weight",
+        name: CONV4_WEIGHT_NAME,
         dtype: SourceDType::F32,
         shape: CONV4_WEIGHT,
         rule: SourceRule::Whole {
-            target: "conv4.weight",
+            target: CONV4_WEIGHT_NAME,
         },
     },
     SourceSpec {
-        name: "conv4.bias",
+        name: CONV4_BIAS_NAME,
         dtype: SourceDType::F32,
         shape: &[128],
         rule: SourceRule::Whole {
-            target: "conv4.bias",
+            target: CONV4_BIAS_NAME,
         },
     },
     SourceSpec {
-        name: "lstm_cell.weight_ih",
+        name: LSTM_CELL_WEIGHT_IH,
         dtype: SourceDType::F32,
         shape: CELL_WEIGHT,
         rule: SourceRule::CellWeights {
@@ -284,7 +328,7 @@ const RELEASE_PARAMETERS: &[SourceSpec] = &[
         },
     },
     SourceSpec {
-        name: "lstm_cell.weight_hh",
+        name: LSTM_CELL_WEIGHT_HH,
         dtype: SourceDType::F32,
         shape: CELL_WEIGHT,
         rule: SourceRule::CellWeights {
@@ -294,7 +338,7 @@ const RELEASE_PARAMETERS: &[SourceSpec] = &[
         },
     },
     SourceSpec {
-        name: "lstm_cell.bias_ih",
+        name: LSTM_CELL_BIAS_IH,
         dtype: SourceDType::F32,
         shape: CELL_BIAS,
         rule: SourceRule::CellBiases {
@@ -303,7 +347,7 @@ const RELEASE_PARAMETERS: &[SourceSpec] = &[
         },
     },
     SourceSpec {
-        name: "lstm_cell.bias_hh",
+        name: LSTM_CELL_BIAS_HH,
         dtype: SourceDType::F32,
         shape: CELL_BIAS,
         rule: SourceRule::CellBiases {
@@ -312,19 +356,19 @@ const RELEASE_PARAMETERS: &[SourceSpec] = &[
         },
     },
     SourceSpec {
-        name: "final_conv.weight",
+        name: FINAL_CONV_WEIGHT,
         dtype: SourceDType::F32,
         shape: FINAL_WEIGHT,
         rule: SourceRule::Whole {
-            target: "final_conv.weight",
+            target: FINAL_CONV_WEIGHT,
         },
     },
     SourceSpec {
-        name: "final_conv.bias",
+        name: FINAL_CONV_BIAS,
         dtype: SourceDType::F32,
         shape: &[1],
         rule: SourceRule::Whole {
-            target: "final_conv.bias",
+            target: FINAL_CONV_BIAS,
         },
     },
 ];
@@ -332,79 +376,79 @@ const RELEASE_PARAMETERS: &[SourceSpec] = &[
 /// The baseline ONNX file's fourteen parameter initializers.
 const BASELINE_PARAMETERS: &[SourceSpec] = &[
     SourceSpec {
-        name: "encoder.feature_extractor.forward_basis_buffer",
+        name: ONNX_FORWARD_BASIS_BUFFER,
         dtype: SourceDType::F32,
         shape: SPECTRAL_SHAPE,
         rule: SourceRule::Whole {
-            target: "stft_conv.weight",
+            target: STFT_CONV_WEIGHT,
         },
     },
     SourceSpec {
-        name: "encoder.conv_layers.0.weight",
+        name: ONNX_CONV0_WEIGHT,
         dtype: SourceDType::F32,
         shape: CONV1_WEIGHT,
         rule: SourceRule::Whole {
-            target: "conv1.weight",
+            target: CONV1_WEIGHT_NAME,
         },
     },
     SourceSpec {
-        name: "encoder.conv_layers.0.bias",
+        name: ONNX_CONV0_BIAS,
         dtype: SourceDType::F32,
         shape: &[128],
         rule: SourceRule::Whole {
-            target: "conv1.bias",
+            target: CONV1_BIAS_NAME,
         },
     },
     SourceSpec {
-        name: "encoder.conv_layers.1.weight",
+        name: ONNX_CONV1_WEIGHT,
         dtype: SourceDType::F32,
         shape: CONV2_WEIGHT,
         rule: SourceRule::Whole {
-            target: "conv2.weight",
+            target: CONV2_WEIGHT_NAME,
         },
     },
     SourceSpec {
-        name: "encoder.conv_layers.1.bias",
+        name: ONNX_CONV1_BIAS,
         dtype: SourceDType::F32,
         shape: &[64],
         rule: SourceRule::Whole {
-            target: "conv2.bias",
+            target: CONV2_BIAS_NAME,
         },
     },
     SourceSpec {
-        name: "encoder.conv_layers.2.weight",
+        name: ONNX_CONV2_WEIGHT,
         dtype: SourceDType::F32,
         shape: CONV3_WEIGHT,
         rule: SourceRule::Whole {
-            target: "conv3.weight",
+            target: CONV3_WEIGHT_NAME,
         },
     },
     SourceSpec {
-        name: "encoder.conv_layers.2.bias",
+        name: ONNX_CONV2_BIAS,
         dtype: SourceDType::F32,
         shape: &[64],
         rule: SourceRule::Whole {
-            target: "conv3.bias",
+            target: CONV3_BIAS_NAME,
         },
     },
     SourceSpec {
-        name: "encoder.conv_layers.3.weight",
+        name: ONNX_CONV3_WEIGHT,
         dtype: SourceDType::F32,
         shape: CONV4_WEIGHT,
         rule: SourceRule::Whole {
-            target: "conv4.weight",
+            target: CONV4_WEIGHT_NAME,
         },
     },
     SourceSpec {
-        name: "encoder.conv_layers.3.bias",
+        name: ONNX_CONV3_BIAS,
         dtype: SourceDType::F32,
         shape: &[128],
         rule: SourceRule::Whole {
-            target: "conv4.bias",
+            target: CONV4_BIAS_NAME,
         },
     },
     SourceSpec {
-        name: "onnx::LSTM_209",
+        name: ONNX_LSTM_209,
         dtype: SourceDType::F32,
         shape: CELL_WEIGHT_DIRECTED,
         rule: SourceRule::CellWeights {
@@ -414,7 +458,7 @@ const BASELINE_PARAMETERS: &[SourceSpec] = &[
         },
     },
     SourceSpec {
-        name: "onnx::LSTM_210",
+        name: ONNX_LSTM_210,
         dtype: SourceDType::F32,
         shape: CELL_WEIGHT_DIRECTED,
         rule: SourceRule::CellWeights {
@@ -424,25 +468,25 @@ const BASELINE_PARAMETERS: &[SourceSpec] = &[
         },
     },
     SourceSpec {
-        name: "onnx::LSTM_211",
+        name: ONNX_LSTM_211,
         dtype: SourceDType::F32,
         shape: CELL_BIAS_FUSED,
         rule: SourceRule::FusedCellBiases { rows: CELL_ROWS },
     },
     SourceSpec {
-        name: "decoder.conv1d.weight",
+        name: ONNX_DECODER_CONV_WEIGHT,
         dtype: SourceDType::F32,
         shape: FINAL_WEIGHT,
         rule: SourceRule::Whole {
-            target: "final_conv.weight",
+            target: FINAL_CONV_WEIGHT,
         },
     },
     SourceSpec {
-        name: "decoder.conv1d.bias",
+        name: ONNX_DECODER_CONV_BIAS,
         dtype: SourceDType::F32,
         shape: &[1],
         rule: SourceRule::Whole {
-            target: "final_conv.bias",
+            target: FINAL_CONV_BIAS,
         },
     },
 ];
@@ -450,52 +494,52 @@ const BASELINE_PARAMETERS: &[SourceSpec] = &[
 /// The baseline graph's ten non-parameter constants.
 const BASELINE_CONSTANTS: &[ConstantSpec] = &[
     ConstantSpec {
-        name: "/encoder/feature_extractor/padding/Constant_4_output_0",
+        name: ONNX_PADDING_CONSTANT_4,
         dtype: SourceDType::I64,
         shape: &[1],
     },
     ConstantSpec {
-        name: "/encoder/feature_extractor/Constant_output_0",
+        name: ONNX_FEATURE_CONSTANT,
         dtype: SourceDType::I64,
         shape: &[1],
     },
     ConstantSpec {
-        name: "/encoder/feature_extractor/Constant_17_output_0",
+        name: ONNX_FEATURE_CONSTANT_17,
         dtype: SourceDType::F32,
         shape: &[],
     },
     ConstantSpec {
-        name: "/encoder/feature_extractor/padding/Reshape_1_output_0",
+        name: ONNX_PADDING_RESHAPE_CONSTANT,
         dtype: SourceDType::I64,
         shape: &[4],
     },
     ConstantSpec {
-        name: "_v_142",
+        name: ONNX_V_142,
         dtype: SourceDType::I64,
         shape: &[2],
     },
     ConstantSpec {
-        name: "_v_143",
+        name: ONNX_V_143,
         dtype: SourceDType::I64,
         shape: &[2],
     },
     ConstantSpec {
-        name: "_v_144",
+        name: ONNX_V_144,
         dtype: SourceDType::I64,
         shape: &[2],
     },
     ConstantSpec {
-        name: "_v_145",
+        name: ONNX_V_145,
         dtype: SourceDType::I64,
         shape: &[2],
     },
     ConstantSpec {
-        name: "_v_147",
+        name: ONNX_V_147,
         dtype: SourceDType::I64,
         shape: &[2],
     },
     ConstantSpec {
-        name: "_v_148",
+        name: ONNX_V_148,
         dtype: SourceDType::I64,
         shape: &[2],
     },
@@ -730,9 +774,8 @@ pub(crate) fn parameter_tensors(
     Ok(tensors)
 }
 
-/// The module parameter images one source tensor lands on.
-fn destinations_for(spec: &SourceSpec, framing: FramingConfig) -> Vec<Destination> {
-    let order = framing.cell_row_order();
+fn destinations_for(spec: &SourceSpec, config: FramingConfig) -> Vec<Destination> {
+    let order = CellRowOrder::from(config.cell_row_order());
     match spec.rule {
         SourceRule::Whole { target } => vec![Destination {
             path: target.to_owned(),
@@ -746,7 +789,7 @@ fn destinations_for(spec: &SourceSpec, framing: FramingConfig) -> Vec<Destinatio
             columns,
         } => (0..4)
             .map(|block| Destination {
-                path: order.parameter_path(block, transform, "weight"),
+                path: order.parameter_path(block, transform, WEIGHT_PARAMETER),
                 shape: vec![columns, rows],
                 source: spec.name,
                 slice: DestinationSlice::Rows {
@@ -758,7 +801,7 @@ fn destinations_for(spec: &SourceSpec, framing: FramingConfig) -> Vec<Destinatio
             .collect(),
         SourceRule::CellBiases { transform, rows } => (0..4)
             .map(|block| Destination {
-                path: order.parameter_path(block, transform, "bias"),
+                path: order.parameter_path(block, transform, BIAS_PARAMETER),
                 shape: vec![rows],
                 source: spec.name,
                 slice: DestinationSlice::Elements {
@@ -773,7 +816,7 @@ fn destinations_for(spec: &SourceSpec, framing: FramingConfig) -> Vec<Destinatio
             {
                 for block in 0..4 {
                     destinations.push(Destination {
-                        path: order.parameter_path(block, transform, "bias"),
+                        path: order.parameter_path(block, transform, BIAS_PARAMETER),
                         shape: vec![rows],
                         source: spec.name,
                         slice: DestinationSlice::Elements {
@@ -838,6 +881,29 @@ mod tests {
         assert_eq!(proof.graph_constants, 0);
         assert_eq!(proof.module_parameters, 27);
         assert_eq!(proof.destinations, 27);
+        assert_eq!(
+            RELEASE_PARAMETERS
+                .iter()
+                .map(|spec| spec.name)
+                .collect::<Vec<_>>(),
+            vec![
+                "stft_conv.weight",
+                "conv1.weight",
+                "conv1.bias",
+                "conv2.weight",
+                "conv2.bias",
+                "conv3.weight",
+                "conv3.bias",
+                "conv4.weight",
+                "conv4.bias",
+                "lstm_cell.weight_ih",
+                "lstm_cell.weight_hh",
+                "lstm_cell.bias_ih",
+                "lstm_cell.bias_hh",
+                "final_conv.weight",
+                "final_conv.bias",
+            ]
+        );
     }
 
     #[test]
@@ -868,6 +934,46 @@ mod tests {
         assert_eq!(proof.graph_constants, 10);
         assert_eq!(proof.module_parameters, 27);
         assert_eq!(proof.destinations, 27);
+        assert_eq!(
+            BASELINE_PARAMETERS
+                .iter()
+                .map(|spec| spec.name)
+                .collect::<Vec<_>>(),
+            vec![
+                "encoder.feature_extractor.forward_basis_buffer",
+                "encoder.conv_layers.0.weight",
+                "encoder.conv_layers.0.bias",
+                "encoder.conv_layers.1.weight",
+                "encoder.conv_layers.1.bias",
+                "encoder.conv_layers.2.weight",
+                "encoder.conv_layers.2.bias",
+                "encoder.conv_layers.3.weight",
+                "encoder.conv_layers.3.bias",
+                "onnx::LSTM_209",
+                "onnx::LSTM_210",
+                "onnx::LSTM_211",
+                "decoder.conv1d.weight",
+                "decoder.conv1d.bias",
+            ]
+        );
+        assert_eq!(
+            BASELINE_CONSTANTS
+                .iter()
+                .map(|spec| spec.name)
+                .collect::<Vec<_>>(),
+            vec![
+                "/encoder/feature_extractor/padding/Constant_4_output_0",
+                "/encoder/feature_extractor/Constant_output_0",
+                "/encoder/feature_extractor/Constant_17_output_0",
+                "/encoder/feature_extractor/padding/Reshape_1_output_0",
+                "_v_142",
+                "_v_143",
+                "_v_144",
+                "_v_145",
+                "_v_147",
+                "_v_148",
+            ]
+        );
     }
 
     #[test]
