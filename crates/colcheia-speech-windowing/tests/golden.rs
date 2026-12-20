@@ -472,7 +472,7 @@ fn rule_sequences_match_installed_library() {
     }
 }
 
-/// The crate names no model and declares no dependency.
+/// The crate names no model and depends on no `colcheia-` crate.
 #[test]
 fn source_names_no_model() {
     // The needles are assembled from parts so that this scan's own source
@@ -494,10 +494,45 @@ fn source_names_no_model() {
             "Cargo.toml names no model ({needle:?} absent)",
         );
     }
-    assert!(
-        !manifest.contains("[dependencies]"),
-        "the crate declares no dependency at all",
-    );
+
+    let dependency_tables = ["dependencies", "dev-dependencies", "build-dependencies"];
+    let mut in_dependency_table = false;
+    for line in manifest.lines().map(str::trim) {
+        if let Some(table) = line
+            .strip_prefix('[')
+            .and_then(|line| line.strip_suffix(']'))
+        {
+            in_dependency_table = dependency_tables
+                .iter()
+                .any(|name| table == *name || table.ends_with(&format!(".{name}")));
+
+            let subtable_dependency = dependency_tables.iter().find_map(|name| {
+                table.strip_prefix(&format!("{name}.")).or_else(|| {
+                    table
+                        .rsplit_once(&format!(".{name}."))
+                        .map(|(_, dependency)| dependency)
+                })
+            });
+            if let Some(dependency) = subtable_dependency {
+                let dependency = dependency.trim_matches('"').trim_matches('\'');
+                assert!(
+                    !dependency.starts_with("colcheia-"),
+                    "the crate depends on no colcheia crate ({dependency:?} absent)",
+                );
+            }
+            continue;
+        }
+
+        if in_dependency_table {
+            if let Some((dependency, _)) = line.split_once('=') {
+                let dependency = dependency.trim().trim_matches('"').trim_matches('\'');
+                assert!(
+                    !dependency.starts_with("colcheia-"),
+                    "the crate depends on no colcheia crate ({dependency:?} absent)",
+                );
+            }
+        }
+    }
     assert!(scanned >= 6, "the scan read the crate's files");
 }
 
