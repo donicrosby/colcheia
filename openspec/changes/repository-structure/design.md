@@ -333,8 +333,12 @@ move. Each stage is one behavior-preserving step with one concern.
    crate path, never the repo-root form the move retires. A source doc
    comment is a citation like any document's, and neither the spec sweep
    nor the staying documents' re-points reaches one, so the stage's gate
-   proves the re-point with a tree grep: no stale citation form of either
-   path survives outside the frontend crate's own re-pointed citations.
+   proves the re-point with a tree grep matching the two paths' retired
+   forms only — the generator citation with no crate path before its
+   script segment, and the module's pre-move path: a re-pointed citation
+   carrying the frontend crate's full path cannot match them, and a line
+   carrying a retired form fails the gate whether or not it also carries
+   the new path.
    No staying reader
    includes the arrays: the module's own two includes are their only ones,
    and the staying property tests consume them through the module's

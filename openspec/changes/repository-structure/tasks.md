@@ -138,13 +138,15 @@ needs are applied with tooling kept outside the repository.
   Gate: golden frontend cases bitwise-identical; the two arrays land
   byte-identical, a rename and not a rewrite; the server's intake tests
   pass unchanged against the moved machinery; no stale citation of
-  either moving file survives the move (`git grep -n
-  'scripts/make_frontend_constants.py\|crates/colcheia-whisper/src/frontend.rs'
-  -- crates scripts notes README.md openspec/specs | grep -v
-  colcheia-audio-frontend/` prints nothing — a re-pointed citation
-  carries the frontend crate's full path and filters out, a citation in
-  a retired form prints and fails the gate); whole suite; validate;
-  scan.
+  either moving file survives the move (`git grep -nE
+  '(^|[^/])scripts/make_frontend_constants\.py|crates/colcheia-whisper/src/frontend\.rs'
+  -- crates scripts notes README.md openspec/specs` prints nothing —
+  the pattern matches the retired forms only: the generator citation
+  with no crate path before its script segment, and the module's
+  pre-move path. A re-pointed citation carries the frontend crate's
+  full path and cannot match; a line citing a retired form prints and
+  fails the gate whether or not it also carries the new path); whole
+  suite; validate; scan.
 - [ ] 3. Create the shared layers crate. Move the key-value cache with its
   in-place aliasing guard, the direct attention and layernorm kernels into
   `colcheia-layers`; the engine-executor trait's cache association now
