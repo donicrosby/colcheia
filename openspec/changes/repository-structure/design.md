@@ -181,9 +181,10 @@ renaming to `colcheia-engine` during the engine stage, which would add one
 more sweep over the folded model-configuration and audio-serving specs.
 
 This change is the follow-up that the engine-executor design defers: the
-decode-loop lift behind a step seam ("a follow-up, not this change's
-risk"), and the decode loop's one-readback-per-step shape moves with the
-loop. Where its first stage has the server crate implement the trait over
+decode-loop lift behind a step seam — that design's discarded-alternatives
+item reads "A follow-up.", the lift deferred because doing it there would
+edit the files the transcription-endpoint change was editing — and the
+decode loop's one-readback-per-step shape moves with the loop. Where its first stage has the server crate implement the trait over
 the whisper loader and hold the registration, the facade stage moves that
 list to the facade; the trait, the slot and warmup decisions stand
 unchanged. Its cache slot stays the only allocation point; the layers stage
