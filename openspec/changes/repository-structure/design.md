@@ -63,6 +63,7 @@ names the migration stage that moves the module (section 8).
 |---|---|---|
 | `colcheia-whisper/src/bin/conform.rs` (4,804) | `colcheia-whisper-harness/src/bin/conform.rs` | harness |
 | `colcheia-whisper/src/bin/rtf.rs` (3,130) | `colcheia-whisper-harness/src/bin/rtf.rs` | harness |
+| `colcheia-whisper/golden/` with its `PROVENANCE.json`, `scripts/make_golden.py` and the `golden_voice`, `golden_voice_restore`, `voice_text` scripts it chains, `results/conformance.md`, `results/rtf.md` | `colcheia-whisper-harness` — the binaries are the fixtures' only consumer and the records are their runs'; the whisper row's "provenance" is `src/provenance.rs`, which stays, and the remaining scripts and results contents stay with the model crate | harness |
 | `colcheia-audio-server/src/intake.rs`, decode and resample machinery (858 total) | `colcheia-audio-frontend` decode and resample modules | frontend |
 | `colcheia-audio-server/src/intake.rs`, admission guards and limits | stays in the server, calling the frontend with its limits | frontend |
 | `colcheia-whisper/src/frontend.rs` (756) | `colcheia-audio-frontend` features module; whisper maps its preprocessor config to the module's plain-value parameters | frontend |
@@ -221,12 +222,20 @@ move. Each stage is one behavior-preserving step with one concern.
    commands updated — the updated commands differ from the pre-move ones
    only in the crate selector, and the container mounts and environment
    values that cite the binaries by target name survive unchanged, so the
-   specs citing the section by name survive. The stage
+   specs citing the section by name survive. The committed `golden/`
+   fixtures with their `PROVENANCE.json`, the fixture-generating scripts
+   (`make_golden.py` and the `golden_voice`, `golden_voice_restore`,
+   `voice_text` chain it imports) and the records `results/conformance.md`
+   and `results/rtf.md` move with the binaries — the harness is their only
+   consumer; the rest of the crate stays. The stage
    records build time before and after (cold and incremental) in its run's
    evidence — the repository's only build-time datum, not measured before.
-   Sweep: the unowned capabilities citing `src/bin/conform.rs` or
-   `src/bin/rtf.rs` (conformance-harness, whisper-frontend, whisper-encoder,
-   whisper-checkpoint-loader, performance-gate).
+   Sweep: the unowned capabilities citing a moved path — the binary paths,
+   `golden/`, the generating scripts, the two records — named by the
+   stage's own base grep, run first at the base as a positive control (at
+   `ff0fc09`: beam-search, conformance-harness, greedy-decoding,
+   performance-gate, voice-activity-detection, whisper-checkpoint-loader,
+   whisper-decoder, whisper-encoder, whisper-frontend).
 2. **Audio frontend crate.** Decode and resample move out of the server's
    intake; the log-mel frontend moves out of the whisper crate, its config
    arriving as plain values. The server keeps its guards and limits and

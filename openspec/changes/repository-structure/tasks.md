@@ -18,17 +18,30 @@ needs are applied with tooling kept outside the repository.
   update the "Running on the GPU" commands where that section lives,
   keeping the section itself in place — the updated commands differ from
   the pre-move ones only in the crate selector; record cold and incremental
-  build time before and after in the run's evidence. Sweep: MODIFIED blocks for the unowned
-  capabilities whose proof lines cite `src/bin/conform.rs` or
-  `src/bin/rtf.rs` — conformance-harness, whisper-frontend, whisper-encoder,
-  whisper-checkpoint-loader, performance-gate — each block quoted from the
-  main spec as it stands at this stage's base, only the moved paths and
-  command targets changed. Gate: the golden conformance run through the
+  build time before and after in the run's evidence. The committed `golden/` fixtures with
+  their `PROVENANCE.json`, the fixture-generating scripts (`make_golden.py`,
+  `golden_voice.py`, `golden_voice_restore.py`, `voice_text.py`) and the
+  records `results/conformance.md` and `results/rtf.md` move with the
+  binaries; the rest of the whisper crate (`src/`, `tests/`, `tokenizer/`,
+  `frontend/`, `README.md`, `burn.toml`, the remaining `scripts/` and
+  `results/` contents) stays. Sweep: MODIFIED blocks for the unowned
+  capabilities whose proof lines cite a moved path — `src/bin/conform.rs`,
+  `src/bin/rtf.rs`, `golden/`, `scripts/make_golden.py`,
+  `results/conformance.md`, `results/rtf.md` — named by this stage's own
+  base grep, run first at the base as a positive control (at `ff0fc09`:
+  beam-search, conformance-harness, greedy-decoding, performance-gate,
+  voice-activity-detection, whisper-checkpoint-loader, whisper-decoder,
+  whisper-encoder, whisper-frontend); each block quoted from the main spec
+  as it stands at this stage's base, only the moved paths and command
+  targets changed; the capabilities an active change owns stay staged
+  (task 9). Gate: the golden conformance run through the
   moved binary is bitwise-identical; the "Running on the GPU" command diff
   is the crate selector alone, kept in the run's evidence; the
   harness-invocation citations of unowned specs name the new home
-  (`git grep 'src/bin/\(conform\|rtf\).rs' openspec/specs` prints only
-  lines of capabilities still owned by an active change); whole suite;
+  (`git grep
+  'src/bin/\(conform\|rtf\).rs\|golden/\|scripts/make_golden.py\|results/conformance.md\|results/rtf.md'
+  openspec/specs` prints only lines of capabilities still owned by an
+  active change); whole suite;
   validate; scan.
 - [ ] 2. Create the audio frontend crate. Move container decode and
   resample out of the server's intake and the log-mel frontend out of the
