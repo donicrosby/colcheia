@@ -79,7 +79,7 @@ names the migration stage that moves the module (section 8).
 | `colcheia-audio-server/src/device.rs` (186) | thinned to a call by the engine-executor change before these stages; what remains, stays | — |
 | `colcheia-audio-server` config (198), validate (180), encode (156), models (108), main (91) | stay in the server | — |
 | `colcheia-voice-activity` (5,569) | stays; tensor names become constants | vad names |
-| `colcheia-beam-search` (2,190), `colcheia-speech-windowing` (161), `colcheia-test-backends` (96) | stay | — |
+| `colcheia-beam-search` (1,064), `colcheia-speech-windowing` (966), `colcheia-test-backends` (417) | stay | — |
 
 The registration the engine-executor change wires in the server crate moves
 to the facade in the facade stage; the trait and the registry lookup it keys
