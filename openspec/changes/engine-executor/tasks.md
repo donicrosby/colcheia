@@ -55,8 +55,8 @@ the entry gate fails, the task does not run.
       default on; the served greedy path moves onto the executor-owned slot
       and the per-request construction in the three greedy decode entries
       is retired; add the host tests `bind_follows_warm_up`,
-      `warm_up_logs_one_line_per_shape` and
-      `warm_up_flag_defaults_on_and_skips`.
+      `failed_warm_up_refuses_to_serve`, `warm_up_logs_one_line_per_shape`
+      and `warm_up_flag_defaults_on_and_skips`.
   Entry gate: `git show main:crates/colcheia-audio-server/src/lib.rs | grep -q 'pub trait Transcriber'` — the engine seam has landed; the file's existence alone is not the condition, it is already on main without the trait.
   Gate: `cargo test -p colcheia-audio-server` green on the host, including the endpoint host tests; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `grep -n 'KVCache::new' crates/colcheia-whisper/src/decoder/generate.rs` shows no construction left inside the three greedy decode entries (the `beam_decode` and test constructions remain).
 

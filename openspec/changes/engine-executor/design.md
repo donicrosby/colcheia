@@ -190,14 +190,21 @@ not exist yet; it is not a second source of truth beside the delta.
 ### Requirement: The engine is loaded and warmed before serving starts
 
 The server SHALL load the engine and warm every served shape before the
-port binds and before any request is served, SHALL log one structured line
-per warmed shape carrying its duration and no other payload, and SHALL
-offer a configuration field that skips the warm-up for host tests.
+port binds and before any request is served, SHALL exit non-zero before
+the port binds when the checkpoint load is refused or a warm-up fails —
+never hanging and serving no request — SHALL log one structured line per
+warmed shape carrying its duration and no other payload, and SHALL offer a
+configuration field that skips the warm-up for host tests.
 
 #### Scenario: No bind before the warm-up completes
 - **WHEN** the server starts with the warm-up enabled
 - **THEN** the listener binds only after the configuration, the device, the load, the slot allocation and every served shape's warm-up have completed, and no request can arrive before the warm-up is done
 - Proved by: host test `bind_follows_warm_up` in `crates/colcheia-audio-server` (planned; not built)
+
+#### Scenario: A failed warm-up refuses to serve
+- **WHEN** a served shape's warm-up fails at startup, or the checkpoint load is refused
+- **THEN** the process exits non-zero before the port binds, never hangs, serves no request, and one metadata-only log line names the failure
+- Proved by: host test `failed_warm_up_refuses_to_serve` in `crates/colcheia-audio-server` (planned; not built)
 
 #### Scenario: One log line per warmed shape, metadata only
 - **WHEN** the warm-up runs the served shapes at startup
