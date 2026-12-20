@@ -1,0 +1,92 @@
+# Shared engine executor: load before bind, warm before serve
+
+## Why
+
+The served line's startup settles the configuration and the device, then
+binds the port; no engine exists when the listener opens, and the router the
+transcription endpoint change adds is wired around an engine the startup
+never loads or warms. Each decode allocates the full decoder key/value cache
+zero-filled and drops it when the request ends. The framework's compile
+cache is on and global, so a cold-cache process pays every served shape's
+kernel compilation inside the first request that uses it.
+
+A second serving task — a speech-synthesis engine ported to this stack —
+and a second serving surface are planned, and both need the same startup
+machinery: device selection, checkpoint loading, cache allocation and
+warm-up. That machinery is model-independent, so it belongs in a shared
+crate, not in a model crate or in one server's `main`. The structure
+follows the serving-engine startup pattern — an architecture registry,
+load before bind, warm before serve, key/value state allocated once from
+the model's own configuration — adapted where it fits this stack: the load
+shape is adopted, not the paging machinery of a server that juggles many
+models and concurrency levels, because this engine serves one inference at
+a time.
+
+## What Changes
+
+- A new shared crate `colcheia-executor` owns startup device selection
+  (moved from the server without behavior change: probe order, typed
+  absence, never a CPU fallback), checkpoint loading behind an
+  architecture registry, cache-slot ownership and warm-up. It names no
+  model and depends on no model crate.
+- The server crate implements the executor's architecture trait over the
+  Whisper loaders and registers the Whisper architecture; the server's
+  device module becomes a re-export of the executor's factory.
+- The Whisper crate gains a decode trait whose method takes an externally
+  allocated cache slot as a parameter, its setup written once in the
+  implementation, added beside the existing free entries; the existing free
+  functions stay exactly as they are in this change — a later, separate
+  change refactors them — and once the transcription endpoint change has
+  landed the served path calls the trait method on the executor-owned slot.
+- Server startup becomes: configuration, device, load, allocate one cache
+  slot, warm every served shape, `router(engine)`, bind — in that order,
+  with the bind last. Each served shape is run once at startup and logs one
+  structured line with its duration, metadata only. A configuration field
+  skips the warm-up for host tests; the served-models list stays the
+  hard-coded constant.
+- The `model-configuration` capability gains the cache-slot requirement
+  (this change's delta, added now). The `audio-serving` capability gains
+  the startup requirement and the amended device-absence requirement as a
+  delta added by a gated stage, once `audio-serving` exists as a main spec
+  (the transcription endpoint change archived); the intended requirement
+  text is decided in this change's design.
+- A measurement record of startup timing — cold against warm compile
+  cache, first against second request — and README updates for the
+  startup sequence and the crate layout.
+
+No wire behavior changes: no HTTP route, request field or response shape
+moves.
+
+## Non-goals
+
+- No paged attention, no batching, no prefix caching, no CUDA-graph-style
+  capture or replay (banned on the device this repository measures on:
+  capture runs have taken the host down), no memory profiling.
+- No served-models list derived from the loaded engines; the list stays the
+  hard-coded constant and a derived list is a later change.
+- No speech-synthesis engine and no TTS seam; the executor stays
+  task-agnostic and a second task seam lands beside `Transcriber` in a
+  later change.
+- No per-token deltas; lifting the decode loop out of the model crate
+  behind a step seam is a follow-up, not this change.
+- No post-load weight-repack hook until a kernel or a quantization path
+  needs one.
+- No measurement figure in any document; numbers live in the results
+  records.
+
+## Impact
+
+- Capabilities: `model-configuration` (two ADDED requirements, now) and
+  `audio-serving` (one ADDED startup requirement and one MODIFIED
+  device-absence requirement, added by the stage gated on that capability's
+  main spec existing — today it stands only as the transcription endpoint
+  change's delta).
+- Crates: new `colcheia-executor`; `colcheia-audio-server` (device module
+  becomes a re-export, startup wiring, configuration warm-up field);
+  `colcheia-whisper` (a decode trait whose cache-taking method serves the
+  executor-owned slot, added beside the existing free entries, which stay
+  unchanged, and the loaders unchanged). `colcheia-voice-activity` is
+  untouched; its own loader stays its own.
+- Records and docs: the startup measurement joins the results records under
+  `crates/colcheia-whisper/results/`; the READMEs gain the startup sequence
+  and the executor crate in the layout.
