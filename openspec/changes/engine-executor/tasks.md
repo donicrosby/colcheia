@@ -31,17 +31,21 @@ the entry gate fails, the task does not run.
       binaries keep calling the model crate directly.
   Gate: `cargo test -p colcheia-whisper` green on the host with the header and checkpoint-count assertions unchanged; a host test in `crates/colcheia-audio-server` loads the committed fixture checkpoint through the registry and asserts the configure-before-load order; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`.
 
-- [ ] 3. Allocate one cache slot at startup and add the cache-taking decode
-      entries: the Whisper crate gains decode entries taking an externally
-      allocated cache beside the existing greedy entries — the existing
-      entries keep their signatures and callers, and `beam_decode` is
+- [ ] 3. Allocate one cache slot at startup and add the decode trait's
+      cache-taking method: the Whisper crate gains a decode trait whose
+      method takes an externally allocated cache slot as a parameter, its
+      setup — the forced prefix, the request validation and the cache
+      binding — written once in the implementation; the existing free
+      decode functions stay exactly as they are, and `beam_decode` is
       untouched; the executor's engine startup allocates one slot through
-      the trait and resets it between requests (committed length zero,
-      unfilled positions re-filled); add the host tests
+      the architecture trait and resets it between requests (committed
+      length zero, unfilled positions re-filled); add the host tests
       `startup_allocates_the_slot_from_the_checkpoint_config` (server
       crate) and `reset_slot_decodes_identically_to_a_fresh_cache`
-      (Whisper crate), and clear those two proofs' `(planned; not built)`
-      markers in `specs/model-configuration/spec.md` in this commit.
+      (Whisper crate — the trait method on a reset slot bitwise-equal to
+      the same decode on a fresh cache), and clear the `(planned; not
+      built)` markers of the proofs this task builds in
+      `specs/model-configuration/spec.md` in this commit.
   Gate: `cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the existing `cache_controls_hold_at_a_beam_batch_on_the_host_backend`; a device session under the measurement protocol (the invocation the crate README's GPU section documents) records the `CacheStart`→`CacheReady` gap of a second decode on the slot against a fresh allocation, in the timing record under `crates/colcheia-whisper/results/` — measured, never backfilled; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/model-configuration/spec.md` prints nothing.
 
 ## Stage 2 — gated on the transcription endpoint change's landing
@@ -52,13 +56,14 @@ the entry gate fails, the task does not run.
       decoder step, the front-end — with one structured log line per shape
       carrying its duration and metadata only, `router(engine)`, bind, in
       that order with the bind last; `Config` gains the warm-up skip field,
-      default on; the served greedy path moves onto the executor-owned slot
-      and the per-request construction in the three greedy decode entries
-      is retired; add the host tests `bind_follows_warm_up`,
+      default on; the served greedy path calls the decode trait's
+      cache-taking method on the executor-owned slot — the existing free
+      functions stay exactly as they are, their refactor a later, separate
+      change; add the host tests `bind_follows_warm_up`,
       `failed_warm_up_refuses_to_serve`, `warm_up_logs_one_line_per_shape`
       and `warm_up_flag_defaults_on_and_skips`.
   Entry gate: `git show main:crates/colcheia-audio-server/src/lib.rs | grep -q 'pub trait Transcriber'` — the engine seam has landed; the file's existence alone is not the condition, it is already on main without the trait.
-  Gate: `cargo test -p colcheia-audio-server` green on the host, including the endpoint host tests; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `grep -n 'KVCache::new' crates/colcheia-whisper/src/decoder/generate.rs` shows no construction left inside the three greedy decode entries (the `beam_decode` and test constructions remain).
+  Gate: `cargo test -p colcheia-audio-server` green on the host, including the endpoint host tests; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; the free decode functions stay exactly as they are — this task's diff in `crates/colcheia-whisper/src/decoder/generate.rs` is empty.
 
 - [ ] 5. Add this change's `audio-serving` delta: write
       `openspec/changes/engine-executor/specs/audio-serving/spec.md` from

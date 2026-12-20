@@ -32,11 +32,12 @@ a time.
 - The server crate implements the executor's architecture trait over the
   Whisper loaders and registers the Whisper architecture; the server's
   device module becomes a re-export of the executor's factory.
-- The Whisper crate gains decode entries taking an externally allocated
-  cache, added beside the existing entries; the existing entries and their
-  callers keep their shape until the transcription endpoint change has
-  landed, after which the served path moves onto the executor-owned slot
-  and the per-request construction in the greedy entries is retired.
+- The Whisper crate gains a decode trait whose method takes an externally
+  allocated cache slot as a parameter, its setup written once in the
+  implementation, added beside the existing free entries; the existing free
+  functions stay exactly as they are in this change — a later, separate
+  change refactors them — and once the transcription endpoint change has
+  landed the served path calls the trait method on the executor-owned slot.
 - Server startup becomes: configuration, device, load, allocate one cache
   slot, warm every served shape, `router(engine)`, bind — in that order,
   with the bind last. Each served shape is run once at startup and logs one
@@ -75,16 +76,17 @@ moves.
 
 ## Impact
 
-- Capabilities: `model-configuration` (one ADDED requirement, now) and
+- Capabilities: `model-configuration` (two ADDED requirements, now) and
   `audio-serving` (one ADDED startup requirement and one MODIFIED
   device-absence requirement, added by the stage gated on that capability's
   main spec existing — today it stands only as the transcription endpoint
   change's delta).
 - Crates: new `colcheia-executor`; `colcheia-audio-server` (device module
   becomes a re-export, startup wiring, configuration warm-up field);
-  `colcheia-whisper` (cache-taking decode entries beside the existing ones;
-  the loaders are unchanged). `colcheia-voice-activity` is untouched; its
-  own loader stays its own.
+  `colcheia-whisper` (a decode trait whose cache-taking method serves the
+  executor-owned slot, added beside the existing free entries, which stay
+  unchanged, and the loaders unchanged). `colcheia-voice-activity` is
+  untouched; its own loader stays its own.
 - Records and docs: the startup measurement joins the results records under
   `crates/colcheia-whisper/results/`; the READMEs gain the startup sequence
   and the executor crate in the layout.

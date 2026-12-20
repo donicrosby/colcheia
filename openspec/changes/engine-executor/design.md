@@ -139,15 +139,23 @@ entries in the lock).
   beside `Transcriber` in a later change rather than this change
   generalizing the seam against a hypothetical engine: two concrete seams
   design the abstraction, one guess does not.
-- **Cache-taking entries land beside the existing ones.** The Whisper decode
-  entries taking an externally allocated cache are added beside the
-  existing greedy entries, which keep their exact signatures and callers
-  until the transcription endpoint change has landed; then the served path
-  moves onto the executor-owned slot and the per-request construction in
-  the three greedy entries is retired. Adding beside, not replacing, keeps
-  this work's files disjoint from the endpoint change's while both are in
-  flight. `beam_decode` keeps its own construction: it is not the served
-  path, and its beam-width cache is not the slot's shape.
+- **The cache-taking decode entry is a method on a decode trait.** The one
+  decode entry point this change adds — the entry that takes a cache slot —
+  is a method on a decode trait in the model crate, not another
+  `greedy_*_with_*` free function beside the existing ones: its
+  implementation writes the decode setup once and shares it — the forced
+  prefix, the request validation and the cache binding that every greedy
+  entry repeats today (Facts, `generate.rs` lines 62, 133 and 278) — and
+  takes the slot as a parameter instead of constructing a cache inside the
+  call. The existing free functions stay exactly as they are in this
+  change, signatures, bodies and callers untouched; a later, separate
+  change refactors them onto the trait. When the transcription endpoint
+  change has landed, the served path calls the trait method on the
+  executor-owned slot; until then the free entries serve. Adding the trait
+  beside the entries, not editing them, keeps this work's files disjoint
+  from the endpoint change's while both are in flight. `beam_decode` keeps
+  its own construction: it is not the served path, and its beam-width cache
+  is not the slot's shape.
 - **Device selection moves verbatim.** The device factory moves to the
   executor as it stands — the same probe order, the same typed absence, the
   same two host tests; the server's `device.rs` becomes a re-export. The
@@ -159,12 +167,12 @@ entries in the lock).
   transcription endpoint change is editing: the executor crate with the
   device factory moved in, loading behind the executor with the Whisper
   architecture registered, and one cache slot allocated at startup with the
-  cache-taking decode entries added beside the existing ones. The second
-  stage is gated on that change's landing: the startup wiring and warm-up
-  in the server's `main`, this change's `audio-serving` delta, the startup
-  measurement record and the README updates. Two active changes never edit
-  one capability's spec, and staging keeps their files disjoint until the
-  first has landed.
+  decode trait's cache-taking method added beside the existing entries.
+  The second stage is gated on that change's landing: the startup wiring
+  and warm-up in the server's `main`, this change's `audio-serving` delta,
+  the startup measurement record and the README updates. Two active
+  changes never edit one capability's spec, and staging keeps their files
+  disjoint until the first has landed.
 
 ## Intended `audio-serving` requirement text
 
