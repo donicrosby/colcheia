@@ -33,7 +33,9 @@ crate MUST NOT depend on a model crate.
 #### Scenario: A shared crate names no model
 
 - **WHEN** the sources of a shared crate are searched, case-insensitively,
-  for the name of a model the workspace ships
+  for the identifiers of the model crates the workspace ships
+  (`colcheia-whisper`, `colcheia-voice-activity` today) and the architecture
+  names their checkpoints use
 - **THEN** the search prints nothing (planned; not built)
 
 #### Scenario: The stages of the engine have named homes
