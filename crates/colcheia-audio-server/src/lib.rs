@@ -56,10 +56,15 @@ pub fn router(engine: Arc<dyn Transcriber>) -> Router {
     Router::new()
         .route("/v1/audio/transcriptions", post(transcribe))
         .route("/v1/models", get(models::list_models))
+        .fallback(unknown_path)
         .layer(DefaultBodyLimit::max(
             IntakeLimits::DEFAULT_MAX_BODY_BYTES + 8192,
         ))
         .with_state(state)
+}
+
+async fn unknown_path(uri: axum::http::Uri) -> ApiError {
+    ApiError::invalid_url(uri.path())
 }
 
 async fn transcribe(
@@ -71,8 +76,7 @@ async fn transcribe(
     // is answered with the envelope's body-cap error.
     let multipart = multipart
         .map_err(|_| ApiError::invalid_request("file", "Expected multipart/form-data."))?;
-    let (audio, fields, _permit) =
-        intake::intake(multipart, &state.admission, &state.limits).await?;
+    let (audio, fields, _) = intake::intake(multipart, &state.admission, &state.limits).await?;
     let options = validate::validate_request(&fields)?;
     let engine = Arc::clone(&state.engine);
     let engine_options = options.clone();

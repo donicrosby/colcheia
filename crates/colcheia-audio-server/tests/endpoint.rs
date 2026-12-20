@@ -256,11 +256,14 @@ async fn unknown_path_is_404() {
         )
         .await
         .expect("the router responds");
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let body = to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("the response body is readable");
-    assert!(body.is_empty(), "the router's 404 response has no body");
+    assert_error_envelope(
+        response,
+        StatusCode::NOT_FOUND,
+        "invalid_request_error",
+        None,
+        None,
+    )
+    .await;
 }
 
 #[tokio::test]
