@@ -1,0 +1,96 @@
+# Tasks — repository-structure
+
+Stages land in order, one behavior-preserving step each, and none starts
+before the engine-executor change has landed. Every stage's gate: the golden
+conformance harness bitwise-identical on the committed fixtures through the
+moved paths; the whole host suite; the device suite for the crates touched,
+in the dedicated test images, runtime selected by environment variable;
+`scripts/openspec-validate.sh`; the publication scan over the branch range;
+and the stage's citation sweep committed with the move. Proof lines marked
+`(planned; not built)` are cleared by the stage that builds them, in its own
+commit. No task adds or edits a script; the mechanical rewrites a stage
+needs are applied with tooling kept outside the repository.
+
+- [ ] 1. Move the harness binaries out of the model crate. Create
+  `colcheia-whisper-harness` with the `conform` and `rtf` binaries moved
+  verbatim; flags, subcommands and output formats unchanged; update the
+  "Running on the GPU" commands where that section lives, keeping the
+  section itself in place; record cold and incremental build time before
+  and after in the run's evidence. Sweep: MODIFIED blocks for the unowned
+  capabilities whose proof lines cite `src/bin/conform.rs` or
+  `src/bin/rtf.rs` — conformance-harness, whisper-frontend, whisper-encoder,
+  whisper-checkpoint-loader, performance-gate — each block quoted from the
+  main spec as it stands at this stage's base, only the moved paths and
+  command targets changed. Gate: the golden conformance run through the
+  moved binary is bitwise-identical; the harness-invocation citations of
+  unowned specs name the new home (`git grep 'src/bin/\(conform\|rtf\).rs'
+  openspec/specs` prints only lines of capabilities still owned by an
+  active change); whole suite; validate; scan.
+- [ ] 2. Create the audio frontend crate. Move container decode and
+  resample out of the server's intake and the log-mel frontend out of the
+  whisper crate into `colcheia-audio-frontend`, its feature parameters
+  plain values; the server keeps its guards and limits and calls the
+  frontend; the server's wire field names and environment names become
+  constants (error codes excluded — they ride the error-handling change).
+  Sweep: whisper-frontend blocks citing the frontend's old home. Gate:
+  golden frontend cases bitwise-identical; the server's intake tests pass
+  unchanged against the moved machinery; whole suite; validate; scan.
+- [ ] 3. Create the shared layers crate. Move the key-value cache with its
+  in-place aliasing guard, the direct attention and layernorm kernels into
+  `colcheia-layers`; the engine-executor trait's cache association now
+  names the layers type. Sweep: whisper-decoder blocks citing the cache's
+  old home. Gate: the decoder-cache identity mode bitwise-identical on the
+  device run; whole suite; the workspace-edge read shows layers naming no
+  model; validate; scan.
+- [ ] 4. Move the decode loop and the long-form stages into the engine.
+  The loop machinery and the generic pipeline stages (windows, encode,
+  decode, segments, timing instrumentation) become modules of the executor
+  crate over the scorer, transcriber and speech-activity seams; the whisper
+  crate keeps model policy, pieces loading and glue; no literal name
+  crosses a seam. Sweep: greedy-decoding and whisper-decoder blocks citing
+  the decode loop's old home. Gate: golden per-layer and end-to-end runs
+  bitwise-identical; the long-form host tests pass from their new home;
+  whole suite; the edge read shows the engine naming no model; validate;
+  scan.
+- [ ] 5. Create the facade crate with the registry. `colcheia` holds the
+  explicit architecture-name → factory list, citing each model crate's
+  name constant; the registration the engine-executor change wired in the
+  server moves here; the server depends on the facade and drops its model
+  crate dependency; fail-closed lookup tests land. Sweep: no unowned
+  citation remains from the earlier moves; the staged lines about the
+  registration home wait on the engine-executor archive (the staged-sweep
+  task below). Gate: registered and unknown-architecture host tests pass;
+  whole suite; the edge read shows the server listing no model crate;
+  validate; scan.
+- [ ] 6. Apply the names policy in the harness crate. Flags, subcommands
+  and result keys become constants and enums; the accepted surface is
+  asserted unchanged against the pre-move help output, kept in the run's
+  evidence. Gate: the help-output diff is empty; the golden run is
+  bitwise-identical; whole suite; validate; scan.
+- [ ] 7. Apply the names policy in the voice-activity crate. The
+  tensor-name mapping literals become constants; the loader's host tests
+  pin the values. Gate: the loader host tests pass; whole suite; validate;
+  scan.
+- [ ] 8. Apply the names policy in the whisper crate's remainder.
+  Special-token and decode-path literals become constants, read against
+  the offender table in the design. Gate: the golden run is
+  bitwise-identical; whole suite; validate; scan.
+- [ ] 9. Run the staged sweeps for capabilities an active change owns, each
+  when its two gates hold — the owning change archived and the move that
+  makes its citations false landed: `model-configuration` after the
+  engine-executor archive (cache home, registration home, harness
+  citations); `rtf-measurement` after the bench-harness archive (its delta
+  replaces the whole spec, so the blocks are quoted from the folded spec as
+  it stands then); `audio-serving` and `long-form-transcription` after the
+  transcription-endpoint archive (pipeline homes, and intake text if it
+  names the decode home). Gate per sweep: the pinned validate of this
+  change `--strict` with no `would refuse` line in the output; every
+  rewritten citation names a path that exists at HEAD.
+- [ ] 10. Close out. Rehearse the archive on a scratch export of `main`:
+  fold this change with the pinned CLI, sweep the folded store for
+  `planned; not built` (scoped to spec files) and print nothing, read
+  every proof line the fold carries for a path that exists at HEAD. Then
+  run `scripts/openspec-validate.sh` and the commit-time checks
+  (`uvx --from pre-commit pre-commit run --all-files`) at the final tip,
+  and archive this change with the pinned CLI. Gate: the rehearsal output,
+  `openspec: OK`, the checks passed, and the CLI's own archived line.
