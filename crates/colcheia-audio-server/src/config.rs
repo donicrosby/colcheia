@@ -12,6 +12,9 @@ use std::path::PathBuf;
 /// The environment variable naming the checkpoint directory the engine loads.
 pub const CHECKPOINT_VAR: &str = "WHISPER_CHECKPOINT";
 
+/// The environment variable naming the detector weights file.
+pub const DETECTOR_WEIGHTS_VAR: &str = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
+
 /// The environment variable overriding the bind address.
 pub const BIND_VAR: &str = "COLCHEIA_BIND";
 
@@ -26,6 +29,8 @@ pub const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALH
 pub struct Config {
     /// The directory holding the checkpoint's files.
     pub checkpoint: PathBuf,
+    /// The file holding the detector weights.
+    pub detector_weights: PathBuf,
     /// The address the listener binds.
     pub bind: SocketAddr,
     /// The bearer token every request must carry, when one is configured.
@@ -37,6 +42,7 @@ impl fmt::Debug for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Config")
             .field("checkpoint", &self.checkpoint)
+            .field("detector_weights", &self.detector_weights)
             .field("bind", &self.bind)
             .field("api_token_configured", &self.api_token.is_some())
             .finish()
@@ -49,6 +55,7 @@ impl Config {
     /// # Errors
     ///
     /// [`ConfigError::MissingCheckpoint`] when [`CHECKPOINT_VAR`] is unset,
+    /// [`ConfigError::MissingDetectorWeights`] when [`DETECTOR_WEIGHTS_VAR`] is unset,
     /// [`ConfigError::InvalidBind`] when [`BIND_VAR`] is set and is not an
     /// `address:port` pair, and
     /// [`ConfigError::ExposureWithoutAuthentication`] when the bind leaves
@@ -56,6 +63,7 @@ impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::from_values(
             std::env::var_os(CHECKPOINT_VAR).map(PathBuf::from),
+            std::env::var_os(DETECTOR_WEIGHTS_VAR).map(PathBuf::from),
             std::env::var_os(BIND_VAR),
             std::env::var_os(TOKEN_VAR),
         )
@@ -68,10 +76,12 @@ impl Config {
     /// The same as [`Config::from_env`].
     pub fn from_values(
         checkpoint: Option<PathBuf>,
+        detector_weights: Option<PathBuf>,
         bind: Option<OsString>,
         token: Option<OsString>,
     ) -> Result<Self, ConfigError> {
         let checkpoint = checkpoint.ok_or(ConfigError::MissingCheckpoint)?;
+        let detector_weights = detector_weights.ok_or(ConfigError::MissingDetectorWeights)?;
 
         let bind = match bind {
             Some(value) => value
@@ -93,6 +103,7 @@ impl Config {
 
         Ok(Self {
             checkpoint,
+            detector_weights,
             bind,
             api_token,
         })
@@ -104,6 +115,8 @@ impl Config {
 pub enum ConfigError {
     /// The checkpoint directory was not named.
     MissingCheckpoint,
+    /// The detector weights file was not named.
+    MissingDetectorWeights,
     /// The bind value is not an `address:port` pair.
     InvalidBind {
         /// The rejected value.
@@ -122,6 +135,10 @@ impl fmt::Display for ConfigError {
             ConfigError::MissingCheckpoint => write!(
                 f,
                 "{CHECKPOINT_VAR} is not set: name the directory holding the checkpoint"
+            ),
+            ConfigError::MissingDetectorWeights => write!(
+                f,
+                "{DETECTOR_WEIGHTS_VAR} is not set: name the detector weights file"
             ),
             ConfigError::InvalidBind { value } => write!(
                 f,
@@ -147,9 +164,11 @@ mod tests {
     fn config_defaults_are_loopback() {
         // Arrange
         let checkpoint = Some(PathBuf::from(CHECKPOINT));
+        let detector_weights = Some(PathBuf::from("/models/voice-activity.safetensors"));
 
         // Act
-        let config = Config::from_values(checkpoint, None, None).expect("the defaults are valid");
+        let config = Config::from_values(checkpoint, detector_weights, None, None)
+            .expect("the defaults are valid");
 
         // Assert
         assert_eq!(config.bind, SocketAddr::from(([127, 0, 0, 1], 8000)));
@@ -157,13 +176,26 @@ mod tests {
     }
 
     #[test]
+    fn config_requires_detector_weights() {
+        let error = Config::from_values(Some(PathBuf::from(CHECKPOINT)), None, None, None)
+            .expect_err("the detector weights file is required");
+
+        assert_eq!(error, ConfigError::MissingDetectorWeights);
+        assert_eq!(
+            error.to_string(),
+            "VOICE_ACTIVITY_BASELINE_WEIGHTS is not set: name the detector weights file"
+        );
+    }
+
+    #[test]
     fn non_loopback_without_token_refuses_startup() {
         // Arrange
+        let weights = || Some(PathBuf::from("/models/voice-activity.safetensors"));
         let checkpoint = || Some(PathBuf::from(CHECKPOINT));
         let exposed = OsString::from("0.0.0.0:8000");
 
         // Act
-        let error = Config::from_values(checkpoint(), Some(exposed.clone()), None)
+        let error = Config::from_values(checkpoint(), weights(), Some(exposed.clone()), None)
             .expect_err("an exposed bind without a token is refused");
 
         // Assert
@@ -180,6 +212,7 @@ mod tests {
         assert_eq!(
             Config::from_values(
                 checkpoint(),
+                weights(),
                 Some(OsString::from("0.0.0.0:8000")),
                 Some(OsString::new())
             )
@@ -188,11 +221,14 @@ mod tests {
                 bind: SocketAddr::from(([0, 0, 0, 0], 8000)),
             }
         );
-        assert!(
-            Config::from_values(checkpoint(), Some(exposed), Some(OsString::from("token")))
-                .expect("a token admits the same bind")
-                .api_token
-                .is_some()
-        );
+        assert!(Config::from_values(
+            checkpoint(),
+            weights(),
+            Some(exposed),
+            Some(OsString::from("token"))
+        )
+        .expect("a token admits the same bind")
+        .api_token
+        .is_some());
     }
 }

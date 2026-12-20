@@ -8,17 +8,20 @@
 //! The served line has been measured on the ROCm runtime only; the CUDA
 //! runtime and the portable CPU runtime are not measured for this server.
 
-mod config;
-mod device;
-mod encode;
-
+#[cfg(feature = "real-engine")]
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
+#[cfg(not(feature = "real-engine"))]
 use axum::Router;
-use burn::tensor::{Device, DeviceError};
+#[cfg(feature = "real-engine")]
+use burn::tensor::Device;
+#[cfg(feature = "real-engine")]
+use burn::tensor::DeviceError;
 use colcheia_audio_server::config::{Config, ConfigError};
+#[cfg(feature = "real-engine")]
 use colcheia_audio_server::device::{first_present_device, DeviceAbsence};
+#[cfg(feature = "real-engine")]
 use colcheia_whisper::device_configured_for_checkpoint;
 use tokio::net::TcpListener;
 
@@ -34,47 +37,71 @@ async fn main() -> ExitCode {
 }
 
 /// Settle the startup configuration and the device, then listen.
+#[cfg(feature = "real-engine")]
 async fn run() -> Result<(), StartupError> {
     let config = Config::from_env().map_err(StartupError::Config)?;
     let device = first_present_device().map_err(StartupError::Device)?;
     let device = device_configured_for_checkpoint(&device).map_err(StartupError::DeviceSettings)?;
-    serve(config.bind, device)
+    let transcriber =
+        colcheia_audio_server::transcriber::LongFormTranscriber::load(&device, &config)
+            .map_err(|error| StartupError::Engine(error.to_string()))?;
+    serve(config.bind, device, std::sync::Arc::new(transcriber))
+        .await
+        .map_err(StartupError::Listener)
+}
+
+/// Keep the listener available without loading the inference engine.
+#[cfg(not(feature = "real-engine"))]
+async fn run() -> Result<(), StartupError> {
+    let config = Config::from_env().map_err(StartupError::Config)?;
+    let listener = TcpListener::bind(config.bind)
+        .await
+        .map_err(StartupError::Listener)?;
+    eprintln!("colcheia-audio-server listening on {}", config.bind);
+    axum::serve(listener, Router::new())
         .await
         .map_err(StartupError::Listener)
 }
 
 /// Serve the router on `bind`, holding `device` for the life of the process.
-async fn serve(bind: SocketAddr, device: Device) -> std::io::Result<()> {
+#[cfg(feature = "real-engine")]
+async fn serve(
+    bind: SocketAddr,
+    device: Device,
+    transcriber: std::sync::Arc<dyn colcheia_audio_server::Transcriber>,
+) -> std::io::Result<()> {
     let listener = TcpListener::bind(bind).await?;
     eprintln!("colcheia-audio-server listening on {bind} on {device:?}");
-    axum::serve(listener, Router::new()).await
+    axum::serve(listener, colcheia_audio_server::router(transcriber)).await
 }
 
 /// Why startup was refused.
 #[derive(Debug)]
 enum StartupError {
-    /// The configuration was refused.
     Config(ConfigError),
-    /// No accelerator device is present.
+    #[cfg(feature = "real-engine")]
     Device(DeviceAbsence),
-    /// The device could not be configured for the checkpoint.
+    #[cfg(feature = "real-engine")]
     DeviceSettings(DeviceError),
-    /// The listener could not bind or serve.
+    #[cfg(feature = "real-engine")]
+    Engine(String),
     Listener(std::io::Error),
 }
 
 impl std::fmt::Display for StartupError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StartupError::Config(error) => write!(f, "{error}"),
-            StartupError::Device(error) => write!(f, "{error}"),
-            StartupError::DeviceSettings(error) => {
-                write!(
-                    f,
-                    "the device could not be configured for the checkpoint: {error}"
-                )
-            }
-            StartupError::Listener(error) => write!(f, "the listener could not serve: {error}"),
+            Self::Config(error) => write!(f, "{error}"),
+            #[cfg(feature = "real-engine")]
+            Self::Device(error) => write!(f, "{error}"),
+            #[cfg(feature = "real-engine")]
+            Self::DeviceSettings(error) => write!(
+                f,
+                "the device could not be configured for the checkpoint: {error}"
+            ),
+            #[cfg(feature = "real-engine")]
+            Self::Engine(error) => write!(f, "the engine could not be loaded: {error}"),
+            Self::Listener(error) => write!(f, "the listener could not serve: {error}"),
         }
     }
 }
@@ -82,10 +109,14 @@ impl std::fmt::Display for StartupError {
 impl std::error::Error for StartupError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            StartupError::Config(error) => Some(error),
-            StartupError::Device(error) => Some(error),
-            StartupError::DeviceSettings(error) => Some(error),
-            StartupError::Listener(error) => Some(error),
+            Self::Config(error) => Some(error),
+            #[cfg(feature = "real-engine")]
+            Self::Device(error) => Some(error),
+            #[cfg(feature = "real-engine")]
+            Self::DeviceSettings(error) => Some(error),
+            #[cfg(feature = "real-engine")]
+            Self::Engine(_) => None,
+            Self::Listener(error) => Some(error),
         }
     }
 }
