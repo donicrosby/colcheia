@@ -42,7 +42,17 @@ needs are applied with tooling kept outside the repository.
   resolve against the sibling harness crate's `golden/`, as the crate's tests
   already read their siblings' golden directories; the README's citations of
   moved fixtures, scripts and records are re-pointed beside the invocation's
-  crate-selector change; the crate ignore rules serving the moved directories
+  crate-selector change; the staying documents' citations of moved files
+  are re-pointed in the same move commit — the byte-copy provenance lines
+  of the server fixtures README
+  (`crates/colcheia-audio-server/tests/fixtures/README.md`) cite the
+  voice fixtures under `crates/colcheia-whisper-harness/golden/`, the
+  root `README.md` records line cites the run records under
+  `crates/colcheia-whisper-harness/results/`, and every record citation
+  in `notes/roadmap-replan.md` and `notes/m1-results.md` cites the
+  harness crate's `results/` records, their citations of the model crate
+  itself and of the staying `results/` contents untouched; the crate
+  ignore rules serving the moved directories
   (the raw-output exclusion, the committed voice audio's exceptions) move to
   the harness crate's ignore file; `import_helpers.py` and `__init__.py` are
   committed in both crates' `scripts/tests/` directories, each test loading
@@ -53,11 +63,15 @@ needs are applied with tooling kept outside the repository.
   tests and their directory (`test_golden_voice.py`,
   `test_decode_identity.py`, `scripts/tests/`), the capture samples
   (`candidate_*.json`, `baseline_ready_*.json`, `coverage_vectors.json`),
-  `results/conformance.md`, `results/rtf.md` — named by this stage's own
-  base grep, run first at the base as a positive control (at `ff0fc09`:
-  beam-search, conformance-harness, greedy-decoding, performance-gate,
-  voice-activity-detection, whisper-checkpoint-loader, whisper-decoder,
-  whisper-encoder, whisper-frontend); each block quoted from the main spec
+  `results/conformance.md`, `results/rtf.md` and the bare
+  `crates/colcheia-whisper/results/` directory form — named by this
+  stage's own base grep, run first at the base as a positive control (at
+  `ff0fc09`: beam-search, conformance-harness, greedy-decoding,
+  model-configuration, performance-gate, voice-activity-detection,
+  whisper-checkpoint-loader, whisper-decoder, whisper-encoder,
+  whisper-frontend, and every stale line of the staying documents: the
+  server fixtures README, the root `README.md`, `notes/roadmap-replan.md`,
+  `notes/m1-results.md`); each block quoted from the main spec
   as it stands at this stage's base, only the moved paths and command
   targets changed, and a rewritten citation names the file's full path
   under its new crate so the gate tells it from a stale one; the
@@ -65,12 +79,16 @@ needs are applied with tooling kept outside the repository.
   (task 9). Gate: the golden conformance run through the
   moved binary is bitwise-identical; the "Running on the GPU" command diff
   is the crate selector alone, kept in the run's evidence; the citations
-  of moved files in unowned specs name the new home in full (`git grep
-  'src/bin/\(conform\|rtf\).rs\|golden/\|make_golden.py\|golden_voice.py\|golden_voice_restore.py\|voice_text.py\|test_golden_voice.py\|test_decode_identity.py\|scripts/tests/\|candidate_[a-z_]*.json\|baseline_ready_[a-z_]*.json\|coverage_vectors.json\|results/conformance.md\|results/rtf.md'
-  openspec/specs | grep -v colcheia-whisper-harness/` prints only lines of
-  capabilities still owned by an active change — a rewritten citation
-  carries the harness crate's full path and filters out; a stale citation
-  of an old path prints and fails the gate); whole suite;
+  of moved files in unowned specs and in the staying documents name the
+  new home in full (`git grep
+  'src/bin/\(conform\|rtf\).rs\|golden/\|make_golden.py\|golden_voice.py\|golden_voice_restore.py\|voice_text.py\|test_golden_voice.py\|test_decode_identity.py\|scripts/tests/\|candidate_[a-z_]*.json\|baseline_ready_[a-z_]*.json\|coverage_vectors.json\|results/conformance.md\|results/rtf.md\|crates/colcheia-whisper/results/'
+  openspec/specs crates/colcheia-audio-server/tests/fixtures/README.md
+  notes/roadmap-replan.md notes/m1-results.md README.md | grep -v
+  colcheia-whisper-harness/` prints only lines of capabilities still
+  owned by an active change — a rewritten citation carries the harness
+  crate's full path and filters out, the re-pointed documents' citations
+  among them; a stale citation of an old path, in a spec or a staying
+  document, prints and fails the gate); whole suite;
   validate; scan.
 - [ ] 2. Create the audio frontend crate. Move container decode and
   resample out of the server's intake and the log-mel frontend out of the

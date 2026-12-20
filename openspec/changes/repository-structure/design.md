@@ -244,16 +244,30 @@ move. Each stage is one behavior-preserving step with one concern.
    as the crate's tests already read their siblings' golden directories,
    and the generator's default output, the README's citations and the
    ignore rules serving the moved directories follow the files they
-   name. The stage
+   name. Staying documents beyond the crate's own README cite the moved
+   files too, and their citations follow in the same move commit: the
+   byte-copy provenance of the server fixtures README
+   (`crates/colcheia-audio-server/tests/fixtures/README.md`) names the
+   voice fixtures under the harness crate's `golden/`, the root
+   `README.md`'s records line names the run records under the harness
+   crate's `results/`, and every record citation in
+   `notes/roadmap-replan.md` and `notes/m1-results.md` names the
+   conformance and RTF records under the harness crate's `results/`;
+   their citations of the model crate itself and of the staying
+   `results/` contents stay. The stage
    records build time before and after (cold and incremental) in its run's
    evidence — the repository's only build-time datum, not measured before.
    Sweep: the unowned capabilities citing a moved path — the binary paths,
    `golden/`, the generating scripts, the capture samples and their two
-   moved tests, the two records — named by the
+   moved tests, the two records in full-path and bare-directory citation
+   form alike — and the staying documents citing moved paths (the server
+   fixtures README, the root `README.md`, `notes/roadmap-replan.md`,
+   `notes/m1-results.md`), named by the
    stage's own base grep, run first at the base as a positive control (at
    `ff0fc09`: beam-search, conformance-harness, greedy-decoding,
-   performance-gate, voice-activity-detection, whisper-checkpoint-loader,
-   whisper-decoder, whisper-encoder, whisper-frontend).
+   model-configuration, performance-gate, voice-activity-detection,
+   whisper-checkpoint-loader, whisper-decoder, whisper-encoder,
+   whisper-frontend, and every stale line of those documents).
 2. **Audio frontend crate.** Decode and resample move out of the server's
    intake; the log-mel frontend moves out of the whisper crate, its config
    arriving as plain values. The module's two committed arrays — the Hann
