@@ -224,10 +224,12 @@ move. Each stage is one behavior-preserving step with one concern.
    values that cite the binaries by target name survive unchanged, so the
    specs citing the section by name survive. The committed `golden/`
    fixtures with their `PROVENANCE.json`, the fixture-generating scripts
-   (`make_golden.py` and the `golden_voice`, `golden_voice_restore`,
-   `voice_text` chain it imports) and the records `results/conformance.md`
-   and `results/rtf.md` move with the binaries — the harness is their only
-   consumer; the rest of the crate stays. The stage
+   (`make_golden.py`, the `golden_voice` and `voice_text` chain it
+   imports, and the standalone restore step `golden_voice_restore.py`,
+   whose window outputs the voice path consumes) and the records
+   `results/conformance.md` and `results/rtf.md` move with the
+   binaries — the harness is their only consumer; the rest of the crate
+   stays. The stage
    records build time before and after (cold and incremental) in its run's
    evidence — the repository's only build-time datum, not measured before.
    Sweep: the unowned capabilities citing a moved path — the binary paths,
