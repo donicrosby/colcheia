@@ -28,10 +28,10 @@ Correction to the first cut of the direction chain ("model file ← engine"):
 the edge between the engine and a model crate points the other way. The
 model crate implements the engine's trait, so it depends on the engine; an
 engine that depended on model files would name models, which the rule file
-forbids and which the engine-executor design already rejected (VERIFIED,
-read in that change's design before its landing: its trait decision and its
-discarded "registry inside the executor crate"). Everything else in the
-chain holds.
+forbids and which the engine-executor design's trait decision already settles
+(VERIFIED, read in that change's design before its landing: the model crate
+implements the engine's trait, so the dependency edge points from the model to
+the engine). Everything else in the chain holds.
 
 ## 2. The mapping table
 
