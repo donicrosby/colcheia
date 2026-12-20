@@ -13,19 +13,23 @@ needs are applied with tooling kept outside the repository.
 
 - [ ] 1. Move the harness binaries out of the model crate. Create
   `colcheia-whisper-harness` with the `conform` and `rtf` binaries moved
-  verbatim; flags, subcommands and output formats unchanged; update the
-  "Running on the GPU" commands where that section lives, keeping the
-  section itself in place; record cold and incremental build time before
-  and after in the run's evidence. Sweep: MODIFIED blocks for the unowned
+  verbatim, their `[[bin]]` target names `whisper-conform` and
+  `whisper-rtf` preserved; flags, subcommands and output formats unchanged;
+  update the "Running on the GPU" commands where that section lives,
+  keeping the section itself in place — the updated commands differ from
+  the pre-move ones only in the crate selector; record cold and incremental
+  build time before and after in the run's evidence. Sweep: MODIFIED blocks for the unowned
   capabilities whose proof lines cite `src/bin/conform.rs` or
   `src/bin/rtf.rs` — conformance-harness, whisper-frontend, whisper-encoder,
   whisper-checkpoint-loader, performance-gate — each block quoted from the
   main spec as it stands at this stage's base, only the moved paths and
   command targets changed. Gate: the golden conformance run through the
-  moved binary is bitwise-identical; the harness-invocation citations of
-  unowned specs name the new home (`git grep 'src/bin/\(conform\|rtf\).rs'
-  openspec/specs` prints only lines of capabilities still owned by an
-  active change); whole suite; validate; scan.
+  moved binary is bitwise-identical; the "Running on the GPU" command diff
+  is the crate selector alone, kept in the run's evidence; the
+  harness-invocation citations of unowned specs name the new home
+  (`git grep 'src/bin/\(conform\|rtf\).rs' openspec/specs` prints only
+  lines of capabilities still owned by an active change); whole suite;
+  validate; scan.
 - [ ] 2. Create the audio frontend crate. Move container decode and
   resample out of the server's intake and the log-mel frontend out of the
   whisper crate into `colcheia-audio-frontend`, its feature parameters

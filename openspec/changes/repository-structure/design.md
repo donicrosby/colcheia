@@ -215,10 +215,13 @@ over the branch range; and the stage's citation sweep committed with the
 move. Each stage is one behavior-preserving step with one concern.
 
 1. **Harness binaries out.** `colcheia-whisper-harness` with `conform` and
-   `rtf`, flags, subcommands and output formats unchanged; the "Running on
-   the GPU" section stays in the whisper crate's README with its commands
-   updated, so the specs citing the section by name survive and only the
-   inline `-p colcheia-whisper --bin …` command strings die. The stage
+   `rtf`, their `[[bin]]` target names `whisper-conform` and `whisper-rtf`
+   preserved verbatim, flags, subcommands and output formats unchanged; the
+   "Running on the GPU" section stays in the whisper crate's README with its
+   commands updated — the updated commands differ from the pre-move ones
+   only in the crate selector, and the container mounts and environment
+   values that cite the binaries by target name survive unchanged, so the
+   specs citing the section by name survive. The stage
    records build time before and after (cold and incremental) in its run's
    evidence — the repository's only build-time datum, not measured before.
    Sweep: the unowned capabilities citing `src/bin/conform.rs` or
