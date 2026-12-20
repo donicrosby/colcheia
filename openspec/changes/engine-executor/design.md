@@ -90,8 +90,10 @@ entries in the lock).
   `HUGGINGFACE_HUB_CACHE` → `<hf_home>/hub`, with `hf_home` = `HF_HOME` →
   `$XDG_CACHE_HOME/huggingface` → `~/.cache/huggingface`, and an explicit
   builder `cache_dir` setting winning over all of them (`src/constants.rs`,
-  `src/client.rs`); the hub cache layout — repository folders
-  `models--<owner>--<name>`, content-addressed `blobs/<etag>`,
+  `src/client.rs`); the hub cache layout — repository folders joining the
+  repo type and the repository id's segments with `--`
+  (`models--openai--whisper-large-v3-turbo`), content-addressed
+  `blobs/<etag>`,
   `snapshots/<commit>/<file>` pointers, `refs/<name>`
   (`src/cache/storage.rs`); a snapshot already on disk answered with no
   network call when the revision is a full 40-hex commit sha, and a
