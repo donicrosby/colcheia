@@ -281,8 +281,12 @@ move. Each stage is one behavior-preserving step with one concern.
    because the repaired Purpose carries the harness crate's full path
    and filters out. The class-wide citation sweep at the same base —
    `git grep -nE
-   "golden/|scripts/make_golden|test_golden_voice|make_frontend_constants|results/records"`
-   over the whole tree — prints 311 hits, every one classified, so no
+   "golden/|scripts/make_golden|test_golden_voice|make_frontend_constants|results/records"
+   -- . ':(exclude)openspec/changes/repository-structure'`
+   over the whole tree — prints 290 hits; the change's own text is not
+   counted because it is self-referential: a count that included this
+   recording would move with every edit to it, and the excluded count no
+   edit to the change's own text moves. Every hit is classified, so no
    live citation of a moved path escapes a sweep or a gate: the whisper
    crate's files and the frontend generator (58) are in the move set,
    their citations re-pointed by the stage texts or valid as relative
@@ -293,10 +297,10 @@ move. Each stage is one behavior-preserving step with one concern.
    re-point the owned capabilities' citations after each owning change
    archives; the server fixtures README's two byte-copy lines are a
    staying document the reader clause names. The remainder are no live
-   citation of a moved path: the frozen archive directories (159) and
-   this change's own plan (21) name old paths as history and as the
-   plan, sit outside every gate's pathspec, and are never re-pointed —
-   archived content changes only through the CLI repair path, which this
+   citation of a moved path: the frozen archive directories (159) name
+   old paths as history, sit outside every gate's pathspec, and are
+   never re-pointed — archived content changes only through the CLI
+   repair path, which this
    stage uses for the one spec-of-record line above; and the windowing
    and voice-activity citations (27) name their own staying `golden/`
    directories and generators, which the classifier's bare-word pattern
