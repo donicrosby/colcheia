@@ -31,9 +31,41 @@ the entry gate fails, the task does not run.
       owns the configure, load, allocate order so no caller can violate
       the dtype lock; the engine binaries keep calling the model crate
       directly.
-  Gate: `cargo test -p colcheia-whisper` green on the host with the header and checkpoint-count assertions unchanged; a host test in `crates/colcheia-audio-server` loads the committed fixture checkpoint through the registry and asserts the configure-before-load order; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`.
+  Gate: `cargo test -p colcheia-whisper` green on the host with the header and checkpoint-count assertions unchanged — the real-checkpoint tests' unset case stops being a skip and becomes a cache-only resolve from the shared model home in task 3, and no gate fetches; a host test in `crates/colcheia-audio-server` loads the committed fixture checkpoint through the registry and asserts the configure-before-load order; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`.
 
-- [ ] 3. Allocate one cache slot at startup and add the decode trait's
+- [ ] 3. Build checkpoint resolution into the executor: a `checkpoints`
+      module owning the shared model home — the precedence the
+      `checkpoint-resolution` delta names once, decided as a pure function
+      over an injectable environment snapshot — the hub client of the
+      design's dependency decision behind the crate's typed errors, and
+      the two entries the delta fixes: the fetching resolve the engine's
+      startup takes, and the cache-only resolve the host-test paths take,
+      which never issues a network call. The executor's engine startup
+      becomes resolve → configure → load → allocate; the registry entry
+      gains the typed checkpoint source and refuses a revision that is not
+      a full 40-hex commit sha; the Whisper crate publishes its source
+      constants — the hub repository id, the full revision sha, the
+      loader's files — and gains the executor as a dev-dependency; the
+      real-checkpoint host tests in both crates take their directory from
+      `WHISPER_CHECKPOINT` when set and otherwise resolve cache-only from
+      the home, passing without assertions only on the typed not-in-home
+      answer; the server's `Config` makes the checkpoint directory an
+      optional escape, removes `MissingCheckpoint` and gains the
+      `MODEL_HOME` model-home setting. Every resolution test runs against
+      a fake hub on a loopback endpoint the client's builder names — never
+      the real hub: the fetch byte-identical, the cache hit (a second
+      resolve makes zero requests), the interrupted download (nothing
+      under the served path; the next resolve replaces the partial and
+      completes), two concurrent fetches leaving one valid home, the
+      offline refusal and the unknown-revision refusal naming the
+      repository, the revision and the home, the corrupt-bytes load
+      refusal, the token absent from every error text and log line, and
+      the escape directory loading while the endpoint is unreachable.
+      Clear the `(planned; not built)` markers of the proofs this task
+      builds in `specs/checkpoint-resolution/spec.md` in this commit.
+  Gate: `cargo test -p colcheia-executor && cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the fake-endpoint suite — the fetch, the cache hit, the interrupted-download replacement, the concurrent fetches and the offline refusal naming the repository, the revision and the home — with no test reaching an endpoint the test itself did not start; `cargo build --workspace && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/checkpoint-resolution/spec.md` prints nothing.
+
+- [ ] 4. Allocate one cache slot at startup and add the decode trait's
       cache-taking method: the Whisper crate gains a decode trait whose
       method takes an externally allocated cache slot as a parameter, its
       setup — the forced prefix, the request validation and the cache
@@ -54,8 +86,9 @@ the entry gate fails, the task does not run.
 
 ## Stage 2 — gated on the transcription endpoint change's landing
 
-- [ ] 4. Wire the server's startup and warm-up: `main` runs configuration,
-      device, load through the registry, allocate one cache slot, warm
+- [ ] 5. Wire the server's startup and warm-up: `main` runs configuration,
+      and the engine startup resolves the checkpoint, selects the device,
+      loads through the registry, allocates one cache slot and warms
       every served shape — the encoder at each served window length, one
       decoder step, the front-end — with one structured log line per shape
       carrying its duration and metadata only, `router(engine)`, bind, in
@@ -69,7 +102,7 @@ the entry gate fails, the task does not run.
   Entry gate: `git show main:crates/colcheia-audio-server/src/lib.rs | grep -q 'pub trait Transcriber'` — the engine seam has landed; the file's existence alone is not the condition, it is already on main without the trait.
   Gate: `cargo test -p colcheia-audio-server` green on the host, including the endpoint host tests; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; the free decode functions stay exactly as they are — this task's diff in `crates/colcheia-whisper/src/decoder/generate.rs` is empty.
 
-- [ ] 5. Add this change's `audio-serving` delta: write
+- [ ] 6. Add this change's `audio-serving` delta: write
       `openspec/changes/engine-executor/specs/audio-serving/spec.md` from
       the design's intended requirement text, reconciled against the folded
       main spec — the MODIFIED block carries every scenario
@@ -82,12 +115,15 @@ the entry gate fails, the task does not run.
   Entry gate: `test -f openspec/specs/audio-serving/spec.md` — the transcription endpoint change has archived and the capability is a main spec.
   Gate: `bash scripts/openspec-validate.sh` prints `openspec: OK`, and the pinned CLI's `validate engine-executor --strict` output contains no `would refuse` line (the pin is the gate script's `VERSION` line).
 
-- [ ] 6. Record the startup measurement: a device session under the
+- [ ] 7. Record the startup measurement: a device session under the
       measurement protocol — startup wall with a cold against a warm
       compile cache, first against second request latency after startup,
       min and median over at least five repetitions after one warm-up,
       against the pre-refactor server measured as the baseline in the same
-      session on the same GPU; verify a served request pays no compilation
+      session on the same GPU; the run's evidence also carries the
+      first-start wall a cold model home pays — the checkpoint download —
+      beside the session's warm-start figures, and that figure joins no
+      document; verify a served request pays no compilation
       (the compile-cache directory gains no entry while the request is
       served); the figures and their conditions join the results records
       under `crates/colcheia-whisper/results/`, and the measurement proof's
@@ -95,18 +131,18 @@ the entry gate fails, the task does not run.
       figure enters any other file. A script this task adds or edits ends
       with its justification — who runs it, on which system, and what in
       the repository needs it.
-  Entry gate: task 4's engine-seam check, and `test -f openspec/changes/engine-executor/specs/audio-serving/spec.md`.
+  Entry gate: task 5's engine-seam check, and `test -f openspec/changes/engine-executor/specs/audio-serving/spec.md`.
   Gate: the record's startup section committed with its figures, conditions and what is not measured; the task's diff carries figures only inside the results records; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/audio-serving/spec.md` prints nothing.
 
-- [ ] 7. Update the READMEs: the root README and the server README gain the
-      startup sequence — configuration, device, load, allocate, warm,
-      router, bind — and the executor crate in the layout; the executor
-      crate's own README says what the crate is and how to build, run and
-      test it. Evergreen: no figure, no date, no digest.
-  Entry gate: task 4's engine-seam check.
+- [ ] 8. Update the READMEs: the root README and the server README gain the
+      startup sequence — configuration, resolve, device, load, allocate,
+      warm, router, bind — and the executor crate in the layout; the
+      executor crate's own README says what the crate is and how to build,
+      run and test it. Evergreen: no figure, no date, no digest.
+  Entry gate: task 5's engine-seam check.
   Gate: the task's diff touches README files only; `uvx --from pre-commit pre-commit run --all-files` passes.
 
-- [ ] 8. Close out: run the repository's gates at the final tip, sweep this
+- [ ] 9. Close out: run the repository's gates at the final tip, sweep this
       change's spec files for leftover proof markers, and archive the
       change with the pinned CLI (`openspec archive engine-executor --yes`;
       the release is the one `scripts/openspec-validate.sh` names in its
