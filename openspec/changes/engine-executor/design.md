@@ -118,9 +118,8 @@ entries in the lock).
   authoring): repository `openai/whisper-large-v3-turbo`, revision
   `41f01f3fe87f28c78e2fbf8b568835947dd65ed9`, serves the three files the
   loader reads — `config.json`, `generation_config.json` and
-  `model.safetensors` (1,617,824,864 bytes; 1,617,829,892 bytes declared
-  in total). The tokenizer the decode path uses is committed in the model
-  crate and is not part of the source.
+  `model.safetensors`. The tokenizer the decode path uses is committed in
+  the model crate and is not part of the source.
 
 ## Decisions
 
@@ -187,9 +186,9 @@ entries in the lock).
   take their directory from the escape when set and otherwise resolve
   cache-only from the home, passing without assertions only on the typed
   not-in-home answer. A cold home means the first start also pays the
-  download — about 1.6 GB at the pinned Whisper revision; that wall is
-  measured in the startup measurement's run evidence beside the warm-start
-  figures and is never written into a document.
+  checkpoint download; that wall is measured in the startup measurement's
+  run evidence beside the warm-start figures and is never written into a
+  document.
 - **The hub client dependency.** The resolution rides the hub's own Rust
   client, `hf-hub`, pinned in the executor's manifest and cited there —
   `default-features = false` with the `blocking` and `rustls-tls` features:
