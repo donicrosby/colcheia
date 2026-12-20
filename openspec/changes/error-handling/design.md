@@ -167,8 +167,14 @@ output of the command beside it.
      score's normalizer (`generated_len.powf(penalty)`, with
      `generated_len` ≥ 1) to +inf where the sum is also infinite, giving
      inf/inf — and a total comparator orders every float deterministically
-     instead of panicking. `length_penalty = 0.0` stays accepted: it makes
-     the normalizer 1.0, and the configuration validation's refusals
+     instead of panicking: `f32::total_cmp`'s ordering is total over every
+     float, NaN included, in accordance with the IEEE 754 `totalOrder`
+     predicate — VERIFIED in the std source at the toolchain's pinned
+     release, stable since 1.62.0. `length_penalty = 0.0` stays accepted:
+     the divisor is `generated_len.powf(penalty)` with `generated_len` ≥ 1,
+     and a zero exponent makes the normalizer 1.0 (ASSUMED — the
+     zero-exponent case is settled by the stage's host tests over the
+     accepted configuration); the configuration validation's refusals
      (non-finite, negative) are unchanged.
    - beam-search, the `max_length` overrun assert: documented `debug_assert!`.
      Once stepping a stopped search is a typed refusal, no legal call
