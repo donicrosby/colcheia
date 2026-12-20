@@ -19,12 +19,34 @@ needs are applied with tooling kept outside the repository.
   keeping the section itself in place — the updated commands differ from
   the pre-move ones only in the crate selector; record cold and incremental
   build time before and after in the run's evidence. The committed `golden/` fixtures with
-  their `PROVENANCE.json`, the fixture-generating scripts (`make_golden.py`,
-  `golden_voice.py`, `golden_voice_restore.py`, `voice_text.py`) and the
-  records `results/conformance.md` and `results/rtf.md` move with the
-  binaries; the rest of the whisper crate (`src/`, `tests/`, `tokenizer/`,
-  `frontend/`, `README.md`, `burn.toml`, the remaining `scripts/` and
-  `results/` contents) stays. Sweep: MODIFIED blocks for the unowned
+  their `PROVENANCE.json` — except `golden/second_config/`, which no binary
+  reads — the fixture-generating scripts (`make_golden.py`, `golden_voice.py`,
+  `golden_voice_restore.py`, `voice_text.py`), the records
+  `results/conformance.md` and `results/rtf.md`, and, under `scripts/tests/`,
+  the committed capture set (the `candidate_*.json` samples the moved `rtf.rs`
+  writer tests include, the `baseline_ready_*.json` records and
+  `coverage_vectors.json` the runner's contract checks consume, the
+  directory's `README.md`) with the two tests whose subjects move
+  (`test_golden_voice.py`, `test_decode_identity.py`) move with the binaries;
+  the rest of the whisper crate (`src/`, `tests/`, `tokenizer/`, `frontend/`,
+  `README.md`, `burn.toml`, `scripts/make_second_config_fixture.py`,
+  `scripts/frontend_rule_derivation.py`,
+  `scripts/tests/test_frontend_rule_derivation.py`, the remaining `results/`
+  contents) stays. Staying consumers of moved files are served by re-pointed
+  paths, never copies: `golden/second_config/` relocates within the crate to
+  `tests/fixtures/second_config/`, and the ignored loader test's join in
+  `tests/checkpoint.rs`, the staying generator's default output and docstring
+  and the README's citation are re-pointed after it; the frontend property
+  tests' `include_bytes!` of `golden/waveform_f32.npy` and the provenance
+  tests' `include_str!` and manifest-dir reads of `golden/PROVENANCE.json`
+  resolve against the sibling harness crate's `golden/`, as the crate's tests
+  already read their siblings' golden directories; the README's citations of
+  moved fixtures, scripts and records are re-pointed beside the invocation's
+  crate-selector change; the crate ignore rules serving the moved directories
+  (the raw-output exclusion, the committed voice audio's exceptions) move to
+  the harness crate's ignore file; `import_helpers.py` and `__init__.py` are
+  committed in both crates' `scripts/tests/` directories, each test loading
+  the helper beside itself. Sweep: MODIFIED blocks for the unowned
   capabilities whose proof lines cite a moved path — `src/bin/conform.rs`,
   `src/bin/rtf.rs`, `golden/`, `scripts/make_golden.py`,
   `results/conformance.md`, `results/rtf.md` — named by this stage's own

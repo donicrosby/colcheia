@@ -63,7 +63,7 @@ names the migration stage that moves the module (section 8).
 |---|---|---|
 | `colcheia-whisper/src/bin/conform.rs` (4,804) | `colcheia-whisper-harness/src/bin/conform.rs` | harness |
 | `colcheia-whisper/src/bin/rtf.rs` (3,130) | `colcheia-whisper-harness/src/bin/rtf.rs` | harness |
-| `colcheia-whisper/golden/` with its `PROVENANCE.json`, `scripts/make_golden.py` and the `golden_voice`, `golden_voice_restore`, `voice_text` scripts it chains, `results/conformance.md`, `results/rtf.md` | `colcheia-whisper-harness` — the binaries are the fixtures' only consumer and the records are their runs'; the whisper row's "provenance" is `src/provenance.rs`, which stays, and the remaining scripts and results contents stay with the model crate | harness |
+| `colcheia-whisper/golden/` with its `PROVENANCE.json` — except `golden/second_config/`, which stays with the model crate under `tests/fixtures/` — `scripts/make_golden.py` and the `golden_voice`, `golden_voice_restore`, `voice_text` scripts it chains, the `scripts/tests/` capture set with `test_golden_voice.py` and `test_decode_identity.py`, `results/conformance.md`, `results/rtf.md` | `colcheia-whisper-harness` — the binaries are the fixtures' runtime consumer and the records are their runs'; the staying readers of moved files are served by re-pointed paths, never copies; the whisper row's "provenance" is `src/provenance.rs`, which stays, and the remaining scripts and results contents stay with the model crate | harness |
 | `colcheia-audio-server/src/intake.rs`, decode and resample machinery (858 total) | `colcheia-audio-frontend` decode and resample modules | frontend |
 | `colcheia-audio-server/src/intake.rs`, admission guards and limits | stays in the server, calling the frontend with its limits | frontend |
 | `colcheia-whisper/src/frontend.rs` (756) | `colcheia-audio-frontend` features module; whisper maps its preprocessor config to the module's plain-value parameters | frontend |
@@ -228,8 +228,23 @@ move. Each stage is one behavior-preserving step with one concern.
    imports, and the standalone restore step `golden_voice_restore.py`,
    whose window outputs the voice path consumes) and the records
    `results/conformance.md` and `results/rtf.md` move with the
-   binaries — the harness is their only consumer; the rest of the crate
-   stays. The stage
+   binaries, together with the `scripts/tests/` capture set and the two
+   tests whose subjects move — `test_golden_voice.py` loads
+   `golden_voice.py` and reads the committed record,
+   `test_decode_identity.py` loads `voice_text.py` and reads the samples,
+   and the moved `rtf.rs` writer tests include the samples themselves;
+   the frontend-rule derivation test, its script, the second-config
+   generator and a copy of the module loader stay behind.
+   `golden/second_config/` is no harness fixture — no binary reads it —
+   and relocates within the crate to `tests/fixtures/second_config/`,
+   beside the ignored loader test and the generator that consume it. The
+   staying readers of moved files are served by re-pointed paths, never
+   copies: the frontend property tests' waveform and the provenance
+   tests' record resolve against the sibling harness crate's `golden/`,
+   as the crate's tests already read their siblings' golden directories,
+   and the generator's default output, the README's citations and the
+   ignore rules serving the moved directories follow the files they
+   name. The stage
    records build time before and after (cold and incremental) in its run's
    evidence — the repository's only build-time datum, not measured before.
    Sweep: the unowned capabilities citing a moved path — the binary paths,
@@ -240,7 +255,11 @@ move. Each stage is one behavior-preserving step with one concern.
    whisper-decoder, whisper-encoder, whisper-frontend).
 2. **Audio frontend crate.** Decode and resample move out of the server's
    intake; the log-mel frontend moves out of the whisper crate, its config
-   arriving as plain values. The server keeps its guards and limits and
+   arriving as plain values. The three committed-waveform property tests
+   do not move with it: they stay in the whisper crate, exercising the
+   shared crate's public surface with the sibling harness fixture — a
+   shared crate names no model crate's fixtures. The server keeps its
+   guards and limits and
    gains its wire-field and environment-name constants (error codes
    excluded). Sweep: whisper-frontend (frontend home); the audio-serving
    check is staged — its tests live in the server crate and survive the
