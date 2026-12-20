@@ -76,7 +76,9 @@ async fn transcribe(
     // is answered with the envelope's body-cap error.
     let multipart = multipart
         .map_err(|_| ApiError::invalid_request("file", "Expected multipart/form-data."))?;
-    let (audio, fields, _) = intake::intake(multipart, &state.admission, &state.limits).await?;
+    let (audio, fields, permit) =
+        intake::intake(multipart, &state.admission, &state.limits).await?;
+    drop(permit);
     let options = validate::validate_request(&fields)?;
     let engine = Arc::clone(&state.engine);
     let engine_options = options.clone();
