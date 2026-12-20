@@ -23,23 +23,27 @@ the entry gate fails, the task does not run.
   Gate: `cargo build --workspace && cargo test -p colcheia-executor && cargo test -p colcheia-audio-server && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings` green on the host.
 
 - [ ] 2. Put loading behind the executor: define the architecture trait —
-      the five responsibilities the design's trait surface fixes — and the
-      registry keyed on the architecture id; implement the trait in the
-      server crate over the Whisper loaders and register the Whisper
-      architecture; the executor's engine startup owns the configure, load,
-      allocate order so no caller can violate the dtype lock; the engine
-      binaries keep calling the model crate directly.
+      the five responsibilities the design's trait surface fixes, its
+      methods answering with the executor's typed errors (the design's
+      error decision) — and the registry keyed on the architecture id;
+      implement the trait in the server crate over the Whisper loaders and
+      register the Whisper architecture; the executor's engine startup
+      owns the configure, load, allocate order so no caller can violate
+      the dtype lock; the engine binaries keep calling the model crate
+      directly.
   Gate: `cargo test -p colcheia-whisper` green on the host with the header and checkpoint-count assertions unchanged; a host test in `crates/colcheia-audio-server` loads the committed fixture checkpoint through the registry and asserts the configure-before-load order; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`.
 
 - [ ] 3. Allocate one cache slot at startup and add the decode trait's
       cache-taking method: the Whisper crate gains a decode trait whose
       method takes an externally allocated cache slot as a parameter, its
       setup — the forced prefix, the request validation and the cache
-      binding — written once in the implementation; the existing free
-      decode functions stay exactly as they are, and `beam_decode` is
-      untouched; the executor's engine startup allocates one slot through
-      the architecture trait and resets it between requests (committed
-      length zero, unfilled positions re-filled); add the host tests
+      binding — written once in the implementation, the method answering
+      with the model crate's typed error (the design's error decision);
+      the existing free decode functions stay exactly as they are, and
+      `beam_decode` is untouched; the executor's engine startup allocates
+      one slot through the architecture trait and resets it between
+      requests (committed length zero, unfilled positions re-filled); add
+      the host tests
       `startup_allocates_the_slot_from_the_checkpoint_config` (server
       crate) and `reset_slot_decodes_identically_to_a_fresh_cache`
       (Whisper crate — the trait method on a reset slot bitwise-equal to

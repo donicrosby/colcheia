@@ -156,6 +156,24 @@ entries in the lock).
   from the endpoint change's while both are in flight. `beam_decode` keeps
   its own construction: it is not the served path, and its beam-width cache
   is not the slot's shape.
+- **Typed errors on the new public surfaces.** Every public API this change
+  adds — the architecture trait's methods, the registry, the engine
+  startup and the decode trait's cache-taking method — answers with typed
+  errors defined in the crate's own error module and derived with
+  `thiserror` 2.0.21, the version the workspace's `Cargo.lock` already
+  resolves through the pinned frameworks' dependencies, so no new locked
+  version enters (VERIFIED: `grep -A1 '^name = "thiserror"' Cargo.lock`
+  prints 2.0.21 among the resolved versions, and the lock's `cubek-fft`
+  entry at the pinned cubek lists `thiserror 2.0.21` among its
+  dependencies). No new public surface returns `Result<_, String>`;
+  `#[must_use]` appears only on a result that is expensive or unsafe to
+  drop; input validation returns the error and never asserts; wire codes
+  are enums or constants, never inline strings — and this change adds no
+  wire code, the wire surface being untouched; `anyhow` is confined to the
+  server binary. Two surfaces keep the shapes they already have: the
+  device factory's typed absence moves verbatim with its hand-written
+  `Display`, and the existing free decode functions keep their current
+  `Result<_, String>` returns until their later refactor.
 - **Device selection moves verbatim.** The device factory moves to the
   executor as it stands — the same probe order, the same typed absence, the
   same two host tests; the server's `device.rs` becomes a re-export. The
