@@ -70,7 +70,7 @@ run at startup and on explicit test paths only, never on a request path.
 
 #### Scenario: Fetched bytes that fail the load are a typed refusal
 - **WHEN** a checkpoint present in the home or freshly fetched fails the loader's header cross-check or its count assertions
-- **THEN** the engine's startup answers a typed refusal that exits non-zero before any bind and logs one metadata-only line — the server never hangs and never serves
+- **THEN** the engine's startup answers a typed refusal naming the failed load; the refused start's exit and single metadata-only log line belong to the audio-serving requirement "The engine is loaded and warmed before serving starts", whose "A failed warm-up refuses to serve" scenario names the refused checkpoint
 - Proved by: host test `a_corrupt_checkpoint_refuses_the_engine_start` in `crates/colcheia-executor` (planned; not built)
 
 #### Scenario: No resolution on a request path
@@ -135,7 +135,7 @@ in a log line or an error text.
 
 #### Scenario: An unreachable hub is a typed refusal
 - **WHEN** the endpoint does not answer and the home lacks the revision
-- **THEN** the startup answers a typed error naming the repository id, the revision and the home path, and the process exits non-zero before any bind
+- **THEN** the startup answers a typed error naming the repository id, the revision and the home path; the refused start's exit belongs to the audio-serving requirement "The engine is loaded and warmed before serving starts", whose "A failed warm-up refuses to serve" scenario names the refused checkpoint
 - Proved by: host test `an_unreachable_hub_is_a_typed_refusal` in `crates/colcheia-executor` (planned; not built)
 
 #### Scenario: An unknown revision is refused, never rerouted
