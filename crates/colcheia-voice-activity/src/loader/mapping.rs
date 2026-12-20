@@ -904,6 +904,43 @@ mod tests {
                 "final_conv.bias",
             ]
         );
+        let destinations = RELEASE_PARAMETERS
+            .iter()
+            .flat_map(|spec| destinations_for(spec, framing))
+            .map(|destination| destination.path)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            destinations,
+            vec![
+                "stft_conv.weight",
+                "conv1.weight",
+                "conv1.bias",
+                "conv2.weight",
+                "conv2.bias",
+                "conv3.weight",
+                "conv3.bias",
+                "conv4.weight",
+                "conv4.bias",
+                "lstm.input_gate.input_transform.weight",
+                "lstm.forget_gate.input_transform.weight",
+                "lstm.cell_gate.input_transform.weight",
+                "lstm.output_gate.input_transform.weight",
+                "lstm.input_gate.hidden_transform.weight",
+                "lstm.forget_gate.hidden_transform.weight",
+                "lstm.cell_gate.hidden_transform.weight",
+                "lstm.output_gate.hidden_transform.weight",
+                "lstm.input_gate.input_transform.bias",
+                "lstm.forget_gate.input_transform.bias",
+                "lstm.cell_gate.input_transform.bias",
+                "lstm.output_gate.input_transform.bias",
+                "lstm.input_gate.hidden_transform.bias",
+                "lstm.forget_gate.hidden_transform.bias",
+                "lstm.cell_gate.hidden_transform.bias",
+                "lstm.output_gate.hidden_transform.bias",
+                "final_conv.weight",
+                "final_conv.bias",
+            ]
+        );
     }
 
     #[test]
@@ -972,6 +1009,43 @@ mod tests {
                 "_v_145",
                 "_v_147",
                 "_v_148",
+            ]
+        );
+        let destinations = BASELINE_PARAMETERS
+            .iter()
+            .flat_map(|spec| destinations_for(spec, framing))
+            .map(|destination| destination.path)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            destinations,
+            vec![
+                "stft_conv.weight",
+                "conv1.weight",
+                "conv1.bias",
+                "conv2.weight",
+                "conv2.bias",
+                "conv3.weight",
+                "conv3.bias",
+                "conv4.weight",
+                "conv4.bias",
+                "lstm.input_gate.input_transform.weight",
+                "lstm.output_gate.input_transform.weight",
+                "lstm.forget_gate.input_transform.weight",
+                "lstm.cell_gate.input_transform.weight",
+                "lstm.input_gate.hidden_transform.weight",
+                "lstm.output_gate.hidden_transform.weight",
+                "lstm.forget_gate.hidden_transform.weight",
+                "lstm.cell_gate.hidden_transform.weight",
+                "lstm.input_gate.input_transform.bias",
+                "lstm.output_gate.input_transform.bias",
+                "lstm.forget_gate.input_transform.bias",
+                "lstm.cell_gate.input_transform.bias",
+                "lstm.input_gate.hidden_transform.bias",
+                "lstm.output_gate.hidden_transform.bias",
+                "lstm.forget_gate.hidden_transform.bias",
+                "lstm.cell_gate.hidden_transform.bias",
+                "final_conv.weight",
+                "final_conv.bias",
             ]
         );
     }
