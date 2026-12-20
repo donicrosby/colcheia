@@ -14,11 +14,13 @@ A second serving task — a speech-synthesis engine ported to this stack —
 and a second serving surface are planned, and both need the same startup
 machinery: device selection, checkpoint loading, cache allocation and
 warm-up. That machinery is model-independent, so it belongs in a shared
-crate, not in a model crate or in one server's `main`. The structure is
-vLLM's startup — an architecture registry, load before bind, warm before
-serve, key/value state allocated once from the model's own configuration —
-copied where it fits this stack: the load shape is adopted, not its paging
-machinery, because this engine serves one inference at a time.
+crate, not in a model crate or in one server's `main`. The structure
+follows the serving-engine startup pattern — an architecture registry,
+load before bind, warm before serve, key/value state allocated once from
+the model's own configuration — adapted where it fits this stack: the load
+shape is adopted, not the paging machinery of a server that juggles many
+models and concurrency levels, because this engine serves one inference at
+a time.
 
 ## What Changes
 

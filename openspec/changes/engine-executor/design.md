@@ -87,9 +87,9 @@ entries in the lock).
   model crate, per the repository's code-layout rule: model-independent
   machinery lives in its own crate so every model reuses it. The
   application crate — the server — names both sides and wires them. The
-  name follows vLLM's `model_executor` layer, the structure this startup
-  copies; a `runtime`-flavored name was refused because "runtime" already
-  means the CubeCL hardware runtime in this repository.
+  name says the crate's job — it executes the loaded model; a
+  `runtime`-flavored name was refused because "runtime" already means the
+  CubeCL hardware runtime in this repository.
 - **The trait surface.** The executor defines one small trait that a served
   architecture implements, with five responsibilities: name the
   architecture id the registry keys on; configure the device and load the
@@ -262,8 +262,8 @@ work in the task:
 - **Bind first, warm in the background behind a readiness gate.** A smaller
   cold-start wall for the first byte served. Discarded for now: nothing
   measured says the cold-cache warm-up wall is too long for the bind-last
-  startup, and the vLLM structure this startup copies loads and warms
-  before serving. If the startup measurement shows the warm-up wall is
+  startup, and load-before-bind, warm-before-serve is the structure this
+  change decides. If the startup measurement shows the warm-up wall is
   unacceptable, this alternative is reconsidered on the numbers; the
   decision is not pre-made.
 - **CUDA-graph-style capture and replay.** Banned on the device this
@@ -271,9 +271,9 @@ work in the task:
 - **Memory profiling to size the cache.** The cache is sized by the
   checkpoint's own `max_target_positions` at the configured dtype; no
   profile run is needed, and no system-memory budget is managed here.
-  vLLM's KV-block sizing exists because it pages many models and
-  concurrency levels; this executor owns one slot for one inference at a
-  time.
+  Profiling to size a key/value block pool pays off where one paged pool
+  serves many models and concurrency levels; this executor owns one slot
+  for one inference at a time.
 - **Deriving `/v1/models` from the registry.** A truth-fuller list, but it
   changes the wire surface and needs an alias policy; a later change.
 - **A post-load weight-repack hook.** None until a kernel or a quantization
