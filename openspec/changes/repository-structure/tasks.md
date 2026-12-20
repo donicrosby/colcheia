@@ -101,7 +101,12 @@ needs are applied with tooling kept outside the repository.
   inside the crate, and their generator
   `scripts/make_frontend_constants.py` moves from the repo root beside the
   arrays into the frontend crate's `scripts/` directory, its default
-  output and docstring invocation re-pointed; the staying property tests
+  output and docstring invocation re-pointed, and the two moving files'
+  citations of each other re-pointed in the same move commit — the
+  generator's docstring names its reader at the module's new home and
+  the moving module's constant doc comments cite the generator under its
+  new crate path, never the repo-root form the move retires; the staying
+  property tests
   consume the arrays through the module's public surface, never by an
   include of their own; the server keeps its guards and limits and calls
   the frontend; the server's wire field names and environment names
@@ -109,7 +114,13 @@ needs are applied with tooling kept outside the repository.
   change). Sweep: whisper-frontend blocks citing the frontend's old home.
   Gate: golden frontend cases bitwise-identical; the two arrays land
   byte-identical, a rename and not a rewrite; the server's intake tests
-  pass unchanged against the moved machinery; whole suite; validate;
+  pass unchanged against the moved machinery; no stale citation of
+  either moving file survives the move (`git grep -n
+  'scripts/make_frontend_constants.py\|crates/colcheia-whisper/src/frontend.rs'
+  -- crates scripts notes README.md openspec/specs | grep -v
+  colcheia-audio-frontend/` prints nothing — a re-pointed citation
+  carries the frontend crate's full path and filters out, a citation in
+  a retired form prints and fails the gate); whole suite; validate;
   scan.
 - [ ] 3. Create the shared layers crate. Move the key-value cache with its
   in-place aliasing guard, the direct attention and layernorm kernels into

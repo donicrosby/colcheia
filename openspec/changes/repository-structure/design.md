@@ -280,7 +280,17 @@ move. Each stage is one behavior-preserving step with one concern.
    it produces into the frontend crate's `scripts/` directory, its default
    output and docstring invocation re-pointed to their new home, as the
    golden generator moves with its fixtures and the staying second-config
-   generator's output is re-pointed at the harness move. No staying reader
+   generator's output is re-pointed at the harness move. The two moving
+   files cite each other, and their citations move with them in the same
+   commit: the generator's docstring names its reader — the log-mel
+   module — at the module's new home in the frontend crate, and the
+   moving module's constant doc comments cite the generator under its new
+   crate path, never the repo-root form the move retires. A source doc
+   comment is a citation like any document's, and neither the spec sweep
+   nor the staying documents' re-points reaches one, so the stage's gate
+   proves the re-point with a tree grep: no stale citation form of either
+   path survives outside the frontend crate's own re-pointed citations.
+   No staying reader
    includes the arrays: the module's own two includes are their only ones,
    and the staying property tests consume them through the module's
    public surface. The three committed-waveform property tests
