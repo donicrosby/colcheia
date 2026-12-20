@@ -124,8 +124,9 @@ for the model implementation. The pattern is vLLM's
 explicit dictionaries such as `_MULTIMODAL_MODELS = {` (opens at line 344)
 whose entries pair an architecture string with a module and class —
 `"WhisperForConditionalGeneration": ("whisper", "WhisperForConditionalGeneration")`
-at line 676 — resolved by `resolve_model_cls` (line 1,561) over 291 one-file-per-
-architecture models, `whisper.py` among them. No auto-registration, no
+at line 676 — resolved by `resolve_model_cls` (line 1,561) over the models directory's 291
+`.py` files — model files one per architecture beside helper modules —
+`whisper.py` among them. No auto-registration, no
 linkme-style crates, no dylibs: the list is compile-time, readable in one
 sitting, and fails closed.
 
