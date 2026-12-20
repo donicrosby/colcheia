@@ -63,7 +63,7 @@ hub; else the home is consulted for the pinned revision, an absent
 revision fetched first. A file's existence SHALL never prove
 a usable checkpoint — the load is the proof — and a checkpoint present or
 fetched that fails the load is a typed startup refusal. Resolution SHALL
-run at startup and on explicit test paths only, never on a request path.
+run at startup and on explicit test paths only.
 
 #### Scenario: A cold home fetches at startup and then loads
 - **WHEN** the home lacks the pinned revision and the hub serves it
@@ -89,6 +89,12 @@ run at startup and on explicit test paths only, never on a request path.
 - **WHEN** a checkpoint present in the home or freshly fetched fails the loader's header cross-check or its count assertions
 - **THEN** the engine's startup answers a typed refusal naming the failed load; the refused start's exit and single metadata-only log line belong to the audio-serving requirement "The engine is loaded and warmed before serving starts", whose "A failed warm-up refuses to serve" scenario names the refused checkpoint
 - Proved by: host test `a_corrupt_checkpoint_refuses_the_engine_start` in `crates/colcheia-executor` (planned; not built)
+
+### Requirement: No resolution on a request path
+
+A served request SHALL pay no resolution and no hub call: the loaded
+engine carries the resolved directory and no hub client, and once the
+startup has returned the hub endpoint sees no traffic.
 
 #### Scenario: No resolution on a request path
 - **WHEN** the engine's startup has returned and requests are served
