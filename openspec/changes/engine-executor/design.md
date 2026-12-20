@@ -109,7 +109,12 @@ entries in the lock).
   (`src/repository/download.rs`, `src/xet.rs`); an on-disk lock at
   `.locks/<repo>/<etag>.lock` with a ten-second acquisition timeout
   answering a typed lock-timeout error (`src/cache/storage.rs`,
-  `src/constants.rs`); a `blocking` feature whose synchronous client runs
+  `src/constants.rs`); a retry schedule bounded at five attempts from a
+  100 ms doubling base, covering transient statuses and transport errors,
+  with a pre-jitter sleep budget bounded by the doubling cap
+  (`src/retry.rs`); no request timeout set anywhere in the client — an
+  HTTP wait is unbounded by default; a `blocking` feature whose
+  synchronous client runs
   on a dedicated background runtime, safe to call from inside another
   runtime, with xet transfers backed by their own thread pool
   (`src/blocking.rs`); the endpoint override by builder setting or
@@ -180,7 +185,13 @@ entries in the lock).
   is refused where the mistake happens. The validation is the control
   because the client re-verifies nothing it finds cached, as the Facts
   record: a tree planted under a hostile or mistaken home would otherwise
-  load. The existing loaders keep taking a directory; resolution hands them
+  load. The executor bounds every fetch itself: a deadline around the
+  blocking resolve covering the connect and the total transfer wall, with
+  bounded retries, answered on expiry by the same typed refusal naming the
+  repository, the revision and the home — the client's own bounds, which
+  the Facts record, stop a stuck lock and a transient failure but never an
+  endpoint that accepts and does not finish. The existing loaders keep
+  taking a directory; resolution hands them
   one, and the escape stays: `WHISPER_CHECKPOINT` set means the loader
   takes that directory with no hub interaction, so the `Config` field
   becomes optional and its absence stops being a startup refusal; the
@@ -194,13 +205,14 @@ entries in the lock).
   touches a network: the suite proves the fetch byte-identical, the cache
   hit (a second resolve makes zero requests), the interrupted download
   (nothing under the served path; the next resolve replaces the partial),
-  concurrent fetches leaving one valid home, the offline and
-  unknown-revision refusals naming the repository, the revision and the
-  home, the corrupt-bytes load refusal, the unsafe-home refusals — a
-  planted tree under a world-writable, repository-internal or symlinked
-  home never loaded, and the local-directory escape held to the same
-  check — and the token's absence from every
-  error text and log line. The real-checkpoint host tests in both crates
+  concurrent fetches leaving one valid home, the offline refusal in both
+  arms — a refused connection and a body that never completes within the
+  deadline — and the unknown-revision refusal naming the repository, the
+  revision and the home, the corrupt-bytes load refusal, the unsafe-home
+  refusals — a planted tree under a world-writable, repository-internal or
+  symlinked home never loaded, and the local-directory escape held to the
+  same check — and the token's absence from every error text and log
+  line. The real-checkpoint host tests in both crates
   take their directory from the escape when set and otherwise resolve
   cache-only from the home, passing without assertions only on the typed
   not-in-home answer. A cold home means the first start also pays the

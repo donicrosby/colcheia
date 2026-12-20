@@ -142,18 +142,18 @@ that times out is a typed answer, never corruption.
 
 ### Requirement: Hub failures answer as typed refusals
 
-A hub that cannot serve the pinned revision — unreachable, revision
-unknown, file missing, disk full, a lock wait timed out — SHALL answer a
-typed error naming the repository id, the revision and the home path. The
-engine SHALL never fall back to another revision, another runtime or an
-empty router. Credentials, when a repository ever needs them, SHALL come
-only from the hub's standard environment variable and SHALL never appear
-in a log line or an error text.
+A hub that cannot serve the pinned revision — unreachable, silent past the
+executor's fetch deadline, revision unknown, file missing, disk full, a
+lock wait timed out — SHALL answer a typed error naming the repository id,
+the revision and the home path. The engine SHALL never fall back to
+another revision, another runtime or an empty router. Credentials SHALL
+come only from the hub's standard environment variable and SHALL never
+appear in a log line or an error text.
 
 #### Scenario: An unreachable hub is a typed refusal
-- **WHEN** the endpoint does not answer and the home lacks the revision
-- **THEN** the startup answers a typed error naming the repository id, the revision and the home path; the refused start's exit belongs to the audio-serving requirement "The engine is loaded and warmed before serving starts", whose "A failed warm-up refuses to serve" scenario names the refused checkpoint
-- Proved by: host test `an_unreachable_hub_is_a_typed_refusal` in `crates/colcheia-executor` (planned; not built)
+- **WHEN** the endpoint does not answer — or accepts the connection and the transfer does not finish within the executor's fetch deadline, which bounds the connect and the total transfer wall with bounded retries — and the home lacks the revision
+- **THEN** the startup answers a typed error naming the repository id, the revision and the home path — a deadline expiry is that same typed refusal, never an open wait; the refused start's exit belongs to the audio-serving requirement "The engine is loaded and warmed before serving starts", whose "A failed warm-up refuses to serve" scenario names the refused checkpoint
+- Proved by: host test `an_unreachable_hub_is_a_typed_refusal` in `crates/colcheia-executor` — both arms: a connection the fake hub refuses, and a body it accepts and never completes within the deadline (planned; not built)
 
 #### Scenario: An unknown revision is refused, never rerouted
 - **WHEN** the hub answers that it does not know the pinned revision
