@@ -248,7 +248,8 @@ move. Each stage is one behavior-preserving step with one concern.
    records build time before and after (cold and incremental) in its run's
    evidence — the repository's only build-time datum, not measured before.
    Sweep: the unowned capabilities citing a moved path — the binary paths,
-   `golden/`, the generating scripts, the two records — named by the
+   `golden/`, the generating scripts, the capture samples and their two
+   moved tests, the two records — named by the
    stage's own base grep, run first at the base as a positive control (at
    `ff0fc09`: beam-search, conformance-harness, greedy-decoding,
    performance-gate, voice-activity-detection, whisper-checkpoint-loader,

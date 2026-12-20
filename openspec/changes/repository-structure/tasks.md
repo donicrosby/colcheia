@@ -48,22 +48,29 @@ needs are applied with tooling kept outside the repository.
   committed in both crates' `scripts/tests/` directories, each test loading
   the helper beside itself. Sweep: MODIFIED blocks for the unowned
   capabilities whose proof lines cite a moved path — `src/bin/conform.rs`,
-  `src/bin/rtf.rs`, `golden/`, `scripts/make_golden.py`,
+  `src/bin/rtf.rs`, `golden/`, the generating scripts (`make_golden.py`,
+  `golden_voice.py`, `golden_voice_restore.py`, `voice_text.py`), the moved
+  tests and their directory (`test_golden_voice.py`,
+  `test_decode_identity.py`, `scripts/tests/`), the capture samples
+  (`candidate_*.json`, `baseline_ready_*.json`, `coverage_vectors.json`),
   `results/conformance.md`, `results/rtf.md` — named by this stage's own
   base grep, run first at the base as a positive control (at `ff0fc09`:
   beam-search, conformance-harness, greedy-decoding, performance-gate,
   voice-activity-detection, whisper-checkpoint-loader, whisper-decoder,
   whisper-encoder, whisper-frontend); each block quoted from the main spec
   as it stands at this stage's base, only the moved paths and command
-  targets changed; the capabilities an active change owns stay staged
+  targets changed, and a rewritten citation names the file's full path
+  under its new crate so the gate tells it from a stale one; the
+  capabilities an active change owns stay staged
   (task 9). Gate: the golden conformance run through the
   moved binary is bitwise-identical; the "Running on the GPU" command diff
-  is the crate selector alone, kept in the run's evidence; the
-  harness-invocation citations of unowned specs name the new home
-  (`git grep
-  'src/bin/\(conform\|rtf\).rs\|golden/\|scripts/make_golden.py\|results/conformance.md\|results/rtf.md'
-  openspec/specs` prints only lines of capabilities still owned by an
-  active change); whole suite;
+  is the crate selector alone, kept in the run's evidence; the citations
+  of moved files in unowned specs name the new home in full (`git grep
+  'src/bin/\(conform\|rtf\).rs\|golden/\|make_golden.py\|golden_voice.py\|golden_voice_restore.py\|voice_text.py\|test_golden_voice.py\|test_decode_identity.py\|scripts/tests/\|candidate_[a-z_]*.json\|baseline_ready_[a-z_]*.json\|coverage_vectors.json\|results/conformance.md\|results/rtf.md'
+  openspec/specs | grep -v colcheia-whisper-harness/` prints only lines of
+  capabilities still owned by an active change — a rewritten citation
+  carries the harness crate's full path and filters out; a stale citation
+  of an old path prints and fails the gate); whole suite;
   validate; scan.
 - [ ] 2. Create the audio frontend crate. Move container decode and
   resample out of the server's intake and the log-mel frontend out of the
