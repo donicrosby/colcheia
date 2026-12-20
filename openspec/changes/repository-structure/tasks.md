@@ -76,7 +76,20 @@ needs are applied with tooling kept outside the repository.
   targets changed, and a rewritten citation names the file's full path
   under its new crate so the gate tells it from a stale one; the
   capabilities an active change owns stay staged
-  (task 9). Gate: the golden conformance run through the
+  (task 9). One surfaced line no MODIFIED block reaches: the
+  bare-directory term also prints the performance-gate spec's
+  Purpose-section records citation
+  (`openspec/specs/performance-gate/spec.md`, the sentence naming the
+  records under `crates/colcheia-whisper/results/`) — the CLI applies a
+  delta's MODIFIED blocks under `## Requirements` only and ignores a
+  delta's `## Purpose` where the capability's spec already carries one,
+  so that line is repaired in the same move through the store's
+  archived-content path: un-archive every archived change that shares
+  the performance-gate capability, re-point the Purpose citation in the
+  creating change's delta to the harness crate's `results/` path,
+  re-archive in the original order, and prove only the intended line
+  differs, the committed spec read with `git show` against the
+  regenerated one. Gate: the golden conformance run through the
   moved binary is bitwise-identical; the "Running on the GPU" command diff
   is the crate selector alone, kept in the run's evidence; the citations
   of moved files in unowned specs and in the staying documents name the
@@ -87,8 +100,10 @@ needs are applied with tooling kept outside the repository.
   colcheia-whisper-harness/` prints only lines of capabilities still
   owned by an active change — a rewritten citation carries the harness
   crate's full path and filters out, the re-pointed documents' citations
-  among them; a stale citation of an old path, in a spec or a staying
-  document, prints and fails the gate); whole suite;
+  among them, and the performance-gate Purpose line among them once its
+  archived-content repair has re-pointed it; a stale citation of an old
+  path, in a spec or a staying document, prints and fails the gate);
+  whole suite;
   validate; scan.
 - [ ] 2. Create the audio frontend crate. Move container decode and
   resample out of the server's intake and the log-mel frontend out of the

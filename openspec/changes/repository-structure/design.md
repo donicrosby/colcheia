@@ -267,7 +267,19 @@ move. Each stage is one behavior-preserving step with one concern.
    `ff0fc09`: beam-search, conformance-harness, greedy-decoding,
    model-configuration, performance-gate, voice-activity-detection,
    whisper-checkpoint-loader, whisper-decoder, whisper-encoder,
-   whisper-frontend, and every stale line of those documents).
+   whisper-frontend, and every stale line of those documents). One
+   surfaced line no MODIFIED block reaches: the bare-directory term also
+   prints the performance-gate spec's Purpose-section records citation,
+   and the CLI applies a delta's MODIFIED blocks under `## Requirements`
+   only and ignores a delta's `## Purpose` where the capability's spec
+   already carries one — so that line is repaired in the same move
+   through the store's archived-content path: un-archive every archived
+   change that shares the performance-gate capability, re-point the
+   Purpose citation in the creating change's delta to the harness
+   crate's `results/` path, re-archive in the original order, and prove
+   only the intended line differs. The gate's pass condition holds on it
+   because the repaired Purpose carries the harness crate's full path
+   and filters out.
 2. **Audio frontend crate.** Decode and resample move out of the server's
    intake; the log-mel frontend moves out of the whisper crate, its config
    arriving as plain values. The module's two committed arrays — the Hann
