@@ -66,7 +66,7 @@ names the migration stage that moves the module (section 8).
 | `colcheia-whisper/golden/` with its `PROVENANCE.json` — except `golden/second_config/`, which stays with the model crate under `tests/fixtures/` — `scripts/make_golden.py` and the `golden_voice`, `golden_voice_restore`, `voice_text` scripts it chains, the `scripts/tests/` capture set with `test_golden_voice.py` and `test_decode_identity.py`, `results/conformance.md`, `results/rtf.md` | `colcheia-whisper-harness` — the binaries are the fixtures' runtime consumer and the records are their runs'; the staying readers of moved files are served by re-pointed paths, never copies; the whisper row's "provenance" is `src/provenance.rs`, which stays, and the remaining scripts and results contents stay with the model crate | harness |
 | `colcheia-audio-server/src/intake.rs`, decode and resample machinery (858 total) | `colcheia-audio-frontend` decode and resample modules | frontend |
 | `colcheia-audio-server/src/intake.rs`, admission guards and limits | stays in the server, calling the frontend with its limits | frontend |
-| `colcheia-whisper/src/frontend.rs` (756) | `colcheia-audio-frontend` features module; whisper maps its preprocessor config to the module's plain-value parameters | frontend |
+| `colcheia-whisper/src/frontend.rs` (756), the crate-root `frontend/` arrays its `include_bytes!` embeds and their repo-root generator `scripts/make_frontend_constants.py` | `colcheia-audio-frontend` features module — the arrays move with it as committed bytes into the new crate's crate-root `frontend/` directory and the generator beside them into the crate's `scripts/` directory; whisper maps its preprocessor config to the module's plain-value parameters | frontend |
 | `colcheia-whisper/src/attention_direct.rs` (404) | `colcheia-layers` | layers |
 | `colcheia-whisper/src/layernorm_direct.rs` (310) | `colcheia-layers` | layers |
 | `colcheia-whisper/src/decoder/cache.rs` (563) | `colcheia-layers` cache module; the in-place aliasing guard travels with the cache | layers |
@@ -256,7 +256,20 @@ move. Each stage is one behavior-preserving step with one concern.
    whisper-decoder, whisper-encoder, whisper-frontend).
 2. **Audio frontend crate.** Decode and resample move out of the server's
    intake; the log-mel frontend moves out of the whisper crate, its config
-   arriving as plain values. The three committed-waveform property tests
+   arriving as plain values. The module's two committed arrays — the Hann
+   window and the mel filterbank its `include_bytes!` embed — move with it
+   out of the whisper crate's `frontend/` directory as committed bytes,
+   byte-identical: the data directory keeps its place at the crate root,
+   so the two include paths resolve unchanged inside the new crate, and no
+   step regenerates the arrays or changes numerics. Their generator, the
+   repo-root `scripts/make_frontend_constants.py`, moves beside the arrays
+   it produces into the frontend crate's `scripts/` directory, its default
+   output and docstring invocation re-pointed to their new home, as the
+   golden generator moves with its fixtures and the staying second-config
+   generator's output is re-pointed at the harness move. No staying reader
+   includes the arrays: the module's own two includes are their only ones,
+   and the staying property tests consume them through the module's
+   public surface. The three committed-waveform property tests
    do not move with it: they stay in the whisper crate, exercising the
    shared crate's public surface with the sibling harness fixture — a
    shared crate names no model crate's fixtures. The server keeps its

@@ -75,12 +75,24 @@ needs are applied with tooling kept outside the repository.
 - [ ] 2. Create the audio frontend crate. Move container decode and
   resample out of the server's intake and the log-mel frontend out of the
   whisper crate into `colcheia-audio-frontend`, its feature parameters
-  plain values; the server keeps its guards and limits and calls the
-  frontend; the server's wire field names and environment names become
-  constants (error codes excluded — they ride the error-handling change).
-  Sweep: whisper-frontend blocks citing the frontend's old home. Gate:
-  golden frontend cases bitwise-identical; the server's intake tests pass
-  unchanged against the moved machinery; whole suite; validate; scan.
+  plain values; the module's two committed arrays
+  (`frontend/hann_window_400.npy`, `frontend/mel_filterbank_128x201.npy`)
+  move with it as committed bytes — byte-identical, no regeneration, no
+  numerics change — into the new crate's crate-root `frontend/` data
+  directory, so the module's `include_bytes!` paths resolve unchanged
+  inside the crate, and their generator
+  `scripts/make_frontend_constants.py` moves from the repo root beside the
+  arrays into the frontend crate's `scripts/` directory, its default
+  output and docstring invocation re-pointed; the staying property tests
+  consume the arrays through the module's public surface, never by an
+  include of their own; the server keeps its guards and limits and calls
+  the frontend; the server's wire field names and environment names
+  become constants (error codes excluded — they ride the error-handling
+  change). Sweep: whisper-frontend blocks citing the frontend's old home.
+  Gate: golden frontend cases bitwise-identical; the two arrays land
+  byte-identical, a rename and not a rewrite; the server's intake tests
+  pass unchanged against the moved machinery; whole suite; validate;
+  scan.
 - [ ] 3. Create the shared layers crate. Move the key-value cache with its
   in-place aliasing guard, the direct attention and layernorm kernels into
   `colcheia-layers`; the engine-executor trait's cache association now
