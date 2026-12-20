@@ -286,7 +286,7 @@ move. Each stage is one behavior-preserving step with one concern.
    live citation of a moved path escapes a sweep or a gate: the whisper
    crate's files and the frontend generator (58) are in the move set,
    their citations re-pointed by the stage texts or valid as relative
-   paths inside the moved trees; the main-spec lines (44) and the active
+   paths inside the moved trees; the main-spec lines (42) and the active
    bench-harness change's delta lines (2) are served by the re-points —
    the unowned capabilities' MODIFIED blocks, the owned rtf-measurement
    lines and the bench-harness delta by task 9's staging sweeps, which
@@ -298,9 +298,13 @@ move. Each stage is one behavior-preserving step with one concern.
    plan, sit outside every gate's pathspec, and are never re-pointed —
    archived content changes only through the CLI repair path, which this
    stage uses for the one spec-of-record line above; and the windowing
-   and voice-activity crates' citations (25) name their own staying
-   `golden/` directories and generators, which the classifier's
-   bare-word pattern matches but no move touches. The classifier's
+   and voice-activity citations (27) name their own staying `golden/`
+   directories and generators, which the classifier's bare-word pattern
+   matches but no move touches — the two crates' own files, and the
+   voice-activity-detection spec's two citations of that crate's own
+   staying directory, which the stage's voice-activity-detection block
+   rewrites to the crate's full staying path so the gate's pass
+   condition names them. The classifier's
    `results/records` term matched nothing; the staying documents' and
    specs' records citations ride the gate's bare-directory term, and
    the frontend citation forms ride the frontend stage's tree grep,

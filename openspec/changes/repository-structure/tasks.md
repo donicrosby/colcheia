@@ -74,8 +74,13 @@ needs are applied with tooling kept outside the repository.
   `notes/m1-results.md`); each block quoted from the main spec
   as it stands at this stage's base, only the moved paths and command
   targets changed, and a rewritten citation names the file's full path
-  under its new crate so the gate tells it from a stale one; the
-  capabilities an active change owns stay staged
+  under its new crate so the gate tells it from a stale one — with one
+  rewrite no move commands: the voice-activity-detection block also
+  carries its spec's two relative `golden/` citations (the
+  release-probabilities dump, the `PROVENANCE.json` record) under the
+  crate's own full staying path `crates/colcheia-voice-activity/golden/`,
+  citing no moved file, and the gate's pass condition names that form;
+  the capabilities an active change owns stay staged
   (task 9). One surfaced line no MODIFIED block reaches: the
   bare-directory term also prints the performance-gate spec's
   Purpose-section records citation
@@ -98,7 +103,10 @@ needs are applied with tooling kept outside the repository.
   openspec/specs crates/colcheia-audio-server/tests/fixtures/README.md
   notes/roadmap-replan.md notes/m1-results.md README.md | grep -v
   colcheia-whisper-harness/` prints only lines of capabilities still
-  owned by an active change — a rewritten citation carries the harness
+  owned by an active change and the voice-activity-detection spec's two
+  rewritten citations of that crate's own staying `golden/` directory,
+  which carry its full staying path and cite no moved file — a
+  rewritten citation of a moved path carries the harness
   crate's full path and filters out, the re-pointed documents' citations
   among them, and the performance-gate Purpose line among them once its
   archived-content repair has re-pointed it; a stale citation of an old
