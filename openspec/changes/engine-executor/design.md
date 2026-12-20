@@ -5,8 +5,16 @@
 Repository facts were read at main
 `ff0fc09f296634ac2cefacbb3832cc6e8ef479a1`; framework claims cite the
 pinned commits (burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`, cubecl
-`1f933c32852973c052e2eac3ae08eb62235aa725`, per the workspace root
-`Cargo.toml`).
+`1f933c32852973c052e2eac3ae08eb62235aa725`). The pins live in the crate
+manifests and the lockfile, not in the workspace root `Cargo.toml`, which
+carries only the member list: each crate that depends on the framework
+carries the burn revision as a git `rev` dependency in its own manifest,
+and `Cargo.lock` resolves the cubecl revision through the pinned
+frameworks' own dependencies (VERIFIED: `git grep -l
+'b4c723732f2819c5952df1a54b9f587b6a3e477a' -- '*.toml'` prints the crate
+manifests and not the root, and `git grep -c
+'1f933c32852973c052e2eac3ae08eb62235aa725' -- Cargo.lock` counts its
+entries in the lock).
 
 - Startup today (VERIFIED, `crates/colcheia-audio-server/src/main.rs`):
   the startup settles the configuration from the environment, selects the
