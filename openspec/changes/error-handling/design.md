@@ -215,8 +215,13 @@ output of the command beside it.
 6. **The server stage derives its wire strings from one enum.** The five
    error codes (and the rate-limit kind literal) become one enum whose serde
    representation is the wire string, so the bytes of every response are
-   unchanged by construction; a golden test pins each code's response bytes
-   across the conversion. `intake.rs`'s constructor assert becomes a typed
+   unchanged by construction; the golden tests pin, per code, the HTTP
+   status, the `Retry-After` presence and the body bytes, before and after
+   the conversion — a status flip or a dropped header fails the proof — and
+   the intake error path's status-class→type fallback (`500..=599` →
+   `server_error`, `429` → `rate_limit_error`, else `invalid_request_error`)
+   consumes the enum's wire strings. `intake.rs`'s constructor assert
+   becomes a typed
    `Result` through `IntakeLimits`/`IntakeAdmission` construction — the
    limits are configuration input. The server's five `.expect(` sites stay,
    documented infallible: `encode.rs:129,136` write to a `String` (fmt on a
@@ -312,13 +317,15 @@ transcription-endpoint change leaves it):
 ### Requirement: Error codes derive from one enum
 The server SHALL carry its response error codes as one enum whose serde
 representation is the wire string; a code SHALL NOT exist as an inline
-string literal at its use sites, and the bytes of every error response SHALL
-be unchanged by the conversion.
-#### Scenario: The wire bytes survive the conversion
+string literal at its use sites, and the status, the `Retry-After` header
+and the bytes of every error response SHALL be unchanged by the conversion.
+#### Scenario: The wire metadata and bytes survive the conversion
 - **WHEN** a response for each error code is rendered before and after the
   conversion
-- **THEN** the bodies are byte-identical
-- Proved by: golden response-bytes tests in `crates/colcheia-audio-server`
+- **THEN** the statuses are identical, the `Retry-After` presence and value
+  are identical, and the bodies are byte-identical
+- Proved by: golden response tests in `crates/colcheia-audio-server`
+  pinning, per code, the status, the header and the body bytes
   (planned; not built)
 
 ### Requirement: Intake construction is fallible and typed

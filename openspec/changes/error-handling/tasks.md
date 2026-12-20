@@ -196,11 +196,14 @@ edit rides this stage.
   passes on the amended change.
 - [ ] The server's error codes derive from one enum: the five wire codes and
   the rate-limit kind become enum variants whose serde representation is
-  the wire string; the use sites consume the enum; golden tests pin each
-  code's response bytes across the conversion, byte-identical. Clear the
-  markers on the wire-bytes proof lines. Gate: the golden tests pass, and
-  each wire literal occurs exactly once in the server's source, in the
-  enum's serde attribute (today `invalid_request_error` occurs 7 times).
+  the wire string; the use sites consume the enum, including the intake
+  error path's status-class→type fallback; golden tests pin, per code, the
+  status, the `Retry-After` presence and the body bytes across the
+  conversion, identical. Clear the markers on the wire-bytes proof lines.
+  Gate: the golden tests pass — asserting status and `Retry-After` per code
+  beside the body bytes — and each wire literal occurs exactly once in the
+  server's source, in the enum's serde attribute (today
+  `invalid_request_error` occurs 7 times).
 - [ ] The intake constructor is fallible and typed: `intake.rs`'s assert
   becomes a typed `Result` through `IntakeLimits`/`IntakeAdmission`
   construction, with a host test for a contradicting limits configuration;
