@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use burn::tensor::DType;
 use burn_store::burn_pack::{Bytes, DType as PackDType, Tensor as PackTensor};
 
-use crate::framing::{CellRowOrder, CellTransform, FramingConfig, WeightsFile};
+use crate::framing::{CellTransform, FramingConfig, WeightsFile};
 use crate::network::ParameterCensusEntry;
 
 use super::{KeyProof, LoadError};
@@ -775,7 +775,7 @@ pub(crate) fn parameter_tensors(
 }
 
 fn destinations_for(spec: &SourceSpec, config: FramingConfig) -> Vec<Destination> {
-    let order = CellRowOrder::from(config.cell_row_order());
+    let order = config.cell_row_order();
     match spec.rule {
         SourceRule::Whole { target } => vec![Destination {
             path: target.to_owned(),
