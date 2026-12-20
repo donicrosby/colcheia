@@ -9,7 +9,7 @@ the entry gate fails, the task does not run.
 
 ## Stage 1 — runs now
 
-- [ ] 1. Scaffold the `colcheia-executor` crate and move the startup device
+- [x] 1. Scaffold the `colcheia-executor` crate and move the startup device
       factory in verbatim: the probe order across the compiled-in
       accelerator runtimes in the framework's declared order, the typed
       absence naming every probed runtime, never a CPU fallback, never a
