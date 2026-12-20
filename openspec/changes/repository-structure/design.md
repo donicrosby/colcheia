@@ -163,7 +163,7 @@ Current offenders and their targets:
 | harness flags and keys: `pass` (15 occurrences), `subcommand` (14), `run_id` (13), `device` (14), `rocm:0` (13), `--beams` | whisper crate binaries | constants and enums in the harness crate, at the harness-names stage; the accepted flags are unchanged |
 | checkpoint tensor names: `conv1.bias`, `_v_142` | voice-activity `loader/mapping.rs` literals | constants in the voice-activity crate, at the voice-activity-names stage |
 | wire field names: `model`, `timestamp_granularities[]`, `temperature`, `file`, `data` | server literals | constants or serde-renamed enum fields in the server crate, at the frontend stage |
-| environment names: the checkpoint path variable, the warmup-skip variable | server config literals | a constant in the reading crate, at the frontend stage and in the engine's startup |
+| environment names: the checkpoint path variable, the warmup-skip variable | server config literals | a constant in the reading crate: the server's at the frontend stage; the startup's in the engine-executor change, which lands the startup code that reads them |
 | special-token strings in the decode path | whisper literals | constants in the whisper crate, at the whisper-names stage |
 | error codes: `invalid_request_error` (7) | server literals | the error-handling change (excluded here) |
 
