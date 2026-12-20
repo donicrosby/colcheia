@@ -197,9 +197,12 @@ edit rides this stage.
   names the codes as landed, and
   `npx -y @fission-ai/openspec@2.3.0 validate error-handling --strict`
   passes on the amended change.
-- [ ] The server's error codes derive from one enum: the five wire codes and
-  the rate-limit kind become enum variants whose serde representation is
-  the wire string; the use sites consume the enum, including the intake
+- [ ] The server's error codes derive from one enum: the five wire `type`
+  strings, the rate-limit kind and the two repeated `code` values
+  (`payload_too_large`, `unsupported_audio_format`, each occurring today in
+  both the API error's builders and the intake refusal's envelope fields)
+  become enum variants whose serde representation is the wire string; the
+  use sites consume the enum, including the intake
   error path's status-class→type fallback; golden tests pin, per code, the
   status, the `Retry-After` presence and the body bytes across the
   conversion, identical. Clear the markers on the wire-bytes proof lines.

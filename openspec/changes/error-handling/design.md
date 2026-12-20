@@ -46,7 +46,10 @@ output of the command beside it.
 - Server error-code literals: 13 occurrences across five codes
   (`invalid_request_error` 7, `server_error` 2, `rate_limit_error` 2,
   `model_not_found` 1, `service_unavailable_error` 1) plus
-  `rate_limit_exceeded` twice. VERIFIED.
+  `rate_limit_exceeded` twice, `payload_too_large` twice and
+  `unsupported_audio_format` twice — each of the latter three once in the
+  API error's builders (`error.rs`) and once in the intake refusal's
+  envelope fields (`intake.rs`). VERIFIED.
 - Typed-error enums already in place, each with a hand-written `Display`
   impl: `DetectorError`, `RecurrentError`, `LoadError` (voice-activity
   detection), `ConfigError` (beam search), `ApiError` (audio server), and in
@@ -227,7 +230,13 @@ output of the command beside it.
    the conversion — a status flip or a dropped header fails the proof — and
    the intake error path's status-class→type fallback (`500..=599` →
    `server_error`, `429` → `rate_limit_error`, else `invalid_request_error`)
-   consumes the enum's wire strings. `intake.rs`'s constructor assert
+   consumes the enum's wire strings. Two further `code` literals —
+   `payload_too_large` and `unsupported_audio_format`, each occurring twice,
+   in the API error's builders and in the intake refusal's envelope fields —
+   join the same enum derivation: every wire `type` and `code` string
+   exists exactly once, in the enum's serde attributes, so the stage's
+   "each wire literal occurs exactly once" gate reads over the full set.
+   `intake.rs`'s constructor assert
    becomes a typed
    `Result` through `IntakeLimits`/`IntakeAdmission` construction — the
    limits are configuration input. The server's five `.expect(` sites stay,
