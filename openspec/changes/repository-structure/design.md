@@ -121,10 +121,10 @@ The checkpoint configuration's architecture name resolves through one
 explicit list in the facade crate: architecture-name constant → a factory
 for the model implementation. The pattern is vLLM's
 `vllm/model_executor/models/registry.py` (VERIFIED at v0.35.0): one file,
-explicit dictionaries such as `_MULTIMODAL_MODELS = {` (line 676) whose
-entries pair an architecture string with a module and class —
+explicit dictionaries such as `_MULTIMODAL_MODELS = {` (opens at line 344)
+whose entries pair an architecture string with a module and class —
 `"WhisperForConditionalGeneration": ("whisper", "WhisperForConditionalGeneration")`
-— resolved by `resolve_model_cls` (line 1,561) over 291 one-file-per-
+at line 676 — resolved by `resolve_model_cls` (line 1,561) over 291 one-file-per-
 architecture models, `whisper.py` among them. No auto-registration, no
 linkme-style crates, no dylibs: the list is compile-time, readable in one
 sitting, and fails closed.
