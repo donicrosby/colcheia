@@ -5,19 +5,21 @@
 Facts read at the base commit `ff0fc09` on the host; every count is the
 output of the command beside it.
 
-- Panic-family sites in non-test code, by kind: `assert!` 14, `assert_eq!` 9,
-  `panic!` 4, `unreachable!` 1, `debug_assert!` 1 — 29 (brace-matched
-  exclusion of `#[cfg(test)]` modules, line-comment stripping, over
-  `crates/*/src`). By crate: whisper 14 (`frontend.rs` 7, `encoder/stem.rs`
-  5, `decoder/tokenizer.rs` 1 `unreachable!`, `attention_direct.rs` 1 inside
-  a `const fn`), voice-activity detection 5 in production paths
-  (`recurrent.rs` 4, `loader/onnx.rs` 1 `debug_assert!`) plus 1 in the
-  `#[cfg(test)]`-gated fixture builder (`loader/test_support.rs`), beam
-  search 4 (`lib.rs` `step()` contracts and the length guard), speech
-  windowing 2 (`map.rs` construction, `boundary.rs` derivation), test
-  backends 2 (a runtime-selector's explicit refusals), audio server 1
-  (`intake.rs`). The detector's numeric golden harness (`golden.rs`, 36
-  sites) is `#[cfg(test)]`-gated and out of scope. VERIFIED.
+- Assert-family panic sites in non-test code, by kind: `assert!` 14,
+  `assert_eq!` 9, `panic!` 3, `unreachable!` 1, `debug_assert!` 1 — 28
+  (brace-matched exclusion of `#[cfg(test)]` modules, line-comment
+  stripping, over `crates/*/src`), plus one `panic!` in the
+  `#[cfg(test)]`-gated fixture builder (`loader/test_support.rs`) that the
+  method excludes and decision 3 keeps. By crate: whisper 14 (`frontend.rs`
+  7, `encoder/stem.rs` 5, `decoder/tokenizer.rs` 1 `unreachable!`,
+  `attention_direct.rs` 1 inside a `const fn`), voice-activity detection 5
+  in production paths (`recurrent.rs` 4, `loader/onnx.rs` 1
+  `debug_assert!`), beam search 4 (`lib.rs` `step()` contracts and the
+  length guard), speech windowing 2 (`map.rs` construction, `boundary.rs`
+  derivation), test backends 2 (a runtime-selector's explicit refusals),
+  audio server 1 (`intake.rs`). The detector's numeric golden harness
+  (`golden.rs`, 36 sites) is `#[cfg(test)]`-gated and out of scope.
+  VERIFIED.
 - `, String>` in `Result` signatures: 147 raw occurrences (whisper 124,
   voice-activity detection 23; `git grep -c ', *String>' -- crates/<c>/src`
   per crate, zero in the other three). Of the whisper occurrences 118 are

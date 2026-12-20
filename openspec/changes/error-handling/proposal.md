@@ -4,10 +4,12 @@
 
 The engine's failures are expressed in three shapes a served process cannot
 afford. Asserts sit in the middle of functions that could return an error:
-29 panic-family sites stand in non-test code (`assert!` 14, `assert_eq!` 9,
-`panic!` 4, `unreachable!` 1, `debug_assert!` 1), and the three leaf crates
-carry 12 of them as input-validation or caller-contract checks that stop the
-whole process over one bad request. Results are string-typed: `, String>`
+28 assert-family panic sites stand in non-test code (`assert!` 14,
+`assert_eq!` 9, `panic!` 3, `unreachable!` 1, `debug_assert!` 1) — a 29th,
+the fixture builder's `panic!`, is `#[cfg(test)]`-gated and stays — and the
+three leaf crates carry 11 of the non-test sites as input-validation or
+caller-contract checks that stop the whole process over one bad request.
+Results are string-typed: `, String>`
 stands in 147 `Result` signatures (whisper 124, voice-activity detection 23),
 and 86 sites flatten an already-typed error into a string with
 `.map_err(|e| e.to_string())`, so no caller can match on a failure. Names are
@@ -28,11 +30,11 @@ the task list.
   must stop. The server binary composes errors with `anyhow` in `main.rs`
   alone; its library half keeps the existing typed API error.
 - Leaf crates now: voice-activity detection, speech windowing and beam search
-  each gain one `error.rs`; their 12 panic sites become typed `Result`s where
-  they validate input and documented debug-only invariants where they are a
-  caller contract, decided per site with the reason recorded; their 11
-  `#[must_use]` attributes go. The whisper crate is touched only at these
-  crates' call sites.
+  each gain one `error.rs`; their 11 production panic sites become typed
+  `Result`s where they validate input and documented debug-only invariants
+  where they are a caller contract, decided per site with the reason
+  recorded; their 11 `#[must_use]` attributes go. The whisper crate is
+  touched only at these crates' call sites.
 - The whisper crate after the engine-executor and repository-structure
   changes land: the decode family becomes a trait and its impls, adopting the
   landed engine seam instead of inventing a second one; the 124 string-typed
