@@ -224,12 +224,24 @@ entries in the lock).
   `default-features = false` with the `blocking` and `rustls-tls` features:
   the blocking client gives the synchronous startup its own background
   runtime, safe inside the server's, and rustls keeps the build off any
-  system TLS library. The Facts section's citations are the API read at
-  that tag. The client carries its HTTP stack and the xet transfer client
-  into the lockfile; tokio and thiserror 2 are already resolved there, and
-  the dependency is the executor crate's alone — the model crate gains the
-  executor as a test-only dependency for its cache-only home resolve, and
-  its library surface stays network-free.
+  system TLS library. The client is Apache-2.0 at the tag, as is its xet
+  transfer client, and its own default feature set is empty —
+  `default-features = false` only makes the minimized surface explicit,
+  `blocking` pulling tokio's runtime feature and `rustls-tls` pulling
+  reqwest's rustls. Its direct dependency set, exactly as read at the tag:
+  reqwest 0.13 with `json`, `stream`, `multipart` and `query` over its own
+  defaults; the xet transfer client 1.5.3, non-optional; serde and its
+  JSON form; sha2 0.11, which serves only the upload path; thiserror 2,
+  already resolved in the lockfile; tokio 1 with its I/O utilities and the
+  runtime feature the blocking client runs as a dedicated current-thread
+  background thread; tracing, hyper, url, percent-encoding, base64, bytes,
+  futures, globset, pathdiff, bon, tokio-retry and tokio-util. No response
+  decompression anywhere: no compression feature is enabled in the tree —
+  reqwest's defaults carry none and the xet stack enables none — so no
+  gzip, brotli or zstd dependency lands. The Facts section's citations are
+  the API read at that tag. The dependency is the executor crate's alone —
+  the model crate gains the executor as a test-only dependency for its
+  cache-only home resolve, and its library surface stays network-free.
 - **Warm-up.** Each served shape runs once at startup — the encoder at each
   served window length, one decoder step, the front-end — and each logs one
   structured line carrying the shape and its duration, metadata only: never
