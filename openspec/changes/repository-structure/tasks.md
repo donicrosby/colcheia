@@ -180,7 +180,7 @@ needs are applied with tooling kept outside the repository.
   asserted unchanged against the pre-move help output, kept in the run's
   evidence. Gate: the help-output diff is empty; the golden run is
   bitwise-identical; whole suite; validate; scan.
-- [ ] 7. Apply the names policy in the voice-activity crate. The
+- [x] 7. Apply the names policy in the voice-activity crate. The
   tensor-name mapping literals become constants; the loader's host tests
   pin the values. Gate: the loader host tests pass; whole suite; validate;
   scan.
