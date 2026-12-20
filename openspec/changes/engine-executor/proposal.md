@@ -102,7 +102,7 @@ moves.
 ## Impact
 
 - Capabilities: `model-configuration` (two ADDED requirements, now),
-  `checkpoint-resolution` (new capability, five ADDED requirements, now —
+  `checkpoint-resolution` (new capability, six ADDED requirements, now —
   its proofs are built by the first stage) and
   `audio-serving` (one ADDED startup requirement and one MODIFIED
   device-absence requirement, added by the stage gated on that capability's

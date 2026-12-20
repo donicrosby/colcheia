@@ -98,8 +98,12 @@ entries in the lock).
   (`src/cache/storage.rs`); a snapshot already on disk answered with no
   network call when the revision is a full 40-hex commit sha, and a
   cache-only mode that never issues a network request and answers a typed
-  local-miss error (`local_files_only`, `src/repository/download.rs`);
-  downloads streamed to `<blob>.incomplete` and renamed onto the blob on
+  local-miss error (`local_files_only`, `src/repository/download.rs`); an
+  existing cached blob is served without re-verification — a conditional
+  request whose etag matches finalizes the cached file unchanged (the 304
+  path, `src/repository/download.rs`), no download path re-checks bytes,
+  and the hash dependency serves only the upload path; downloads streamed
+  to `<blob>.incomplete` and renamed onto the blob on
   both the HTTP and the xet transfer paths, the plain stream opened with
   `File::create`, so an interrupted partial is replaced on the next fetch
   (`src/repository/download.rs`, `src/xet.rs`); an on-disk lock at
@@ -165,7 +169,18 @@ entries in the lock).
   environment — the hub client behind the crate's typed errors, and two
   entries: the fetching resolve the engine's startup takes, and the
   cache-only resolve the host-test paths take, which never issues a network
-  call. The existing loaders keep taking a directory; resolution hands them
+  call. The resolved home is validated before any fetch or load: the check
+  resolves symlinks — through the nearest existing ancestor when the home
+  does not exist yet — and refuses, typed and naming the path, a resolved
+  location inside the repository's own tree or one that is world-writable;
+  a configured local checkpoint directory gets the same check before the
+  loader takes it. The repository's own tree is known at build time — the
+  workspace the executor crate was compiled from, carried as a build-time
+  constant — so the wrapper or unit that points the cache at the checkout
+  is refused where the mistake happens. The validation is the control
+  because the client re-verifies nothing it finds cached, as the Facts
+  record: a tree planted under a hostile or mistaken home would otherwise
+  load. The existing loaders keep taking a directory; resolution hands them
   one, and the escape stays: `WHISPER_CHECKPOINT` set means the loader
   takes that directory with no hub interaction, so the `Config` field
   becomes optional and its absence stops being a startup refusal; the
@@ -181,7 +196,10 @@ entries in the lock).
   (nothing under the served path; the next resolve replaces the partial),
   concurrent fetches leaving one valid home, the offline and
   unknown-revision refusals naming the repository, the revision and the
-  home, the corrupt-bytes load refusal, and the token's absence from every
+  home, the corrupt-bytes load refusal, the unsafe-home refusals — a
+  planted tree under a world-writable, repository-internal or symlinked
+  home never loaded, and the local-directory escape held to the same
+  check — and the token's absence from every
   error text and log line. The real-checkpoint host tests in both crates
   take their directory from the escape when set and otherwise resolve
   cache-only from the home, passing without assertions only on the typed

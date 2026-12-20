@@ -59,11 +59,16 @@ the entry gate fails, the task does not run.
       completes), two concurrent fetches leaving one valid home, the
       offline refusal and the unknown-revision refusal naming the
       repository, the revision and the home, the corrupt-bytes load
-      refusal, the token absent from every error text and log line, and
-      the escape directory loading while the endpoint is unreachable.
+      refusal, the unsafe-home refusals — a planted tree under a
+      world-writable, repository-internal or symlinked home never loaded
+      (`an_unsafe_home_is_refused_and_a_planted_tree_never_loads`) and the
+      local-directory escape held to the same check
+      (`the_local_directory_escape_gets_the_same_validation`) — the token
+      absent from every error text and log line, and the escape directory
+      loading while the endpoint is unreachable.
       Clear the `(planned; not built)` markers of the proofs this task
       builds in `specs/checkpoint-resolution/spec.md` in this commit.
-  Gate: `cargo test -p colcheia-executor && cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the fake-endpoint suite — the fetch, the cache hit, the interrupted-download replacement, the concurrent fetches and the offline refusal naming the repository, the revision and the home — with no test reaching an endpoint the test itself did not start; `cargo build --workspace && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/checkpoint-resolution/spec.md` prints nothing.
+  Gate: `cargo test -p colcheia-executor && cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the fake-endpoint suite — the fetch, the cache hit, the interrupted-download replacement, the concurrent fetches, the unsafe-home refusals and the offline refusal naming the repository, the revision and the home — with no test reaching an endpoint the test itself did not start; `cargo build --workspace && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/checkpoint-resolution/spec.md` prints nothing.
 
 - [ ] 4. Allocate one cache slot at startup and add the decode trait's
       cache-taking method: the Whisper crate gains a decode trait whose
