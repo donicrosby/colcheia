@@ -18,7 +18,7 @@ layout.
 Results are string-typed: `, String>`
 stands in 147 `Result` signatures (whisper 124, voice-activity detection 23),
 and 86 sites flatten an already-typed error into a string with
-`.map_err(|e| e.to_string())`, so no caller can match on a failure. Names are
+`.map_err(|error| error.to_string())`, so no caller can match on a failure. Names are
 inline strings: the server repeats its error-code literals at each of 13 use
 sites (plus a rate-limit-kind literal twice) instead of deriving the wire
 strings from one enum, and `#[must_use]` stands at 32 sites (audio server 21,

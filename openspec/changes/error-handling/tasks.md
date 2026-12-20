@@ -142,13 +142,13 @@ edit rides this stage.
   verbatim; one crate-level typed error with domain variants for frontend,
   tokenizer, cache, device and checkpoint wraps or absorbs the existing
   domain enums as the landed layout favours; all 124 `, String>` signatures
-  and all 86 `.map_err(|e| e.to_string())` flattening sites go through
+  and all 86 `.map_err(|error| error.to_string())` flattening sites go through
   `From` chains. Clear the markers on the plumbing proof lines. Gate:
   `git grep -n ', *String>' -- crates/colcheia-whisper/src` prints nothing
   (today: 124 lines),
   `git grep -nE '\.map_err\([^)]*to_string' -- crates/colcheia-whisper/src`
   prints nothing (today: 94 lines, 86 of them the exact
-  `.map_err(|e| e.to_string())` form), and `cargo test -p colcheia-whisper`
+  `.map_err(|error| error.to_string())` form), and `cargo test -p colcheia-whisper`
   passes on the host.
 - [ ] The decode family shares one seam: the greedy variants and the
   long-form variants become a trait and its impls, adopting the landed

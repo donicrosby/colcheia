@@ -39,7 +39,7 @@ output of the command beside it.
   voice-activity detection 23; `git grep -c ', *String>' -- crates/<c>/src`
   per crate, zero in the other three). Of the whisper occurrences 118 are
   non-test signatures. VERIFIED.
-- Typed errors flattened with `.map_err(|e| e.to_string())`: 86, all
+- Typed errors flattened with `.map_err(|error| error.to_string())`: 86, all
   whisper. VERIFIED.
 - `#[must_use]`: 32 — audio server 21, speech windowing 9, beam search 2. No
   clippy configuration or workspace lint in the repository asks for any of
@@ -320,8 +320,8 @@ device and checkpoint.
 - Proved by: host test in `crates/colcheia-whisper` (planned; not built)
 #### Scenario: String plumbing is gone
 - **WHEN** the crate's signatures are read at the stage's tip
-- **THEN** `, String>` occurs in none of them and no `.map_err(|e|
-  e.to_string())` site remains
+- **THEN** `, String>` occurs in none of them and no `.map_err(|error|
+  error.to_string())` site remains
 - Proved by: `git grep ', *String>' -- crates/colcheia-whisper/src` and
   `git grep -E '\.map_err\([^)]*to_string' -- crates/colcheia-whisper/src`
   printing nothing (planned; not built)
