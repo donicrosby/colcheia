@@ -1,0 +1,283 @@
+# Design — repository-structure
+
+Facts about this repository were read in the tree at `main` (`ff0fc09`), the
+base of this change. Facts about vLLM were read at tag `v0.35.0` (the newest
+stable tag; `v0.36.0` exists only as release candidates) through the GitHub
+API — the recursive tree and the file contents named beside each claim.
+Everything else is marked VERIFIED or ASSUMED.
+
+## 1. The target crate tree
+
+Dependency direction is upward only: foundations ← engine ← model crates ←
+facade ← applications. A shared crate names no model and depends on no model
+crate (the repository rule file, Code layout).
+
+| crate | what lives there | may depend on | names |
+|---|---|---|---|
+| `colcheia-layers` (new) | the key-value cache with its in-place aliasing guard, the direct attention and layernorm kernels | burn, cubek | no model |
+| `colcheia-audio-frontend` (new) | container decode, resample, log-mel feature extraction, parameterized by plain numeric config values | burn, speech-windowing, symphonia, rubato | no model |
+| `colcheia-speech-windowing`, `colcheia-beam-search`, `colcheia-test-backends` (unchanged) | window functions, beam search, test runtime selection | burn | no model |
+| `colcheia-executor` (the engine; extended) | startup and device selection, the transcriber trait, cache-slot ownership, warmup, the decode loop machinery, the long-form pipeline stages, the speech-activity provider seam, engine knobs | layers, audio-frontend, speech-windowing, burn | no model |
+| `colcheia-whisper` (slimmed) | the model file only: encoder and decoder graphs, tokenizer, loader, provenance, model configuration, sampling policy | executor, layers, audio-frontend, beam-search, speech-windowing, voice-activity | whisper |
+| `colcheia-voice-activity` (unchanged home) | the VAD model | the engine's seam trait when the pipeline binds it, test-backends | the VAD model |
+| `colcheia` (new; the facade) | the architecture registry — one explicit list — and re-exports of the engine's handles | executor, whisper, later model crates | every model it registers |
+| `colcheia-audio-server` (slimmed) | the wire surface: HTTP routes, admission, validation, response encoding, serving config | facade, audio-frontend | no model |
+| `colcheia-whisper-harness` (new) | the conformance and timing binaries and their fixture loading | whisper, layers, test-backends | whisper |
+
+Correction to the first cut of the direction chain ("model file ← engine"):
+the edge between the engine and a model crate points the other way. The
+model crate implements the engine's trait, so it depends on the engine; an
+engine that depended on model files would name models, which the rule file
+forbids and which the engine-executor design already rejected (VERIFIED,
+read in that change's design before its landing: its trait decision and its
+discarded "registry inside the executor crate"). Everything else in the
+chain holds.
+
+## 2. The mapping table
+
+Line counts read at `ff0fc09` (`find … | xargs wc -l`). The stage column
+names the migration stage that moves the module (section 8).
+
+| current module (lines) | target | stage |
+|---|---|---|
+| `colcheia-whisper/src/bin/conform.rs` (4,804) | `colcheia-whisper-harness/src/bin/conform.rs` | harness |
+| `colcheia-whisper/src/bin/rtf.rs` (3,130) | `colcheia-whisper-harness/src/bin/rtf.rs` | harness |
+| `colcheia-audio-server/src/intake.rs`, decode and resample machinery (858 total) | `colcheia-audio-frontend` decode and resample modules | frontend |
+| `colcheia-audio-server/src/intake.rs`, admission guards and limits | stays in the server, calling the frontend with its limits | frontend |
+| `colcheia-whisper/src/frontend.rs` (756) | `colcheia-audio-frontend` features module; whisper maps its preprocessor config to the module's plain-value parameters | frontend |
+| `colcheia-whisper/src/attention_direct.rs` (404) | `colcheia-layers` | layers |
+| `colcheia-whisper/src/layernorm_direct.rs` (310) | `colcheia-layers` | layers |
+| `colcheia-whisper/src/decoder/cache.rs` (563) | `colcheia-layers` cache module; the in-place aliasing guard travels with the cache | layers |
+| `colcheia-whisper/src/decoder/generate.rs`, loop machinery (2,629 total) | executor crate decode module, generic over the scorer seam | engine |
+| `colcheia-whisper/src/decoder/generate.rs`, sampling and suppression policy | stays in `colcheia-whisper` as model policy behind the seam | engine |
+| `colcheia-whisper/src/long_form.rs`, generic stages — windows, encode, decode, segment assembly, timing instrumentation (2,017 total; the entry point is already generic over `<Score, Decode>`) | executor crate pipeline module, generic over the transcriber and speech-activity seams | engine |
+| `colcheia-whisper/src/long_form.rs`, pieces loading and whisper glue | stays in `colcheia-whisper` | engine |
+| `colcheia-whisper/src/config.rs` (1,366: model, generation, preprocessor and checkpoint config) | stays in `colcheia-whisper` — it is the model's configuration; the engine holds it opaquely as the trait's associated type | — |
+| `colcheia-whisper` encoder (792 across three files), decoder graph (528 across three), tokenizer (401), loader (238), provenance (397), `lib.rs` | stay in `colcheia-whisper` | — |
+| `colcheia-audio-server/src/error.rs` (224) | stays; its shape belongs to the error-handling change | — |
+| `colcheia-audio-server/src/device.rs` (186) | thinned to a call by the engine-executor change before these stages; what remains, stays | — |
+| `colcheia-audio-server` config (198), validate (180), encode (156), models (108), main (91) | stay in the server | — |
+| `colcheia-voice-activity` (5,569) | stays; tensor names become constants | vad names |
+| `colcheia-beam-search` (2,190), `colcheia-speech-windowing` (161), `colcheia-test-backends` (96) | stay | — |
+
+The registration the engine-executor change wires in the server crate moves
+to the facade in the facade stage; the trait and the registry lookup it keys
+stay in the engine.
+
+## 3. The minimal-split rule, and what was not split
+
+A crate exists only with a second consumer or a different build unit.
+Applied:
+
+- Four new crates, each with its second consumer at birth: layers (engine and
+  model crates), audio frontend (server and model crates), facade (server
+  now, any later entry point, and the registry list that must live above the
+  models), harness (a different build unit — binaries, not a library).
+- One harness crate with two binaries, not two crates: they share fixture
+  and checkpoint loading and have no separate consumer.
+- Not split: no `colcheia-config` crate — the config that exists is the
+  whisper model configuration and a shared crate may not carry it; the
+  engine's own knobs are its startup module. This corrects the first cut
+  ("config … as modules of the engine"): model config stays in the model
+  crate, engine knobs already live in the engine.
+- Not split: no `colcheia-long-form` crate — the pipeline is a module of the
+  engine; its only consumer is the engine's run path.
+- Not merged: speech-windowing is not folded into the audio frontend. It is
+  a settled shared crate with its own capability spec; folding rewrites ten
+  requirement homes for no behavior or grok-ability gain.
+- Not split: no platforms crate. vLLM's `platforms/` puts device-specific
+  operations behind one interface (`vllm/platforms/interface.py` with
+  `cuda.py`, `rocm.py`, `cpu.py` beside it, VERIFIED at v0.35.0); here
+  burn/cubecl already abstract the runtime, the test selector picks the
+  backend by environment variable, and startup picks the device. A second
+  consumer for a platforms crate does not exist.
+- Not split: encoder/decoder graphs, tokenizer, loader and provenance stay
+  in the model crate — they are the model file's contents.
+
+## 4. The registry seam
+
+The checkpoint configuration's architecture name resolves through one
+explicit list in the facade crate: architecture-name constant → a factory
+for the model implementation. The pattern is vLLM's
+`vllm/model_executor/models/registry.py` (VERIFIED at v0.35.0): one file,
+explicit dictionaries such as `_MULTIMODAL_MODELS = {` (line 676) whose
+entries pair an architecture string with a module and class —
+`"WhisperForConditionalGeneration": ("whisper", "WhisperForConditionalGeneration")`
+— resolved by `resolve_model_cls` (line 1,561) over 291 one-file-per-
+architecture models, `whisper.py` among them. No auto-registration, no
+linkme-style crates, no dylibs: the list is compile-time, readable in one
+sitting, and fails closed.
+
+- The architecture-name literal is spelled once, as a constant in the model
+  crate that owns it; the facade's list cites the constant.
+- An unknown architecture name fails closed with the engine startup's
+  no-implementation answer, naming the unknown name and the registered set.
+  The answer's error type belongs to the error-handling change; this design
+  pins the behavior, not the type.
+- The lookup machinery (trait, architecture keying) stays in the engine
+  crate, which names no model; only the list — which must name models —
+  lives in the facade. The server never names a model crate.
+
+## 5. The names policy
+
+Every literal that is a name — environment variable, JSON key, wire field,
+header, tensor or special token, CLI flag, error code — is a typed constant
+or enum in the crate that owns it, spelled as a string exactly once, at its
+definition. Format strings, log prose and test names are not boundary names;
+the census includes test modules, so its counts are an order, not a defect
+list. The vLLM reference for environment names is `vllm/envs.py` (VERIFIED
+at v0.35.0): one module, an `environment_variables` dictionary (line 632)
+mapping every name to its accessor, resolved through one `__getattr__`
+(line 2,468).
+
+Boundary with the error-handling change: error types, their Display strings
+and the wire error mapping (the `invalid_request_error` code among them) are
+that change's; this change types the remaining name literals and moves error
+code as-is.
+
+Current offenders and their targets:
+
+| class (examples read at `ff0fc09`) | home now | target |
+|---|---|---|
+| harness flags and keys: `pass` (15 occurrences), `subcommand` (14), `run_id` (13), `device` (14), `rocm:0` (13), `--beams` | whisper crate binaries | constants and enums in the harness crate, at the harness-names stage; the accepted flags are unchanged |
+| checkpoint tensor names: `conv1.bias`, `_v_142` | voice-activity `loader/mapping.rs` literals | constants in the voice-activity crate, at the voice-activity-names stage |
+| wire field names: `model`, `timestamp_granularities[]`, `temperature`, `file`, `data` | server literals | constants or serde-renamed enum fields in the server crate, at the frontend stage |
+| environment names: the checkpoint path variable, the warmup-skip variable | server config literals | a constant in the reading crate, at the frontend stage and in the engine's startup |
+| special-token strings in the decode path | whisper literals | constants in the whisper crate, at the whisper-names stage |
+| error codes: `invalid_request_error` (7) | server literals | the error-handling change (excluded here) |
+
+## 6. Relation to the engine-executor change
+
+The engine crate is the engine-executor change's `colcheia-executor`, kept
+under its name and extended by the engine and facade stages — not renamed.
+Reasons: that change lands before these stages run, and its folded specs,
+the server wiring and its README cite the crate home; a rename immediately
+after landing rewrites freshly archived citation homes for no behavior gain.
+The name's lineage is recorded in its own design, and the crate's internal
+modules (startup, decode, pipeline) carry the grok. Discarded alternative:
+renaming to `colcheia-engine` during the engine stage, which would add one
+more sweep over the folded model-configuration and audio-serving specs.
+
+This change is the follow-up that the engine-executor design defers: the
+decode-loop lift behind a step seam ("a follow-up, not this change's
+risk"), and the decode loop's one-readback-per-step shape moves with the
+loop. Where its first stage has the server crate implement the trait over
+the whisper loader and hold the registration, the facade stage moves that
+list to the facade; the trait, the slot and warmup decisions stand
+unchanged. Its cache slot stays the only allocation point; the layers stage
+changes only the crate the cache type lives in, which the slot holds
+opaquely either way.
+
+## 7. The long-form pipeline as engine stages
+
+The pipeline (windows → encode → decode → segments) becomes modules of the
+engine running over seams: windowing from the shared speech-windowing crate,
+speech activity from a provider seam (the voice-activity crate implements
+it or is bound at the facade's wiring, so the engine names no model), encode
+and decode from the transcriber trait, segment assembly and the timing
+instrumentation generic. The whisper-specific constants the pipeline reads
+come from the checkpoint configuration through the trait, not from literals
+in the engine. There is no TTS seam: the pipeline is transcribe-only and
+stays that way.
+
+## 8. The migration stages
+
+Every stage is behavior-preserving, lands on a green `main`, and none runs
+before the engine-executor change has landed. The gates of every stage: the
+golden conformance harness bitwise-identical on the committed fixtures
+through the moved code paths; the whole host suite; the device suite for the
+crates touched, in the dedicated test images with the runtime selected by
+environment variable; `scripts/openspec-validate.sh`; the publication scan
+over the branch range; and the stage's citation sweep committed with the
+move. Each stage is one behavior-preserving step with one concern.
+
+1. **Harness binaries out.** `colcheia-whisper-harness` with `conform` and
+   `rtf`, flags, subcommands and output formats unchanged; the "Running on
+   the GPU" section stays in the whisper crate's README with its commands
+   updated, so the specs citing the section by name survive and only the
+   inline `-p colcheia-whisper --bin …` command strings die. The stage
+   records build time before and after (cold and incremental) in its run's
+   evidence — the repository's only build-time datum, not measured before.
+   Sweep: the unowned capabilities citing `src/bin/conform.rs` or
+   `src/bin/rtf.rs` (conformance-harness, whisper-frontend, whisper-encoder,
+   whisper-checkpoint-loader, performance-gate).
+2. **Audio frontend crate.** Decode and resample move out of the server's
+   intake; the log-mel frontend moves out of the whisper crate, its config
+   arriving as plain values. The server keeps its guards and limits and
+   gains its wire-field and environment-name constants (error codes
+   excluded). Sweep: whisper-frontend (frontend home); the audio-serving
+   check is staged — its tests live in the server crate and survive the
+   move, but any requirement text naming intake as the decode home is
+   rewritten after that change's archive.
+3. **Shared layers crate.** The cache (with its in-place aliasing guard),
+   the direct attention and layernorm kernels. The guard's device behavior
+   is ASSUMED to travel with the code — the stage's device conformance run
+   (including the decoder-cache identity mode) is what checks it. Sweep:
+   whisper-decoder cache citations; model-configuration staged behind the
+   engine-executor archive (its folded proof lines cite the cache's old
+   homes).
+4. **Engine stages.** The decode loop machinery and the generic long-form
+   stages move into the executor crate behind the seams; the whisper crate
+   keeps model policy, pieces loading and glue. Sweep: greedy-decoding and
+   whisper-decoder (generate home); long-form-transcription staged behind
+   the transcription-endpoint archive and rtf-measurement behind the
+   bench-harness archive (both cite `long_form.rs`).
+5. **Registry facade.** The `colcheia` crate with the explicit list and the
+   fail-closed lookup test; the server consumes the facade and drops its
+   model-crate dependency; the registration moves from the server. Sweep:
+   model-configuration staged lines about the registration home.
+
+The three names stages follow:
+
+- **Harness names.** Flags, subcommands and result keys in the harness crate
+  become constants and enums; the accepted surface is asserted unchanged
+  against the pre-move help output.
+- **Voice-activity names.** The tensor-name mapping literals become
+  constants; the loader's host tests pin the values.
+- **Whisper names.** Special-token and decode-path literals in the model
+  crate become constants, read against the census at the stage's base.
+
+Each names stage is independent of the others and runs after the move that
+settled its crate's home. The staged sweeps for capabilities an active
+change owns (rtf-measurement, audio-serving, long-form-transcription,
+model-configuration) run when both of their gates hold: the owning change
+archived, and the move that makes their citations false landed. The
+close-out rehearses the archive on a scratch export, clears every
+`(planned; not built)` marker this change added, and runs the store gate and
+the commit-time checks.
+
+## 9. The companion error-handling change
+
+That change (authored in parallel) owns every crate's `error.rs` and the
+wire error mapping; its leaf-crate work runs now, its whisper and server
+stages after these stages land. This design defines no error type: the moves
+carry error-handling code as-is, and where a moved module needs a
+crate-local error before that change reaches the new crates, the module
+keeps the shape it has today. The crates this change creates (layers, audio
+frontend, harness, facade) join that change's stage list — its wiring
+predates them; until it reaches them, their error code stays in the moved
+shape. The names policy and the error boundary are stated in section 5.
+
+## 10. Risks and what is not measured
+
+- Build time before and after: **not measured** — the harness move records
+  cold and incremental figures in its run's evidence; no claim is made here.
+- Dependency cycles: the trait direction prevents them; every stage's gate
+  reads the workspace edges from the build metadata and fails on an edge
+  outside the layout map.
+- The in-place aliasing guard that travels with the cache: its device
+  behavior stays **ASSUMED** — a move does not re-prove it; the layers
+  stage's device conformance run (the decoder-cache identity mode,
+  bitwise) is the check.
+- Harness binaries' flags unchanged: the harness move asserts the accepted
+  surface against the documented invocation; the golden run uses the
+  pre-move flags verbatim.
+- Concurrent changes touching the same files: the bench-harness change edits
+  the timing harness this change moves, and the transcription-endpoint
+  change edits server files the frontend move slims. The landing order
+  sequences them; each stage rebases on `main` as it stands, and the staged
+  sweeps reconcile citations after the owners archive. This is a schedule
+  risk, not a design risk: no stage depends on unlanded code.
+- The literal census is a regex over `src` including test modules; it sizes
+  the work and pins no defect. The names stages work from the offender
+  table, not the raw count.
