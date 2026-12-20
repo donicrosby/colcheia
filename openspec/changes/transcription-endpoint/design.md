@@ -257,6 +257,9 @@ that file at the pin before naming the call, and the unset/failing case is the
 typed absence error, never a panic. Dtype configuration goes through the
 engine's `device_configured_for_checkpoint`. The checkpoint directory comes
 from `WHISPER_CHECKPOINT`, the same environment the engine's binaries read.
+The voice-activity detector weights file comes from
+`VOICE_ACTIVITY_BASELINE_WEIGHTS`, the same environment the long-form
+conformance runner reads.
 
 ## 4. The network surface
 

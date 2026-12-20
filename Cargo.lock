@@ -1226,12 +1226,14 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "burn",
+ "colcheia-test-backends",
  "colcheia-whisper",
  "rubato",
  "serde",
  "serde_json",
  "symphonia",
  "tokio",
+ "tower",
 ]
 
 [[package]]

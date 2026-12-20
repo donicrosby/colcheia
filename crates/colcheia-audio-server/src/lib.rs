@@ -1,11 +1,10 @@
-//! The `colcheia-audio-server` library: the startup configuration, the device
-//! the server runs on, and the served-model listing.
+//! An OpenAI-compatible transcription API over the serving engine.
 //!
-//! The transport and the transcription routes build on these modules; the
-//! engine itself stays in `colcheia-whisper`.
-//!
-//! The served line has been measured on the ROCm runtime only; the CUDA
-//! runtime and the portable CPU runtime are not measured for this server.
+//! The HTTP boundary owns request validation, audio intake and response
+//! formatting. It receives an engine through [`Transcriber`], so transport
+//! tests can exercise the route without loading a model. The audio-server
+//! deployment is measured with the ROCm runtime only; CUDA and CPU are not
+//! measured for serving.
 
 pub mod config;
 pub mod device;
@@ -13,4 +12,97 @@ pub mod encode;
 pub mod error;
 pub mod intake;
 pub mod models;
+#[cfg(feature = "real-engine")]
+pub mod transcriber;
 pub mod validate;
+
+use axum::extract::multipart::MultipartRejection;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::header::CONTENT_TYPE;
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use colcheia_whisper::TranscribedSegment;
+use error::ApiError;
+use intake::{DecodedAudio, IntakeAdmission, IntakeLimits};
+use std::sync::Arc;
+use validate::{ResponseFormat, TranscriptionOptions};
+
+/// A transcription implementation supplied to the HTTP service.
+pub trait Transcriber: Send + Sync + 'static {
+    /// Transcribe decoded audio using validated request options.
+    fn transcribe(
+        &self,
+        audio: &DecodedAudio,
+        options: &TranscriptionOptions,
+    ) -> Result<Vec<TranscribedSegment>, ApiError>;
+}
+
+#[derive(Clone)]
+struct AppState {
+    engine: Arc<dyn Transcriber>,
+    admission: IntakeAdmission,
+    limits: IntakeLimits,
+}
+
+/// Build a router for transcription requests and the served-model listing.
+pub fn router(engine: Arc<dyn Transcriber>) -> Router {
+    let state = AppState {
+        engine,
+        admission: IntakeAdmission::default(),
+        limits: IntakeLimits::default(),
+    };
+    Router::new()
+        .route("/v1/audio/transcriptions", post(transcribe))
+        .route("/v1/models", get(models::list_models))
+        .layer(DefaultBodyLimit::max(
+            IntakeLimits::DEFAULT_MAX_BODY_BYTES + 8192,
+        ))
+        .with_state(state)
+}
+
+async fn transcribe(
+    State(state): State<AppState>,
+    multipart: Result<axum::extract::Multipart, MultipartRejection>,
+) -> Result<Response, ApiError> {
+    // The multipart extractor only parses the boundary here; the body limit
+    // surfaces while the parts are read (see `intake::read_upload`), where it
+    // is answered with the envelope's body-cap error.
+    let multipart = multipart
+        .map_err(|_| ApiError::invalid_request("file", "Expected multipart/form-data."))?;
+    let (audio, fields, _permit) =
+        intake::intake(multipart, &state.admission, &state.limits).await?;
+    let options = validate::validate_request(&fields)?;
+    let engine = Arc::clone(&state.engine);
+    let engine_options = options.clone();
+    let segments = tokio::task::spawn_blocking(move || engine.transcribe(&audio, &engine_options))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    let (content_type, body) = encode_response(options.response_format, &segments)?;
+    let mut response = (StatusCode::OK, body).into_response();
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+    Ok(response)
+}
+
+fn encode_response(
+    format: ResponseFormat,
+    segments: &[TranscribedSegment],
+) -> Result<(&'static str, String), ApiError> {
+    match format {
+        ResponseFormat::Json => Ok((
+            "application/json",
+            encode::json_body(segments).map_err(|_| ApiError::internal())?,
+        )),
+        ResponseFormat::Text => Ok(("text/plain; charset=utf-8", encode::text_body(segments))),
+        ResponseFormat::VerboseJson => Ok((
+            "application/json",
+            encode::verbose_json_body(segments, segments.last().map_or(0.0, |segment| segment.end))
+                .map_err(|_| ApiError::internal())?,
+        )),
+        ResponseFormat::Srt => Ok(("application/x-subrip", encode::srt_body(segments))),
+        ResponseFormat::Vtt => Ok(("text/vtt", encode::vtt_body(segments))),
+    }
+}
