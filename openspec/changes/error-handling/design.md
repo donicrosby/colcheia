@@ -100,17 +100,45 @@ output of the command beside it.
    strings carry the existing message texts verbatim — wherever a message
    can reach a response body, its bytes do not change. Beyond the wire,
    Display text is metadata: what failed and which stage — never input
-   content, a filesystem path or a token. Five existing variant texts
-   violate this: the detector loader's `Io` variant formats `open {path}`,
-   embedding the host's weights-file path in the error text, and in
-   whisper `ProvenanceError::Io` and `::Json` and `ConfigError::Io` and
-   `::Json` format `read {path}` or `parse {path}` around the checkpoint
-   provenance and config files. Stage 1 drops the path and keeps the io
-   error's own text; stage 2 applies the same scrub to the four whisper
-   texts, dropping the path and keeping the io or json error's own text.
-   Load failures reach a response only through the server's fixed
-   internal-error message, so each scrub's commit records that no
-   wire-visible text changes. New variants are
+   content, a filesystem path or a token. A path enters Display text two
+   ways, and the enumeration counts both: a variant's format arm, and a
+   payload built at a construction site that the arm formats verbatim.
+   Eleven existing texts violate this. Four are whisper format arms:
+   `ProvenanceError::Io` (crates/colcheia-whisper/src/provenance.rs:59)
+   and `::Json` (:60), and `ConfigError::Io`
+   (crates/colcheia-whisper/src/config.rs:777) and `::Json` (:780),
+   formatting `read {path}` or `parse {path}` around the checkpoint
+   provenance and config files. Seven are construction-site payloads:
+   the detector loader's `Io` text `open {path}`, built at
+   crates/colcheia-voice-activity/src/loader.rs:313 with the host's
+   weights-file path, and the six `ConfigError::Header` payloads built in
+   `read_safetensors_header` (crates/colcheia-whisper/src/config.rs:469,
+   475, 482, 489, 493 and 499), each embedding the host safetensors path;
+   each variant's arm formats its payload verbatim — `Header`'s at
+   config.rs:819. Stage 1 drops the path from the loader text and keeps
+   the io error's own text; stage 2 applies the same scrub to all ten
+   whisper texts, the four arms and the six payloads alike, at the format
+   arms and at the construction sites, dropping the path and keeping the
+   io, json or header error's own text. Load failures reach a response
+   only through the server's fixed internal-error message, so each
+   scrub's commit records that no wire-visible text changes. The
+   enumeration is closed under this policy's own terms: sweeping the
+   stage-2 crate before the conversion, `grep -rn '\.display()'
+   crates/colcheia-whisper/src` prints 44 lines, and every line is
+   accounted for — ten are the whisper texts named above, and the other
+   34 (the logit-margin capture open at
+   crates/colcheia-whisper/src/decoder/generate.rs:386, and 33 in the two
+   development-harness binaries under src/bin/) are `, String>` plumbing
+   sites with no existing enum text, whose converted successors are born
+   under this policy sentence; the `{path}` and `{path:?}` capture forms
+   and `to_str()` print nothing across the crate, and the one
+   `to_string_lossy` (src/bin/rtf.rs:2091) is in a harness binary.
+   Sweeping the stage-1 crate the same way, `grep -rn '\.display()'
+   crates/colcheia-voice-activity/src` prints 17 lines: the loader text
+   is the only enum text, and the other 16 are test-gated panic messages
+   in the golden, manifest and recurrent test modules; its loader's four
+   `{path}` strings (loader.rs:195-223) name ONNX graph parameter paths,
+   not filesystem paths. New variants are
    added for the sites this change converts. The whisper stage follows the
    same shape at the layout the repository-structure change leaves.
 

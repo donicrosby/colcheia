@@ -139,11 +139,13 @@ edit rides this stage.
 - [ ] The whisper crate's plumbing is typed: `thiserror = "2.0.21"` in the
   manifest; `src/error.rs` at the landed layout holds the crate's error
   enums with thiserror derives keeping every wire-visible message text
-  verbatim, except the four checkpoint-file texts that embed a host path —
-  `ProvenanceError::Io` and `::Json`, `ConfigError::Io` and `::Json` —
-  which drop the path and keep the io or json error's own text (none is
-  wire-visible; the commit body records that no wire-visible text
-  changes); one crate-level typed error with domain variants for frontend,
+  verbatim, except the ten checkpoint-file texts that embed a host path —
+  the `ProvenanceError::Io` and `::Json` and `ConfigError::Io` and
+  `::Json` format arms and the six `ConfigError::Header` payloads built in
+  `read_safetensors_header` — which drop the path and keep the io, json or
+  header error's own text, at the moved arms and at the construction sites
+  alike (none is wire-visible; the commit body records that no
+  wire-visible text changes); one crate-level typed error with domain variants for frontend,
   tokenizer, cache, device and checkpoint wraps or absorbs the existing
   domain enums as the landed layout favours; all 124 `, String>` signatures
   and all 86 `.map_err(|error| error.to_string())` flattening sites go through
@@ -153,9 +155,11 @@ edit rides this stage.
   `git grep -nE '\.map_err\([^)]*to_string' -- crates/colcheia-whisper/src`
   prints nothing (today: 94 lines, 86 of them the exact
   `.map_err(|error| error.to_string())` form),
-  `git grep -nE 'path\.display\(\)|\{path\}' -- crates/colcheia-whisper/src/error.rs`
-  prints nothing (today the module does not exist and the four unscrubbed
-  texts sit in `provenance.rs` and `config.rs`), and
+  `git grep -nE 'path\.display\(\)|\{path\}' -- crates/colcheia-whisper/src/error.rs crates/colcheia-whisper/src/config.rs`
+  prints nothing (today `error.rs` does not exist and `config.rs` holds
+  exactly eight `path.display()` sites — the six `Header` payloads this
+  task scrubs and the two `ConfigError` Display arms it moves and
+  scrubs — with no `{path}`-form site in the crate), and
   `cargo test -p colcheia-whisper` passes on the host.
 - [ ] The decode family shares one seam: the greedy variants and the
   long-form variants become a trait and its impls, adopting the landed
