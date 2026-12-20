@@ -195,7 +195,7 @@ output of the command beside it.
 5. **The whisper stage adopts the landed engine seam and traits the decode
    family.** The engine-executor change lands `Transcriber` and the
    cache-taking decode entries; this change invents no second seam trait.
-   The decode family — the greedy variants and the eight long-form variants,
+   The decode family — the greedy variants and the seven long-form variants,
    each of which today re-does forced-prefix resolution, validation and KV
    cache construction — becomes a trait and its impls so the shared setup
    exists once, its method surface aligned with the cache-taking entries as
