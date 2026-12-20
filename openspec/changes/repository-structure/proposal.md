@@ -14,8 +14,9 @@ The engine has outgrown the layout it started with. Read at `main` (`ff0fc09`):
   (`src/intake.rs` 858 of 2,017 lines), so a second entry point would
   reimplement them.
 - Names that cross boundaries are inline string literals. A regex census over
-  each crate's `src` (double-quoted literals, test modules included — the
-  count is an order, not a defect list) reads: whisper 2,298, voice-activity
+  each crate's `src` — counting matches of `"([^""\\]|\\.)*"` (double-quoted
+  string literals, escapes allowed; test modules included — the count is an
+  order, not a defect list) — reads: whisper 2,298, voice-activity
   487, audio-server 163, beam-search 15, speech-windowing 8, test-backends
   34. The frequent ones are names: harness flags and keys (`pass`,
   `subcommand`, `run_id`, `device`), checkpoint tensor names (`conv1.bias`,
