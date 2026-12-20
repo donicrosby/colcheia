@@ -13,7 +13,13 @@ commit. Host tests run under plain `cargo test` with the backend selector
 unset, which is the CPU runtime; no item here starts a container or touches
 a device. A grep gate's pathspec globs are written unquoted, and a gate that
 must print nothing is run once against today's `main` to prove it prints
-something there first.
+something there first. A "family grep" is
+`git grep -nE 'assert!\(|assert_eq!\(|assert_ne!\(|debug_assert!\(|panic!\(|unreachable!\(|todo!\(|\.expect\(|\.unwrap\('`
+over the named crate's `src/` with `src/bin/` excluded, read with the
+design census's brace-matched `#[cfg(test)]` exclusion and the two wholly
+`#[cfg(test)]`-gated voice-activity files (the golden harness, the fixture
+builder) excluded; every panic gate names its family grep's expected
+output.
 
 ## Stage 1 — the leaf crates, now
 
@@ -36,10 +42,14 @@ edit rides this stage.
 - [ ] The detector's recurrent step refuses unsupported LSTM configurations
   with a typed error: the four flag asserts (batch-first, cell clip, coupled
   input-forget, reversed) become `RecurrentError` variants returned from
-  `forward`; host test `unsupported_lstm_flags_are_typed_errors` proves each
-  flag refuses typed and does not panic. Clear the marker on that proof
-  line. Gate: `cargo test -p colcheia-voice-activity unsupported_lstm_flags_are_typed_errors`
-  passes (today the test does not exist).
+  `forward`, and the weights-derived forget-gate `.expect(` becomes one
+  more `RecurrentError` variant beside them; host tests
+  `unsupported_lstm_flags_are_typed_errors` and
+  `forget_gate_layout_is_a_typed_error` prove each refusal typed and
+  panic-free. Clear the markers on those proof lines. Gate:
+  `cargo test -p colcheia-voice-activity unsupported_lstm_flags_are_typed_errors`
+  and `cargo test -p colcheia-voice-activity forget_gate_layout_is_a_typed_error`
+  pass (today neither test exists).
 - [ ] The detector's loader plumbing is typed: every `, String>` result in
   the crate becomes a typed load error (new `LoadError` variants, or an
   internal parse error with a `From` conversion into `LoadError`); the
@@ -53,26 +63,39 @@ edit rides this stage.
   nothing (today it prints 23 lines) and `cargo test -p colcheia-voice-activity`
   passes.
 - [ ] The windowing crate refuses invalid input with a typed error: a new
-  `WindowingError` in `src/error.rs`; `SilenceMap::new` and the speech-chunk
-  derivation return `Result`; the whisper call site in `long_form.rs` adapts
-  and no other whisper file changes; the crate's 9 `#[must_use]` attributes
-  go; host tests `empty_silence_map_is_a_typed_error` and
-  `frame_count_mismatch_is_a_typed_error` prove the refusals. Clear the
-  markers on those proof lines. Gate: both tests pass,
-  `git grep -n '#\[must_use\]' -- crates/colcheia-speech-windowing/src`
+  `WindowingError` in `src/error.rs`; `SilenceMap::new`, the window-cut
+  collection and the speech-chunk derivation return `Result` — the
+  constructor refuses zero chunks, unordered or overlapping chunks and a
+  zero sampling rate typed, and the cut collection refuses an inverted
+  chunk typed; the boundary derivation's guarded `.expect(` is restructured
+  into its guard branch and the two-decimal rounding becomes total (a
+  non-finite value passes through unchanged, documented); the whisper call
+  site in `long_form.rs` adapts and no other whisper file changes; the
+  crate's 9 `#[must_use]` attributes go; host tests
+  `empty_silence_map_is_a_typed_error`,
+  `frame_count_mismatch_is_a_typed_error`,
+  `out_of_order_chunks_are_typed_errors`,
+  `zero_sampling_rate_is_a_typed_error` and
+  `nonfinite_values_pass_through_rounding` prove the refusals and the
+  totality. Clear the markers on those proof lines. Gate: the five tests
+  pass, `git grep -n '#\[must_use\]' -- crates/colcheia-speech-windowing/src`
   prints nothing (today it prints 9 lines), and `git diff --stat HEAD -- crates/colcheia-whisper`
   for this item's commit names only `long_form.rs`.
 - [ ] The search's step contract is typed: a new `StepError` in `src/error.rs`
   with variants for stepping a stopped search, too few candidate lists and a
-  NaN log-probability; `step()` returns `Result<StepOutcome, StepError>`;
-  the `max_length` overrun guard becomes a `debug_assert!` with a doc
-  comment recording that no legal call sequence reaches it; the whisper beam
-  decode in `generate.rs` adapts and no other whisper file changes; the
-  crate's 2 `#[must_use]` attributes go; host tests
-  `step_contract_violations_are_typed_errors`, `nan_candidate_is_a_typed_error`
-  and `stepping_after_stop_is_refused` prove the refusals. Clear the markers
-  on those proof lines. Gate: the three tests pass,
-  `git grep -n '#\[must_use\]' -- crates/colcheia-beam-search/src` prints
+  non-finite log-probability — NaN or infinite, replacing today's
+  `is_nan`-only entry check; `step()` returns `Result<StepOutcome, StepError>`;
+  both sort comparators become total orders (`f32::total_cmp`), their
+  `.expect(`s going; the `max_length` overrun guard becomes a `debug_assert!`
+  with a doc comment recording that no legal call sequence reaches it; the
+  whisper beam decode in `generate.rs` adapts and no other whisper file
+  changes; the crate's 2 `#[must_use]` attributes go; host tests
+  `step_contract_violations_are_typed_errors`,
+  `nonfinite_candidate_is_a_typed_error`,
+  `extreme_scores_order_without_panicking` and
+  `stepping_after_stop_is_refused` prove the refusals and the total
+  orderings. Clear the markers on those proof lines. Gate: the four tests
+  pass, `git grep -n '#\[must_use\]' -- crates/colcheia-beam-search/src` prints
   nothing (today it prints 2 lines), and
   `git grep -n 'debug_assert' -- crates/colcheia-beam-search/src` prints the
   documented guard (today it prints nothing).
@@ -84,8 +107,12 @@ edit rides this stage.
   grep exits nonzero).
 - [ ] The stage's full gate at the tip: `scripts/openspec-validate.sh`
   prints `openspec: OK`, `uvx --from pre-commit pre-commit run --all-files`
-  passes, and `cargo test --workspace` passes on the host. Gate: the three
-  outputs.
+  passes, `cargo test --workspace` passes on the host, and the family grep
+  over the three leaf crates' library source prints exactly two sites — the
+  loader's documented `debug_assert!` and the search's documented
+  length-guard `debug_assert!` (today the same grep prints 18 sites:
+  voice-activity detection 6, speech windowing 6, beam search 6). Gate: the
+  four outputs.
 
 ## Stage 2 — the whisper crate, gated on two landings
 
@@ -130,15 +157,25 @@ edit rides this stage.
   `git grep -c 'KVCache::new' -- crates/colcheia-whisper/src/decoder`
   counts one construction site in the decoder module (today it counts five,
   all in `generate.rs`).
-- [ ] The whisper asserts split by category: the frontend's 7 and the
-  encoder stem's 5 become typed refusals of invalid frames, rates and weight
-  shapes; the tokenizer's `unreachable!` becomes a typed variant with a host
-  test naming the token id; the `const fn` assert in `attention_direct.rs`
+- [ ] The whisper asserts and expects split by category: the frontend's 7
+  asserts and its five npy-parse `.expect(`/`.unwrap(` sites become typed
+  refusals — the npy helpers return a typed error their callers over the
+  committed embedded bytes propagate; the encoder stem's 5 become typed
+  refusals of invalid weight shapes; the tokenizer's `unreachable!` becomes
+  a typed variant with a host test naming the token id; the checkpoint
+  config's zero-key sliding-window `.expect(` (`attention_direct.rs`)
+  becomes a typed checkpoint-domain refusal with a host test, fail-closed
+  at construction; the `const fn` assert in `attention_direct.rs`
   stays with a doc comment recording that it is a compile-time
-  whole-program invariant and a `Result` is impossible there. Clear the
-  markers on those proof lines. Gate: a panic-family grep over the crate's
-  non-test source prints only the documented `const fn` site (today it
-  prints 14 sites), and `cargo test -p colcheia-whisper` passes.
+  whole-program invariant and a `Result` is impossible there; the
+  construction-guarded invariants (the stored cross pair in
+  `decoder/attention.rs`, the boundary-list guard in
+  `decoder/generate.rs`) and the two static regex compiles (`loader.rs`,
+  `loader/decoder.rs`) stay with doc comments recording why no input
+  reaches them. Clear the markers on those proof lines. Gate: the family
+  grep over the whisper crate's library source prints exactly those five
+  documented kept sites (today it prints 24 sites), and
+  `cargo test -p colcheia-whisper` passes.
 - [ ] The stage's full gate at the tip: `scripts/openspec-validate.sh`
   prints `openspec: OK`, `uvx --from pre-commit pre-commit run --all-files`
   passes, and `cargo test --workspace` passes on the host. Gate: the three
@@ -172,9 +209,12 @@ edit rides this stage.
   `#[must_use]` attributes go. Clear the markers on the intake proof lines.
   Gate: the intake test passes,
   `git grep -l 'anyhow' -- crates/colcheia-audio-server/src` names only
-  `main.rs`, and
+  `main.rs`,
   `git grep -n '#\[must_use\]' -- crates/colcheia-audio-server/src` prints
-  nothing (today it prints 21 lines).
+  nothing (today it prints 21 lines), and the family grep over the
+  audio-server crate's library source prints exactly the five documented
+  infallible `.expect(` sites (today it prints six, the intake assert among
+  them).
 - [ ] The stage's full gate at the tip: `scripts/openspec-validate.sh`
   prints `openspec: OK`, `uvx --from pre-commit pre-commit run --all-files`
   passes, and `cargo test --workspace` passes on the host. Gate: the three

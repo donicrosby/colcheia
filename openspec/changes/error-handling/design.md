@@ -20,6 +20,20 @@ output of the command beside it.
   audio server 1 (`intake.rs`). The detector's numeric golden harness
   (`golden.rs`, 36 sites) is `#[cfg(test)]`-gated and out of scope.
   VERIFIED.
+- `.expect(`/`.unwrap(` sites in non-test library code, same method and
+  scope: 22 — `.expect(` 21, `.unwrap(` 1 (whisper 10, audio server 5,
+  speech windowing 4, beam search 2, voice-activity detection 1, test
+  backends 0). Whisper's are `attention_direct.rs:392` (a checkpoint-config
+  check), `decoder/attention.rs:81` and `decoder/generate.rs:1212`
+  (construction-guarded invariants), `frontend.rs:280,284,305,307,312` (the
+  npy parse of committed embedded bytes), `loader.rs:139` and
+  `loader/decoder.rs:93` (static regex compiles). The two whisper harness
+  binaries under `src/bin/` are outside this census and outside every
+  panic-family gate: they are the developer-run measurement and conformance
+  tools, and their panic-family sites are the tool's own fail-loud contract
+  checks, stopping the tool's run — the whole-program case at the scale of
+  the tool. The plumbing gates still sweep them, as the stage-2 text
+  commits. VERIFIED.
 - `, String>` in `Result` signatures: 147 raw occurrences (whisper 124,
   voice-activity detection 23; `git grep -c ', *String>' -- crates/<c>/src`
   per crate, zero in the other three). Of the whisper occurrences 118 are
@@ -90,6 +104,10 @@ output of the command beside it.
      input-forget, reversed): typed `RecurrentError` variants returned from
      `forward`, which already returns `Result`. The flags describe a module
      the caller loaded — recoverable data, not a program fault.
+   - `recurrent.rs:199`, the forget-gate `.expect(` (an uncoupled LSTM
+     whose weights declare no forget gate): a typed `RecurrentError`
+     variant returned from `forward`. The gate layout is weights-file-
+     derived data, the same class as the four flag refusals above.
    - `loader/onnx.rs`, the packed-floats `debug_assert!`: stays, documented.
      The line above already refuses a width that is not a multiple of four
      with a typed error; after the chunk split the assertion cannot fail on
@@ -100,16 +118,44 @@ output of the command beside it.
      whole-program case, at the scale of the program that contains it.
    - `map.rs`, `SilenceMap::new` on zero chunks: typed `Result`. The chunks
      come from runtime detection data; a recording with no detected speech
-     is an input state the caller must be able to answer.
+     is an input state the caller must be able to answer. The
+     constructor's unordered-or-overlapping-chunks `.expect(` (`map.rs:52`)
+     rides the same typed refusal, and so does a zero sampling rate, from
+     which no time can be derived. The two-decimal rounding's `.expect(`
+     (`map.rs:100`) goes by making the helper total: a value whose
+     rendering does not parse back — only a non-finite value — passes
+     through unchanged, documented; no input panics.
    - `boundary.rs`, the probabilities/frames mismatch: typed `Result`. Both
-     arrays are caller-supplied runtime data.
+     arrays are caller-supplied runtime data. The derivation's guarded
+     `.expect(` (`boundary.rs:211`, a `take()` in the branch an `is_some()`
+     check just guarded) is restructured into that branch itself, so the
+     site goes with no behaviour change.
+   - `collector.rs:82`, the inverted-chunk `.expect(` (a chunk whose `end`
+     precedes its `start`): typed `Result`. The chunks are runtime
+     detection data, so the cut collection's signature becomes fallible
+     with a typed refusal for an inverted chunk.
    - beam-search `step()`, three contract asserts (stepping a stopped
      search, too few candidate lists, a NaN log-probability): `step()`
      returns `Result<StepOutcome, StepError>` with one variant each. All
      three states arise from runtime data inside a served decode loop; one
-     bad request must fail that request, not the process. The existing stop
-     requirement's "a step taken after the search has stopped leaves the
-     search unchanged" stays true: the refusal mutates nothing.
+     bad request must fail that request, not the process. The score refusal
+     covers every non-finite log-probability — NaN or ±inf — where today's
+     entry check is `is_nan`-only: an admitted +inf parent sum plus an
+     admitted −inf candidate derives a NaN inside the pool, and the pool
+     sort's comparator meets it. The existing stop requirement's "a step
+     taken after the search has stopped leaves the search unchanged" stays
+     true: the refusal mutates nothing.
+   - beam-search, the two sort comparators' `.expect(`s (`lib.rs:303,344`):
+     both become total orders (`f32::total_cmp`), so the sites go. Even
+     with non-finite candidates refused at entry, extreme finite inputs can
+     still derive non-finite scores — an accumulated parent sum overflowing
+     to ±inf, or a huge finite `length_penalty` inflating the finished
+     score's normalizer (`generated_len.powf(penalty)`, with
+     `generated_len` ≥ 1) to +inf where the sum is also infinite, giving
+     inf/inf — and a total comparator orders every float deterministically
+     instead of panicking. `length_penalty = 0.0` stays accepted: it makes
+     the normalizer 1.0, and the configuration validation's refusals
+     (non-finite, negative) are unchanged.
    - beam-search, the `max_length` overrun assert: documented `debug_assert!`.
      Once stepping a stopped search is a typed refusal, no legal call
      sequence reaches the overrun — the search marks every beam finished at
@@ -148,7 +194,20 @@ output of the command beside it.
    weight shapes — typed errors; `tokenizer.rs`'s `unreachable!` becomes a
    typed variant; `attention_direct.rs`'s assert sits in a `const fn`, where
    a `Result` is impossible — it stays, documented as a compile-time
-   whole-program invariant.
+   whole-program invariant. The crate's 10 `.expect(`/`.unwrap(` sites
+   split by the same rule: the frontend's five npy-parse sites
+   (`frontend.rs:280,284,305,307,312`) sit inside the same helpers as its
+   asserts and become typed with them, the helpers returning a typed error
+   their callers over the committed embedded bytes propagate;
+   `attention_direct.rs:392` (a zero-key `sliding_window` from the
+   checkpoint config) becomes a typed checkpoint-domain refusal,
+   fail-closed at construction before serving; `decoder/attention.rs:81`
+   (the cross pair stored two statements above in the same scope) and
+   `decoder/generate.rs:1212` (the empty-boundary case returns early above
+   the `last_mut`) stay as documented construction-guarded invariants;
+   `loader.rs:139` and `loader/decoder.rs:93` (compiles of static key
+   patterns) stay documented — a constant pattern that fails to compile is
+   a whole-program fault at first use.
 
 6. **The server stage derives its wire strings from one enum.** The five
    error codes (and the rate-limit kind literal) become one enum whose serde
@@ -156,7 +215,12 @@ output of the command beside it.
    unchanged by construction; a golden test pins each code's response bytes
    across the conversion. `intake.rs`'s constructor assert becomes a typed
    `Result` through `IntakeLimits`/`IntakeAdmission` construction — the
-   limits are configuration input. `anyhow` appears in `main.rs` only.
+   limits are configuration input. The server's five `.expect(` sites stay,
+   documented infallible: `encode.rs:129,136` write to a `String` (fmt on a
+   `String` cannot fail), and `intake.rs:496,625,639` read guarded
+   constructions (a resampler built two statements above, a fixed-width
+   slice after a length check, a value masked to zero or one). `anyhow`
+   appears in `main.rs` only.
 
 7. **The gated deltas ride amendments of this change.** The whisper
    capabilities and `audio-serving` are owned by active changes or reshaped
@@ -224,6 +288,11 @@ No signature in the whisper crate SHALL carry `Result<_, String>`, and no
 site SHALL flatten a typed error into a string; failures SHALL carry the
 crate-level typed error with domain variants for frontend, tokenizer, cache,
 device and checkpoint.
+#### Scenario: A zero-key sliding window is a typed refusal
+- **WHEN** the checkpoint config declares a sliding window of zero keys
+- **THEN** the attention construction returns a typed error naming it and
+  does not panic
+- Proved by: host test in `crates/colcheia-whisper` (planned; not built)
 #### Scenario: String plumbing is gone
 - **WHEN** the crate's signatures are read at the stage's tip
 - **THEN** `, String>` occurs in none of them and no `.map_err(|e|
