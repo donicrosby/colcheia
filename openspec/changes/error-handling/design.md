@@ -18,7 +18,8 @@ output of the command beside it.
   length guard), speech windowing 2 (`map.rs` construction, `boundary.rs`
   derivation), test backends 2 (a runtime-selector's explicit refusals),
   audio server 1 (`intake.rs`). The detector's numeric golden harness
-  (`golden.rs`, 36 sites) is `#[cfg(test)]`-gated and out of scope.
+  (`golden.rs`, 39 assert-family sites, 48 with the `.expect(`/`.unwrap(`
+  family) is `#[cfg(test)]`-gated and out of scope.
   VERIFIED.
 - `.expect(`/`.unwrap(` sites in non-test library code, same method and
   scope: 22 — `.expect(` 21, `.unwrap(` 1 (whisper 10, audio server 5,
