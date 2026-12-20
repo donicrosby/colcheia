@@ -28,7 +28,7 @@ Stage 1 touches the whisper crate only at the three leaf crates' call sites
 change owns that crate's decode entry points and loader, and no other whisper
 edit rides this stage.
 
-- [ ] The three leaf crates gain one error module each. Add
+- [x] The three leaf crates gain one error module each. Add
   `thiserror = "2.0.21"` to the manifests of `colcheia-voice-activity`,
   `colcheia-speech-windowing` and `colcheia-beam-search`; create
   `src/error.rs` in each; move the existing error enums (`DetectorError`,
