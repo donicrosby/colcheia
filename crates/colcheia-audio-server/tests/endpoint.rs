@@ -357,3 +357,244 @@ async fn models_route_lists_the_models() {
         serde_json::to_value(model_list()).expect("the model list serializes")
     );
 }
+
+#[cfg(feature = "real-engine")]
+#[tokio::test]
+async fn end_to_end_librispeech_fixture_json() {
+    use axum::body::to_bytes;
+    use colcheia_audio_server::config::Config;
+    use colcheia_audio_server::transcriber::LongFormTranscriber;
+    use std::path::PathBuf;
+
+    const GOLDEN_SET: &str = "librispeech-scarlet-letter";
+    let golden_dir = std::env::var_os("CONFORM_GOLDEN_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../colcheia-whisper/golden/voice")
+                .join(GOLDEN_SET)
+        });
+    let audio_path = golden_dir.join("1221-135767-0000.flac");
+    let reference_path = golden_dir.join("transcript.txt");
+    let Some(checkpoint) = std::env::var_os("WHISPER_CHECKPOINT").map(PathBuf::from) else {
+        eprintln!(
+            "skipping end_to_end_librispeech_fixture_json: set WHISPER_CHECKPOINT to the committed checkpoint"
+        );
+        return;
+    };
+    let Some(detector_weights) =
+        std::env::var_os("VOICE_ACTIVITY_BASELINE_WEIGHTS").map(PathBuf::from)
+    else {
+        eprintln!(
+            "skipping end_to_end_librispeech_fixture_json: set VOICE_ACTIVITY_BASELINE_WEIGHTS to the detector weights"
+        );
+        return;
+    };
+    if !audio_path.is_file() || !reference_path.is_file() {
+        eprintln!(
+            "skipping end_to_end_librispeech_fixture_json: set CONFORM_GOLDEN_DIR to the LibriSpeech fixture directory"
+        );
+        return;
+    }
+    let audio = std::fs::read(&audio_path).expect("read the committed LibriSpeech fixture");
+    let reference = std::fs::read_to_string(&reference_path).expect("read the fixture transcript");
+    let config = Config::from_values(Some(checkpoint), Some(detector_weights), None, None)
+        .expect("the real engine configuration is valid");
+    let backend = colcheia_test_backends::report("end_to_end_librispeech_fixture_json");
+    let real = LongFormTranscriber::load(&backend.device(), &config)
+        .expect("load the committed checkpoint and detector weights");
+
+    let boundary = "colcheia-librispeech-boundary";
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"1221-135767-0000.flac\"\r\nContent-Type: audio/flac\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(&audio);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    let response = router(Arc::new(real))
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/v1/audio/transcriptions")
+                .header(
+                    CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(body))
+                .expect("build the multipart request"),
+        )
+        .await
+        .expect("the in-process router serves the request");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[CONTENT_TYPE], "application/json");
+    let response_body = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("read the JSON response");
+    let response_json: Value =
+        serde_json::from_slice(&response_body).expect("decode the JSON response");
+    let decoded = response_json["text"]
+        .as_str()
+        .expect("the JSON response has transcript text");
+
+    // Voice fixtures: greedy acceptance (`crates/colcheia-whisper/results/conformance.md`, "Voice fixtures: greedy acceptance").
+    assert_transcript_accepted(&reference, decoded);
+}
+
+#[cfg(feature = "real-engine")]
+fn normalize_words(text: &str) -> Vec<String> {
+    const NUMBER_WORDS: &[&str] = &[
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+        "thirty",
+        "forty",
+        "fifty",
+        "sixty",
+        "seventy",
+        "eighty",
+        "ninety",
+        "hundred",
+        "thousand",
+        "million",
+        "billion",
+        "trillion",
+    ];
+    let characters: Vec<char> = text.to_lowercase().chars().collect();
+    let mut normalized = String::new();
+    let mut index = 0;
+    while index < characters.len() {
+        let unit = match characters[index] {
+            '$' => Some("dollars"),
+            '£' => Some("pounds"),
+            '€' => Some("euros"),
+            '%' => Some("percent"),
+            _ => None,
+        };
+        if let Some(unit) = unit {
+            if characters.get(index + 1).is_some_and(char::is_ascii_digit) {
+                index += 1;
+                while index < characters.len() {
+                    if characters[index].is_ascii_digit() {
+                        normalized.push(characters[index]);
+                        index += 1;
+                        continue;
+                    }
+                    if matches!(characters[index], '.' | ',')
+                        && characters.get(index + 1).is_some_and(char::is_ascii_digit)
+                    {
+                        normalized.push(characters[index]);
+                        index += 1;
+                        continue;
+                    }
+                    break;
+                }
+                normalized.push(' ');
+                normalized.push_str(unit);
+                normalized.push(' ');
+                continue;
+            }
+        }
+        normalized.push(characters[index]);
+        index += 1;
+    }
+
+    let mut words = Vec::new();
+    let mut current = String::new();
+    for character in normalized.chars().chain(std::iter::once(' ')) {
+        if character.is_ascii_lowercase() || character.is_ascii_digit() {
+            current.push(character);
+        } else if !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+    }
+
+    let mut folded = Vec::new();
+    let mut in_number = false;
+    for word in words {
+        let is_number = word.chars().any(|character| character.is_ascii_digit())
+            || NUMBER_WORDS.contains(&word.as_str());
+        if is_number {
+            if !in_number {
+                folded.push("<num>".to_owned());
+                in_number = true;
+            }
+        } else {
+            folded.push(word);
+            in_number = false;
+        }
+    }
+    folded
+}
+
+#[cfg(feature = "real-engine")]
+fn assert_transcript_accepted(reference: &str, decoded: &str) {
+    let reference_words = normalize_words(reference);
+    let decoded_words = normalize_words(decoded);
+    let rows = reference_words.len();
+    let columns = decoded_words.len();
+    let mut scores = vec![vec![0_i32; columns + 1]; rows + 1];
+    for (row, score_row) in scores.iter_mut().enumerate().take(rows + 1).skip(1) {
+        score_row[0] = -(row as i32);
+    }
+    for column in 1..=columns {
+        scores[0][column] = -(column as i32);
+    }
+    for row in 1..=rows {
+        for column in 1..=columns {
+            let diagonal = scores[row - 1][column - 1]
+                + i32::from(reference_words[row - 1] == decoded_words[column - 1]);
+            scores[row][column] = diagonal
+                .max(scores[row - 1][column] - 1)
+                .max(scores[row][column - 1] - 1);
+        }
+    }
+
+    let (mut row, mut column) = (rows, columns);
+    let mut uncovered = 0;
+    while row != 0 || column != 0 {
+        if row != 0 && column != 0 {
+            let diagonal = scores[row - 1][column - 1]
+                + i32::from(reference_words[row - 1] == decoded_words[column - 1]);
+            if scores[row][column] == diagonal {
+                row -= 1;
+                column -= 1;
+                continue;
+            }
+        }
+        if row != 0 && scores[row][column] == scores[row - 1][column] - 1 {
+            uncovered += 1;
+            row -= 1;
+            continue;
+        }
+        if column != 0 && scores[row][column] == scores[row][column - 1] - 1 {
+            column -= 1;
+            continue;
+        }
+        panic!("transcript coverage alignment traceback is inconsistent");
+    }
+
+    let closing_matches = reference_words.len() >= 3
+        && decoded_words.len() >= 3
+        && reference_words[reference_words.len() - 3..] == decoded_words[decoded_words.len() - 3..];
+    assert_eq!(uncovered, 0, "transcript has uncovered reference words");
+    assert!(closing_matches, "transcript's final three words differ");
+}
