@@ -279,7 +279,32 @@ move. Each stage is one behavior-preserving step with one concern.
    crate's `results/` path, re-archive in the original order, and prove
    only the intended line differs. The gate's pass condition holds on it
    because the repaired Purpose carries the harness crate's full path
-   and filters out.
+   and filters out. The class-wide citation sweep at the same base —
+   `git grep -nE
+   "golden/|scripts/make_golden|test_golden_voice|make_frontend_constants|results/records"`
+   over the whole tree — prints 311 hits, every one classified, so no
+   live citation of a moved path escapes a sweep or a gate: the whisper
+   crate's files and the frontend generator (58) are in the move set,
+   their citations re-pointed by the stage texts or valid as relative
+   paths inside the moved trees; the main-spec lines (44) and the active
+   bench-harness change's delta lines (2) are served by the re-points —
+   the unowned capabilities' MODIFIED blocks, the owned rtf-measurement
+   lines and the bench-harness delta by task 9's staging sweeps, which
+   re-point the owned capabilities' citations after each owning change
+   archives; the server fixtures README's two byte-copy lines are a
+   staying document the reader clause names. The remainder are no live
+   citation of a moved path: the frozen archive directories (159) and
+   this change's own plan (21) name old paths as history and as the
+   plan, sit outside every gate's pathspec, and are never re-pointed —
+   archived content changes only through the CLI repair path, which this
+   stage uses for the one spec-of-record line above; and the windowing
+   and voice-activity crates' citations (25) name their own staying
+   `golden/` directories and generators, which the classifier's
+   bare-word pattern matches but no move touches. The classifier's
+   `results/records` term matched nothing; the staying documents' and
+   specs' records citations ride the gate's bare-directory term, and
+   the frontend citation forms ride the frontend stage's tree grep,
+   neither of them this classifier.
 2. **Audio frontend crate.** Decode and resample move out of the server's
    intake; the log-mel frontend moves out of the whisper crate, its config
    arriving as plain values. The module's two committed arrays — the Hann
