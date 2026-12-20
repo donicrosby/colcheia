@@ -115,7 +115,8 @@ entries in the lock).
 - **Warm-up.** Each served shape runs once at startup — the encoder at each
   served window length, one decoder step, the front-end — and each logs one
   structured line carrying the shape and its duration, metadata only: never
-  audio bytes or transcript text, the serving line's logging rule. A
+  audio bytes, transcript text, prompt text or the token, the serving
+  line's logging rule. A
   configuration field skips the warm-up, defaulting to on, so host tests
   start without device work. The cost is a longer startup on a cold compile
   cache; it is measured and recorded, never backfilled, and no document
@@ -208,7 +209,7 @@ configuration field that skips the warm-up for host tests.
 
 #### Scenario: One log line per warmed shape, metadata only
 - **WHEN** the warm-up runs the served shapes at startup
-- **THEN** each shape yields exactly one structured log line naming the shape and carrying its duration, and no warm-up log line carries audio bytes or transcript text
+- **THEN** each shape yields exactly one structured log line naming the shape and carrying its duration, and no warm-up log line carries audio bytes, transcript text, prompt text or the token
 - Proved by: host test `warm_up_logs_one_line_per_shape` in `crates/colcheia-audio-server` (planned; not built)
 
 #### Scenario: The warm-up skip is a configuration field, default on
