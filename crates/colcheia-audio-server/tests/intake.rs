@@ -554,7 +554,8 @@ fn twin_pcm_payload() -> Vec<f32> {
                     size
                 };
             let payload = &bytes[body..body + data_len];
-            let (samples, _) = payload.as_chunks::<2>();
+            let (samples, remainder) = payload.as_chunks::<2>();
+            assert!(remainder.is_empty(), "PCM payload has an incomplete sample");
             return samples
                 .iter()
                 .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0)
