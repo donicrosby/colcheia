@@ -22,7 +22,7 @@ crate (the repository rule file, Code layout).
 | `colcheia-voice-activity` (unchanged home) | the VAD model | the engine's seam trait when the pipeline binds it, test-backends | the VAD model |
 | `colcheia` (new; the facade) | the architecture registry — one explicit list — and re-exports of the engine's handles | executor, whisper, later model crates | every model it registers |
 | `colcheia-audio-server` (slimmed) | the wire surface: HTTP routes, admission, validation, response encoding, serving config | facade, audio-frontend | no model |
-| `colcheia-whisper-harness` (new) | the conformance and timing binaries and their fixture loading | whisper, layers, test-backends | whisper |
+| `colcheia-whisper-harness` (new) | the conformance and timing binaries and their fixture loading | whisper, engine, layers, audio-frontend, speech-windowing, voice-activity | whisper |
 
 Correction to the first cut of the direction chain ("model file ← engine"):
 the edge between the engine and a model crate points the other way. The
@@ -32,6 +32,27 @@ forbids and which the engine-executor design's trait decision already settles
 (VERIFIED, read in that change's design before its landing: the model crate
 implements the engine's trait, so the dependency edge points from the model to
 the engine). Everything else in the chain holds.
+
+Every external crate a new manifest carries is copied verbatim — same
+source, same revision or version, the features the moved files use — from
+the manifest of the crate its code leaves, and no external crate beyond
+that copied set enters any manifest at any stage; the "may depend on"
+column above names the workspace edges the stage gate reads. The pins the
+copies come from, as the source manifests hold them at `ff0fc09`: the burn
+family (burn, burn-cubecl, burn-signal, burn-store) at git `tracel-ai/burn`
+rev `b4c723732f2819c5952df1a54b9f587b6a3e477a`, and cubek at git
+`tracel-ai/cubek` rev `736edc96064e5a5e8ac3cd19d47dd41dfef842dd` — git
+dependencies because they are the repository's standing pins of a
+pre-release stack — and from crates.io serde `1.0.229`, serde_json
+`=1.0.154`, symphonia `=0.6.1` with the server's codec feature set, and
+rubato `=5.1.1`. Per new crate: harness — the burn family, serde,
+serde_json; layers — burn, burn-cubecl, cubek; audio frontend — burn,
+symphonia, rubato, serde; facade — none; the executor's additions copy from
+the whisper manifest what the moved loop and pipeline files import, under
+the same rule. Pins stay restated per crate: the root manifest has no
+`[workspace.dependencies]` table and this change adds none — hoisting the
+pins would rewrite every existing manifest, which is not a
+behavior-preserving move.
 
 ## 2. The mapping table
 
