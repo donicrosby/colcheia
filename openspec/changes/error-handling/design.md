@@ -100,12 +100,17 @@ output of the command beside it.
    strings carry the existing message texts verbatim — wherever a message
    can reach a response body, its bytes do not change. Beyond the wire,
    Display text is metadata: what failed and which stage — never input
-   content, a filesystem path or a token. One existing text violates this:
-   the detector loader's `Io` variant formats `open {path}`, embedding the
-   host's weights-file path in the error text. Stage 1 drops the path and
-   keeps the io error's own text; load failures reach a response only
-   through the server's fixed internal-error message, so the commit records
-   that no wire-visible text changes. New variants are
+   content, a filesystem path or a token. Five existing variant texts
+   violate this: the detector loader's `Io` variant formats `open {path}`,
+   embedding the host's weights-file path in the error text, and in
+   whisper `ProvenanceError::Io` and `::Json` and `ConfigError::Io` and
+   `::Json` format `read {path}` or `parse {path}` around the checkpoint
+   provenance and config files. Stage 1 drops the path and keeps the io
+   error's own text; stage 2 applies the same scrub to the four whisper
+   texts, dropping the path and keeping the io or json error's own text.
+   Load failures reach a response only through the server's fixed
+   internal-error message, so each scrub's commit records that no
+   wire-visible text changes. New variants are
    added for the sites this change converts. The whisper stage follows the
    same shape at the layout the repository-structure change leaves.
 
