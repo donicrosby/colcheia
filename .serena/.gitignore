@@ -1,0 +1,6 @@
+# Instance-local files of the semantic code tools: the project configuration
+# (the tool rewrites it each time it opens the project), the regenerated index
+# and the instance's own override. None of them is tracked.
+/cache
+/project.yml
+/project.local.yml
