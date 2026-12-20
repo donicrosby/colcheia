@@ -23,12 +23,12 @@ field, and SHALL answer a minimal valid request with the `json` body
 #### Scenario: A minimal request is transcribed
 - **WHEN** a multipart request carries the committed 24.85 s LibriSpeech clip (FLAC) and the served model id
 - **THEN** the response is 200 with `Content-Type: application/json` and the body's `text` agrees with the fixture's committed transcript at word level under the fixture's acceptance rule
-- Proved by: host test `end_to_end_librispeech_fixture_json` in `crates/colcheia-audio-server/tests/endpoint.rs` (planned; not built)
+- Proved by: host test `end_to_end_librispeech_fixture_json` in `crates/colcheia-audio-server/tests/endpoint.rs`
 
 #### Scenario: An unknown path or a missing file part is refused
 - **WHEN** the request targets another path, or carries no `file` part
 - **THEN** the response is 404 for the unknown path and 400 `invalid_request_error` for the missing part, in the error envelope
-- Proved by: host test `end_to_end_librispeech_fixture_json`'s refusal cases in `crates/colcheia-audio-server/tests/endpoint.rs` (planned; not built)
+- Proved by: host tests `missing_file_is_400` and `unknown_path_is_404` in `crates/colcheia-audio-server/tests/endpoint.rs`
 
 ### Requirement: Request fields are validated against allow-lists
 
