@@ -35,7 +35,10 @@ edit rides this stage.
   `RecurrentError`, `LoadError`, beam search's `ConfigError`) into it,
   replacing the hand-written `Display` and `Error` impls with thiserror
   derives whose `#[error("…")]` strings carry the existing message texts
-  verbatim, and re-export from the old paths so callers compile unchanged.
+  verbatim, except the `Io` variant's message, which drops the filesystem
+  path and keeps the io error's own text (the commit body records that no
+  wire-visible text changes), and re-export from the old paths so callers
+  compile unchanged.
   Gate: `cargo check --workspace` passes and
   `git grep -nE 'impl (std::)?fmt::Display for (DetectorError|RecurrentError|LoadError|ConfigError)' -- crates/colcheia-voice-activity/src crates/colcheia-beam-search/src`
   prints nothing (today it prints every hand-written impl).

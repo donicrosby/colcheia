@@ -33,8 +33,9 @@ error instead of panicking. No signature in the crate SHALL carry
 - **WHEN** a weights file or ONNX graph violates the layout tables — a
   partial or renamed key set, a packed payload whose width is not a multiple
   of four, or a dimension that does not fit
-- **THEN** the loader returns a typed load error naming the violation, and
-  no loader path returns a string-typed result
+- **THEN** the loader returns a typed load error naming the violation, its
+  message carries no filesystem path, and no loader path returns a
+  string-typed result
 - Proved by: host test `malformed_weights_are_typed_load_errors` in
   `crates/colcheia-voice-activity`, and
   `git grep ', *String>' -- crates/colcheia-voice-activity/src` printing
