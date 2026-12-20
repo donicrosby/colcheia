@@ -78,9 +78,12 @@ output of the command beside it.
 
 1. **thiserror in every library crate; anyhow in the server binary only.**
    thiserror 2.0.21 and anyhow 1.0.105, both already resolved in the
-   lockfile, so no new resolution enters the tree and both compile under the
-   pinned toolchain (1.77 ≤ 1.98.1). A library boundary must let the server
-   match on failures to map them to response codes; a type-erased error
+   lockfile, so no new resolution enters the tree and both compile under
+   the pinned toolchain (1.77 ≤ 1.98.1) — the declared floor is VERIFIED
+   from the crate sources, the compile itself is ASSUMED until the leaf
+   stage's `cargo check --workspace` settles it. A library boundary must
+   let the server match on failures to map them to response codes; a
+   type-erased error
    cannot do that without downcasts, so anyhow stays inside `main.rs`, where
    composition, not matching, is the job. The server's library half keeps
    `ApiError`.
