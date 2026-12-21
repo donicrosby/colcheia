@@ -163,14 +163,17 @@ Build:
 Built image: `colcheia-bench-rocm`. The image's size is recorded beside
 its base's size in the build's evidence, never here.
 
-Rebuilt with rocBLAS's kernel pack staged — the fix for the decoder's first GEMM: the tag `colcheia-bench-rocm` now carries the rebuilt image, and the image it replaced was reclaimed when the tag moved. The rebuilt image's digest, its size beside the same base's, the build time and the pack's layer scan are in the build's evidence, not here; this README names the image by its tag and carries what a reader needs to build, check and run it. The toolchain check and the stack smoke were re-run on the rebuilt image; the smoke's result is below and the check's is in the build's evidence.
+The final stage stages rocBLAS's per-architecture kernel pack, `/opt/rocm/.kpack/blas_lib_<gfx>.kpack`, which the loader never names and the first kernel launch needs. Without it, the decoder's vocabulary projection (51872 by 1 by 1280, half in, single out) fails with `hipErrorInvalidKernelFile`.
 
 Stack smoke (`--network none`, no device): ctranslate2 4.8.2, torch
-2.16.0+rocm10.2 (HIP 7.17.26434), faster-whisper 1.2.1, numpy 2.5.2; every
+2.16.0+rocm10.2, faster-whisper 1.2.1, numpy 2.5.2; every
 library the CTranslate2 library and its python extension name resolves
 (24 from `/opt/rocm`), none missing.
 
-On the device: the first multi-stage build loaded the model (`mobiuslabsgmbh/faster-whisper-large-v3-turbo`, the models volume mounted read-only) in float16 through the CUDA compatibility name and ran the encoder pass over two seconds of silence fed as features, but its decoder's first GEMM — the vocabulary projection, 51872 by 1 by 1280, half in and single out — failed: rocBLAS found no kernel for this shape and architecture in the module it loaded (`hipErrorInvalidKernelFile`). The same probe passes in the full build stage, and the build stage with that image's `/opt/rocm` substituted failed the same way, which narrowed the missing piece to rocBLAS's per-architecture kernel pack, `/opt/rocm/.kpack/blas_lib_<gfx>.kpack`, loaded at the first kernel launch and never named by the loader; the final stage stages it now. On the rebuilt image the model loads in 5.01 s and the encoder-and-decoder pass runs over the same two seconds of features in 0.79 s, one segment, exit 0. Not run: the stack's audio decoder — faster-whisper 1.2.1's `decode_audio` calls the venv's PyAV with `metadata_errors=`, an argument the unpinned `av` 19.1.0 installed here no longer takes, so the probe fed features directly; the decoder's pin is the baseline stack's to correct. The baseline harness has not run in this image: no bench target exists at this tip.
+The audio-decoder gap: faster-whisper 1.2.1's `decode_audio` calls PyAV with
+`metadata_errors=`, which the unpinned `av` 19.1.0 rejects, so probes feed
+features directly; the baseline stack must correct the `av` pin. The baseline
+harness has no bench target at this tip.
 
 The benchmark image's stack is defined by its build recipe and dependency
 pins. The tests image and benchmark image each add runtime-specific libraries
