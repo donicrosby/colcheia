@@ -6,6 +6,7 @@
 //! deployment is measured with the ROCm runtime only; CUDA and CPU are not
 //! measured for serving.
 
+pub mod architecture;
 pub mod config;
 pub mod device;
 pub mod encode;
