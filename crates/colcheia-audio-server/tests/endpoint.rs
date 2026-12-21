@@ -404,8 +404,24 @@ async fn end_to_end_librispeech_fixture_json() {
     let config = Config::from_values(Some(checkpoint), Some(detector_weights), None, None)
         .expect("the real engine configuration is valid");
     let backend = colcheia_test_backends::report("end_to_end_librispeech_fixture_json");
-    let real = LongFormTranscriber::load(&backend.device(), &config)
+    let device = backend.device();
+    let mut startup = colcheia_executor::EngineStartup::new();
+    let id = colcheia_audio_server::architecture::WhisperArchitecture::architecture_id();
+    startup
+        .register(
+            colcheia_audio_server::architecture::WhisperArchitecture::new(
+                device.clone(),
+                config.detector_weights.clone(),
+            ),
+        )
+        .expect("register the Whisper architecture");
+    let source = colcheia_executor::CheckpointSource::Local {
+        path: config.checkpoint.clone(),
+    };
+    startup
+        .start::<colcheia_audio_server::architecture::WhisperArchitecture>(&id, &source)
         .expect("load the committed checkpoint and detector weights");
+    let real = LongFormTranscriber::new(startup, id);
 
     let boundary = "colcheia-librispeech-boundary";
     let mut body = format!(

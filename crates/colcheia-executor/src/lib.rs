@@ -9,9 +9,11 @@ mod checkpoint;
 mod device;
 mod error;
 mod registry;
+mod startup;
 
 pub use architecture::{Architecture, ArchitectureId, WarmupShape};
 pub use checkpoint::{CheckpointSource, Revision};
 pub use device::first_present_device;
 pub use error::{DeviceAbsence, ExecutorError, RuntimeProbe};
 pub use registry::ArchitectureRegistry;
+pub use startup::EngineStartup;
