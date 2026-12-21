@@ -18,7 +18,7 @@ by the cache-identity conformance proof.
 - Proved by: host test `startup_allocates_the_slot_from_the_checkpoint_config` in `crates/colcheia-audio-server`
 
 #### Scenario: A reset slot decodes identically to a fresh allocation
-- **WHEN** a decode runs on a slot that served a previous request and was reset — committed length zero, unfilled positions re-filled
+- **WHEN** a decode runs on a slot that served a previous request and was reset before reuse
 - **THEN** its logits are bitwise identical to the same decode on a freshly allocated cache
 - Proved by: host test `reset_slot_decodes_identically_to_a_fresh_cache` in `crates/colcheia-whisper`
 
