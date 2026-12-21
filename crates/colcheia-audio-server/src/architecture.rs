@@ -89,81 +89,52 @@ impl WhisperArchitecture {
 ///
 /// Each configuration and loader failure rides as the error it was produced
 /// as; the messages name a file by its role, never by a path.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum WhisperLoadError {
     /// The checkpoint's configuration record is invalid.
+    #[error("the checkpoint configuration is invalid")]
     CheckpointConfig {
         /// The model crate's configuration error.
+        #[source]
         source: ConfigError,
     },
     /// The checkpoint's preprocessor record is invalid.
+    #[error("the preprocessor configuration is invalid")]
     PreprocessorConfig {
         /// The model crate's configuration error.
+        #[source]
         source: ConfigError,
     },
     /// The model pieces could not be loaded from the weights.
+    #[error("the model weights could not be loaded")]
     Pieces {
         /// The model crate's loader error.
+        #[source]
         source: LongFormLoadError,
     },
     /// A remote checkpoint source was given and no resolver fetches it.
+    #[error("a remote checkpoint source is not resolved by this build")]
     RemoteUnresolved,
     /// The front-end refused the warm-up window.
+    #[error("the front-end refused the warm-up window")]
     Frontend {
         /// The model crate's front-end error.
+        #[source]
         source: FrontendError,
     },
     /// The decoder cache refused the warm-up step.
+    #[error("the decoder cache refused the warm-up step")]
     Cache {
         /// The model crate's cache error.
+        #[source]
         source: CacheError,
     },
     /// The shape is not one the served checkpoint declares.
+    #[error("the warm-up shape `{}` is not served", .shape.as_str())]
     UnknownWarmupShape {
         /// The shape the caller asked to warm.
         shape: WarmupShape,
     },
-}
-
-impl std::fmt::Display for WhisperLoadError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::CheckpointConfig { .. } => {
-                formatter.write_str("the checkpoint configuration is invalid")
-            }
-            Self::PreprocessorConfig { .. } => {
-                formatter.write_str("the preprocessor configuration is invalid")
-            }
-            Self::Pieces { .. } => formatter.write_str("the model weights could not be loaded"),
-            Self::RemoteUnresolved => {
-                formatter.write_str("a remote checkpoint source is not resolved by this build")
-            }
-            Self::Frontend { .. } => {
-                formatter.write_str("the front-end refused the warm-up window")
-            }
-            Self::Cache { .. } => formatter.write_str("the decoder cache refused the warm-up step"),
-            Self::UnknownWarmupShape { shape } => {
-                write!(
-                    formatter,
-                    "the warm-up shape `{}` is not served",
-                    shape.as_str()
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for WhisperLoadError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::CheckpointConfig { source } => Some(source),
-            Self::PreprocessorConfig { source } => Some(source),
-            Self::Pieces { source } => Some(source),
-            Self::Frontend { source } => Some(source),
-            Self::Cache { source } => Some(source),
-            Self::RemoteUnresolved | Self::UnknownWarmupShape { .. } => None,
-        }
-    }
 }
 
 impl Architecture for WhisperArchitecture {
