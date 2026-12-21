@@ -16,7 +16,7 @@
 //! * [`SilenceMap::original_time`] adds the silence before the resolved chunk
 //!   back and rounds to two decimals (`:265-275`).
 
-use crate::{collect_window_cuts, SpeechChunk, WindowingError, DEFAULT_MAX_WINDOW_SECONDS};
+use crate::{SpeechChunk, WindowingError};
 
 /// Restores window-relative segment times to recording time.
 #[derive(Debug, Clone)]
@@ -112,6 +112,7 @@ fn round_to_two_decimals(value: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{collect_window_cuts, DEFAULT_MAX_WINDOW_SECONDS};
 
     const RATE: usize = 16000;
 

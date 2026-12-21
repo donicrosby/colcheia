@@ -232,7 +232,8 @@ fn chunks_match_installed_library() {
             input.samples,
             input.sampling_rate,
             &input.options,
-        );
+        )
+        .expect("committed golden inputs are valid");
         assert_eq!(
             computed, expected,
             "{}: the machine reproduces the installed library's chunks",
@@ -250,7 +251,8 @@ fn windows_match_installed_library() {
         let chunks = load_chunks(&format!("chunks/{}.txt", input.name));
         for (maximum, suffix) in [(30.0, "max30"), (10.0, "max10")] {
             let expected = load_windows(&format!("windows/{}__{}.txt", input.name, suffix));
-            let computed = collect_windows(&chunks, input.sampling_rate, maximum);
+            let computed = collect_windows(&chunks, input.sampling_rate, maximum)
+                .expect("committed golden inputs are valid");
             assert_eq!(
                 computed, expected,
                 "{}: the collector reproduces the installed library's windows at the {} s maximum",
@@ -296,7 +298,8 @@ fn window_cuts_match_committed_records() {
             .unwrap_or_else(|| panic!("{name}: the record names a committed input"));
         let chunks = load_chunks(&format!("chunks/{}.txt", input.name));
         let records = load_windows(&format!("windows/{name}"));
-        let cuts = collect_window_cuts(&chunks, input.sampling_rate, maximum);
+        let cuts = collect_window_cuts(&chunks, input.sampling_rate, maximum)
+            .expect("committed golden inputs are valid");
 
         assert_eq!(
             cuts.len(),
@@ -354,7 +357,8 @@ fn restored_times_match_installed_library() {
             continue;
         }
         let chunks = load_chunks(&format!("chunks/{}.txt", input.name));
-        let map = SilenceMap::new(&chunks, input.sampling_rate);
+        let map = SilenceMap::new(&chunks, input.sampling_rate)
+            .expect("committed golden inputs are valid");
         for line in read_text(&relative).lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -464,7 +468,8 @@ fn rule_sequences_match_installed_library() {
                 end: parse_usize(tokens[2]),
             });
         }
-        let computed = speech_chunks(&probabilities, samples, sampling_rate, &options);
+        let computed = speech_chunks(&probabilities, samples, sampling_rate, &options)
+            .expect("committed golden inputs are valid");
         assert_eq!(
             computed, expected,
             "{name}: the machine reproduces the installed machine's chunks",
