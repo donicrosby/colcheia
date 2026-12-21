@@ -456,7 +456,7 @@ async fn end_to_end_librispeech_fixture_json() {
         .as_str()
         .expect("the JSON response has transcript text");
 
-    // Voice fixtures: greedy acceptance (`crates/colcheia-whisper/results/conformance.md`, "Voice fixtures: greedy acceptance").
+    // Voice fixtures: greedy acceptance (`crates/colcheia-whisper-harness/results/conformance.md`, "Voice fixtures: greedy acceptance").
     assert_transcript_accepted(&reference, decoded);
 }
 

@@ -7,7 +7,7 @@
 //! configurations. [`guard_config_provenance`] refuses that before any forward
 //! runs, naming both hashes.
 //!
-//! The provenance file is `golden/PROVENANCE.json`; the generator records
+//! The provenance file is `crates/colcheia-whisper-harness/golden/PROVENANCE.json`; the generator records
 //! `config_sha256` there beside `model_revision`. Until that field is populated,
 //! the guard compares against [`PINNED_CONFIG_SHA256`], the value the change's
 //! design pins for the committed checkpoint, so the guard is live before the
@@ -229,7 +229,8 @@ mod tests {
     const COMMITTED_CONFIG_JSON: &str =
         include_str!("../tests/fixtures/whisper-large-v3-turbo/config.json");
     /// The committed golden provenance record.
-    const COMMITTED_PROVENANCE_JSON: &str = include_str!("../golden/PROVENANCE.json");
+    const COMMITTED_PROVENANCE_JSON: &str =
+        include_str!("../../colcheia-whisper-harness/golden/PROVENANCE.json");
 
     #[test]
     fn sha256_matches_the_standard_vectors() {
@@ -379,7 +380,8 @@ mod tests {
     fn the_committed_config_passes_the_guard() {
         let config_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/whisper-large-v3-turbo/config.json");
-        let provenance_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("golden/PROVENANCE.json");
+        let provenance_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../colcheia-whisper-harness/golden/PROVENANCE.json");
         guard_config_provenance(&config_path, &provenance_path)
             .expect("the committed config matches the provenance");
     }

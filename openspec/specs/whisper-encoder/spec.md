@@ -26,7 +26,7 @@ stem, positional add, `config.encoder_layers` blocks and final LayerNorm.
 #### Scenario: The golden mel produces conformant hidden states
 - **WHEN** the committed `(1, 128, 3000)` mel runs through `whisper-conform golden` on the direct-launch build
 - **THEN** the `(1, 1500, 1280)` candidate's per-row error is inside the 2× line and below the fallback build's recorded ratio 1.0492, the record carrying the measured figure
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, the direct-launch section (planned); the fallback figure is "Stem as F32 unfold + GEMM"
+- Proved by: `crates/colcheia-whisper-harness/results/conformance.md`, the direct-launch section (planned); the fallback figure is "Stem as F32 unfold + GEMM"
 
 ### Requirement: The stem is two strided convolutions with GELU
 
@@ -88,7 +88,7 @@ reject anything else with a clear message rather than mis-pad.
   the positional add, observer index 0
 - **THEN** the candidate's per-row error against fp32 is 2.59630133e-4 against
   the torch F16 baseline's 2.59540669e-4, a ratio of 1.0003
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Stem as F32
+- Proved by: `crates/colcheia-whisper-harness/results/conformance.md`, "Stem as F32
   unfold + GEMM"
 
 ### Requirement: The positional embedding is added after the stem and the blocks follow
@@ -106,7 +106,7 @@ blocks, and normalize with a final LayerNorm.
 #### Scenario: The layer observer sees the stem output and every block
 - **WHEN** `whisper-conform golden --layers DIR` runs
 - **THEN** observer index 0 is the stem output after the positional add, indices 1 to 32 are blocks 0 to 31, and 33 arrays are written
-- Proved by: `crates/colcheia-whisper/src/bin/conform.rs` (`golden`) and `crates/colcheia-whisper/results/conformance.md`
+- Proved by: `crates/colcheia-whisper-harness/src/bin/conform.rs` (`golden`) and `crates/colcheia-whisper-harness/results/conformance.md`
 
 ### Requirement: Each block is pre-LN with two residual branches
 
@@ -117,12 +117,12 @@ config.encoder_ffn_dim) and apply two residual branches with GELU on fc1.
 - **WHEN** a block runs with a branch observer
 - **THEN** `Start` fires first, `Attention` after the first residual add and `Mlp` after the second
 - Proved by: the `branch_times.len() != 2` check in `time_breakdown`
-  (`crates/colcheia-whisper/src/bin/rtf.rs`)
+  (`crates/colcheia-whisper-harness/src/bin/rtf.rs`)
 
 #### Scenario: The block order reproduces the reference
 - **WHEN** the golden mel runs through the 32 blocks
 - **THEN** every layer's per-row error ratio against the torch F16 baseline is between 1.0003× and 1.1099×
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Stem as F32 unfold + GEMM"
+- Proved by: `crates/colcheia-whisper-harness/results/conformance.md`, "Stem as F32 unfold + GEMM"
 
 ### Requirement: Self-attention runs unmasked with the head layout restored
 
@@ -133,12 +133,12 @@ swap axes 1↔2, call attention with no mask, swap back, and reshape.
 #### Scenario: Without the inverse swap the output is uncorrelated with the reference
 - **WHEN** the attention output was reshaped from `(batch, heads, seq, dim)` straight to `(batch, seq, 1280)`
 - **THEN** the golden candidate's P50 per-row error was 1.2679 and the ratio 323.9
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Golden logits"
+- Proved by: `crates/colcheia-whisper-harness/results/conformance.md`, "Golden logits"
 
 #### Scenario: With the inverse swap the output conforms
 - **WHEN** the inverse swap is inserted before the reshape
 - **THEN** the golden candidate's P50 fell to 0.009484 and the ratio to 2.423, and after the stem fix to 1.0492
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Golden logits"
+- Proved by: `crates/colcheia-whisper-harness/results/conformance.md`, "Golden logits"
 
 ### Requirement: The encoder computes in the checkpoint's F16
 The encoder SHALL compute in F16: parameters initialize as F16, the block loop
@@ -157,7 +157,7 @@ to F16 at its output; the encoder provides no bf16 path.
 - **WHEN** all three GELUs were cast to F32 and back in an A/B
 - **THEN** the golden ratio moved only from 2.4232× to 2.4117×, so GELU stays
   in F16
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "A/B evidence"
+- Proved by: `crates/colcheia-whisper-harness/results/conformance.md`, "A/B evidence"
 
 ### Requirement: The encoder exposes value-neutral timing boundaries
 
@@ -168,7 +168,7 @@ The encoder SHALL offer a timing-observer forward, built from
 - **WHEN** the timing observer runs with block 0 observed over five repetitions after ten instrumented warm-ups
 - **THEN** each repetition yields three stage spans, two branch spans and `config.encoder_layers` non-zero block spans with block 0 first
 - Proved by: the boundary checks in `time_breakdown`
-  (`crates/colcheia-whisper/src/bin/rtf.rs`) and its unit tests
+  (`crates/colcheia-whisper-harness/src/bin/rtf.rs`) and its unit tests
 
 #### Scenario: The plain forward equals the observed forward
 - **WHEN** `forward` runs
@@ -188,7 +188,7 @@ panic.
 #### Scenario: The rule plan launches without a tuner
 - **WHEN** either call site runs on the device on the autotune-off build
 - **THEN** the routine launches through `select` with the Tile heuristic and `Plan::launch`, no autotune feature on the resolved path and no tune key built
-- Proved by: code reading of `crates/colcheia-whisper/src/attention_direct.rs`, the `cargo tree` readback recorded at the landing, and `crates/colcheia-whisper/results/conformance.md`, the direct-launch section (planned)
+- Proved by: code reading of `crates/colcheia-whisper/src/attention_direct.rs`, the `cargo tree` readback recorded at the landing, and `crates/colcheia-whisper-harness/results/conformance.md`, the direct-launch section (planned)
 
 #### Scenario: A decline runs the fallback and is counted
 - **WHEN** the inputs, the selection or the launch decline
@@ -203,9 +203,9 @@ panic.
 #### Scenario: The timing summary names its build
 - **WHEN** `whisper-rtf` writes its summary
 - **THEN** the JSON carries `candidate_build: "Burn autotune-off"`
-- Proved by: `Summary::json` (`crates/colcheia-whisper/src/bin/rtf.rs`)
+- Proved by: `Summary::json` (`crates/colcheia-whisper-harness/src/bin/rtf.rs`)
 
 #### Scenario: The autotune-on path has no completed encoder figure
 - **WHEN** the autotune-on build ran a full-length forward on this device
 - **THEN** it did not complete: the 6 GiB budget aborted at 6.46 GB RSS, and the 12 GiB budget ran 43 and 45 minutes before being killed, so no autotune-on conformance or timing number exists
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Memory and run evidence", and `crates/colcheia-whisper/results/rtf.md`, "Pre-tune (autotune on)"
+- Proved by: `crates/colcheia-whisper-harness/results/conformance.md`, "Memory and run evidence", and `crates/colcheia-whisper-harness/results/rtf.md`, "Pre-tune (autotune on)"

@@ -6,7 +6,7 @@ CubeCL, model code in Burn. The working description is "vLLM for speech, in Rust
 Status: the Whisper encoder and the greedy decoding line are built and conformed
 against the PyTorch reference; their speed is measured against CTranslate2, with
 the hardware named in every record. See `crates/colcheia-whisper` and its
-`crates/colcheia-whisper/results/` records.
+`crates/colcheia-whisper-harness/results/` records.
 
 The name is the Portuguese word for the eighth note (quaver). An engine that emits
 audio one small unit of time at a time.

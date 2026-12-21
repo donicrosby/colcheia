@@ -1,8 +1,8 @@
 # M1 results — the Whisper encoder
 
 What the M1 milestone built and what it measured. Every figure below is from
-the landed records `crates/colcheia-whisper/results/conformance.md` and
-`crates/colcheia-whisper/results/rtf.md` on `main`; a figure in neither is
+the landed records `crates/colcheia-whisper-harness/results/conformance.md` and
+`crates/colcheia-whisper-harness/results/rtf.md` on `main`; a figure in neither is
 written as not measured.
 
 ## What was built
@@ -18,20 +18,20 @@ one matmul, spec §4.2) and narrow to F16; the rest is the checkpoint's own F16.
 
 - **Golden logits — PASS.** The F16 encoder's per-row RFE against the fp32
   reference is 1.0418× the torch F16 baseline, inside the 2× line (VERIFIED —
-  `crates/colcheia-whisper/results/conformance.md` §6.1).
+  `crates/colcheia-whisper-harness/results/conformance.md` §6.1).
 - **Frontend — PASS.** The Rust f32 log-mel is 1.811× the HF fp32-vs-fp64
   baseline on the native 400-point path (VERIFIED —
-  `crates/colcheia-whisper/results/conformance.md` §6.2).
+  `crates/colcheia-whisper-harness/results/conformance.md` §6.2).
 - **Properties — PASS.** Determinism, no non-finite values, and batch
   invariance with all sixteen per-window RFEs exactly 0.0 (VERIFIED —
-  `crates/colcheia-whisper/results/conformance.md` §6.3).
+  `crates/colcheia-whisper-harness/results/conformance.md` §6.3).
 
 ## The two defects the harness caught
 
 The attention output was reshaped from `(batch, heads, seq, dim)` to
 `(batch, seq, d_model)` without the inverse `swap_dims(1, 2)`, scrambling the
 head and sequence axes, and the missing swap took the golden ratio from 323.9
-to 2.423 (`crates/colcheia-whisper/results/conformance.md` §6.1).
+to 2.423 (`crates/colcheia-whisper-harness/results/conformance.md` §6.1).
 
 The residual 2.42× was the stem's convolution accumulation — Burn's F16
 `conv1d` Direct path accumulates in F16 where the reference accumulates in F32
@@ -39,13 +39,13 @@ before storing F16 (VERIFIED — burn
 `crates/burn-cubecl/src/kernel/conv/direct.rs` at `b4c723732`) — and running
 both stem convolutions in F32 and narrowing to F16 took the golden ratio to
 1.0418× and the stem output's per-row RFE from 17.34× the F16 baseline to
-1.0006× (`crates/colcheia-whisper/results/conformance.md` §6.1).
+1.0006× (`crates/colcheia-whisper-harness/results/conformance.md` §6.1).
 
 ## Encoder-line RTF
 
 One session, interleaved arms, five timed repetitions after a ten-call warm-up,
 `client.sync()` before and after every timed forward
-(`crates/colcheia-whisper/results/rtf.md`).
+(`crates/colcheia-whisper-harness/results/rtf.md`).
 
 | Arm | Batch | Min (s) | Median (s) | RTF (median) |
 |---|---:|---:|---:|---:|
@@ -59,7 +59,7 @@ above the 2× line, so the decision rule is **ASSESS**: the bottlenecks are
 surfaced and the plan is re-planned before the backend is committed further.
 The CTranslate2 baseline's batch 16 is not measured because
 `WhisperModel.encode` takes one unbatched `(128, 3000)` mel and adds batch size
-1 itself (VERIFIED — `crates/colcheia-whisper/results/rtf.md`;
+1 itself (VERIFIED — `crates/colcheia-whisper-harness/results/rtf.md`;
 `openspec/specs/rtf-measurement/spec.md`).
 
 ### With the stem as an F32 unfold + GEMM
@@ -77,12 +77,12 @@ session on the same protocol:
 
 Candidate over baseline at batch 1 is now **1.455×** by medians (1.460× by
 minima), below the 2× line, so the decision rule is **worth building**
-(`crates/colcheia-whisper/results/rtf.md`, "Stem as unfold + GEMM (autotune
+(`crates/colcheia-whisper-harness/results/rtf.md`, "Stem as unfold + GEMM (autotune
 off)"). The stem stage falls from 0.305493 s (48.80 % of the forward) to
 0.011649 s (3.34 %) at batch 1 and from 4.389749 s (46.83 %) to 0.293782 s
 (3.96 %) at batch 16, so Decision 2's 1.0 % / 300 ms reversal line is no longer
 crossed at batch 1. The golden holds: 1.0492× the torch F16 baseline with the
-stem per-layer ratio at 1.0003 (`crates/colcheia-whisper/results/conformance.md`).
+stem per-layer ratio at 1.0003 (`crates/colcheia-whisper-harness/results/conformance.md`).
 
 ## Levers the breakdown surfaces
 
@@ -100,7 +100,7 @@ stem per-layer ratio at 1.0003 (`crates/colcheia-whisper/results/conformance.md`
 - **Batching is an 11.2 % penalty at batch 16** — 0.363331 s per window
   against 0.326819 s at batch 1, 1.112×; the stock `conv1d` stem's 5.9 % gain
   (0.585540 s against 0.622206 s, 0.941×) does not survive the stem's removal
-  from the window (`crates/colcheia-whisper/results/rtf.md`).
+  from the window (`crates/colcheia-whisper-harness/results/rtf.md`).
 - **The autotuner's first run is compile-bound.** A cold-cache autotune-on
   forward never reached a tuner verdict inside the run's 600 s cap (78 kernel
   compilations in the window), and the warm-cache attempt's cap fired while the
@@ -122,7 +122,7 @@ The ordering was decided: a performance lane first, then M2.1.
 The performance lane answered both of its questions and is complete. No tuned
 RTF exists at the pins, because the attention tuner's candidates never finish
 compiling, so autotune-off is the production path
-(`crates/colcheia-whisper/results/rtf.md`, "Pre-tune (autotune on)"); and the
+(`crates/colcheia-whisper-harness/results/rtf.md`, "Pre-tune (autotune on)"); and the
 stem's route is settled — the in-tree F32 unfold + GEMM construction
 (`notes/roadmap-replan.md`, Decision 2 addendum), which took the
 encoder line from 2.840× to 1.455× the CTranslate2 baseline at batch 1 and
@@ -132,5 +132,5 @@ sampling). The decoder line is measured: the encoder plus the production
 greedy decode of the golden mel runs to the 448-position cap — 444 generated
 steps at 12.737 ms each — for a 5.993635 s median against CTranslate2 greedy's
 1.136068 s, a **5.276×** ratio and an ASSESS decision
-(`crates/colcheia-whisper/results/rtf.md`, "Decoder line (greedy, autotune
+(`crates/colcheia-whisper-harness/results/rtf.md`, "Decoder line (greedy, autotune
 off)"). The step is launch-bound at 380 measured kernel launches per step.

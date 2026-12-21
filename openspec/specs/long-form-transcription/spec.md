@@ -94,7 +94,7 @@ meeting the standard's speed.
 #### Scenario: The record states the multiple while a ratio is above 1.0
 - **WHEN** the long-form timing record states a fixture's same-session ratio above 1.0
 - **THEN** it states the multiple and what remains to parity, and no sentence describes the path as meeting the standard's speed
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Long-form line on the voice fixtures" — each fixture's ratio and its "slower than the standard" statement
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Long-form line on the voice fixtures (2026-12-12)" — each fixture's ratio and its "slower than the standard" statement
 
 #### Scenario: The floor is faster than real time
 - **WHEN** the long-form line's real-time factor is read
@@ -104,4 +104,4 @@ meeting the standard's speed.
 #### Scenario: Parity is every ratio at or below 1.0
 - **WHEN** every committed fixture's same-session ratio is at or below 1.0
 - **THEN** the path meets the standard's speed; while any ratio is above 1.0 it does not, and the record states the multiple and the remainder
-- Proved by: the dated section "Long-form re-measure" of `crates/colcheia-whisper/results/rtf.md` — no recorded session has every ratio at or below 1.0
+- Proved by: the dated section "Long-form re-measure" of `crates/colcheia-whisper/results/rtf.md` (2026-12-14) — no recorded session has every ratio at or below 1.0
