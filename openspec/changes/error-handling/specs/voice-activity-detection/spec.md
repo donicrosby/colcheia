@@ -17,7 +17,7 @@ error instead of panicking. No signature in the crate SHALL carry
 - **THEN** the step returns a typed error naming the unsupported
   configuration and does not panic
 - Proved by: host test `unsupported_lstm_flags_are_typed_errors` in
-  `crates/colcheia-voice-activity` (planned; not built)
+  `crates/colcheia-voice-activity`
 
 #### Scenario: A weights-derived gate layout violation is a typed refusal
 
@@ -26,7 +26,7 @@ error instead of panicking. No signature in the crate SHALL carry
 - **THEN** the step returns a typed error naming the missing gate and does
   not panic
 - Proved by: host test `forget_gate_layout_is_a_typed_error` in
-  `crates/colcheia-voice-activity` (planned; not built)
+  `crates/colcheia-voice-activity`
 
 #### Scenario: A malformed weights file or graph is a typed load failure
 

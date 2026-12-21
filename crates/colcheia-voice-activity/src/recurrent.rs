@@ -785,6 +785,63 @@ mod tests {
         lstm
     }
 
+    #[test]
+    fn unsupported_lstm_flags_are_typed_errors() {
+        let backend = report("unsupported_lstm_flags_are_typed_errors");
+        let device = backend.device();
+        let mut lstm = LstmConfig::new(8, 12, true)
+            .with_batch_first(false)
+            .init(&device);
+        let input = || constructed_input(1, 1, 8, 3, &device);
+
+        lstm.batch_first = true;
+        assert_eq!(
+            forward(&lstm, input(), None).err(),
+            Some(super::RecurrentError::BatchFirst)
+        );
+
+        lstm.batch_first = false;
+        lstm.clip = Some(1.0);
+        assert_eq!(
+            forward(&lstm, input(), None).err(),
+            Some(super::RecurrentError::CellClip)
+        );
+
+        lstm.clip = None;
+        lstm.input_forget = true;
+        assert_eq!(
+            forward(&lstm, input(), None).err(),
+            Some(super::RecurrentError::CoupledInputForget)
+        );
+
+        lstm.input_forget = false;
+        lstm.reverse = true;
+        assert_eq!(
+            forward(&lstm, input(), None).err(),
+            Some(super::RecurrentError::Reversed)
+        );
+    }
+
+    #[test]
+    fn forget_gate_layout_is_a_typed_error() {
+        let backend = report("forget_gate_layout_is_a_typed_error");
+        let device = backend.device();
+        let mut lstm = LstmConfig::new(8, 12, true)
+            .with_batch_first(false)
+            .init(&device);
+        lstm.forget_gate = None;
+
+        assert_eq!(
+            forward(
+                &lstm,
+                constructed_input(1, 1, 8, 5, &device),
+                None
+            )
+            .err(),
+            Some(super::RecurrentError::MissingForgetGate)
+        );
+    }
+
     fn run_candidate(
         lstm: &burn::nn::Lstm,
         input: &Tensor<3>,
@@ -804,7 +861,7 @@ mod tests {
         let portable_calls = std::cell::Cell::new(0);
         let portable = || {
             portable_calls.set(portable_calls.get() + 1);
-            7
+            Ok(7)
         };
         let result = fused_or_portable::<u8>(Err(FusedStepFailure::StepAllocation), portable);
 
@@ -913,7 +970,8 @@ mod tests {
                     .as_ref()
                     .map(|s| (flat_ref(&s.cell), flat_ref(&s.hidden)));
                 let (step_output, step_state) =
-                    super::forward_per_step(&lstm, input.clone(), state.clone());
+                    super::forward_per_step(&lstm, input.clone(), state.clone())
+                        .expect("loaded LSTM has the gate layout accepted by the recurrent step");
                 let (candidate_output, candidate_state) =
                     run_candidate(&lstm, &input, state.as_ref(), backend);
                 if let (Some(s), Some((before_cell, before_hidden))) =
