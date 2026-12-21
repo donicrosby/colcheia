@@ -70,8 +70,8 @@
 //! assert_eq!(best.tokens.len(), 2);
 //! ```
 
-use std::error::Error;
-use std::fmt;
+pub mod error;
+pub use crate::error::ConfigError;
 
 /// One candidate continuation of one beam: a token and its log-softmax.
 ///
@@ -146,43 +146,6 @@ pub struct BeamSearchConfig {
     /// The forced prefix every hypothesis starts from.
     pub prefix: Vec<u32>,
 }
-
-/// Why a [`BeamSearchConfig`] was rejected.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConfigError {
-    /// `num_beams` was zero.
-    ZeroWidth,
-    /// `length_penalty` was not finite, or was negative.
-    InvalidLengthPenalty,
-    /// `max_length` did not leave room for at least one generated token
-    /// beyond the prefix.
-    LengthBoundNotBeyondPrefix {
-        /// The configured total length bound.
-        max_length: usize,
-        /// The forced prefix's length.
-        prefix_len: usize,
-    },
-}
-
-impl fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ZeroWidth => write!(f, "num_beams must be at least 1"),
-            Self::InvalidLengthPenalty => {
-                write!(f, "length_penalty must be finite and non-negative")
-            }
-            Self::LengthBoundNotBeyondPrefix {
-                max_length,
-                prefix_len,
-            } => write!(
-                f,
-                "max_length {max_length} leaves no generated token beyond the prefix of {prefix_len}"
-            ),
-        }
-    }
-}
-
-impl Error for ConfigError {}
 
 /// One live beam's tracked state.
 #[derive(Debug, Clone)]

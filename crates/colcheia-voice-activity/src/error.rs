@@ -1,0 +1,161 @@
+use crate::framing::WeightsFile;
+use thiserror::Error;
+
+/// An error a detector returns while scoring samples.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum DetectorError {
+    /// The device refused the recording's tensor or the forward's result.
+    #[error("the tensor layer refused the input: {message}")]
+    Tensor {
+        /// The failure the tensor layer reported.
+        message: String,
+    },
+    /// The fused recurrent step could not allocate after a device launch.
+    #[error("{message}")]
+    Recurrent {
+        /// The allocation failure reported by the tensor backend.
+        message: String,
+    },
+}
+
+/// An error produced when the recurrent accelerator path cannot continue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum RecurrentError {
+    /// A buffer allocation failed after the fused path launched its first step.
+    #[error("the fused recurrent step could not allocate a buffer after launching")]
+    StepAllocation,
+    /// The fused path's input, state and weights are not all on one device.
+    #[error("the fused recurrent step needs its input, state and weights on one device")]
+    DeviceMismatch,
+}
+
+/// A weights-file load error.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum LoadError {
+    /// The weights file could not be read.
+    #[error("the weights file could not be read: {message}")]
+    Io {
+        /// The failure the file system reported.
+        message: String,
+    },
+    /// The file's header is not the layout the file choice expects.
+    #[error("{weights_file}'s header is unusable: {message}")]
+    Header {
+        /// The file whose header was read.
+        weights_file: WeightsFile,
+        /// The failure the header reader reported.
+        message: String,
+    },
+    /// A source tensor the file's layout requires is absent.
+    #[error("{weights_file} holds no tensor named {name}")]
+    MissingSourceTensor {
+        /// The file's layout.
+        weights_file: WeightsFile,
+        /// The source tensor's name.
+        name: String,
+    },
+    /// A source tensor the file's layout does not name.
+    #[error("{weights_file} names the tensor {name}, which its layout does not know")]
+    UnknownSourceTensor {
+        /// The file's layout.
+        weights_file: WeightsFile,
+        /// The source tensor's name.
+        name: String,
+    },
+    /// A source tensor appears more than once.
+    #[error("{weights_file} names the tensor {name} twice")]
+    DuplicateSourceTensor {
+        /// The file's layout.
+        weights_file: WeightsFile,
+        /// The source tensor's name.
+        name: String,
+    },
+    /// A source tensor's dtype is not the layout's.
+    #[error("{weights_file}'s tensor {name} is {found}, but the layout declares {expected}")]
+    SourceDType {
+        /// The file's layout.
+        weights_file: WeightsFile,
+        /// The source tensor's name.
+        name: String,
+        /// The dtype the layout declares.
+        expected: &'static str,
+        /// The dtype the file declares.
+        found: String,
+    },
+    /// A source tensor's shape is not the layout's.
+    #[error(
+        "{weights_file}'s tensor {name} has shape {found:?}, but the layout declares {expected:?}"
+    )]
+    SourceShape {
+        /// The file's layout.
+        weights_file: WeightsFile,
+        /// The source tensor's name.
+        name: String,
+        /// The shape the layout declares.
+        expected: Vec<usize>,
+        /// The shape the file declares.
+        found: Vec<usize>,
+    },
+    /// Two source tensors land on one module parameter.
+    #[error("the tensors {first} and {second} both land on the parameter {path}")]
+    DuplicateParameter {
+        /// The module parameter's path.
+        path: String,
+        /// The first source tensor that lands there.
+        first: String,
+        /// The second source tensor that lands there.
+        second: String,
+    },
+    /// A source tensor lands on a module parameter the network does not have.
+    #[error("{weights_file}'s tensor {name} lands on the parameter {parameter}, which the network does not have")]
+    UnfilledSourceTensor {
+        /// The file's layout.
+        weights_file: WeightsFile,
+        /// The source tensor's name.
+        name: String,
+        /// The module parameter the layout expects.
+        parameter: String,
+    },
+    /// A module parameter has no source tensor.
+    #[error("the network parameter {path} with shape {shape:?} has no source tensor")]
+    MissingParameter {
+        /// The module parameter's path.
+        path: String,
+        /// The parameter's shape.
+        shape: Vec<usize>,
+    },
+    /// A module parameter's shape differs from its source tensor's image.
+    #[error("the network parameter {path} has shape {expected:?}, but its source tensor's image has {found:?}")]
+    ParameterShape {
+        /// The module parameter's path.
+        path: String,
+        /// The shape the module declares.
+        expected: Vec<usize>,
+        /// The shape the source tensor's image would carry.
+        found: Vec<usize>,
+    },
+    /// A module parameter's dtype is not F32.
+    #[error("the network parameter {path} is {found}, but the loader writes {expected}")]
+    ParameterDType {
+        /// The module parameter's path.
+        path: String,
+        /// The dtype the loader writes.
+        expected: &'static str,
+        /// The dtype the module carries.
+        found: String,
+    },
+    /// A tensor payload could not be read after the key proof.
+    #[error("{weights_file}'s payload could not be read: {message}")]
+    Payload {
+        /// The file whose payload failed.
+        weights_file: WeightsFile,
+        /// The failure the payload reader reported.
+        message: String,
+    },
+    /// The framework refused to apply the proven tensor set.
+    #[error("the framework refused the proven tensor set: {message}")]
+    Apply {
+        /// The application result's failure summary.
+        message: String,
+    },
+}

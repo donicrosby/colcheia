@@ -27,7 +27,7 @@
 //!   were appended to it (`:237-242`). Silence between chunks is dropped from
 //!   the audio.
 
-use crate::SpeechChunk;
+use crate::{SpeechChunk, WindowingError};
 
 /// The collector's default maximum window: thirty seconds of speech.
 pub const DEFAULT_MAX_WINDOW_SECONDS: f64 = 30.0;
@@ -55,19 +55,14 @@ pub struct Window {
 /// builds its [`Window`] records from the result, so every window's
 /// `audio_length_samples` is the sum of its chunks' lengths by construction.
 ///
-/// A chunk whose bounds are inverted is a caller bug and panics.
-///
-/// # Panics
-///
-/// Panics when a chunk's `end` is before its `start`.
-#[must_use]
+/// A chunk whose bounds are inverted is refused with a typed error.
 pub fn collect_window_cuts(
     chunks: &[SpeechChunk],
     sampling_rate: usize,
     max_duration_s: f64,
-) -> Vec<Vec<SpeechChunk>> {
+) -> Result<Vec<Vec<SpeechChunk>>, WindowingError> {
     if chunks.is_empty() {
-        return vec![Vec::new()];
+        return Ok(vec![Vec::new()]);
     }
 
     let max_samples = max_duration_s * sampling_rate as f64;
@@ -79,7 +74,7 @@ pub fn collect_window_cuts(
         let chunk_samples = chunk
             .end
             .checked_sub(chunk.start)
-            .expect("a speech chunk's end is not before its start");
+            .ok_or(WindowingError::InvertedChunk)?;
         if (current_duration + chunk_samples) as f64 > max_samples {
             // Flush the running window; the triggering chunk opens the next
             // one alone, and the library does not list it in that window's
@@ -93,7 +88,7 @@ pub fn collect_window_cuts(
         }
     }
     cuts.push(current);
-    cuts
+    Ok(cuts)
 }
 
 /// Joins whole speech chunks into windows of at most `max_duration_s` seconds
@@ -101,18 +96,18 @@ pub fn collect_window_cuts(
 ///
 /// The audio itself is not needed: a window's `audio_length_samples` is the
 /// sum of the sample lengths of the chunks it carries. A chunk whose bounds
-/// are inverted is a caller bug and panics.
+/// are inverted is refused with a typed error.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics when a chunk's `end` is before its `start`.
-#[must_use]
+/// Returns [`WindowingError::InvertedChunk`] when a chunk's `end` is before
+/// its `start`.
 pub fn collect_windows(
     chunks: &[SpeechChunk],
     sampling_rate: usize,
     max_duration_s: f64,
-) -> Vec<Window> {
-    let cuts = collect_window_cuts(chunks, sampling_rate, max_duration_s);
+) -> Result<Vec<Window>, WindowingError> {
+    let cuts = collect_window_cuts(chunks, sampling_rate, max_duration_s)?;
     let mut windows: Vec<Window> = Vec::with_capacity(cuts.len());
     let mut total_duration = 0usize;
 
@@ -136,7 +131,7 @@ pub fn collect_windows(
         });
         total_duration += audio_length_samples;
     }
-    windows
+    Ok(windows)
 }
 
 #[cfg(test)]
@@ -154,7 +149,8 @@ mod tests {
     #[test]
     fn joins_whole_chunks_up_to_the_maximum() {
         let chunks = vec![chunk(0, 100), chunk(200, 300)];
-        let windows = collect_windows(&chunks, RATE, DEFAULT_MAX_WINDOW_SECONDS);
+        let windows = collect_windows(&chunks, RATE, DEFAULT_MAX_WINDOW_SECONDS)
+            .expect("the test chunks are valid");
         assert_eq!(
             windows,
             vec![Window {
@@ -175,7 +171,7 @@ mod tests {
     #[test]
     fn flushes_before_a_chunk_that_would_exceed_the_maximum() {
         let chunks = vec![chunk(0, 1000), chunk(2000, 3000), chunk(4000, 5000)];
-        let windows = collect_windows(&chunks, RATE, 0.125);
+        let windows = collect_windows(&chunks, RATE, 0.125).expect("the test chunks are valid");
         assert_eq!(windows.len(), 2);
         assert_eq!(windows[0].audio_length_samples, 2000);
         assert_eq!(windows[0].offset_seconds, 0.0);
@@ -194,7 +190,8 @@ mod tests {
     #[test]
     fn a_chunk_longer_than_the_maximum_is_never_split() {
         let chunks = vec![chunk(0, 600000)];
-        let windows = collect_windows(&chunks, RATE, DEFAULT_MAX_WINDOW_SECONDS);
+        let windows = collect_windows(&chunks, RATE, DEFAULT_MAX_WINDOW_SECONDS)
+            .expect("the test chunks are valid");
         assert_eq!(windows.len(), 2);
         assert_eq!(windows[0].audio_length_samples, 0);
         assert_eq!(windows[0].offset_seconds, 0.0);
@@ -209,7 +206,8 @@ mod tests {
     // segments (`vad.py:193-199`).
     #[test]
     fn no_speech_yields_one_empty_window() {
-        let windows = collect_windows(&[], RATE, DEFAULT_MAX_WINDOW_SECONDS);
+        let windows = collect_windows(&[], RATE, DEFAULT_MAX_WINDOW_SECONDS)
+            .expect("empty chunks still produce an empty window");
         assert_eq!(
             windows,
             vec![Window {
@@ -228,8 +226,9 @@ mod tests {
     #[test]
     fn an_oversized_first_chunk_is_an_empty_window_then_the_chunk() {
         let chunks = vec![chunk(0, 600_000)];
-        let cuts = collect_window_cuts(&chunks, RATE, DEFAULT_MAX_WINDOW_SECONDS);
-        assert_eq!(cuts, vec![Vec::new(), chunks.clone()]);
+        let cuts = collect_window_cuts(&chunks, RATE, DEFAULT_MAX_WINDOW_SECONDS)
+            .expect("the test chunks are valid");
+        assert_eq!(cuts, vec![Vec::new(), chunks]);
     }
 
     // Two consecutive chunks each longer than a 0.125 s maximum (2000
@@ -239,7 +238,7 @@ mod tests {
     #[test]
     fn two_consecutive_oversized_chunks_each_take_their_own_window() {
         let chunks = vec![chunk(0, 5000), chunk(6000, 11000)];
-        let cuts = collect_window_cuts(&chunks, RATE, 0.125);
+        let cuts = collect_window_cuts(&chunks, RATE, 0.125).expect("the test chunks are valid");
         assert_eq!(
             cuts,
             vec![Vec::new(), vec![chunk(0, 5000)], vec![chunk(6000, 11000)],]
@@ -252,7 +251,7 @@ mod tests {
     #[test]
     fn the_multi_window_cut_keeps_each_windows_chunks() {
         let chunks = vec![chunk(0, 1000), chunk(2000, 3000), chunk(4000, 5000)];
-        let cuts = collect_window_cuts(&chunks, RATE, 0.125);
+        let cuts = collect_window_cuts(&chunks, RATE, 0.125).expect("the test chunks are valid");
         assert_eq!(
             cuts,
             vec![

@@ -28,7 +28,7 @@ Stage 1 touches the whisper crate only at the three leaf crates' call sites
 change owns that crate's decode entry points and loader, and no other whisper
 edit rides this stage.
 
-- [ ] The three leaf crates gain one error module each. Add
+- [x] The three leaf crates gain one error module each. Add
   `thiserror = "2.0.21"` to the manifests of `colcheia-voice-activity`,
   `colcheia-speech-windowing` and `colcheia-beam-search`; create
   `src/error.rs` in each; move the existing error enums (`DetectorError`,
@@ -65,7 +65,7 @@ edit rides this stage.
   `git grep -n ', *String>' -- crates/colcheia-voice-activity/src` prints
   nothing (today it prints 23 lines) and `cargo test -p colcheia-voice-activity`
   passes.
-- [ ] The windowing crate refuses invalid input with a typed error: a new
+- [x] The windowing crate refuses invalid input with a typed error: a new
   `WindowingError` in `src/error.rs`; `SilenceMap::new`, the window-cut
   collection and the speech-chunk derivation return `Result` — the
   constructor refuses zero chunks, unordered or overlapping chunks and a

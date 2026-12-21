@@ -26,7 +26,7 @@
 //!
 //! The output is sample boundaries only.
 
-use crate::SpeechChunk;
+use crate::{SpeechChunk, WindowingError};
 
 /// Samples per speech-probability frame (the machine's frame size).
 pub const FRAME_SAMPLES: usize = 512;
@@ -65,7 +65,6 @@ impl Default for BoundaryOptions {
 impl BoundaryOptions {
     /// The negative threshold the machine uses: the explicit value when one
     /// is set, else `max(threshold - 0.15, 0.01)` (`vad.py:94-95`).
-    #[must_use]
     pub fn resolved_negative_threshold(&self) -> f64 {
         self.neg_threshold
             .unwrap_or_else(|| (self.threshold - 0.15).max(0.01))
@@ -75,14 +74,12 @@ impl BoundaryOptions {
 /// The padded sample count the machine's frame loop runs over: the input
 /// length plus `512 - length % 512` zeros, a full extra frame when the length
 /// is already a multiple of 512 (`vad.py:86-88`).
-#[must_use]
 pub fn padded_length(audio_length_samples: usize) -> usize {
     audio_length_samples + (FRAME_SAMPLES - audio_length_samples % FRAME_SAMPLES)
 }
 
 /// The number of probability frames [`speech_chunks`] takes for an input of
 /// `audio_length_samples` samples.
-#[must_use]
 pub fn frame_count(audio_length_samples: usize) -> usize {
     padded_length(audio_length_samples) / FRAME_SAMPLES
 }
@@ -90,27 +87,26 @@ pub fn frame_count(audio_length_samples: usize) -> usize {
 /// Turns per-frame speech probabilities into speech chunks.
 ///
 /// `probabilities` holds one probability per frame of the padded audio
-/// ([`frame_count`] entries; a mismatch panics as a caller bug);
-/// `audio_length_samples` is the unpadded recording length the tail rule and
-/// the pads clamp to.
+/// ([`frame_count`] entries); `audio_length_samples` is the unpadded
+/// recording length the tail rule and the pads clamp to.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics when `probabilities.len()` is not [`frame_count`] of
-/// `audio_length_samples`.
-#[must_use]
+/// Returns [`WindowingError::FrameCountMismatch`] when `probabilities.len()`
+/// is not [`frame_count`] of `audio_length_samples`.
 pub fn speech_chunks(
     probabilities: &[f32],
     audio_length_samples: usize,
     sampling_rate: usize,
     options: &BoundaryOptions,
-) -> Vec<SpeechChunk> {
+) -> Result<Vec<SpeechChunk>, WindowingError> {
     let frames = frame_count(audio_length_samples);
-    assert_eq!(
-        probabilities.len(),
-        frames,
-        "the machine takes one probability per padded frame ({frames} for {audio_length_samples} samples)",
-    );
+    if probabilities.len() != frames {
+        return Err(WindowingError::FrameCountMismatch {
+            frames,
+            audio_length_samples,
+        });
+    }
 
     let threshold = options.threshold;
     let neg_threshold = options.resolved_negative_threshold();
@@ -198,27 +194,29 @@ pub fn speech_chunks(
 
         // Silence below the negative threshold: a tentative end, the 98 ms
         // `prev_end` tracking, and the minimum-silence end (`:135-152`).
-        if probability < neg_threshold && current.is_some() {
-            if temp_end == 0 {
-                temp_end = frame_start;
+        if probability < neg_threshold {
+            if let Some(chunk) = current {
+                if temp_end == 0 {
+                    temp_end = frame_start;
+                }
+                if (frame_start - temp_end) as f64 > min_silence_samples_at_max_speech {
+                    prev_end = temp_end;
+                }
+                if ((frame_start - temp_end) as f64) < min_silence_samples {
+                    continue;
+                }
+                current = None;
+                let ended = SpeechChunk {
+                    start: chunk.start,
+                    end: temp_end,
+                };
+                if (ended.end - ended.start) as f64 > min_speech_samples {
+                    speeches.push(ended);
+                }
+                prev_end = 0;
+                next_start = 0;
+                temp_end = 0;
             }
-            if (frame_start - temp_end) as f64 > min_silence_samples_at_max_speech {
-                prev_end = temp_end;
-            }
-            if ((frame_start - temp_end) as f64) < min_silence_samples {
-                continue;
-            }
-            let chunk = current.take().expect("speech has a chunk while triggered");
-            let ended = SpeechChunk {
-                start: chunk.start,
-                end: temp_end,
-            };
-            if (ended.end - ended.start) as f64 > min_speech_samples {
-                speeches.push(ended);
-            }
-            prev_end = 0;
-            next_start = 0;
-            temp_end = 0;
         }
     }
 
@@ -233,7 +231,7 @@ pub fn speech_chunks(
     }
 
     pad_speeches(&mut speeches, audio_length_samples, speech_pad_samples);
-    speeches
+    Ok(speeches)
 }
 
 /// `sampling_rate * milliseconds / 1000`, in the order the source computes it
@@ -311,7 +309,8 @@ mod tests {
     #[test]
     fn speech_start_and_tail_rule() {
         let probabilities = chain(&[(0.0, 2), (0.9, 3), (0.0, 1)]);
-        let chunks = speech_chunks(&probabilities, 5 * FRAME_SAMPLES, RATE, &defaults());
+        let chunks = speech_chunks(&probabilities, 5 * FRAME_SAMPLES, RATE, &defaults())
+            .expect("the test input has the recorded frame count");
         assert_eq!(chunks, vec![chunk(0, 2560)]);
     }
 
@@ -334,7 +333,8 @@ mod tests {
     #[test]
     fn returning_speech_clears_a_tentative_end() {
         let probabilities = chain(&[(0.9, 2), (0.1, 2), (0.9, 1), (0.1, 61), (0.9, 2), (0.0, 1)]);
-        let chunks = speech_chunks(&probabilities, 68 * FRAME_SAMPLES, RATE, &defaults());
+        let chunks = speech_chunks(&probabilities, 68 * FRAME_SAMPLES, RATE, &defaults())
+            .expect("the test input has the recorded frame count");
         assert_eq!(chunks, vec![chunk(0, 34816)]);
     }
 
@@ -347,7 +347,8 @@ mod tests {
     #[test]
     fn silence_shorter_than_the_minimum_does_not_end_the_chunk() {
         let probabilities = chain(&[(0.9, 2), (0.1, 63), (0.9, 2), (0.0, 1)]);
-        let chunks = speech_chunks(&probabilities, 67 * FRAME_SAMPLES, RATE, &defaults());
+        let chunks = speech_chunks(&probabilities, 67 * FRAME_SAMPLES, RATE, &defaults())
+            .expect("the test input has the recorded frame count");
         assert_eq!(chunks, vec![chunk(0, 34304)]);
     }
 
@@ -360,7 +361,8 @@ mod tests {
     #[test]
     fn silence_past_the_minimum_ends_the_chunk_and_full_pads_apply() {
         let probabilities = chain(&[(0.9, 2), (0.1, 64), (0.9, 2), (0.0, 1)]);
-        let chunks = speech_chunks(&probabilities, 68 * FRAME_SAMPLES, RATE, &defaults());
+        let chunks = speech_chunks(&probabilities, 68 * FRAME_SAMPLES, RATE, &defaults())
+            .expect("the test input has the recorded frame count");
         assert_eq!(chunks, vec![chunk(0, 7424), chunk(27392, 34816)]);
     }
 
@@ -378,7 +380,8 @@ mod tests {
         let mut options = defaults();
         options.max_speech_duration_s = 2.0;
         let probabilities = chain(&[(0.9, 10), (0.1, 10), (0.9, 21), (0.0, 1)]);
-        let chunks = speech_chunks(&probabilities, 41 * FRAME_SAMPLES, RATE, &options);
+        let chunks = speech_chunks(&probabilities, 41 * FRAME_SAMPLES, RATE, &options)
+            .expect("the test input has the recorded frame count");
         assert_eq!(chunks, vec![chunk(0, 7680), chunk(7680, 20992)]);
     }
 
@@ -394,7 +397,8 @@ mod tests {
         let mut options = defaults();
         options.max_speech_duration_s = 2.0;
         let probabilities = chain(&[(0.9, 10), (0.1, 2), (0.9, 29), (0.0, 1)]);
-        let chunks = speech_chunks(&probabilities, 41 * FRAME_SAMPLES, RATE, &options);
+        let chunks = speech_chunks(&probabilities, 41 * FRAME_SAMPLES, RATE, &options)
+            .expect("the test input has the recorded frame count");
         assert_eq!(chunks, vec![chunk(0, 19200), chunk(19200, 20992)]);
     }
 
@@ -409,7 +413,8 @@ mod tests {
         let mut options = defaults();
         options.min_silence_duration_ms = 300;
         let probabilities = chain(&[(0.9, 5), (0.1, 11), (0.9, 2), (0.0, 1)]);
-        let chunks = speech_chunks(&probabilities, 18 * FRAME_SAMPLES, RATE, &options);
+        let chunks = speech_chunks(&probabilities, 18 * FRAME_SAMPLES, RATE, &options)
+            .expect("the test input has the recorded frame count");
         assert_eq!(chunks, vec![chunk(0, 5376), chunk(5376, 9216)]);
     }
 
@@ -426,7 +431,8 @@ mod tests {
         assert_eq!(frame_count(1000), 2);
         assert_eq!(padded_length(0), 512);
         let probabilities = chain(&[(0.0, 1), (0.9, 2)]);
-        let chunks = speech_chunks(&probabilities, 1024, RATE, &defaults());
+        let chunks = speech_chunks(&probabilities, 1024, RATE, &defaults())
+            .expect("the test input has the recorded frame count");
         assert_eq!(chunks, vec![chunk(0, 1024)]);
     }
 
@@ -445,7 +451,8 @@ mod tests {
         floored.threshold = 0.1;
         assert_eq!(floored.resolved_negative_threshold(), 0.01);
         let probabilities = chain(&[(0.9, 5), (0.3, 11), (0.9, 2), (0.0, 1)]);
-        let chunks = speech_chunks(&probabilities, 18 * FRAME_SAMPLES, RATE, &options);
+        let chunks = speech_chunks(&probabilities, 18 * FRAME_SAMPLES, RATE, &options)
+            .expect("the test input has the recorded frame count");
         assert_eq!(chunks, vec![chunk(0, 9216)]);
     }
 
@@ -457,11 +464,13 @@ mod tests {
     #[test]
     fn minimum_silence_override_moves_the_boundaries() {
         let probabilities = chain(&[(0.9, 5), (0.1, 11), (0.9, 2), (0.0, 1)]);
-        let default = speech_chunks(&probabilities, 18 * FRAME_SAMPLES, RATE, &defaults());
+        let default = speech_chunks(&probabilities, 18 * FRAME_SAMPLES, RATE, &defaults())
+            .expect("the test input has the recorded frame count");
         assert_eq!(default, vec![chunk(0, 9216)]);
         let mut shortened = defaults();
         shortened.min_silence_duration_ms = 300;
-        let overridden = speech_chunks(&probabilities, 18 * FRAME_SAMPLES, RATE, &shortened);
+        let overridden = speech_chunks(&probabilities, 18 * FRAME_SAMPLES, RATE, &shortened)
+            .expect("the test input has the recorded frame count");
         assert_eq!(overridden, vec![chunk(0, 5376), chunk(5376, 9216)]);
     }
 
@@ -475,11 +484,13 @@ mod tests {
         let mut options = defaults();
         options.min_silence_duration_ms = 300;
         let probabilities = chain(&[(0.1, 5), (0.9, 4), (0.1, 11), (0.0, 1)]);
-        let default = speech_chunks(&probabilities, 20 * FRAME_SAMPLES, RATE, &options);
+        let default = speech_chunks(&probabilities, 20 * FRAME_SAMPLES, RATE, &options)
+            .expect("the test input has the recorded frame count");
         assert_eq!(default, vec![chunk(0, 10240)]);
         let mut narrowed = options;
         narrowed.speech_pad_ms = 100;
-        let overridden = speech_chunks(&probabilities, 20 * FRAME_SAMPLES, RATE, &narrowed);
+        let overridden = speech_chunks(&probabilities, 20 * FRAME_SAMPLES, RATE, &narrowed)
+            .expect("the test input has the recorded frame count");
         assert_eq!(overridden, vec![chunk(960, 6208)]);
     }
 
@@ -489,17 +500,20 @@ mod tests {
     #[test]
     fn threshold_override_moves_the_boundaries() {
         let probabilities = chain(&[(0.4, 3), (0.0, 1)]);
-        let default = speech_chunks(&probabilities, 3 * FRAME_SAMPLES, RATE, &defaults());
+        let default = speech_chunks(&probabilities, 3 * FRAME_SAMPLES, RATE, &defaults())
+            .expect("the test input has the recorded frame count");
         assert!(default.is_empty());
         let mut lowered = defaults();
         lowered.threshold = 0.3;
-        let overridden = speech_chunks(&probabilities, 3 * FRAME_SAMPLES, RATE, &lowered);
+        let overridden = speech_chunks(&probabilities, 3 * FRAME_SAMPLES, RATE, &lowered)
+            .expect("the test input has the recorded frame count");
         assert_eq!(overridden, vec![chunk(0, 1536)]);
     }
 
     #[test]
-    #[should_panic(expected = "one probability per padded frame")]
-    fn a_short_probability_sequence_is_a_caller_bug() {
-        let _ = speech_chunks(&repeat(0.9, 2), 1024, RATE, &defaults());
+    fn frame_count_mismatch_is_a_typed_error() {
+        let error = speech_chunks(&repeat(0.9, 2), 1024, RATE, &defaults())
+            .expect_err("a short probability sequence is refused");
+        assert!(matches!(error, WindowingError::FrameCountMismatch { .. }));
     }
 }
