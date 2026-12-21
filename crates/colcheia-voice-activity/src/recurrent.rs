@@ -832,12 +832,7 @@ mod tests {
         lstm.forget_gate = None;
 
         assert_eq!(
-            forward(
-                &lstm,
-                constructed_input(1, 1, 8, 5, &device),
-                None
-            )
-            .err(),
+            forward(&lstm, constructed_input(1, 1, 8, 5, &device), None).err(),
             Some(super::RecurrentError::MissingForgetGate)
         );
     }
