@@ -292,6 +292,9 @@ impl BeamSearch {
                 mapping.push(BeamMapping { parent, token });
             }
         }
+        // The finished set keeps the best `num_beams` by normalized score,
+        // duplicate token sequences included. It stays sorted best-first, so
+        // `result` and the stop rule read its head and tail directly.
         self.finished
             .sort_by(|a, b| b.normalized_score.total_cmp(&a.normalized_score));
         self.finished.truncate(self.num_beams);
@@ -333,12 +336,17 @@ impl BeamSearch {
         })
     }
 
-    /// Finished hypotheses held at the moment, best normalized score first.
+    /// The finished hypotheses held at the moment, best normalized score
+    /// first, at most `num_beams` entries.
     pub fn finished(&self) -> &[Hypothesis] {
         &self.finished
     }
 
-    /// Returns the best completed hypothesis or the best active one.
+    /// The search's answer: the best finished hypothesis, or the best active
+    /// beam when none has finished.
+    ///
+    /// Before any step, or when neither finished nor active hypotheses exist,
+    /// this is the empty hypothesis with score 0.0.
     pub fn result(&self) -> Hypothesis {
         if let Some(best) = self.finished.first() {
             return best.clone();
