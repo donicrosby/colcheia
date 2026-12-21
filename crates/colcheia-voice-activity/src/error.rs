@@ -47,21 +47,22 @@ pub enum RecurrentError {
 }
 
 /// A weights-file load error.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[derive(Debug, Error)]
 pub enum LoadError {
     /// The weights file could not be read.
-    #[error("the weights file could not be read: {message}")]
+    #[error("the weights file could not be read: {source}")]
     Io {
         /// The failure the file system reported.
-        message: String,
+        #[source]
+        source: std::io::Error,
     },
     /// The file's header is not the layout the file choice expects.
-    #[error("{weights_file}'s header is unusable: {message}")]
+    #[error("{weights_file}'s header is unusable: {failure}")]
     Header {
         /// The file whose header was read.
         weights_file: WeightsFile,
-        /// The failure the header reader reported.
-        message: String,
+        /// The parse failure the header reader reported.
+        failure: ParseFailure,
     },
     /// A source tensor the file's layout requires is absent.
     #[error("{weights_file} holds no tensor named {name}")]
@@ -169,12 +170,12 @@ pub enum LoadError {
         /// The failure the payload reader reported.
         message: String,
     },
-    /// The parser rejected malformed weights-file data.
-    #[error("{weights_file}'s header is unusable: {failure}")]
-    MalformedWeights {
-        /// The logical file whose contents were malformed.
+    /// The parser rejected malformed payload data.
+    #[error("{weights_file}'s payload could not be read: {failure}")]
+    MalformedPayload {
+        /// The logical file whose payload was malformed.
         weights_file: WeightsFile,
-        /// The typed parser failure.
+        /// The parse failure the payload reader reported.
         failure: ParseFailure,
     },
     /// A packed ONNX float payload has a width other than four bytes per value.
@@ -194,7 +195,7 @@ pub enum LoadError {
 }
 
 /// A malformed source-file representation found while parsing weights.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum ParseFailure {
     /// A structural protobuf field or header is invalid.
     #[error("malformed header")]
@@ -205,15 +206,16 @@ pub enum ParseFailure {
     /// A payload offset or length is outside the input.
     #[error("invalid offset")]
     Offset,
-    /// I/O failed while reading a generic reader.
-    #[error("input could not be read: {kind:?}")]
-    Io { kind: std::io::ErrorKind },
+    /// The reader failed with this I/O error kind.
+    #[error("input could not be read: {0:?}")]
+    Io(std::io::ErrorKind),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
+/// An internal parse error before the logical file is attached.
+#[derive(Debug, Error)]
 pub(crate) enum LoadParseError {
-    /// A malformed input, mapped to a path-free parser failure.
-    #[error("{0}")]
+    /// The input is malformed, carrying the path-free parser failure.
+    #[error(transparent)]
     Malformed(#[from] ParseFailure),
     /// An ONNX payload does not hold whole little-endian float32 values.
     #[error("packed float_data holds {bytes} bytes, not a multiple of four")]
@@ -221,19 +223,4 @@ pub(crate) enum LoadParseError {
         /// The payload width in bytes.
         bytes: usize,
     },
-}
-
-impl From<LoadParseError> for LoadError {
-    fn from(error: LoadParseError) -> Self {
-        match error {
-            LoadParseError::Malformed(failure) => Self::MalformedWeights {
-                weights_file: WeightsFile::BaselineOnnx,
-                failure,
-            },
-            LoadParseError::PackedFloatWidth { bytes } => Self::PackedFloatWidth {
-                weights_file: WeightsFile::BaselineOnnx,
-                bytes,
-            },
-        }
-    }
 }

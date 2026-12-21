@@ -7,7 +7,7 @@
 //! the key proof runs on names, dtypes and shapes alone.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 
 use crate::error::{LoadParseError, ParseFailure};
 
@@ -35,6 +35,11 @@ pub(crate) struct Header {
 }
 
 /// Scan an ONNX model header without loading initializer payloads.
+///
+/// # Errors
+///
+/// Returns [`LoadParseError`] when the model is not well-formed protobuf, its
+/// graph is absent, or an initializer's metadata is unusable.
 pub(crate) fn read_header<R: Read + Seek>(reader: &mut R) -> Result<Header, LoadParseError> {
     Ok(Header {
         initializers: scan(reader, Capture::HeaderOnly)?,
@@ -42,6 +47,12 @@ pub(crate) fn read_header<R: Read + Seek>(reader: &mut R) -> Result<Header, Load
 }
 
 /// Read the payloads for the requested initializer names.
+///
+/// # Errors
+///
+/// Returns [`LoadParseError`] when the graph cannot be scanned, a requested
+/// initializer is absent, or a packed payload's width is not a multiple of
+/// four.
 pub(crate) fn read_payloads<R: Read + Seek>(
     reader: &mut R,
     names: &BTreeSet<String>,
@@ -57,11 +68,11 @@ pub(crate) fn read_payloads<R: Read + Seek>(
             (Some((offset, length)), _) => {
                 reader
                     .seek(SeekFrom::Start(*offset))
-                    .map_err(|error| LoadParseError::Malformed(ParseFailure::Io { kind: error.kind() }))?;
+                    .map_err(|error| LoadParseError::Malformed(ParseFailure::Io(error.kind())))?;
                 let mut bytes = vec![0u8; *length];
                 reader
                     .read_exact(&mut bytes)
-                    .map_err(|error| LoadParseError::Malformed(ParseFailure::Io { kind: error.kind() }))?;
+                    .map_err(|error| LoadParseError::Malformed(ParseFailure::Io(error.kind())))?;
                 bytes
             }
             (None, Some(values)) => values
@@ -125,7 +136,7 @@ impl<R: Read + Seek> Bounded<'_, R> {
         }
         self.reader
             .read_exact(buffer)
-            .map_err(|error| LoadParseError::Malformed(ParseFailure::Io { kind: error.kind() }))?;
+            .map_err(|error| LoadParseError::Malformed(ParseFailure::Io(error.kind())))?;
         self.remaining -= length;
         Ok(())
     }
@@ -135,8 +146,11 @@ impl<R: Read + Seek> Bounded<'_, R> {
         if length > self.remaining {
             return Err(LoadParseError::Malformed(ParseFailure::Offset));
         }
-        io::copy(&mut self.reader.by_ref().take(length), &mut io::sink())
-            .map_err(|error| LoadParseError::Malformed(ParseFailure::Io { kind: error.kind() }))?;
+        let skip =
+            i64::try_from(length).map_err(|_| LoadParseError::Malformed(ParseFailure::Offset))?;
+        self.reader
+            .seek(SeekFrom::Current(skip))
+            .map_err(|error| LoadParseError::Malformed(ParseFailure::Io(error.kind())))?;
         self.remaining -= length;
         Ok(())
     }
@@ -145,7 +159,7 @@ impl<R: Read + Seek> Bounded<'_, R> {
     fn position(&mut self) -> Result<u64, LoadParseError> {
         self.reader
             .stream_position()
-            .map_err(|error| LoadParseError::Malformed(ParseFailure::Io { kind: error.kind() }))
+            .map_err(|error| LoadParseError::Malformed(ParseFailure::Io(error.kind())))
     }
 
     /// Enter a nested length-delimited protobuf message.
@@ -177,7 +191,7 @@ impl<R: Read + Seek> Bounded<'_, R> {
         }
         let key = self.read_varint()?;
         let field = key >> 3;
-        let wire = u32::try_from(key & 0x07).expect("protobuf wire type fits in u32");
+        let wire = (key & 0x07) as u32;
         if field == 0 {
             return Err(LoadParseError::Malformed(ParseFailure::Header));
         }
@@ -202,8 +216,6 @@ impl<R: Read + Seek> Bounded<'_, R> {
     }
 }
 
-
-
 /// Scan an ONNX model and collect its tensor initializers.
 fn scan<R: Read + Seek>(
     reader: &mut R,
@@ -211,13 +223,13 @@ fn scan<R: Read + Seek>(
 ) -> Result<Vec<Initializer>, LoadParseError> {
     reader
         .seek(SeekFrom::Start(0))
-        .map_err(|error| LoadParseError::Malformed(ParseFailure::Io { kind: error.kind() }))?;
+        .map_err(|error| LoadParseError::Malformed(ParseFailure::Io(error.kind())))?;
     let file_length = reader
         .seek(SeekFrom::End(0))
-        .map_err(|error| LoadParseError::Malformed(ParseFailure::Io { kind: error.kind() }))?;
+        .map_err(|error| LoadParseError::Malformed(ParseFailure::Io(error.kind())))?;
     reader
         .seek(SeekFrom::Start(0))
-        .map_err(|error| LoadParseError::Malformed(ParseFailure::Io { kind: error.kind() }))?;
+        .map_err(|error| LoadParseError::Malformed(ParseFailure::Io(error.kind())))?;
     let mut model = Bounded {
         reader,
         remaining: file_length,
@@ -272,7 +284,7 @@ fn scan_tensor<R: Read + Seek>(
     let mut float_data = None;
     while let Some((field, wire)) = tensor.field()? {
         match (field, wire) {
-            (1, 0) => dims.push(usize_from(tensor.read_varint()?, "a dimension")?),
+            (1, 0) => dims.push(usize_from(tensor.read_varint()?)?),
             (1, 2) => {
                 let length = tensor.read_varint()?;
                 let mut packed = tensor.enter(length)?;
@@ -280,30 +292,24 @@ fn scan_tensor<R: Read + Seek>(
                     if field != 1 || wire != 0 {
                         return Err(LoadParseError::Malformed(ParseFailure::TensorInfo));
                     }
-                    dims.push(usize_from(packed.read_varint()?, "a dimension")?);
+                    dims.push(usize_from(packed.read_varint()?)?);
                 }
             }
             (2, 0) => {
                 let code = tensor.read_varint()?;
-                data_type = Some(
-                    i64::try_from(code).map_err(|_| {
-                        ParseFailure::TensorInfo
-                    })?,
-                );
+                data_type = Some(i64::try_from(code).map_err(|_| ParseFailure::TensorInfo)?);
             }
             (8, 2) => {
                 let length = tensor.read_varint()?;
-                let length = usize_from(length, "a name length")?;
+                let length = usize_from(length)?;
                 let mut bytes = vec![0u8; length];
                 tensor.read_exact(&mut bytes)?;
-                name = Some(String::from_utf8(bytes).map_err(|error| {
-                    let _ = error; ParseFailure::TensorInfo
-                })?);
+                name = Some(String::from_utf8(bytes).map_err(|_| ParseFailure::TensorInfo)?);
             }
             (9, 2) => {
                 let length = tensor.read_varint()?;
                 let offset = tensor.position()?;
-                let length = usize_from(length, "a raw_data length")?;
+                let length = usize_from(length)?;
                 raw_data = Some((offset, length));
                 tensor.skip(length as u64)?;
             }
@@ -311,12 +317,14 @@ fn scan_tensor<R: Read + Seek>(
                 let mut bytes = [0u8; 4];
                 tensor.read_exact(&mut bytes)?;
                 if capture == Capture::Payloads {
-                    float_data.get_or_insert_with(Vec::new).push(f32::from_le_bytes(bytes));
+                    float_data
+                        .get_or_insert_with(Vec::new)
+                        .push(f32::from_le_bytes(bytes));
                 }
             }
             (4, 2) if capture == Capture::Payloads => {
                 let length = tensor.read_varint()?;
-                let length = usize_from(length, "a packed float_data length")?;
+                let length = usize_from(length)?;
                 let mut bytes = vec![0u8; length];
                 tensor.read_exact(&mut bytes)?;
                 float_data = Some(decode_packed_floats(&bytes)?);
@@ -336,21 +344,21 @@ fn scan_tensor<R: Read + Seek>(
 }
 
 /// Convert an ONNX length or dimension to the host index type.
-fn usize_from(value: u64, what: &str) -> Result<usize, LoadParseError> {
-    usize::try_from(value).map_err(|_| {
-        let _ = what;
-        LoadParseError::Malformed(ParseFailure::Offset)
-    })
+fn usize_from(value: u64) -> Result<usize, LoadParseError> {
+    usize::try_from(value).map_err(|_| LoadParseError::Malformed(ParseFailure::Offset))
 }
 
 /// Decode a packed little-endian float32 payload.
+///
+/// A width that is not a multiple of four is refused with
+/// [`LoadParseError::PackedFloatWidth`] before the chunk split runs, so the
+/// residual debug assertion in the split guards the check itself and no input
+/// reaches it.
 fn decode_packed_floats(bytes: &[u8]) -> Result<Vec<f32>, LoadParseError> {
     let (chunks, remainder) = bytes.as_chunks::<4>();
     if !remainder.is_empty() {
         return Err(LoadParseError::PackedFloatWidth { bytes: bytes.len() });
     }
-    // Every accepted payload passed the width check above, so this remainder
-    // can be non-empty only if the chunking contract changes.
     debug_assert!(remainder.is_empty());
     Ok(chunks
         .iter()

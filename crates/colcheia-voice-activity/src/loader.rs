@@ -19,8 +19,8 @@ use burn::tensor::Device;
 use burn_store::{ModuleSnapshot, PyTorchToBurnAdapter};
 
 pub use crate::error::LoadError;
-use crate::framing::{DetectorConfig, WeightsFile};
 use crate::error::{LoadParseError, ParseFailure};
+use crate::framing::{DetectorConfig, WeightsFile};
 use crate::network::VoiceActivityNetwork;
 
 /// The bidirectional key-equality proof a loader runs before any tensor loads.
@@ -58,8 +58,7 @@ impl Header {
                 .map(|(name, entry)| {
                     Ok(mapping::SourceTensor {
                         name: name.clone(),
-                        dtype: mapping::SourceDType::from_safetensors(entry.dtype())
-                            .map_err(|_| ParseFailure::TensorInfo)?,
+                        dtype: mapping::SourceDType::from_safetensors(entry.dtype())?,
                         shape: entry.shape().to_vec(),
                     })
                 })
@@ -70,8 +69,7 @@ impl Header {
                 .map(|initializer| {
                     Ok(mapping::SourceTensor {
                         name: initializer.name.clone(),
-                        dtype: mapping::SourceDType::from_onnx(initializer.data_type)
-                            .map_err(|_| ParseFailure::TensorInfo)?,
+                        dtype: mapping::SourceDType::from_onnx(initializer.data_type)?,
                         shape: initializer.dims.clone(),
                     })
                 })
@@ -102,25 +100,13 @@ impl Header {
     }
 }
 
-/// Load a network from a weights file.
-///
-/// The file's header is read first and its keys proved against the network's
-/// parameters; only then are payloads read and applied.
-///
-/// # Errors
-///
-/// Returns [`LoadError`] when the file cannot be read, its header does not
-/// prove the key equality, a payload cannot be read, or the framework refuses
-/// the tensor application.
 pub fn load_network(
     path: impl AsRef<Path>,
     device: &Device,
     config: &DetectorConfig,
 ) -> Result<(VoiceActivityNetwork, KeyProof), LoadError> {
     let path = path.as_ref();
-    let file = std::fs::File::open(path).map_err(|error| LoadError::Io {
-        message: error.to_string(),
-    })?;
+    let file = std::fs::File::open(path).map_err(|source| LoadError::Io { source })?;
     let mut reader = std::io::BufReader::new(file);
     load_network_from_reader(&mut reader, device, config)
 }
@@ -147,27 +133,19 @@ fn load_network_from_reader<R: Read + Seek>(
     let file = config.weights_file();
     let header = match file {
         WeightsFile::ReleaseSafetensors => {
-            Header::Safetensors(
-                safetensors::read_header(reader)
-                    .map_err(|failure| LoadParseError::Malformed(failure))
-                    .map_err(|_| LoadError::Header {
-                        weights_file: file,
-                        message: "invalid safetensors header".to_owned(),
-                    })?,
-            )
+            Header::Safetensors(safetensors::read_header(reader).map_err(|failure| {
+                LoadError::Header {
+                    weights_file: file,
+                    failure,
+                }
+            })?)
         }
-        WeightsFile::BaselineOnnx => Header::Onnx(onnx::read_header(reader).map_err(
-            |error| LoadError::MalformedWeights {
-                weights_file: file,
-                failure: match error {
-                    LoadParseError::Malformed(failure) => failure,
-                    LoadParseError::PackedFloatWidth { .. } => unreachable!("header scan cannot decode payload widths"),
-                },
-            },
-        )?),
+        WeightsFile::BaselineOnnx => {
+            Header::Onnx(onnx::read_header(reader).map_err(|error| header_load_error(file, error))?)
+        }
     };
 
-    let inventory = header.inventory().map_err(|failure| LoadError::MalformedWeights {
+    let inventory = header.inventory().map_err(|failure| LoadError::Header {
         weights_file: file,
         failure,
     })?;
@@ -180,16 +158,9 @@ fn load_network_from_reader<R: Read + Seek>(
         .iter()
         .map(|spec| spec.name.to_owned())
         .collect();
-    let payloads = header.read_payloads(reader, &names).map_err(|error| match error {
-        LoadParseError::PackedFloatWidth { bytes } => LoadError::PackedFloatWidth {
-            weights_file: file,
-            bytes,
-        },
-        LoadParseError::Malformed(failure) => LoadError::Payload {
-            weights_file: file,
-            message: failure.to_string(),
-        },
-    })?;
+    let payloads = header
+        .read_payloads(reader, &names)
+        .map_err(|error| payload_load_error(file, error))?;
     let tensors = mapping::parameter_tensors(&payloads, file, config.framing())?;
 
     let result = network.apply(tensors, None, Some(Box::new(PyTorchToBurnAdapter)), true);
@@ -211,6 +182,34 @@ fn load_network_from_reader<R: Read + Seek>(
     }
 
     Ok((network, proof))
+}
+
+/// Attach the logical file to a header parse error.
+fn header_load_error(weights_file: WeightsFile, error: LoadParseError) -> LoadError {
+    match error {
+        LoadParseError::Malformed(failure) => LoadError::Header {
+            weights_file,
+            failure,
+        },
+        LoadParseError::PackedFloatWidth { bytes } => LoadError::PackedFloatWidth {
+            weights_file,
+            bytes,
+        },
+    }
+}
+
+/// Attach the logical file to a payload parse error.
+fn payload_load_error(weights_file: WeightsFile, error: LoadParseError) -> LoadError {
+    match error {
+        LoadParseError::Malformed(failure) => LoadError::MalformedPayload {
+            weights_file,
+            failure,
+        },
+        LoadParseError::PackedFloatWidth { bytes } => LoadError::PackedFloatWidth {
+            weights_file,
+            bytes,
+        },
+    }
 }
 
 #[cfg(test)]
@@ -388,7 +387,7 @@ mod tests {
         let error = load_network_from_bytes(&bytes, &Device::flex(), &release_config())
             .expect_err("a truncated payload is refused after the key proof");
         assert!(
-            matches!(error, LoadError::Payload { .. }),
+            matches!(error, LoadError::MalformedPayload { .. }),
             "expected a payload error, got {error:?}"
         );
 
