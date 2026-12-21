@@ -830,14 +830,22 @@ where
         let outcome = search
             .step(&candidates)
             .map_err(|error| error.to_string())?;
-        let parents: Vec<usize> = outcome.mapping.iter().map(|mapping| mapping.parent).collect();
+        let parents: Vec<usize> = outcome
+            .mapping
+            .iter()
+            .map(|mapping| mapping.parent)
+            .collect();
         cache
             .reorder_beams(&parents)
             .map_err(|error| error.to_string())?;
         if outcome.stopped || outcome.active == 0 {
             break;
         }
-        input_tokens = outcome.mapping.into_iter().map(|mapping| mapping.token).collect();
+        input_tokens = outcome
+            .mapping
+            .into_iter()
+            .map(|mapping| mapping.token)
+            .collect();
     }
     let finished_set_size = search.finished().len();
     Ok(BeamDecodeOutput {
