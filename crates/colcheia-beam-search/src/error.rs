@@ -1,21 +1,43 @@
+//! Errors returned by beam search.
+
 use thiserror::Error;
 
-/// Why a [`BeamSearchConfig`] was rejected.
+/// Why a beam search step was refused.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum StepError {
+    /// The search had already stopped.
+    #[error("step called after the search stopped")]
+    SearchStopped,
+    /// Fewer candidate lists were supplied than there are active beams.
+    #[error("step {step} expects at least {needed} candidate lists, got {actual}")]
+    TooFewCandidateLists {
+        /// The current step number.
+        step: usize,
+        /// The number of candidate lists required.
+        needed: usize,
+        /// The number of candidate lists supplied.
+        actual: usize,
+    },
+    /// A consulted candidate's log-probability was NaN or infinite.
+    #[error("candidate log-probabilities must be finite")]
+    NonFiniteLogProbability,
+}
+
+/// Configuration errors returned by beam-search construction.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ConfigError {
-    /// `num_beams` was zero.
-    #[error("num_beams must be at least 1")]
+    /// The beam count must be positive.
+    #[error("num_beams must be positive")]
     ZeroWidth,
-    /// `length_penalty` was not finite, or was negative.
-    #[error("length_penalty must be finite and non-negative")]
+    /// The length penalty must be finite and nonnegative.
+    #[error("length_penalty must be finite and nonnegative")]
     InvalidLengthPenalty,
-    /// `max_length` did not leave room for at least one generated token
-    /// beyond the prefix.
-    #[error("max_length {max_length} leaves no generated token beyond the prefix of {prefix_len}")]
+    /// The maximum length must exceed the prefix length.
+    #[error("max_length must exceed the prefix length")]
     LengthBoundNotBeyondPrefix {
-        /// The configured total length bound.
+        /// The configured maximum total sequence length.
         max_length: usize,
-        /// The forced prefix's length.
+        /// The number of tokens in the decoder prefix.
         prefix_len: usize,
     },
 }
