@@ -42,7 +42,7 @@ edit rides this stage.
   Gate: `cargo check --workspace` passes and
   `git grep -nE 'impl (std::)?fmt::Display for (DetectorError|RecurrentError|LoadError|ConfigError)' -- crates/colcheia-voice-activity/src crates/colcheia-beam-search/src`
   prints nothing (today it prints every hand-written impl).
-- [ ] The detector's recurrent step refuses unsupported LSTM configurations
+- [x] The detector's recurrent step refuses unsupported LSTM configurations
   with a typed error: the four flag asserts (batch-first, cell clip, coupled
   input-forget, reversed) become `RecurrentError` variants returned from
   `forward`, and the weights-derived forget-gate `.expect(` becomes one
