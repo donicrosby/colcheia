@@ -953,16 +953,53 @@ async fn request_without_a_file_is_400() {
 
 #[tokio::test]
 async fn no_temporary_file_is_written() {
-    let before = std::fs::read_dir(std::env::temp_dir())
-        .map(|entries| entries.filter_map(Result::ok).count())
-        .unwrap_or(0);
-    let upload = fixture("passage.mp3");
-    let parts = [file_part(&upload)];
-    let bytes = read(&parts, &limits()).await.expect("the upload is read");
-    let audio = decode(bytes, &limits()).expect("decodes").audio;
-    let _ = resample(audio).expect("resamples");
-    let after = std::fs::read_dir(std::env::temp_dir())
-        .map(|entries| entries.filter_map(Result::ok).count())
-        .unwrap_or(0);
-    assert_eq!(before, after, "the intake wrote a temporary file");
+    const CHILD_MODE: &str = "COLCHEIA_INTAKE_NO_TEMP_CHILD";
+
+    if std::env::var_os(CHILD_MODE).is_some() {
+        let upload = fixture("passage.mp3");
+        let parts = [file_part(&upload)];
+        let bytes = read(&parts, &limits()).await.expect("the upload is read");
+        let audio = decode(bytes, &limits()).expect("decodes").audio;
+        let _ = resample(audio).expect("resamples");
+        return;
+    }
+
+    let shared_temp_dir = std::env::temp_dir();
+    let private_temp_dir = (0_u32..)
+        .find_map(|attempt| {
+            let path = shared_temp_dir.join(format!(
+                "colcheia-intake-no-temp-{}-{attempt}",
+                std::process::id()
+            ));
+            match std::fs::create_dir(&path) {
+                Ok(()) => Some(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                Err(error) => panic!("create private temp directory: {error}"),
+            }
+        })
+        .expect("a private temp directory is available");
+
+    #[cfg(unix)]
+    std::fs::set_permissions(
+        &private_temp_dir,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .expect("make the temp directory private");
+
+    let status = std::process::Command::new(
+        std::env::current_exe().expect("the intake test executable is available"),
+    )
+    .args(["--exact", "no_temporary_file_is_written", "--nocapture"])
+    .env(CHILD_MODE, "1")
+    .env("TMPDIR", &private_temp_dir)
+    .status()
+    .expect("run the intake test in a child process");
+    assert!(status.success(), "the child intake failed: {status}");
+
+    let entries = std::fs::read_dir(&private_temp_dir).expect("read the private temp directory");
+    assert!(
+        entries.into_iter().next().is_none(),
+        "the intake wrote a temporary file"
+    );
+    std::fs::remove_dir(&private_temp_dir).expect("remove the private temp directory");
 }
