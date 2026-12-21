@@ -166,7 +166,7 @@ needs are applied with tooling kept outside the repository.
   full path and cannot match; a line citing a retired form prints and
   fails the gate whether or not it also carries the new path); whole
   suite; validate; scan.
-- [ ] 3. Create the shared layers crate. Move the key-value cache with its
+- [x] 3. Create the shared layers crate. Move the key-value cache with its
   in-place aliasing guard, the direct attention and layernorm kernels into
   `colcheia-layers`; the engine-executor trait's cache association now
   names the layers type. Sweep: whisper-decoder blocks citing the cache's
