@@ -25,6 +25,7 @@ pub mod map;
 
 pub use boundary::{frame_count, padded_length, speech_chunks, BoundaryOptions, FRAME_SAMPLES};
 pub use collector::{collect_window_cuts, collect_windows, Window, DEFAULT_MAX_WINDOW_SECONDS};
+pub use error::WindowingError;
 pub use map::SilenceMap;
 
 /// One speech chunk: half-open sample bounds in the recording.
