@@ -28,7 +28,7 @@ the executor's trait.
       change.
   Gate: `cargo build --workspace && cargo test -p colcheia-executor && cargo test -p colcheia-audio-server && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings` green on the host.
 
-- [ ] 2. Put loading behind the executor: define the architecture trait —
+- [x] 2. Put loading behind the executor: define the architecture trait —
       the five responsibilities the design's trait surface fixes, its
       methods answering with the executor's typed errors (the design's
       error decision) — and the registry keyed on the architecture id;
