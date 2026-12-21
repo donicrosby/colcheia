@@ -53,17 +53,12 @@ symlink resolving to either is a typed startup refusal naming the path.
 ### Requirement: The engine resolves at load and the load is the proof of presence
 
 The engine's startup SHALL resolve the architecture's checkpoint before
-configure and load: the shared model home is the only source — resolution
-settles the revision, the repository's head for an unpinned source or the
-user's pin — the home is consulted for that revision, an absent revision
-fetched first. A
-file's existence SHALL never prove
-a usable checkpoint — the load is the proof — and a checkpoint present or
-fetched that fails the load is a typed startup refusal. Resolution SHALL
-be written against the executor's fetcher trait — the hub client is one
-implementation behind it — so the engine's crates depend on the trait,
-never on a client. Resolution SHALL run at startup and on explicit test
-paths only.
+configure and load from the shared model home — its only source — at the
+revision resolution settles on, fetching an absent revision first. The
+load, never a file's existence, is the proof of a usable checkpoint: a
+present or fetched checkpoint that fails the load is a typed startup
+refusal. Resolution is written against the executor's fetcher trait, never
+a client, and runs only at startup and on explicit test paths.
 
 #### Scenario: A cold home fetches at startup and then loads
 - **WHEN** the home lacks the revision resolution settled on and the hub serves it
@@ -94,14 +89,12 @@ startup has returned the hub endpoint sees no traffic.
 ### Requirement: Architectures declare typed checkpoint sources; latest by default, pinning is the user's option
 
 Every registered architecture SHALL declare its checkpoint source as typed
-constants in its registry entry: the hub repository id and the exact files
-the loader reads — no revision. The source SHALL be data the registry
-holds, never a string parsed at runtime. An unpinned source — the default
-— SHALL resolve the repository's head revision at startup with one
-request. The user's configuration MAY pin the revision: a full commit sha,
-or a tag that resolves to the commit it names at fetch time. The home
-SHALL record the commit sha each snapshot holds and key the snapshots by
-that sha, so a moving head never aliases an older snapshot.
+constants in its registry entry: the hub repository id and the files the
+loader reads — no revision, never a string parsed at runtime. An unpinned
+source — the default — SHALL resolve the repository's head revision with
+one request; the user's configuration MAY pin a full commit sha or a tag
+resolved at fetch time. The home SHALL key snapshots by the commit sha
+each holds — a moving head never aliases an older one.
 
 #### Scenario: An unpinned source resolves the repository's head
 - **WHEN** a source carries no pin
@@ -151,13 +144,9 @@ A hub that cannot serve the revision resolution settled on — unreachable,
 silent past the executor's fetch deadline, revision unknown, file missing,
 disk full, a lock wait timed out — SHALL answer a typed error naming the
 repository id, the revision and the home path. The engine SHALL never fall
-back to another revision, another runtime or an empty router; the unpinned
-source whose head request cannot complete while the home holds a snapshot
-serves it under the sources requirement — the revision the home recorded,
-named in its one metadata-only log line — the user's accepted choice, not
-a fallback. Credentials SHALL
-come only from the hub's standard environment variable and SHALL never
-appear in a log line or an error text.
+back to another revision, another runtime or an empty router. Credentials
+SHALL come only from the hub's standard environment variable and SHALL
+never appear in a log line or an error text.
 
 #### Scenario: An unreachable hub is a typed refusal
 - **WHEN** the endpoint does not answer — or accepts the connection and the transfer does not finish within the executor's fetch deadline, which bounds the connect and the total transfer wall with bounded retries — and the home lacks the revision
