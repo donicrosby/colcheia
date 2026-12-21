@@ -67,6 +67,15 @@ fn multipart_body(parts: &[Part<'_>]) -> Vec<u8> {
 }
 
 async fn read(parts: &[Part<'_>], limits: &IntakeLimits) -> Result<Vec<u8>, IntakeError> {
+    read_upload_request(parts, limits)
+        .await
+        .map(|(audio, _fields)| audio)
+}
+
+async fn read_upload_request(
+    parts: &[Part<'_>],
+    limits: &IntakeLimits,
+) -> Result<(Vec<u8>, Vec<(String, String)>), IntakeError> {
     let mut request = Request::builder()
         .header(
             CONTENT_TYPE,
@@ -545,8 +554,10 @@ fn twin_pcm_payload() -> Vec<f32> {
                     size
                 };
             return bytes[body..body + data_len]
-                .chunks_exact(2)
-                .map(|pair| f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| f32::from(i16::from_le_bytes(*pair)) / 32768.0)
                 .collect();
         }
         pos = body + size + (size & 1);
@@ -646,8 +657,8 @@ fn residual_after_alignment(
     };
     let rms_under = |shift: f64| -> f64 {
         let mut sum = 0.0_f64;
-        for i in lo..hi {
-            let error = ours[i] - interpolated(i as f64 + shift);
+        for (index, actual) in ours.iter().enumerate().take(hi).skip(lo) {
+            let error = actual - interpolated(index as f64 + shift);
             sum += f64::from(error * error);
         }
         (sum / (hi - lo) as f64).sqrt()
@@ -877,7 +888,7 @@ async fn intake_concurrency_is_bounded() {
     let multipart = Multipart::from_request(request, &())
         .await
         .expect("a multipart body");
-    let audio = intake(multipart, &admission, &limits())
+    let (audio, _fields, _permit) = intake(multipart, &admission, &limits())
         .await
         .expect("a released slot admits");
     assert_eq!(audio.rate, 16_000);

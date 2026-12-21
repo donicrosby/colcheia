@@ -257,6 +257,9 @@ that file at the pin before naming the call, and the unset/failing case is the
 typed absence error, never a panic. Dtype configuration goes through the
 engine's `device_configured_for_checkpoint`. The checkpoint directory comes
 from `WHISPER_CHECKPOINT`, the same environment the engine's binaries read.
+The voice-activity detector weights file comes from
+`VOICE_ACTIVITY_BASELINE_WEIGHTS`, the same environment the long-form
+conformance runner reads.
 
 ## 4. The network surface
 
@@ -327,7 +330,10 @@ and its reason.
    of it; a request that finds the queue full is answered 429 immediately,
    and one that waits more than 30 s is answered 429 with `Retry-After` —
    the reference's rate-limit shape [R3]. The queue bounds post-intake waits
-   only; intake concurrency is bounded separately (§4). Reason: the device is
+   only; intake concurrency is bounded separately (§4). Its permit covers
+   body-read, decode and resampling only and is returned before validation,
+   queueing or inference. Until the queue requirement is built, nothing bounds
+   the post-intake population beyond the one-inference-at-a-time lock. Reason: the device is
    the scarce resource and serialization is the measurement protocol's own
    discipline; a bounded queue with a wait deadline turns overload into a
    status instead of a held connection.

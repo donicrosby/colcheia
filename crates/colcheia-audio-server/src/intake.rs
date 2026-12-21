@@ -23,7 +23,7 @@
 //! The body cap counts the bytes the parts yield, not the multipart framing
 //! between them; the wire body is bounded by the route's own body limit.
 
-use axum::extract::Multipart;
+use axum::extract::multipart::{Multipart, MultipartError};
 use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -213,7 +213,7 @@ impl IntakeError {
     }
 
     /// Consume the refusal into its envelope message, parameter and code.
-    fn into_envelope_fields(self) -> (String, Option<String>, Option<&'static str>) {
+    pub(crate) fn into_envelope_fields(self) -> (String, Option<String>, Option<&'static str>) {
         match self {
             Self::BodyTooLarge { limit_bytes } => (
                 format!("the upload exceeds the {limit_bytes} byte body cap"),
@@ -310,28 +310,41 @@ impl IntoResponse for IntakeError {
     }
 }
 
+/// Map a multipart stream failure onto the intake's refusal.
+///
+/// The route's body limit surfaces here as a 413 from the multipart reader;
+/// it is the same refusal as the body cap, so it keeps that status and code.
+fn map_multipart_error(error: MultipartError, limits: &IntakeLimits) -> IntakeError {
+    if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        IntakeError::BodyTooLarge {
+            limit_bytes: limits.max_body_bytes,
+        }
+    } else {
+        IntakeError::MalformedMultipart
+    }
+}
+
 /// Read the multipart upload into memory, enforcing the request-shape caps.
 ///
-/// The returned bytes are the content of the single `file` part; non-file
-/// fields are drained and discarded.
+/// The returned bytes are the content of the single `file` part. Non-file
+/// fields are returned in request order for validation.
 ///
 /// # Errors
 ///
-/// Returns [`IntakeError`] when the parts yield more than the body cap
-/// allows (a 413), when the request does not carry exactly one `file` part,
-/// or when a non-file field breaks the field caps (a 400).
+/// Returns [`IntakeError`] when the parts break the body, field or file caps.
 pub async fn read_upload(
     mut multipart: Multipart,
     limits: &IntakeLimits,
-) -> Result<Vec<u8>, IntakeError> {
+) -> Result<(Vec<u8>, Vec<(String, String)>), IntakeError> {
     let mut file = None;
+    let mut fields = Vec::new();
     let mut total_bytes = 0usize;
     let mut non_file_fields = 0usize;
 
     while let Some(mut field) = multipart
         .next_field()
         .await
-        .map_err(|_| IntakeError::MalformedMultipart)?
+        .map_err(|error| map_multipart_error(error, limits))?
     {
         let name = field.name().unwrap_or_default().to_owned();
 
@@ -343,7 +356,7 @@ pub async fn read_upload(
             while let Some(chunk) = field
                 .chunk()
                 .await
-                .map_err(|_| IntakeError::MalformedMultipart)?
+                .map_err(|error| map_multipart_error(error, limits))?
             {
                 total_bytes = total_bytes.saturating_add(chunk.len());
                 if total_bytes > limits.max_body_bytes {
@@ -363,10 +376,11 @@ pub async fn read_upload(
                 });
             }
             let mut field_bytes = 0usize;
+            let mut value = Vec::new();
             while let Some(chunk) = field
                 .chunk()
                 .await
-                .map_err(|_| IntakeError::MalformedMultipart)?
+                .map_err(|error| map_multipart_error(error, limits))?
             {
                 total_bytes = total_bytes.saturating_add(chunk.len());
                 if total_bytes > limits.max_body_bytes {
@@ -381,11 +395,14 @@ pub async fn read_upload(
                         limit: limits.max_field_bytes,
                     });
                 }
+                value.extend_from_slice(&chunk);
             }
+            fields.push((name, String::from_utf8_lossy(&value).into_owned()));
         }
     }
 
     file.ok_or(IntakeError::MissingFile)
+        .map(|audio| (audio, fields))
 }
 
 #[derive(Serialize)]
@@ -820,22 +837,18 @@ pub fn resample(audio: DecodedAudio) -> Result<DecodedAudio, IntakeError> {
 ///
 /// The slot is taken before the first byte of the body is read, so a request
 /// that finds every slot in use is refused without reading its body, and the
-/// slot is held until the request ends, when the permit drops. The whole
-/// intake — reading, decoding and resampling — must finish within
-/// [`IntakeLimits::max_intake_seconds`]; a client that dribbles its body
-/// releases its slot at that deadline instead of holding it indefinitely.
+/// slot is returned with the request-owned permit. The whole intake must
+/// finish within [`IntakeLimits::max_intake_seconds`].
 ///
 /// # Errors
 ///
-/// Every [`IntakeError`] the intake steps produce: a full gate (429), a
-/// refused body (400 or 413), an undecodable upload (415), an overlong one
-/// (400), a slow one (408), or a resampler failure (500).
+/// Every [`IntakeError`] the intake steps produce.
 pub async fn intake(
     multipart: Multipart,
     admission: &IntakeAdmission,
     limits: &IntakeLimits,
-) -> Result<DecodedAudio, IntakeError> {
-    let _permit = admission.try_acquire()?;
+) -> Result<(DecodedAudio, Vec<(String, String)>, IntakePermit), IntakeError> {
+    let permit = admission.try_acquire()?;
     let deadline =
         tokio::time::Instant::now() + std::time::Duration::from_secs_f64(limits.max_intake_seconds);
     let too_slow = || IntakeError::TooSlow {
@@ -844,15 +857,14 @@ pub async fn intake(
     // Reading yields on the network; decoding does not yield at all, so it
     // runs off the async worker thread. A decode that outlives the deadline
     // finishes in the background under the duration cap and is dropped.
-    let bytes = tokio::time::timeout_at(deadline, read_upload(multipart, limits))
+    let (bytes, fields) = tokio::time::timeout_at(deadline, read_upload(multipart, limits))
         .await
         .map_err(|_| too_slow())??;
     let decode_limits = *limits;
     let decoded = tokio::task::spawn_blocking(move || decode_and_resample(bytes, &decode_limits));
-    match tokio::time::timeout_at(deadline, decoded).await {
-        Ok(joined) => joined
-            .map_err(|_| IntakeError::ResampleFailed)?
-            .map(|outcome| outcome.audio),
-        Err(_) => Err(too_slow()),
-    }
+    let audio = match tokio::time::timeout_at(deadline, decoded).await {
+        Ok(joined) => joined.map_err(|_| IntakeError::ResampleFailed)??.audio,
+        Err(_) => return Err(too_slow()),
+    };
+    Ok((audio, fields, permit))
 }
