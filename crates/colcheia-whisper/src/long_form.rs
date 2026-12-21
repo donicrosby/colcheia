@@ -1780,8 +1780,10 @@ mod tests {
         let long_form = LongFormOptions::default().boundary;
         for name in ["human-clip", "window-cut", "synthesized-passage"] {
             let (probabilities, samples) = windowing_probabilities(&root, &document, name);
-            let under_library = speech_chunks(&probabilities, samples, SAMPLING_RATE, &library);
-            let under_default = speech_chunks(&probabilities, samples, SAMPLING_RATE, &long_form);
+            let under_library = speech_chunks(&probabilities, samples, SAMPLING_RATE, &library)
+                .expect("the committed fixture matches its recorded frame count");
+            let under_default = speech_chunks(&probabilities, samples, SAMPLING_RATE, &long_form)
+                .expect("the committed fixture matches its recorded frame count");
             let longest = under_library
                 .iter()
                 .map(|chunk| chunk.end - chunk.start)
