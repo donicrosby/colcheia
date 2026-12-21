@@ -194,7 +194,7 @@ needs are applied with tooling kept outside the repository.
   task below). Gate: registered and unknown-architecture host tests pass;
   whole suite; the edge read shows the server listing no model crate;
   validate; scan.
-- [ ] 6. Apply the names policy in the harness crate. Flags, subcommands
+- [x] 6. Apply the names policy in the harness crate. Flags, subcommands
   and result keys become constants and enums; the accepted surface is
   asserted unchanged against the pre-move help output, kept in the run's
   evidence. Gate: the help-output diff is empty; the golden run is
