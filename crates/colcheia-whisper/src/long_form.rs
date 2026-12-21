@@ -350,6 +350,8 @@ impl std::error::Error for LongFormLoadError {}
 /// Reasons the long-form path cannot finish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LongFormError {
+    /// A window cut or speech chunk was rejected by the windowing crate.
+    Windowing(colcheia_speech_windowing::WindowingError),
     /// The detector refused the recording.
     Detector(String),
     /// The frontend refused a window.
@@ -371,6 +373,10 @@ pub enum LongFormError {
 impl std::fmt::Display for LongFormError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Windowing(error) => write!(
+                formatter,
+                "the windowing operation was refused: {error}"
+            ),
             Self::Detector(message) => write!(formatter, "the detector refused the recording: {message}"),
             Self::Frontend(message) => write!(formatter, "the frontend refused a window: {message}"),
             Self::Decode(message) => write!(formatter, "the decode failed: {message}"),
@@ -759,8 +765,10 @@ where
         samples.len(),
         SAMPLING_RATE,
         &options.boundary,
-    );
-    let cuts = collect_window_cuts(&chunks, SAMPLING_RATE, options.max_window_seconds);
+    )
+    .map_err(LongFormError::Windowing)?;
+    let cuts = collect_window_cuts(&chunks, SAMPLING_RATE, options.max_window_seconds)
+        .map_err(LongFormError::Windowing)?;
     observe_long_form_event(observer, LongFormTimingEvent::WindowingComplete);
 
     let device: Device = frontend.mel_filters.device();
@@ -821,7 +829,7 @@ where
         observe_long_form_event(observer, LongFormTimingEvent::SegmentsComplete);
 
         observe_long_form_event(observer, LongFormTimingEvent::SilenceMapStart);
-        let map = SilenceMap::new(cut, SAMPLING_RATE);
+        let map = SilenceMap::new(cut, SAMPLING_RATE).map_err(LongFormError::Windowing)?;
         let segments: Vec<TranscribedSegment> = window_segments
             .iter()
             .map(|segment| TranscribedSegment {
