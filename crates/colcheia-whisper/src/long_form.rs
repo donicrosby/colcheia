@@ -58,8 +58,8 @@ use crate::decoder::{
     TimestampedDecodeEvent, WhisperDecoder, WhisperTokenizer,
 };
 use crate::encoder::WhisperEncoder;
-use crate::frontend::{FrontendError, WhisperFrontend};
 use crate::loader::{device_configured_for_checkpoint, load_decoder, load_encoder};
+use colcheia_audio_frontend::{FrontendError, WhisperFrontend};
 
 /// The recording rate the detector, the boundary machine and the frontend
 /// share.
@@ -297,8 +297,13 @@ impl LongFormPieces {
             .map_err(LongFormLoadError::Encoder)?;
         let decoder = load_decoder(checkpoint_file.as_ref(), &device, &record.model)
             .map_err(LongFormLoadError::Decoder)?;
-        let frontend = WhisperFrontend::new(&device, &record.model, preprocessor)
-            .map_err(LongFormLoadError::Frontend)?;
+        let frontend = WhisperFrontend::new(
+            &device,
+            record.model.num_mel_bins,
+            preprocessor.n_fft,
+            preprocessor.n_samples,
+        )
+        .map_err(LongFormLoadError::Frontend)?;
         Ok(Self {
             detector,
             encoder,
@@ -900,8 +905,13 @@ mod tests {
     fn frontend() -> WhisperFrontend {
         let preprocessor = WhisperPreprocessorConfig::from_json_str(COMMITTED_PREPROCESSOR_JSON)
             .expect("the committed preprocessor record parses");
-        WhisperFrontend::new(&Device::flex(), &config().model, &preprocessor)
-            .expect("the committed records build the frontend")
+        WhisperFrontend::new(
+            &Device::flex(),
+            config().model.num_mel_bins,
+            preprocessor.n_fft,
+            preprocessor.n_samples,
+        )
+        .expect("the committed records build the frontend")
     }
 
     /// A probability sequence of `(probability, frames)` runs.
@@ -1902,8 +1912,13 @@ mod tests {
         let decoder = WhisperDecoder::new(&device, &model).expect("the record builds the decoder");
         let preprocessor = WhisperPreprocessorConfig::from_json_str(COMMITTED_PREPROCESSOR_JSON)
             .expect("the committed preprocessor record parses");
-        let frontend = WhisperFrontend::new(&device, &model, &preprocessor)
-            .expect("the committed filterbank serves the record's mel bins");
+        let frontend = WhisperFrontend::new(
+            &device,
+            model.num_mel_bins,
+            preprocessor.n_fft,
+            preprocessor.n_samples,
+        )
+        .expect("the committed filterbank serves the record's mel bins");
 
         let samples = vec![0.0_f32; 560_000];
         let probabilities = detector
