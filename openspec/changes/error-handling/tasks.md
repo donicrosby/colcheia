@@ -84,7 +84,7 @@ edit rides this stage.
   pass, `git grep -n '#\[must_use\]' -- crates/colcheia-speech-windowing/src`
   prints nothing (today it prints 9 lines), and `git diff --stat HEAD -- crates/colcheia-whisper`
   for this item's commit names only `long_form.rs`.
-- [ ] The search's step contract is typed: a new `StepError` in `src/error.rs`
+- [x] The search's step contract is typed: a new `StepError` in `src/error.rs`
   with variants for stepping a stopped search, too few candidate lists and a
   non-finite log-probability — NaN or infinite, replacing today's
   `is_nan`-only entry check; `step()` returns `Result<StepOutcome, StepError>`;
