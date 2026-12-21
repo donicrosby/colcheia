@@ -8,7 +8,9 @@ use crate::{Architecture, ArchitectureId, ArchitectureRegistry, CheckpointSource
 ///
 /// A load runs the architecture's own configure-before-load order, so a caller
 /// that starts through this type can never create a tensor before the device
-/// settings are settled.
+/// settings are settled. The start also allocates the architecture's one
+/// cache slot through the trait, and every slot borrow resets it for the
+/// request that follows.
 #[derive(Default)]
 pub struct EngineStartup {
     registry: ArchitectureRegistry,
@@ -30,21 +32,25 @@ impl EngineStartup {
         self.registry.register(architecture)
     }
 
-    /// Load the architecture registered under `id` from `source` and resolve
-    /// its engine typed by the architecture that loaded it.
+    /// Load the architecture registered under `id` from `source`, allocate
+    /// its one cache slot through the architecture trait and resolve its
+    /// engine typed by the architecture that loaded it.
     ///
     /// # Errors
     ///
     /// Returns [`ExecutorError::UnknownArchitecture`] when `id` is not
     /// registered, [`ExecutorError::ArchitectureLoad`] when the architecture
-    /// refuses the source — with the architecture's typed refusal as its source
-    /// — and the registry's typed refusal when `A` did not load the engine.
+    /// refuses the source — with the architecture's typed refusal as its
+    /// source — [`ExecutorError::CacheAllocation`] when the slot allocation
+    /// is refused, and the registry's typed refusal when `A` did not load the
+    /// engine.
     pub fn start<A: Architecture>(
         &mut self,
         id: &ArchitectureId,
         source: &CheckpointSource,
     ) -> Result<&mut A::Engine, ExecutorError> {
         self.registry.load(id, source)?;
+        self.registry.allocate_cache::<A>(id)?;
         self.registry.engine::<A>(id)
     }
 
@@ -58,6 +64,21 @@ impl EngineStartup {
         id: &ArchitectureId,
     ) -> Result<&mut A::Engine, ExecutorError> {
         self.registry.engine::<A>(id)
+    }
+
+    /// Borrow the architecture's cache slot for one decode, resetting it
+    /// first: the committed length returns to zero and the unfilled
+    /// positions are re-filled. The reset is the one request-boundary site
+    /// and runs behind the architecture trait.
+    ///
+    /// # Errors
+    ///
+    /// As [`ArchitectureRegistry::cache`].
+    pub fn cache<A: Architecture>(
+        &mut self,
+        id: &ArchitectureId,
+    ) -> Result<&mut A::Cache, ExecutorError> {
+        self.registry.cache::<A>(id)
     }
 }
 
@@ -108,6 +129,10 @@ mod tests {
             Ok(())
         }
 
+        fn reset_cache(&self, _cache: &mut Self::Cache) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
         fn warmup_shapes(&self, _engine: &Self::Engine) -> Result<Vec<WarmupShape>, Self::Error> {
             Ok(Vec::new())
         }
@@ -142,6 +167,9 @@ mod tests {
 
         assert_eq!(engine.0, 73);
         assert_eq!(startup.engine::<FakeArchitecture>(&id).unwrap().0, 73);
+        startup
+            .cache::<FakeArchitecture>(&id)
+            .expect("the start allocated the architecture's cache slot");
     }
 
     #[test]

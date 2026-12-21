@@ -52,6 +52,19 @@ impl WhisperArchitecture {
         ArchitectureId::new("whisper")
     }
 
+    /// Allocate the decoder cache slot for `checkpoint` on this
+    /// architecture's device.
+    ///
+    /// The slot's self-attention buffers span the checkpoint's decoder layer
+    /// count at its `max_target_positions` positions, in the device's
+    /// configured float dtype.
+    pub fn allocate_slot(
+        &self,
+        checkpoint: &WhisperCheckpointConfig,
+    ) -> Result<KVCache, WhisperLoadError> {
+        Ok(KVCache::new(CACHE_BATCH, &self.device, &checkpoint.model))
+    }
+
     /// The warm-up shapes the checkpoint's records declare.
     ///
     /// The front-end runs over one audio window of `n_samples` samples; the
@@ -189,11 +202,13 @@ impl Architecture for WhisperArchitecture {
     }
 
     fn allocate_cache(&self, engine: &WhisperEngine) -> Result<KVCache, WhisperLoadError> {
-        Ok(KVCache::new(
-            CACHE_BATCH,
-            &self.device,
-            &engine.checkpoint.model,
-        ))
+        self.allocate_slot(&engine.checkpoint)
+    }
+
+    fn reset_cache(&self, cache: &mut KVCache) -> Result<(), WhisperLoadError> {
+        cache
+            .reset()
+            .map_err(|source| WhisperLoadError::Cache { source })
     }
 
     fn warmup_shapes(&self, engine: &WhisperEngine) -> Result<Vec<WarmupShape>, WhisperLoadError> {

@@ -15,12 +15,12 @@ by the cache-identity conformance proof.
 #### Scenario: The slot is allocated at startup from the checkpoint's configuration
 - **WHEN** the executor starts an engine for a checkpoint
 - **THEN** it allocates the decoder key/value cache slot before the engine is handed to any request path, with self-attention buffers spanning the checkpoint's decoder layer count at its maximum decode positions, in the device's configured float dtype
-- Proved by: host test `startup_allocates_the_slot_from_the_checkpoint_config` in `crates/colcheia-audio-server` (planned; not built)
+- Proved by: host test `startup_allocates_the_slot_from_the_checkpoint_config` in `crates/colcheia-audio-server`
 
 #### Scenario: A reset slot decodes identically to a fresh allocation
 - **WHEN** a decode runs on a slot that served a previous request and was reset — committed length zero, unfilled positions re-filled
 - **THEN** its logits are bitwise identical to the same decode on a freshly allocated cache
-- Proved by: host test `reset_slot_decodes_identically_to_a_fresh_cache` in `crates/colcheia-whisper` (planned; not built)
+- Proved by: host test `reset_slot_decodes_identically_to_a_fresh_cache` in `crates/colcheia-whisper`
 
 #### Scenario: The cache-length invariance property holds for the slot
 - **WHEN** the unfilled positions of a working slot are filled with a non-zero value before a decode step reads them
@@ -39,7 +39,7 @@ separate change.
 #### Scenario: The slot decode runs through the trait method
 - **WHEN** a decode runs on the executor-allocated slot
 - **THEN** it runs as the decode trait's cache-taking method with the slot as its parameter, through the setup the trait writes once — the forced prefix, the request validation and the cache binding
-- Proved by: host test `reset_slot_decodes_identically_to_a_fresh_cache` in `crates/colcheia-whisper` (planned; not built)
+- Proved by: host test `reset_slot_decodes_identically_to_a_fresh_cache` in `crates/colcheia-whisper`
 
 #### Scenario: The existing free functions keep their shape
 - **WHEN** the decode trait and its cache-taking method land beside the existing free decode functions

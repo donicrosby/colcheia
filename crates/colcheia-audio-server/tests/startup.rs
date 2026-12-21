@@ -8,9 +8,12 @@ use std::sync::Mutex;
 use burn::tensor::Device;
 use colcheia_audio_server::architecture::{WhisperArchitecture, WhisperLoadError};
 use colcheia_executor::{
-    Architecture, ArchitectureRegistry, CheckpointSource, EngineStartup, ExecutorError, Revision,
+    Architecture, ArchitectureId, ArchitectureRegistry, CheckpointSource, EngineStartup,
+    ExecutorError, Revision, WarmupShape,
 };
-use colcheia_whisper::{LongFormLoadError, WhisperCheckpointConfig, WhisperPreprocessorConfig};
+use colcheia_whisper::{
+    KVCache, LongFormLoadError, WhisperCheckpointConfig, WhisperPreprocessorConfig,
+};
 
 /// Serializes the fixture loads: the device's default float dtype is
 /// process-wide and the first load configures it.
@@ -109,4 +112,96 @@ fn the_executor_startup_refuses_a_duplicate_registration_before_any_load() {
         error,
         ExecutorError::DuplicateArchitecture { id: duplicate } if duplicate == id
     ));
+}
+
+/// The config-only stand-in the startup test loads: the committed fixture
+/// checkpoint's two configuration records exist but no weights file does, so
+/// a full engine load is impossible on the host. The stand-in's load reads
+/// the checkpoint record and its cache allocation is the served
+/// architecture's own slot allocation.
+struct ConfigOnlyArchitecture {
+    whisper: WhisperArchitecture,
+}
+
+struct ConfigOnlyEngine {
+    checkpoint: WhisperCheckpointConfig,
+}
+
+impl Architecture for ConfigOnlyArchitecture {
+    type Engine = ConfigOnlyEngine;
+    type Cache = KVCache;
+    type Error = WhisperLoadError;
+
+    fn id(&self) -> ArchitectureId {
+        ArchitectureId::new("config-only-whisper")
+    }
+
+    fn load(&self, source: &CheckpointSource) -> Result<Self::Engine, Self::Error> {
+        let CheckpointSource::Local { path } = source else {
+            return Err(WhisperLoadError::RemoteUnresolved);
+        };
+        let checkpoint = WhisperCheckpointConfig::from_checkpoint_dir(path)
+            .map_err(|source| WhisperLoadError::CheckpointConfig { source })?;
+        Ok(ConfigOnlyEngine { checkpoint })
+    }
+
+    fn allocate_cache(&self, engine: &Self::Engine) -> Result<Self::Cache, Self::Error> {
+        self.whisper.allocate_slot(&engine.checkpoint)
+    }
+
+    fn reset_cache(&self, cache: &mut Self::Cache) -> Result<(), Self::Error> {
+        cache
+            .reset()
+            .map_err(|source| WhisperLoadError::Cache { source })
+    }
+
+    fn warmup_shapes(&self, _engine: &Self::Engine) -> Result<Vec<WarmupShape>, Self::Error> {
+        Ok(Vec::new())
+    }
+
+    fn warmup(
+        &self,
+        _engine: &mut Self::Engine,
+        _cache: &mut Self::Cache,
+        _shape: &WarmupShape,
+    ) -> Result<std::time::Duration, Self::Error> {
+        Ok(std::time::Duration::ZERO)
+    }
+}
+
+#[test]
+fn startup_allocates_the_slot_from_the_checkpoint_config() {
+    let _guard = FIXTURE_LOAD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let fixture = fixture_dir();
+    let checkpoint = WhisperCheckpointConfig::from_checkpoint_dir(&fixture)
+        .expect("the committed checkpoint record parses");
+    let expected_capacity = checkpoint.model.max_target_positions as usize;
+
+    let id = ArchitectureId::new("config-only-whisper");
+    let mut startup = EngineStartup::new();
+    startup
+        .register(ConfigOnlyArchitecture {
+            whisper: WhisperArchitecture::new(Device::flex(), PathBuf::new()),
+        })
+        .expect("the stand-in registers");
+    startup
+        .start::<ConfigOnlyArchitecture>(&id, &CheckpointSource::Local { path: fixture })
+        .expect("the startup loads the checkpoint record and allocates the slot");
+
+    let slot = startup
+        .cache::<ConfigOnlyArchitecture>(&id)
+        .expect("the startup's slot resolves");
+    assert_eq!(slot.batch(), 1, "one window is decoded at a time");
+    assert_eq!(
+        slot.capacity(),
+        expected_capacity,
+        "the slot spans the checkpoint's max_target_positions"
+    );
+    assert_eq!(
+        slot.len(),
+        0,
+        "the startup's slot holds no committed positions"
+    );
 }

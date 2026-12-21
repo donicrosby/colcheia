@@ -5,6 +5,7 @@ use burn::tensor::{Bool, DType, Device, Int, Tensor, TensorData, Transaction};
 use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate, Hypothesis};
 
 use crate::config::{WhisperCheckpointConfig, WhisperModelConfig};
+use crate::error::DecodeError;
 
 use super::cache::KVCache;
 use super::tokenizer::WhisperTokenizer;
@@ -358,6 +359,116 @@ where
     F: FnMut(TimestampedDecodeEvent),
 {
     (observer.borrow_mut())(event);
+}
+
+/// A decoder that runs the served timestamped greedy decode on an
+/// externally allocated cache slot.
+///
+/// The one decode entry this trait's method adds beside the free functions
+/// binds a slot the caller owns instead of allocating a cache inside the
+/// call, so a second call reuses the executor-allocated slot. The decode
+/// setup — the timestamped prefix, the timestamp range, the request
+/// validation and the cache binding — is written once in the
+/// implementation.
+pub trait DecodeWithSlot {
+    /// Generate tokens from an encoder output on `cache` with the reference's
+    /// timestamp rules.
+    ///
+    /// The prefix and the timestamp range resolve from `config` once, the
+    /// request is validated once, and `cache` is bound as the decode's
+    /// incremental state instead of a cache being allocated inside the call.
+    /// `observe` receives each generated step's index and read-back logits,
+    /// before the suppression lists and the timestamp rules; the suppression
+    /// lists, the timestamp rules and the end token come from `config`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DecodeError`] when the record cannot resolve the prefix or
+    /// the timestamp range, the request is refused, a decoder forward, cache
+    /// or read-back operation fails, no unsuppressed finite candidate
+    /// remains, or the optional margin capture cannot be opened or written.
+    fn decode_timestamped_with_slot<F>(
+        &self,
+        encoder_hidden_states: Tensor<3>,
+        config: &WhisperCheckpointConfig,
+        max_length: usize,
+        cache: &mut KVCache,
+        observe: F,
+    ) -> Result<Vec<u32>, DecodeError>
+    where
+        F: FnMut(usize, &[f32]);
+}
+
+impl DecodeWithSlot for WhisperDecoder {
+    fn decode_timestamped_with_slot<F>(
+        &self,
+        encoder_hidden_states: Tensor<3>,
+        config: &WhisperCheckpointConfig,
+        max_length: usize,
+        cache: &mut KVCache,
+        mut observe: F,
+    ) -> Result<Vec<u32>, DecodeError>
+    where
+        F: FnMut(usize, &[f32]),
+    {
+        let prefix = config
+            .generation
+            .timestamped_prefix()
+            .map_err(|source| DecodeError::Config { source })?;
+        let timestamp_begin = config
+            .generation
+            .timestamp_begin()
+            .map_err(|source| DecodeError::Config { source })?;
+        validate_request(&prefix, max_length, &config.model).map_err(DecodeError::Request)?;
+        if max_length == prefix.len() {
+            return Ok(prefix);
+        }
+
+        let device = encoder_hidden_states.device();
+        let observer = std::cell::RefCell::new(|_: TimestampedDecodeEvent| {});
+        let mut prefix_prefilled = false;
+        let mut capture = LogitMarginCapture::from_env().map_err(DecodeError::Capture)?;
+        greedy_decode_timestamped_captured_observed(
+            &prefix,
+            max_length,
+            config.generation.eos_token_id,
+            &config.generation.suppress_tokens,
+            &config.generation.begin_suppress_tokens,
+            timestamp_begin,
+            config.generation.max_initial_timestamp_index,
+            capture.as_mut(),
+            &observer,
+            |step, input_token| {
+                if !prefix_prefilled {
+                    for token in prefix.iter().take(prefix.len() - 1) {
+                        self.forward(
+                            token_tensor(*token, &device),
+                            encoder_hidden_states.clone(),
+                            Some(cache),
+                        )
+                        .map_err(|error| error.to_string())?;
+                        cache.advance().map_err(|error| error.to_string())?;
+                    }
+                    prefix_prefilled = true;
+                }
+                let hidden = self
+                    .forward(
+                        token_tensor(input_token, &device),
+                        encoder_hidden_states.clone(),
+                        Some(cache),
+                    )
+                    .map_err(|error| error.to_string())?;
+                cache.advance().map_err(|error| error.to_string())?;
+                let logits = self.logits(hidden);
+                let values = logits
+                    .try_to_vec_as::<f32>()
+                    .map_err(|error| format!("logits readback: {error}"))?;
+                observe(step, &values);
+                Ok(values)
+            },
+        )
+        .map_err(DecodeError::Decode)
+    }
 }
 
 /// How many leading logits the margin capture keeps per step.
@@ -1918,6 +2029,56 @@ mod tests {
             }
         }
         eprintln!("host beam-batch teacher-vs-incremental max_abs_difference={max_difference:e}");
+    }
+
+    /// A decode through the decode trait on a slot a previous decode used and
+    /// reset reads back logits bitwise identical to the same decode on a
+    /// freshly allocated cache.
+    #[test]
+    fn reset_slot_decodes_identically_to_a_fresh_cache() {
+        use super::DecodeWithSlot;
+
+        let (decoder, config, encoder_hidden, _) = tiny_flex_fixture();
+        let device = encoder_hidden.device();
+        let max_length = config.generation.max_length as usize;
+
+        let decode_on = |cache: &mut KVCache| {
+            let mut steps = Vec::new();
+            let tokens = decoder
+                .decode_timestamped_with_slot(
+                    encoder_hidden.clone(),
+                    &config,
+                    max_length,
+                    cache,
+                    |step, logits| steps.push((step, logits.to_vec())),
+                )
+                .expect("decode through the trait");
+            (tokens, steps)
+        };
+
+        let mut slot = KVCache::new(1, &device, &config.model);
+        let (first_tokens, _) = decode_on(&mut slot);
+        slot.reset().expect("reset the slot");
+        assert_eq!(slot.len(), 0, "reset returns the committed length to zero");
+        let (reset_tokens, reset_steps) = decode_on(&mut slot);
+
+        let mut fresh = KVCache::new(1, &device, &config.model);
+        let (fresh_tokens, fresh_steps) = decode_on(&mut fresh);
+
+        assert_eq!(reset_tokens, fresh_tokens);
+        assert_eq!(reset_tokens, first_tokens);
+        assert_eq!(reset_steps.len(), fresh_steps.len());
+        for ((step_a, logits_a), (step_b, logits_b)) in reset_steps.iter().zip(&fresh_steps) {
+            assert_eq!(step_a, step_b);
+            assert_eq!(logits_a.len(), logits_b.len());
+            for (value_a, value_b) in logits_a.iter().zip(logits_b) {
+                assert_eq!(
+                    value_a.to_bits(),
+                    value_b.to_bits(),
+                    "logits after a reset must be bitwise identical to a fresh cache"
+                );
+            }
+        }
     }
 
     /// The committed record's timestamp range and the three-token prefix,

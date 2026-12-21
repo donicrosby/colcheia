@@ -123,6 +123,16 @@ impl KVCache {
         Ok(())
     }
 
+    /// Return the slot to its fresh state: the committed length is zero and
+    /// every unfilled self-attention position is re-filled with zero.
+    ///
+    /// The cross-attention cache needs no clearing: the next decode's first
+    /// forward stores every layer's cross keys and values anew.
+    pub fn reset(&mut self) -> Result<(), CacheError> {
+        self.len = 0;
+        self.fill_unfilled_self_slots(0.0)
+    }
+
     pub(super) fn write_self(
         &mut self,
         layer: usize,
@@ -384,6 +394,41 @@ mod tests {
             "advance beyond capacity must fail"
         );
         assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn reset_zeroes_the_committed_length_and_refills_every_unfilled_position() {
+        let device = Device::flex();
+        let mut cache = KVCache::allocate(1, 1, 1, 3, 2, &device, DType::F32);
+
+        let key = Tensor::from_data(TensorData::new(vec![1.0_f32, 2.0], [1, 1, 1, 2]), &device);
+        let value = Tensor::from_data(TensorData::new(vec![3.0_f32, 4.0], [1, 1, 1, 2]), &device);
+        cache.write_self(0, key, value).expect("prime the slot");
+        cache.advance().expect("advance the slot");
+        assert_eq!(cache.len(), 1);
+
+        cache.reset().expect("reset the slot");
+
+        assert_eq!(cache.len(), 0, "the committed length returns to zero");
+        assert_eq!(cache.batch(), 1);
+        let keys: Vec<f32> = cache.self_keys[0]
+            .to_data()
+            .try_to_vec()
+            .expect("read the key buffer back");
+        let values: Vec<f32> = cache.self_values[0]
+            .to_data()
+            .try_to_vec()
+            .expect("read the value buffer back");
+        assert_eq!(
+            keys,
+            vec![0.0; 6],
+            "every unfilled key position is re-filled with zero"
+        );
+        assert_eq!(
+            values,
+            vec![0.0; 6],
+            "every unfilled value position is re-filled with zero"
+        );
     }
 
     #[test]

@@ -57,6 +57,10 @@ pub trait Architecture: Send + Sync + 'static {
     /// Allocate one cache slot for a loaded engine.
     fn allocate_cache(&self, engine: &Self::Engine) -> Result<Self::Cache, Self::Error>;
 
+    /// Reset the allocated cache slot for the next decode: the committed
+    /// length returns to zero and the unfilled positions are re-filled.
+    fn reset_cache(&self, cache: &mut Self::Cache) -> Result<(), Self::Error>;
+
     /// Enumerate the served shapes that must be warmed before serving.
     fn warmup_shapes(&self, engine: &Self::Engine) -> Result<Vec<WarmupShape>, Self::Error>;
 

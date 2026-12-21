@@ -3,6 +3,8 @@
 //! - ArchitectureMismatch refuses lookup with another engine type.
 //! - UnknownArchitecture refuses an unregistered identifier.
 //! - ArchitectureNotLoaded refuses engine access before loading.
+//! - CacheAllocation carries the slot allocation's typed refusal.
+//! - CacheReset carries the slot reset's typed refusal.
 //! - ArchitectureLoad carries the loader's typed refusal.
 
 use burn::cubecl::RuntimeId;
@@ -23,6 +25,20 @@ pub enum ExecutorError {
     /// The architecture has not loaded its engine yet.
     #[error("architecture `{id}` has not been loaded")]
     ArchitectureNotLoaded { id: crate::ArchitectureId },
+    /// The registered architecture refused to allocate its cache slot.
+    #[error("failed to allocate architecture `{id}` cache")]
+    CacheAllocation {
+        id: crate::ArchitectureId,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The registered architecture refused to reset its cache slot.
+    #[error("failed to reset architecture `{id}` cache")]
+    CacheReset {
+        id: crate::ArchitectureId,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     /// The registered architecture refused to load its engine.
     #[error("failed to load architecture `{id}`")]
     ArchitectureLoad {
