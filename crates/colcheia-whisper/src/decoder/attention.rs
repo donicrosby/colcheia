@@ -19,7 +19,7 @@ use burn::tensor::{Device, Tensor};
 
 use crate::config::WhisperModelConfig;
 
-use super::cache::{CacheError, KVCache};
+use colcheia_layers::cache::{CacheError, KVCache};
 
 /// Attention projections shared by decoder self-attention and cross-attention.
 #[derive(burn::module::Module, Debug)]
@@ -93,11 +93,11 @@ impl MultiHeadAttention {
 
         // The attention call launches cubek's fused routine directly through
         // the selection's rule plan, no tuner; a call the routines decline runs
-        // burn's attention and is counted (`crate::attention_direct`). The
+        // burn's attention and is counted (`colcheia_layers::attention_direct`). The
         // options carry the same unit scale, causal flag and alignment burn's
         // attention received; the counts the routine reads are the filled
         // window the cache narrowed the key and value to.
-        let output = crate::attention_direct::attention(
+        let output = colcheia_layers::attention_direct::attention(
             q,
             key,
             value,

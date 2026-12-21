@@ -7,7 +7,9 @@ use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate, Hypothesis};
 use crate::config::{WhisperCheckpointConfig, WhisperModelConfig};
 use crate::error::DecodeError;
 
-use super::cache::KVCache;
+use colcheia_layers::cache::KVCache;
+
+use super::new_cache;
 use super::tokenizer::WhisperTokenizer;
 use super::WhisperDecoder;
 
@@ -60,7 +62,7 @@ pub fn greedy_decode_with_length(
     }
 
     let device = encoder_hidden_states.device();
-    let mut cache = KVCache::new(1, &device, &config.model);
+    let mut cache = new_cache(1, &device, &config.model);
     let mut prefix_prefilled = false;
     greedy_decode_with(
         &forced_prefix,
@@ -131,7 +133,7 @@ where
     }
 
     let device = encoder_hidden_states.device();
-    let mut cache = KVCache::new(1, &device, &config.model);
+    let mut cache = new_cache(1, &device, &config.model);
     let mut prefix_prefilled = false;
     greedy_decode_with(
         &forced_prefix,
@@ -276,7 +278,7 @@ where
     let device = encoder_hidden_states.device();
     let observer = RefCell::new(observe);
     observe_timestamped_event(&observer, TimestampedDecodeEvent::CacheStart);
-    let mut cache = KVCache::new(1, &device, &config.model);
+    let mut cache = new_cache(1, &device, &config.model);
     observe_timestamped_event(&observer, TimestampedDecodeEvent::CacheReady);
     let mut prefix_prefilled = false;
     let mut capture = LogitMarginCapture::from_env()?;
@@ -862,7 +864,7 @@ pub fn beam_decode(
     .map_err(|error| error.to_string())?;
 
     let device = encoder_hidden_states.device();
-    let mut cache = KVCache::new(num_beams, &device, &config.model);
+    let mut cache = new_cache(num_beams, &device, &config.model);
     let vocab_size = config.model.vocab_size as usize;
     let suppress_mask = suppression_mask(&config.generation.suppress_tokens, vocab_size, &device);
     let first_step_mask = suppression_mask(
@@ -1368,8 +1370,9 @@ mod tests {
     };
     use crate::config::{WhisperCheckpointConfig, WhisperGenerationConfig};
     use crate::decoder::whisper_tokenizer;
-    use crate::decoder::{DecoderPositions, KVCache, WhisperDecoder, WhisperDecoderBlock};
-    use crate::layernorm_direct;
+    use crate::decoder::{DecoderPositions, WhisperDecoder, WhisperDecoderBlock};
+    use colcheia_layers::cache::KVCache;
+    use colcheia_layers::layernorm_direct;
 
     /// The committed checkpoint's `config.json`, verbatim.
     const COMMITTED_CONFIG_JSON: &str =
@@ -1952,7 +1955,7 @@ mod tests {
         );
 
         let run_incremental = |poison: bool| {
-            let mut cache = KVCache::new(batch, &device, &config.model);
+            let mut cache = new_cache(batch, &device, &config.model);
             let mut steps = Vec::with_capacity(positions);
             for position in 0..positions {
                 if poison {
@@ -2056,13 +2059,13 @@ mod tests {
             (tokens, steps)
         };
 
-        let mut slot = KVCache::new(1, &device, &config.model);
+        let mut slot = new_cache(1, &device, &config.model);
         let (first_tokens, _) = decode_on(&mut slot);
         slot.reset().expect("reset the slot");
         assert_eq!(slot.len(), 0, "reset returns the committed length to zero");
         let (reset_tokens, reset_steps) = decode_on(&mut slot);
 
-        let mut fresh = KVCache::new(1, &device, &config.model);
+        let mut fresh = new_cache(1, &device, &config.model);
         let (fresh_tokens, fresh_steps) = decode_on(&mut fresh);
 
         assert_eq!(reset_tokens, fresh_tokens);
