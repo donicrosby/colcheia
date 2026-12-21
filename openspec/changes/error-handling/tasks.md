@@ -65,7 +65,7 @@ edit rides this stage.
   `git grep -n ', *String>' -- crates/colcheia-voice-activity/src` prints
   nothing (today it prints 23 lines) and `cargo test -p colcheia-voice-activity`
   passes.
-- [ ] The windowing crate refuses invalid input with a typed error: a new
+- [x] The windowing crate refuses invalid input with a typed error: a new
   `WindowingError` in `src/error.rs`; `SilenceMap::new`, the window-cut
   collection and the speech-chunk derivation return `Result` — the
   constructor refuses zero chunks, unordered or overlapping chunks and a
