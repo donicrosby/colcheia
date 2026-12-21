@@ -169,10 +169,74 @@ pub enum LoadError {
         /// The failure the payload reader reported.
         message: String,
     },
+    /// The parser rejected malformed weights-file data.
+    #[error("{message}")]
+    MalformedWeights {
+        /// The parser's description of the malformed data.
+        message: String,
+    },
+    /// A packed ONNX float payload has a width other than four bytes per value.
+    #[error("{weights_file}'s payload could not be read: packed float_data holds {bytes} bytes, not a multiple of four")]
+    PackedFloatWidth {
+        /// The weights file whose payload was malformed.
+        weights_file: WeightsFile,
+        /// The payload width in bytes.
+        bytes: usize,
+    },
     /// The framework refused to apply the proven tensor set.
     #[error("the framework refused the proven tensor set: {message}")]
     Apply {
         /// The application result's failure summary.
         message: String,
     },
+}
+
+/// A malformed source-file representation found while parsing weights.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub(crate) enum ParseFailure {
+    /// A structural protobuf field or header is invalid.
+    #[error("malformed header")]
+    Header,
+    /// A tensor initializer's metadata is invalid.
+    #[error("malformed tensor info")]
+    TensorInfo,
+    /// A payload offset or length is outside the input.
+    #[error("invalid offset")]
+    Offset,
+    /// I/O failed while reading a generic reader.
+    #[error("input could not be read: {0}")]
+    Io(#[source] std::io::ErrorKind),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub(crate) enum LoadParseError {
+    /// A malformed input, mapped to a path-free parser failure.
+    #[error("{0}")]
+    Malformed(#[from] ParseFailure),
+    /// An ONNX payload does not hold whole little-endian float32 values.
+    #[error("packed float_data holds {bytes} bytes, not a multiple of four")]
+    PackedFloatWidth {
+        /// The payload width in bytes.
+        bytes: usize,
+    },
+}
+
+impl From<LoadParseError> for LoadError {
+    fn from(error: LoadParseError) -> Self {
+        match error {
+            LoadParseError::Malformed(failure) => Self::MalformedWeights {
+                message: failure.to_string(),
+            },
+            LoadParseError::PackedFloatWidth { bytes } => Self::PackedFloatWidth {
+                weights_file: WeightsFile::BaselineOnnx,
+                bytes,
+            },
+        }
+    }
+}
+
+impl From<String> for LoadError {
+    fn from(message: String) -> Self {
+        Self::MalformedWeights { message }
+    }
 }
