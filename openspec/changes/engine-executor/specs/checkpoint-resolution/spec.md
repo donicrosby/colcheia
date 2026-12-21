@@ -5,9 +5,10 @@
 Where the engine's checkpoints come from: one model home every registered
 architecture resolves from, laid out so a single download serves every
 consumer, typed sources per architecture — the repository's head by
-default, the user's pin by choice — a fetch at load when the
-home is cold, and typed answers whenever the hub cannot serve — never a
-fallback, never a resolution on a request path.
+default, the user's pin by choice — a model input that names a hub
+repository id or a local path, passed with the engine type, a fetch at
+load when the home is cold, and typed answers whenever the hub cannot
+serve — never a fallback, never a resolution on a request path.
 
 ## ADDED Requirements
 
@@ -53,12 +54,25 @@ symlink resolving to either is a typed startup refusal naming the path.
 ### Requirement: The engine resolves at load and the load is the proof of presence
 
 The engine's startup SHALL resolve the architecture's checkpoint before
-configure and load from the shared model home — its only source — at the
-revision resolution settles on, fetching an absent revision first. The
+configure and load, at the revision resolution settles on, fetching an
+absent revision first. The configuration's model input — a hub repository
+id or a local path, passed with the engine type that names the registered
+architecture — SHALL select the source: a local path wins and bypasses the
+hub, the loader reads the declared files from it, and its validation is its
+existence and readability — the path is the user's explicit choice, as an
+unpinned revision is; with no model input, the architecture's declared hub
+source resolves from the shared model home, the only source of a
+hub-resolved checkpoint. The
 load, never a file's existence, is the proof of a usable checkpoint: a
 present or fetched checkpoint that fails the load is a typed startup
 refusal. Resolution is written against the executor's fetcher trait, never
 a client, and runs only at startup and on explicit test paths.
+
+#### Scenario: A local-path input bypasses the hub
+
+- **WHEN** the configuration's model input names a local path
+- **THEN** the loader reads the declared files from it and the hub endpoint is never contacted, even when it is configured and unreachable; the path's validation is its existence and readability and the load is the presence proof
+- Proved by: host test `the_configured_path_bypasses_the_hub` in `crates/colcheia-executor` against a fake fetcher whose call counter stays at zero (planned; not built)
 
 #### Scenario: A cold home fetches at startup and then loads
 - **WHEN** the home lacks the revision resolution settled on and the hub serves it
@@ -90,7 +104,10 @@ startup has returned the hub endpoint sees no traffic.
 
 Every registered architecture SHALL declare its checkpoint source as typed
 constants in its registry entry: the hub repository id and the files the
-loader reads — no revision, never a string parsed at runtime. An unpinned
+loader reads — no revision, never a string parsed at runtime. The source
+is a typed enum — a hub variant and a local-path variant — and the engine
+type is an open `ArchitectureId`, so a later source format or engine
+registers without a change to the inputs. An unpinned
 source — the default — SHALL resolve the repository's head revision with
 one request; the user's configuration MAY pin a full commit sha or a tag
 resolved at fetch time. The home SHALL key snapshots by the commit sha

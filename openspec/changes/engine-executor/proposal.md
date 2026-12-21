@@ -60,8 +60,12 @@ a time.
   hub repository id and the loader's files, no revision — and a hub that
   cannot serve answers a typed refusal naming the repository, the revision
   and the home, never a fallback to a different revision or repository.
-  The checkpoint environment variable and its startup refusal go: the shared model home is the only
-  source of a checkpoint, and no test skips for want of one.
+  The configuration's model input — a hub repository id or a local path,
+  passed with the engine type that names the registered architecture, the
+  shape the serving engine's precedent gives it — selects the source: a local
+  path is read directly, with no hub contact. The checkpoint environment
+  variable and its startup refusal go: the shared model home is the only
+  source of a hub-resolved checkpoint, and no test skips for want of one.
   Resolution runs at startup and on explicit test paths only — never on a
   request path — and no gate touches a network: the resolution tests run
   against a fake fetcher behind the executor's trait, and at most one
@@ -106,10 +110,20 @@ moves.
   needs one.
 - No measurement figure in any document; numbers live in the results
   records.
+- No GGUF or ONNX loading designed here — and none precluded: the engine
+  type is an open `ArchitectureId` and the source is a typed enum with a hub
+  variant and a local-path variant, so a GGUF source or an ONNX engine
+  registers later without touching the inputs.
 
 ## Impact
 
 - Capabilities: `model-configuration` (two ADDED requirements, now),
+  `whisper-checkpoint-loader` (the landed proofs and the one requirement
+  line naming the removed checkpoint variable; their MODIFIED blocks ride
+  the resolution build task's commit, which settles the rewritten
+  invocations — the open transcription-endpoint change's two mentions are
+  its own documents, re-based against this change after its archive, and
+  archived changes name the variable as history and stand),
   `checkpoint-resolution` (new capability, seven ADDED requirements, now —
   its proofs are built by the first stage) and
   `audio-serving` (one ADDED startup requirement and one MODIFIED

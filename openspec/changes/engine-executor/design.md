@@ -129,6 +129,24 @@ entries in the lock).
   loader reads — `config.json`, `generation_config.json` and
   `model.safetensors`. The tokenizer the decode path uses is committed in
   the model crate and is not part of the source.
+- The served model input's shape, from the serving engine's precedent: vLLM,
+  read at tag `v0.35.0`, documents its `model` argument as "Name or path of
+  the Hugging Face model to use" (`vllm/config/model.py`, `ModelConfig.model`)
+  and its `revision` argument as "The specific model version to use. It can be
+  a branch name, a tag name, or a commit id. If unspecified, will use the
+  default version" (same file); its configuration resolution takes a hub
+  repository id or a local directory — "Provide a valid Hugging Face
+  repository ID" or "Specify a local directory that contains a recognized
+  configuration file" (`vllm/transformers_utils/config.py`, `get_config`),
+  where an explicit path's validation is the recognized configuration file it
+  contains; and its engine kind resolves against a registry open to external
+  registration (`vllm/model_executor/models/registry.py`,
+  `ModelRegistry.register_model`: "Register an external model to be used in
+  vLLM"). VERIFIED (source named, read at tag v0.35.0). The precedent's
+  difference: the engine type here is passed in with the input rather than
+  read from the checkpoint's own configuration, and `ArchitectureId` stays
+  open so a GGUF source or an ONNX engine registers later without touching
+  the inputs.
 
 ## Decisions
 
@@ -199,12 +217,19 @@ entries in the lock).
   repository, the revision and the home — the client's own bounds, which
   the Facts record, stop a stuck lock and a transient failure but never an
   endpoint that accepts and does not finish. The existing loaders keep
-  taking a directory; resolution hands them one. The shared model home is
-  the only source of a checkpoint: the checkpoint environment constant and
+  taking a directory; resolution hands them one. The configuration's model
+  input — a hub repository id or a local path, passed with the engine type
+  that names the registered architecture — selects the source, the shape the
+  serving engine's precedent gives it (the vLLM fact): a local path is read
+  directly, with no hub contact, its validation its existence and readability
+  and the load its presence proof — the path is the user's explicit choice,
+  as an unpinned revision is. The shared model home is the only source of a
+  hub-resolved checkpoint: the checkpoint environment constant and
   its readers go — the `Config` checkpoint directory and `MissingCheckpoint`
   are removed — the endpoint test resolves from the home, a cold home on
   the test host fetching once, no test skips for want of a checkpoint, and
-  the whisper crate's README describes the home rather than the variable;
+  the whisper crate's README describes the two inputs — a repository id or a
+  local path, with the engine type — and the home;
   the server's model-home setting (`MODEL_HOME`, a `Config` field) is the
   precedence's second tier. The endpoint override is configuration surface
   only: the endpoint is read once at startup from the same environment
@@ -213,6 +238,10 @@ entries in the lock).
   architecture's source — the hub repository id and the loader's files, no
   revision — is published as typed constants by the model crate, which
   names no client, and carried by the registration into the registry entry.
+  The source is a typed enum — a hub variant and a local-path variant — and
+  the engine type is an open `ArchitectureId`, not a closed enumeration: a
+  later source format (a GGUF file) or engine (an ONNX runtime) registers
+  without touching the inputs; neither is designed here.
   Latest is the default: an unpinned source resolves the repository's head
   revision at startup with one request, the home holding that revision
   loads without a fetch, and an absent one is fetched. The user's

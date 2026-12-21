@@ -49,20 +49,30 @@ the executor's trait.
       the home, and fetches only what is absent; the host-test paths take
       the same resolve. The executor's engine startup
       becomes resolve → configure → load → allocate; the registry entry
-      gains the typed checkpoint source — the hub repository id and the
-      loader's files, no revision; the user's configuration carries the
-      optional pin, a full commit sha or a tag, and anything else is a
-      typed startup refusal; the Whisper crate publishes its source
+      gains the typed checkpoint source — an enum with a hub variant (the
+      hub repository id and the loader's files, no revision) and a
+      local-path variant — keyed by an open `ArchitectureId`; the user's
+      configuration carries the model input, a hub repository id or a local
+      path with the engine type, and the optional pin, a full commit sha or
+      a tag, and anything else is a typed startup refusal; the Whisper crate publishes its source
       constants — the hub repository id, the loader's files — and gains
       the executor as a dev-dependency; the
       checkpoint environment constant and its readers go: the server's
       `Config` removes the checkpoint directory and `MissingCheckpoint` and
-      gains the `MODEL_HOME` model-home setting, the endpoint test resolves
+      gains the `MODEL_HOME` model-home setting beside the model input — a
+      hub repository id or a local path — and the engine type that names
+      the registered architecture, the endpoint test resolves
       from the home — a cold home on the test host fetches once — and the
       real-checkpoint host tests in both crates resolve from the home
       through the same resolve, never skipping for want of a checkpoint;
-      the whisper crate's README describes the home rather than the
-      variable. Every resolution test runs against
+      the whisper crate's README describes the two inputs — a repository id
+      or a local path, with the engine type — and the home. The landed
+      proofs naming the removed variable ride this commit as MODIFIED
+      blocks: `specs/whisper-checkpoint-loader/spec.md` carries every
+      requirement whose text or proofs name it, and the
+      `specs/model-configuration/spec.md` delta's MODIFIED block carries
+      the header-cross-check proof, each reworded to the resolve-from-home
+      invocation this task's rewrite actually runs. Every resolution test runs against
       a fake fetcher implementing the executor's trait — never the real
       hub, and no resolution test touches a network: the fetch
       byte-identical, the cache hit (a second
@@ -95,8 +105,10 @@ the executor's trait.
       itself starts (`the_hub_client_fetcher_lands_the_declared_files`),
       which drives the real client and asserts the trait's contract only.
       Clear the `(planned; not built)` markers of the proofs this task
-      builds in `specs/checkpoint-resolution/spec.md` in this commit.
-  Gate: `cargo test -p colcheia-executor && cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the fake-fetcher suite — the byte-identical fetch and the cold-home fetch-then-load, the cache hit, the interrupted-download replacement, the concurrent fetches, the unsafe-home refusals, the offline refusal in both arms (a refused connection and a transfer that never completes within the deadline) naming the repository, the revision and the home, and the unresolved head with a snapshot present served with one log line naming the revision — with no test reaching a network endpoint at all except the one trait-contract integration test, on the loopback hub it starts itself, and no test asserting a dependency's feature set, version, dependency tree, cache layout, internal paths or request headers; `cargo build --workspace && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/checkpoint-resolution/spec.md` prints nothing.
+      builds in `specs/checkpoint-resolution/spec.md`,
+      `specs/whisper-checkpoint-loader/spec.md` and the MODIFIED block of
+      `specs/model-configuration/spec.md` in this commit.
+  Gate: `cargo test -p colcheia-executor && cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the fake-fetcher suite — the byte-identical fetch and the cold-home fetch-then-load, the cache hit, the interrupted-download replacement, the concurrent fetches, the unsafe-home refusals, the offline refusal in both arms (a refused connection and a transfer that never completes within the deadline) naming the repository, the revision and the home, and the unresolved head with a snapshot present served with one log line naming the revision — with no test reaching a network endpoint at all except the one trait-contract integration test, on the loopback hub it starts itself, and no test asserting a dependency's feature set, version, dependency tree, cache layout, internal paths or request headers; `cargo build --workspace && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/checkpoint-resolution/spec.md openspec/changes/engine-executor/specs/whisper-checkpoint-loader/spec.md` prints nothing.
 
 - [ ] 4. Allocate one cache slot at startup and add the decode trait's
       cache-taking method: the Whisper crate gains a decode trait whose
