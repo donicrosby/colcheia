@@ -170,10 +170,12 @@ pub enum LoadError {
         message: String,
     },
     /// The parser rejected malformed weights-file data.
-    #[error("{message}")]
+    #[error("{weights_file}'s header is unusable: {failure}")]
     MalformedWeights {
-        /// The parser's description of the malformed data.
-        message: String,
+        /// The logical file whose contents were malformed.
+        weights_file: WeightsFile,
+        /// The typed parser failure.
+        failure: ParseFailure,
     },
     /// A packed ONNX float payload has a width other than four bytes per value.
     #[error("{weights_file}'s payload could not be read: packed float_data holds {bytes} bytes, not a multiple of four")]
@@ -193,7 +195,7 @@ pub enum LoadError {
 
 /// A malformed source-file representation found while parsing weights.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-pub(crate) enum ParseFailure {
+pub enum ParseFailure {
     /// A structural protobuf field or header is invalid.
     #[error("malformed header")]
     Header,
@@ -204,8 +206,8 @@ pub(crate) enum ParseFailure {
     #[error("invalid offset")]
     Offset,
     /// I/O failed while reading a generic reader.
-    #[error("input could not be read: {0}")]
-    Io(#[source] std::io::ErrorKind),
+    #[error("input could not be read: {kind:?}")]
+    Io { kind: std::io::ErrorKind },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -225,18 +227,13 @@ impl From<LoadParseError> for LoadError {
     fn from(error: LoadParseError) -> Self {
         match error {
             LoadParseError::Malformed(failure) => Self::MalformedWeights {
-                message: failure.to_string(),
+                weights_file: WeightsFile::BaselineOnnx,
+                failure,
             },
             LoadParseError::PackedFloatWidth { bytes } => Self::PackedFloatWidth {
                 weights_file: WeightsFile::BaselineOnnx,
                 bytes,
             },
         }
-    }
-}
-
-impl From<String> for LoadError {
-    fn from(message: String) -> Self {
-        Self::MalformedWeights { message }
     }
 }

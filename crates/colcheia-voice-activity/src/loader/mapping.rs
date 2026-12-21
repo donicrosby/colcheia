@@ -61,7 +61,7 @@ impl SourceDType {
     }
 
     /// Map a safetensors dtype string.
-    pub(crate) fn from_safetensors(name: &str) -> Result<Self, String> {
+    pub(crate) fn from_safetensors(name: &str) -> Result<Self, LoadError> {
         match name {
             "F32" => Ok(Self::F32),
             "F64" => Ok(Self::F64),
@@ -70,12 +70,17 @@ impl SourceDType {
             "I32" => Ok(Self::I32),
             "U8" => Ok(Self::U8),
             "BOOL" | "Bool" => Ok(Self::Bool),
-            other => Err(format!("the safetensors dtype {other} is not supported")),
+            other => Err(LoadError::SourceDType {
+                weights_file: WeightsFile::ReleaseSafetensors,
+                name: String::new(),
+                expected: "supported safetensors dtype",
+                found: other.to_owned(),
+            }),
         }
     }
 
     /// Map an ONNX `TensorProto.data_type` code.
-    pub(crate) fn from_onnx(code: i64) -> Result<Self, String> {
+    pub(crate) fn from_onnx(code: i64) -> Result<Self, LoadError> {
         match code {
             1 => Ok(Self::F32),
             11 => Ok(Self::F64),
@@ -84,7 +89,12 @@ impl SourceDType {
             6 => Ok(Self::I32),
             2 => Ok(Self::U8),
             9 => Ok(Self::Bool),
-            other => Err(format!("the ONNX data_type {other} is not supported")),
+            other => Err(LoadError::SourceDType {
+                weights_file: WeightsFile::BaselineOnnx,
+                name: String::new(),
+                expected: "supported ONNX data_type",
+                found: other.to_string(),
+            }),
         }
     }
 
@@ -101,6 +111,7 @@ impl SourceDType {
             Self::Bool => 9,
         }
     }
+
 }
 
 /// One source tensor's header metadata.

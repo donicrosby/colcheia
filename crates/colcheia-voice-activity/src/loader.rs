@@ -20,6 +20,7 @@ use burn_store::{ModuleSnapshot, PyTorchToBurnAdapter};
 
 pub use crate::error::LoadError;
 use crate::framing::{DetectorConfig, WeightsFile};
+use crate::error::{LoadParseError, ParseFailure};
 use crate::network::VoiceActivityNetwork;
 
 /// The bidirectional key-equality proof a loader runs before any tensor loads.
@@ -49,7 +50,7 @@ enum Header {
 }
 
 impl Header {
-    fn inventory(&self) -> Result<mapping::SourceInventory, String> {
+    fn inventory(&self) -> Result<mapping::SourceInventory, ParseFailure> {
         let tensors = match self {
             Self::Safetensors(header) => header
                 .entries()
@@ -57,22 +58,24 @@ impl Header {
                 .map(|(name, entry)| {
                     Ok(mapping::SourceTensor {
                         name: name.clone(),
-                        dtype: mapping::SourceDType::from_safetensors(entry.dtype())?,
+                        dtype: mapping::SourceDType::from_safetensors(entry.dtype())
+                            .map_err(|_| ParseFailure::TensorInfo)?,
                         shape: entry.shape().to_vec(),
                     })
                 })
-                .collect::<Result<Vec<_>, String>>()?,
+                .collect::<Result<Vec<_>, ParseFailure>>()?,
             Self::Onnx(header) => header
                 .initializers
                 .iter()
                 .map(|initializer| {
                     Ok(mapping::SourceTensor {
                         name: initializer.name.clone(),
-                        dtype: mapping::SourceDType::from_onnx(initializer.data_type)?,
+                        dtype: mapping::SourceDType::from_onnx(initializer.data_type)
+                            .map_err(|_| ParseFailure::TensorInfo)?,
                         shape: initializer.dims.clone(),
                     })
                 })
-                .collect::<Result<Vec<_>, String>>()?,
+                .collect::<Result<Vec<_>, ParseFailure>>()?,
         };
         Ok(mapping::SourceInventory { tensors })
     }
@@ -81,14 +84,15 @@ impl Header {
         &self,
         reader: &mut R,
         names: &std::collections::BTreeSet<String>,
-    ) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    ) -> Result<BTreeMap<String, Vec<u8>>, LoadParseError> {
         match self {
             Self::Safetensors(header) => {
                 let mut payloads = BTreeMap::new();
                 for name in names {
                     payloads.insert(
                         name.clone(),
-                        safetensors::read_payload(reader, header, name)?,
+                        safetensors::read_payload(reader, header, name)
+                            .map_err(LoadParseError::from)?,
                     );
                 }
                 Ok(payloads)
@@ -143,24 +147,29 @@ fn load_network_from_reader<R: Read + Seek>(
     let file = config.weights_file();
     let header = match file {
         WeightsFile::ReleaseSafetensors => {
-            Header::Safetensors(safetensors::read_header(reader).map_err(|message| {
-                LoadError::Header {
-                    weights_file: file,
-                    message,
-                }
-            })?)
+            Header::Safetensors(
+                safetensors::read_header(reader)
+                    .map_err(|failure| LoadParseError::Malformed(failure))
+                    .map_err(|_| LoadError::Header {
+                        weights_file: file,
+                        message: "invalid safetensors header".to_owned(),
+                    })?,
+            )
         }
         WeightsFile::BaselineOnnx => Header::Onnx(onnx::read_header(reader).map_err(
-            |message| LoadError::Header {
+            |error| LoadError::MalformedWeights {
                 weights_file: file,
-                message,
+                failure: match error {
+                    LoadParseError::Malformed(failure) => failure,
+                    LoadParseError::PackedFloatWidth { .. } => unreachable!("header scan cannot decode payload widths"),
+                },
             },
         )?),
     };
 
-    let inventory = header.inventory().map_err(|message| LoadError::Header {
+    let inventory = header.inventory().map_err(|failure| LoadError::MalformedWeights {
         weights_file: file,
-        message,
+        failure,
     })?;
 
     let mut network = VoiceActivityNetwork::new(device, config.framing());
@@ -171,12 +180,16 @@ fn load_network_from_reader<R: Read + Seek>(
         .iter()
         .map(|spec| spec.name.to_owned())
         .collect();
-    let payloads = header
-        .read_payloads(reader, &names)
-        .map_err(|message| LoadError::Payload {
+    let payloads = header.read_payloads(reader, &names).map_err(|error| match error {
+        LoadParseError::PackedFloatWidth { bytes } => LoadError::PackedFloatWidth {
             weights_file: file,
-            message,
-        })?;
+            bytes,
+        },
+        LoadParseError::Malformed(failure) => LoadError::Payload {
+            weights_file: file,
+            message: failure.to_string(),
+        },
+    })?;
     let tensors = mapping::parameter_tensors(&payloads, file, config.framing())?;
 
     let result = network.apply(tensors, None, Some(Box::new(PyTorchToBurnAdapter)), true);
@@ -199,6 +212,7 @@ fn load_network_from_reader<R: Read + Seek>(
 
     Ok((network, proof))
 }
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
