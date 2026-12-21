@@ -124,7 +124,7 @@ the executor's trait.
       `specs/model-configuration/spec.md` in this commit.
   Gate: `cargo test -p colcheia-executor && cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the fake-loader suite — the byte-identical fetch and the cold-home fetch-then-load, the cache hit, the interrupted-download replacement, the concurrent fetches, the unsafe-home refusals, the offline refusal in both arms (a refused connection and a transfer that never completes within the deadline) naming the source, the revision and the home, the second registered loader serving a remote source and the first-registered default, a configuration naming an unregistered loader refusing before any fetch, and the unresolved head with a snapshot present served with one log line naming the revision — with no test reaching a network endpoint at all except the one trait-contract integration test, on the loopback endpoint it starts itself, and no test asserting a dependency's feature set, version, dependency tree, cache layout, internal paths or request headers; `cargo build --workspace && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/checkpoint-resolution/spec.md openspec/changes/engine-executor/specs/whisper-checkpoint-loader/spec.md` prints nothing.
 
-- [ ] 4. Allocate one cache slot at startup and add the decode trait's
+- [x] 4. Allocate one cache slot at startup and add the decode trait's cache-taking method.
       cache-taking method: the Whisper crate gains a decode trait whose
       method takes an externally allocated cache slot as a parameter, its
       setup — the forced prefix, the request validation and the cache

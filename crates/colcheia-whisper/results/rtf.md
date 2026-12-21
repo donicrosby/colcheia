@@ -221,6 +221,30 @@ Autotuner on, `librispeech-scarlet-letter-window` (6.000 s cut) — ratio by med
 | candidate | 0.359041755, 0.352913210, 0.353546758, 0.352943075, 0.354584263 | 0.352913210 | 0.353546758 | 0.058819 | 0.058924 |
 | baseline | 0.370665004, 0.352774972, 0.360996423, 0.354631252, 0.351141203 | 0.351141203 | 0.354631252 | 0.058524 | 0.059105 |
 
+### Cache slot: reset against a fresh allocation
+
+`whisper-rtf slot-decode` times the `CacheStart` → `CacheReady` span of the
+served timestamped decode's KV-cache preparation: one arm prepares a fresh
+`KVCache::allocate` per decode, the other prepares the startup slot reset by
+`KVCache::reset`. The span sits between `client.sync()` brackets on the
+decoder line's own clock, so it covers only the allocation or the reset
+refill, never the decode steps. One warm-up, then five timed repetitions per
+arm; min and median over the five.
+
+| arm | min (ms) | median (ms) |
+|---|---|---|
+| fresh allocation | 0.0711 | 0.0754 |
+| reset slot | 0.2029 | 0.2152 |
+
+Ratio reset/fresh: 2.86× by minima, 2.85× by medians — the reset refill costs
+about three times the fresh allocation and stays sub-millisecond at this
+window, so a request served on the slot pays no cache preparation above a
+fraction of a decode step (the decoder line above runs 2.795 ms a step).
+
+Conditions: whisper-large-v3-turbo, batch 1, f16 decode, autotune off, the
+decoder line's 3000-frame mel window, the greedy decode of the golden mel
+fixture (8 tokens to EOT).
+
 ## Levers and their measured effect
 
 A lever is a change to the candidate measured against the baseline in its own same-session arms; each paragraph names what the lever changes and the ratio it measured, and its tables follow. Ratios are candidate/baseline by medians, computed from the tables' medians where no ratio is recorded. The window line's progression starts from the base build (batch-1 encoder ratio 2.839541); its standing tables are in Results as they stand.
