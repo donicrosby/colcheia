@@ -108,7 +108,7 @@ edit rides this stage.
   word for word against the quote. Gate:
   `git grep -c 'expensive or unsafe to drop' AGENTS.md` prints 1 (today the
   grep exits nonzero).
-- [ ] The stage's full gate at the tip: `scripts/openspec-validate.sh`
+- [x] The stage's full gate at the tip: `scripts/openspec-validate.sh`
   prints `openspec: OK`, `uvx --from pre-commit pre-commit run --all-files`
   passes, `cargo test --workspace` passes on the host, and the family grep
   over the three leaf crates' library source prints exactly two sites — the
