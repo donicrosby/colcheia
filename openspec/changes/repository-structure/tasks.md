@@ -74,24 +74,43 @@ needs are applied with tooling kept outside the repository.
   `notes/m1-results.md`); each block quoted from the main spec
   as it stands at this stage's base, only the moved paths and command
   targets changed, and a rewritten citation names the file's full path
-  under its new crate so the gate tells it from a stale one — with one
+  under its new crate so the gate tells it from a stale one, within the
+  validator's requirement-text limit: OpenSpec 2.3.0 warns on a MODIFIED
+  block whose requirement text (the body the validator reads up to the
+  first scenario, not the whole quoted block) is over 500 characters and
+  longer than the main-spec text it replaces
+  (`MAX_REQUIREMENT_TEXT_LENGTH`, `core/validation/validator.js`), and
+  `scripts/openspec-validate.sh` fails on any warning, so the full-path
+  rule applies to every block whose rewritten text stays within 500
+  characters, and a block whose rewritten text would go over 500 — the
+  full-path citations grow it past the limit, or the main-spec text it
+  quotes is already over it — keeps its citation tokens' length within
+  the original text instead: a crate-relative path inside the harness
+  crate, the same string as the file's path inside the model crate, is
+  acceptable there where the surrounding text names the crate (naming
+  the crate is part of the citation rewrite for such a block, not a
+  prose change), and no requirement is ever shortened to fit the limit,
+  because that changes it; with one
   rewrite no move commands: the voice-activity-detection block also
   carries its spec's two relative `golden/` citations (the
   release-probabilities dump, the `PROVENANCE.json` record) under the
   crate's own full staying path `crates/colcheia-voice-activity/golden/`,
   citing no moved file, and the gate's pass condition names that form;
   the capabilities an active change owns stay staged
-  (task 9). One surfaced line no MODIFIED block reaches: the
-  bare-directory term also prints the performance-gate spec's
-  Purpose-section records citation
+  (task 9). The rule for a line no MODIFIED block reaches, stated once:
+  a citation living only in a capability's Purpose section is not swept
+  by a delta (deltas modify requirements; the CLI applies a delta's
+  MODIFIED blocks under `## Requirements` only and ignores a delta's
+  `## Purpose` where the capability's spec already carries one), and the
+  stage that finds one records it as a residual of the sweep. The
+  instance is the performance-gate spec's Purpose-section records
+  citation, which the bare-directory term also prints
   (`openspec/specs/performance-gate/spec.md`, the sentence naming the
-  records under `crates/colcheia-whisper/results/`) — the CLI applies a
-  delta's MODIFIED blocks under `## Requirements` only and ignores a
-  delta's `## Purpose` where the capability's spec already carries one,
-  so that line is repaired in the same move through the store's
-  archived-content path: un-archive every archived change that shares
-  the performance-gate capability, re-point the Purpose citation in the
-  creating change's delta to the harness crate's `results/` path,
+  records under `crates/colcheia-whisper/results/`); the stage records
+  it as the sweep's residual and repairs it in the same move through the
+  store's archived-content path: un-archive every archived change that
+  shares the performance-gate capability, re-point the Purpose citation
+  in the creating change's delta to the harness crate's `results/` path,
   re-archive in the original order, and prove only the intended line
   differs, the committed spec read with `git show` against the
   regenerated one. Gate: the golden conformance run through the
