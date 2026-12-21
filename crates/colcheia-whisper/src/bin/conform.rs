@@ -23,7 +23,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
-use colcheia_speech_windowing::{speech_chunks, BoundaryOptions, SpeechChunk};
+use colcheia_speech_windowing::{speech_chunks, BoundaryOptions, SpeechChunk, WindowingError};
 use colcheia_voice_activity::{DetectorConfig, VoiceActivityDetector, WeightsFile};
 use colcheia_whisper::{
     beam_decode, build_timestamped_segments, decode_transcript, device_configured_for_checkpoint,
@@ -285,22 +285,30 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let run_id = run_id();
-    let outcome = match mode {
-        ConformMode::Golden(layers_dir) => golden(&run_id, layers_dir.as_deref()),
-        ConformMode::Frontend => frontend(&run_id),
-        ConformMode::Property => property(&run_id),
-        ConformMode::Loader => loader_check(),
-        ConformMode::DecoderGolden(layers_dir) => decoder_golden(&run_id, layers_dir.as_deref()),
-        ConformMode::DecoderGoldenIncremental => decoder_golden_incremental(&run_id),
-        ConformMode::DecoderCacheIdentity(num_beams) => decoder_cache_identity(&run_id, num_beams),
-        ConformMode::DecoderGreedy => decoder_greedy(&run_id),
-        ConformMode::DecoderBeam(width) => decoder_beam(&run_id, width),
-        ConformMode::DecoderBatchInvariance => decoder_batch_invariance(&run_id),
-        ConformMode::DecoderTimestamped => decoder_timestamped(&run_id),
-        ConformMode::FrontendShort => frontend_short(&run_id),
-        ConformMode::LongForm => long_form(&run_id),
-        ConformMode::Detector => detector(&run_id),
-    };
+    match mode {
+        ConformMode::Golden(layers_dir) => finish(golden(&run_id, layers_dir.as_deref())),
+        ConformMode::Frontend => finish(frontend(&run_id)),
+        ConformMode::Property => finish(property(&run_id)),
+        ConformMode::Loader => finish(loader_check()),
+        ConformMode::DecoderGolden(layers_dir) => {
+            finish(decoder_golden(&run_id, layers_dir.as_deref()))
+        }
+        ConformMode::DecoderGoldenIncremental => finish(decoder_golden_incremental(&run_id)),
+        ConformMode::DecoderCacheIdentity(num_beams) => {
+            finish(decoder_cache_identity(&run_id, num_beams))
+        }
+        ConformMode::DecoderGreedy => finish(decoder_greedy(&run_id)),
+        ConformMode::DecoderBeam(width) => finish(decoder_beam(&run_id, width)),
+        ConformMode::DecoderBatchInvariance => finish(decoder_batch_invariance(&run_id)),
+        ConformMode::DecoderTimestamped => finish(decoder_timestamped(&run_id)),
+        ConformMode::FrontendShort => finish(frontend_short(&run_id)),
+        ConformMode::LongForm => finish(long_form(&run_id)),
+        ConformMode::Detector => finish(detector(&run_id)),
+    }
+}
+
+/// Turn a conformance subcommand's outcome into the process's exit code.
+fn finish<E: std::fmt::Display>(outcome: Result<bool, E>) -> ExitCode {
     match outcome {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
@@ -1428,6 +1436,7 @@ mod tests {
         SHORT_WAVEFORM_SAMPLES, USAGE,
     };
     use burn::tensor::{Device, FloatDType, Int, Tensor, TensorData};
+    use colcheia_speech_windowing::WindowingError;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -2427,24 +2436,24 @@ mod tests {
     /// The detector comparison fails by name for a differing chunk list, a
     /// difference over the rule and a NaN.
     #[test]
-    fn the_detector_comparison_fails_by_name() {
+    fn the_detector_comparison_fails_by_name() -> Result<(), WindowingError> {
         // 2048 samples: four frames plus the machine's full extra frame = 5.
         let speech = vec![0.9_f32; 5];
         let silence = vec![0.0_f32; 5];
-        let passed = detector_verdict(&speech, &speech, 2048);
+        let passed = detector_verdict(&speech, &speech, 2048)?;
         assert!(
             passed.pass,
             "identical probabilities pass: {:?}",
             passed.failures
         );
 
-        let chunks = detector_verdict(&speech, &silence, 2048);
+        let chunks = detector_verdict(&speech, &silence, 2048)?;
         assert!(!chunks.pass);
         assert!(chunks.failures.contains(&"chunk lists differ"));
 
         let mut close = speech.clone();
         close[2] = 0.89;
-        let over = detector_verdict(&close, &speech, 2048);
+        let over = detector_verdict(&close, &speech, 2048)?;
         assert!(!over.pass);
         assert!(over
             .failures
@@ -2454,9 +2463,10 @@ mod tests {
 
         let mut nan = speech.clone();
         nan[1] = f32::NAN;
-        let nonfinite = detector_verdict(&nan, &speech, 2048);
+        let nonfinite = detector_verdict(&nan, &speech, 2048)?;
         assert!(!nonfinite.pass);
         assert!(nonfinite.failures.contains(&"NaN"));
+        Ok(())
     }
 
     /// The two measured pairs pass: the thirty-second waveform's P50 against
@@ -3559,9 +3569,44 @@ fn long_form(run_id: &str) -> Result<bool, String> {
     Ok(all_match)
 }
 
+/// Why the detector conformance subcommand could not finish.
+enum DetectorRunError {
+    /// The windowing machine refused the detector's probability sequence.
+    Windowing(WindowingError),
+    /// A message the subcommand formatted.
+    Message(String),
+}
+
+impl std::fmt::Display for DetectorRunError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Windowing(error) => error.fmt(formatter),
+            Self::Message(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl From<WindowingError> for DetectorRunError {
+    fn from(error: WindowingError) -> Self {
+        Self::Windowing(error)
+    }
+}
+
+impl From<String> for DetectorRunError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+impl From<&str> for DetectorRunError {
+    fn from(message: &str) -> Self {
+        Self::Message(message.to_owned())
+    }
+}
+
 /// The detector's device proof: each requested weights file against its own
 /// committed oracle dumps, with the chunk lists derived on both sides.
-fn detector(run_id: &str) -> Result<bool, String> {
+fn detector(run_id: &str) -> Result<bool, DetectorRunError> {
     let golden_directory = env::var_os("VOICE_ACTIVITY_GOLDEN_DIR")
         .map(PathBuf::from)
         .ok_or("set VOICE_ACTIVITY_GOLDEN_DIR to the detector crate's golden directory")?;
@@ -3577,7 +3622,8 @@ fn detector(run_id: &str) -> Result<bool, String> {
     if requested.is_empty() {
         return Err(
             "set VOICE_ACTIVITY_RELEASE_WEIGHTS and/or VOICE_ACTIVITY_BASELINE_WEIGHTS to the weights file(s)"
-                .to_owned(),
+                .to_owned()
+                .into(),
         );
     }
 
@@ -3615,9 +3661,10 @@ fn detector(run_id: &str) -> Result<bool, String> {
                 return Err(format!(
                     "the port scored {} frames on {name}, not the golden's {frames}",
                     probabilities.len()
-                ));
+                )
+                .into());
             }
-            let verdict = detector_verdict(&probabilities, &oracle_probabilities, samples.len());
+            let verdict = detector_verdict(&probabilities, &oracle_probabilities, samples.len())?;
             let input_dir = dir.join(name);
             fs::create_dir_all(&input_dir)
                 .map_err(|error| format!("create {}: {error}", input_dir.display()))?;
@@ -4204,12 +4251,14 @@ impl WindowSummary<'_> {
 /// Compare a detector run with its oracle dump: the chunk lists derived on
 /// both sides with the windowing machine's library defaults, the maximum
 /// absolute difference frame by frame, and the non-finite counts.
-fn detector_verdict(candidate: &[f32], oracle: &[f32], audio_samples: usize) -> DetectorVerdict {
+fn detector_verdict(
+    candidate: &[f32],
+    oracle: &[f32],
+    audio_samples: usize,
+) -> Result<DetectorVerdict, WindowingError> {
     let options = BoundaryOptions::default();
-    let candidate_chunks = speech_chunks(candidate, audio_samples, SPEECH_SAMPLING_RATE, &options)
-        .expect("conformance harness audio matches the candidate frame count");
-    let oracle_chunks = speech_chunks(oracle, audio_samples, SPEECH_SAMPLING_RATE, &options)
-        .expect("conformance harness audio matches the oracle frame count");
+    let candidate_chunks = speech_chunks(candidate, audio_samples, SPEECH_SAMPLING_RATE, &options)?;
+    let oracle_chunks = speech_chunks(oracle, audio_samples, SPEECH_SAMPLING_RATE, &options)?;
     let chunks_equal = candidate_chunks == oracle_chunks;
     let (nan, inf) = nonfinite(candidate);
     let mut max_abs_diff = 0.0_f64;
@@ -4237,7 +4286,7 @@ fn detector_verdict(candidate: &[f32], oracle: &[f32], audio_samples: usize) -> 
     if inf > 0 {
         failures.push("Inf");
     }
-    DetectorVerdict {
+    Ok(DetectorVerdict {
         frames: candidate.len(),
         oracle_frames: oracle.len(),
         candidate_chunks,
@@ -4249,7 +4298,7 @@ fn detector_verdict(candidate: &[f32], oracle: &[f32], audio_samples: usize) -> 
         inf,
         pass: failures.is_empty(),
         failures,
-    }
+    })
 }
 
 /// The whole-fixture timestamped reference as its committed file carries it.
