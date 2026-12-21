@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 use burn::tensor::{DType, Device, Int, Tensor, TensorData};
 use colcheia_executor::{Architecture, ArchitectureId, CheckpointSource, WarmupShape};
+use colcheia_layers::cache::{CacheError, KVCache};
 use colcheia_whisper::{
-    CacheError, ConfigError, FrontendError, KVCache, LongFormLoadError, LongFormPieces,
+    new_cache, ConfigError, FrontendError, LongFormLoadError, LongFormPieces,
     WhisperCheckpointConfig, WhisperPreprocessorConfig,
 };
 
@@ -62,7 +63,7 @@ impl WhisperArchitecture {
         &self,
         checkpoint: &WhisperCheckpointConfig,
     ) -> Result<KVCache, WhisperLoadError> {
-        Ok(KVCache::new(CACHE_BATCH, &self.device, &checkpoint.model))
+        Ok(new_cache(CACHE_BATCH, &self.device, &checkpoint.model))
     }
 
     /// The warm-up shapes the checkpoint's records declare.
@@ -283,7 +284,7 @@ impl Architecture for WhisperArchitecture {
                 let _ = logits.to_data();
                 // The step wrote the slot's first position: a fresh slot keeps
                 // warm-up state out of the first request.
-                *cache = KVCache::new(CACHE_BATCH, &self.device, model);
+                *cache = new_cache(CACHE_BATCH, &self.device, model);
             }
             _ => {
                 return Err(WhisperLoadError::UnknownWarmupShape {
