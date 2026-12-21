@@ -760,7 +760,7 @@ fn incremental_layers(
     config: &WhisperModelConfig,
     options: IncrementalOptions,
 ) -> Result<(Vec<Tensor<3>>, Tensor<3>, Option<Tensor<3>>), String> {
-    let mut cache = KVCache::new(options.batch, device, config);
+    let mut cache = new_cache(options.batch, device, config);
     let mut layers: Vec<Vec<Tensor<3>>> = (0..=config.decoder_layers as usize)
         .map(|_| Vec::new())
         .collect();
@@ -1532,12 +1532,12 @@ mod tests {
         assert_eq!(json["attention_path"], "direct-launch");
         assert_eq!(
             json["decline_count"],
-            colcheia_whisper::attention_direct::decline_count()
+            colcheia_layers::attention_direct::decline_count()
         );
         assert_eq!(json["layernorm_path"], "fused-layernorm");
         assert_eq!(
             json["layernorm_decline_count"],
-            colcheia_whisper::layernorm_direct::decline_count()
+            colcheia_layers::layernorm_direct::decline_count()
         );
         assert!(json.get("engine_commit").is_none());
     }
@@ -3790,19 +3790,19 @@ fn summary_json() -> Json {
         .string("build", "Burn autotune-off")
         .string(
             "attention_path",
-            colcheia_whisper::attention_direct::ATTENTION_PATH,
+            colcheia_layers::attention_direct::ATTENTION_PATH,
         )
         .uint(
             "decline_count",
-            colcheia_whisper::attention_direct::decline_count(),
+            colcheia_layers::attention_direct::decline_count(),
         )
         .string(
             "layernorm_path",
-            colcheia_whisper::layernorm_direct::LAYERNORM_PATH,
+            colcheia_layers::layernorm_direct::LAYERNORM_PATH,
         )
         .uint(
             "layernorm_decline_count",
-            colcheia_whisper::layernorm_direct::decline_count(),
+            colcheia_layers::layernorm_direct::decline_count(),
         )
 }
 

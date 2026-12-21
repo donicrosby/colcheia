@@ -11,9 +11,8 @@ use colcheia_executor::{
     Architecture, ArchitectureId, ArchitectureRegistry, CheckpointSource, EngineStartup,
     ExecutorError, Revision, WarmupShape,
 };
-use colcheia_whisper::{
-    KVCache, LongFormLoadError, WhisperCheckpointConfig, WhisperPreprocessorConfig,
-};
+use colcheia_layers::cache::KVCache;
+use colcheia_whisper::{LongFormLoadError, WhisperCheckpointConfig, WhisperPreprocessorConfig};
 
 /// Serializes the fixture loads: the device's default float dtype is
 /// process-wide and the first load configures it.
