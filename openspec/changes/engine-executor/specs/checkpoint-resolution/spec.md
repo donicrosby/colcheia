@@ -70,7 +70,7 @@ a client, and runs only at startup and on explicit test paths.
 #### Scenario: A cold home fetches at startup and then loads
 - **WHEN** the home lacks the revision resolution settled on and the hub serves it
 - **THEN** the engine's startup fetches the declared files into the home and loads from the landed snapshot directory, and the startup completes with the engine ready to serve
-- Proved by: host test `a_cold_home_fetches_then_loads` in `crates/colcheia-executor` — a fake fetcher behind the executor's trait lands the committed fixture checkpoint; no resolution test reaches a network endpoint at all (planned; not built)
+- Proved by: host test `a_cold_home_fetches_then_loads` in `crates/colcheia-executor` — a fake fetcher behind the executor's trait lands the committed fixture checkpoint; no resolution test reaches a network endpoint beyond the loopback fake hub the one trait-contract integration test drives (planned; not built)
 
 #### Scenario: A warm home loads without a request
 - **WHEN** the home holds the pinned revision
@@ -97,7 +97,7 @@ startup has returned the hub endpoint sees no traffic.
 
 The configuration's model input — a hub repository id or a local path, passed with the engine type that names the registered architecture — SHALL select the source the loader reads: a local path bypasses the hub, and with no input the architecture's declared hub source resolves from the shared model home.
 
-#### Scenario: The model input selects the source
+#### Scenario: A repository id and a local path both select a typed source
 - **WHEN** the configuration carries a model input with the engine type, or carries none
 - **THEN** the input names the source — a hub repository id resolved as the declared source, or a local path read directly, the path the user's explicit choice as an unpinned revision is — and with no input the declared hub source resolves
 - Proved by: host test `the_model_input_selects_the_source` in `crates/colcheia-executor` against the fake fetcher (planned; not built)

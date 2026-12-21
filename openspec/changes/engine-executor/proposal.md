@@ -124,7 +124,7 @@ moves.
   invocations — the open transcription-endpoint change's two mentions are
   its own documents, re-based against this change after its archive, and
   archived changes name the variable as history and stand),
-  `checkpoint-resolution` (new capability, seven ADDED requirements, now —
+  `checkpoint-resolution` (new capability, eight ADDED requirements, now —
   its proofs are built by the first stage) and
   `audio-serving` (one ADDED startup requirement and one MODIFIED
   device-absence requirement, added by the stage gated on that capability's
