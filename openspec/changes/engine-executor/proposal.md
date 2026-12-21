@@ -10,10 +10,16 @@ zero-filled and drops it when the request ends. The framework's compile
 cache is on and global, so a cold-cache process pays every served shape's
 kernel compilation inside the first request that uses it.
 
+Where the checkpoint comes from has the same gap: the loaders take a
+directory, the server's configuration refuses startup when the environment
+names none, and no code path fetches a model — a machine without a
+hand-placed tree cannot start serving at all. Every architecture can share
+one home, so one fetched tree serves every consumer.
+
 A second serving task — a speech-synthesis engine ported to this stack —
 and a second serving surface are planned, and both need the same startup
-machinery: device selection, checkpoint loading, cache allocation and
-warm-up. That machinery is model-independent, so it belongs in a shared
+machinery: device selection, checkpoint resolution and loading, cache
+allocation and warm-up. That machinery is model-independent, so it belongs in a shared
 crate, not in a model crate or in one server's `main`. The structure
 follows the serving-engine startup pattern — an architecture registry,
 load before bind, warm before serve, key/value state allocated once from
@@ -26,7 +32,8 @@ a time.
 
 - A new shared crate `colcheia-executor` owns startup device selection
   (moved from the server without behavior change: probe order, typed
-  absence, never a CPU fallback), checkpoint loading behind an
+  absence, never a CPU fallback), checkpoint resolution from one shared
+  model home, loading behind an
   architecture registry, cache-slot ownership and warm-up. It names no
   model and depends on no model crate.
 - The server crate implements the executor's architecture trait over the
@@ -38,14 +45,50 @@ a time.
   functions stay exactly as they are in this change — a later, separate
   change refactors them — and once the transcription endpoint change has
   landed the served path calls the trait method on the executor-owned slot.
-- Server startup becomes: configuration, device, load, allocate one cache
+- The executor resolves every architecture's checkpoint from one shared
+  model home — the selected loader's cache layout, located by that
+  loader's own cache environment when set, else the server's model-home
+  setting, else the loader tooling's default: latest by default, pinning
+  the user's option — an unpinned source resolves the source's head
+  revision at startup with one request, and a pinned source — a full
+  commit sha or a tag in the user's configuration — loads from the home
+  without any request when the home holds it. Checkpoint loaders register
+  by name behind the executor's loader trait — given a source and the
+  home, make the declared files present and return the directory, parsing
+  no weights — and the configuration selects one, the first registered
+  serving by default, so a second loader is a registration, never a design
+  change; the hub-backed loader is the first registration. An absent
+  revision is fetched into the home first, atomically and under the home's
+  lock; an unresolved head whose home holds a snapshot serves it with one
+  metadata-only log line naming the revision — the choice the user made
+  by not pinning. Each architecture's source is typed registry data — the
+  remote reference and the files its loader reads, revision latest by
+  default — and a remote source that cannot serve answers a typed refusal
+  naming the source, the revision and the home, never a fallback to a
+  different revision or source. The configuration's model input — a remote
+  reference or a local path, passed with the engine type that names the
+  registered architecture, the shape the serving engine's precedent gives
+  it — selects the source: a local path is read directly, with no remote
+  contact. The checkpoint environment variable and its startup refusal go:
+  the shared model home is the only source of a remote-resolved
+  checkpoint, and no test skips for want of one. Resolution runs at
+  startup and on explicit test paths only — never on a request path — and
+  no gate touches a network: the resolution tests run against a fake
+  loader behind the executor's trait, and at most one integration test
+  drives the real hub-backed loader against a loopback endpoint and
+  asserts the trait's contract only.
+- Server startup becomes: configuration, checkpoint resolution, device,
+  load, allocate one cache
   slot, warm every served shape, `router(engine)`, bind — in that order,
   with the bind last. Each served shape is run once at startup and logs one
   structured line with its duration, metadata only. A configuration field
   skips the warm-up for host tests; the served-models list stays the
   hard-coded constant.
 - The `model-configuration` capability gains the cache-slot requirement
-  (this change's delta, added now). The `audio-serving` capability gains
+  (this change's delta, added now). The new `checkpoint-resolution`
+  capability carries the shared-home requirements (this change's delta,
+  added now; its proofs are built by the first stage). The `audio-serving`
+  capability gains
   the startup requirement and the amended device-absence requirement as a
   delta added by a gated stage, once `audio-serving` exists as a main spec
   (the transcription endpoint change archived); the intended requirement
@@ -73,19 +116,39 @@ moves.
   needs one.
 - No measurement figure in any document; numbers live in the results
   records.
+- No GGUF or ONNX loading designed here — and none precluded: the engine
+  type is an open `ArchitectureId`, the source is a typed enum with
+  `Remote { reference, revision }` and `Local { path }` variants, and
+  loaders register by name, so a GGUF source, an ONNX engine or a second
+  loader registers later without touching the inputs.
 
 ## Impact
 
-- Capabilities: `model-configuration` (two ADDED requirements, now) and
+- Capabilities: `model-configuration` (two ADDED requirements, now),
+  `whisper-checkpoint-loader` (the landed proofs and the one requirement
+  line naming the removed checkpoint variable; their MODIFIED blocks ride
+  the resolution build task's commit, which settles the rewritten
+  invocations — the open transcription-endpoint change's two mentions are
+  its own documents, re-based against this change after its archive, and
+  archived changes name the variable as history and stand),
+  `checkpoint-resolution` (new capability, ten ADDED requirements, now —
+  its proofs are built by the first stage) and
   `audio-serving` (one ADDED startup requirement and one MODIFIED
   device-absence requirement, added by the stage gated on that capability's
   main spec existing — today it stands only as the transcription endpoint
   change's delta).
-- Crates: new `colcheia-executor`; `colcheia-audio-server` (device module
-  becomes a re-export, startup wiring, configuration warm-up field);
+- Crates: new `colcheia-executor`, which owns the loader trait and its
+  registry and carries the hub-backed loader (`hf-hub`, pinned) as its
+  first registered implementation —
+  the change's only new runtime dependency;
+  `colcheia-audio-server` (device module
+  becomes a re-export, startup wiring, configuration warm-up field, a
+  model-home setting and the optional revision pin);
   `colcheia-whisper` (a decode trait whose cache-taking method serves the
   executor-owned slot, added beside the existing free entries, which stay
-  unchanged, and the loaders unchanged). `colcheia-voice-activity` is
+  unchanged, the published checkpoint-source constants, the executor as a
+  test-only dependency for the real-checkpoint tests' home resolve, and
+  the loaders unchanged). `colcheia-voice-activity` is
   untouched; its own loader stays its own.
 - Records and docs: the startup measurement joins the results records under
   `crates/colcheia-whisper/results/`; the READMEs gain the startup sequence

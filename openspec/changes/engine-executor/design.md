@@ -67,7 +67,14 @@ entries in the lock).
   `crates/colcheia-audio-server/src/models.rs`): one hard-coded constant
   feeds the `/v1/models` list and the transcription request's model
   validation; the checkpoint path is already read from the environment by
-  the server's `Config` (`WHISPER_CHECKPOINT`).
+  the server's `Config` (a checkpoint environment variable).
+- Checkpoint provenance today (VERIFIED,
+  `crates/colcheia-audio-server/src/config.rs` and the test helpers of both
+  crates): the loaders take a directory; the server's `Config` reads it
+  from that variable and refuses startup with `MissingCheckpoint` when it
+  is unset; the host tests that need the real checkpoint print a reason and
+  pass without asserting when it is unset. No code path fetches a
+  checkpoint.
 - A second model crate (VERIFIED,
   `crates/colcheia-voice-activity/src/loader/safetensors.rs`): the
   voice-activity model has its own loader and stays its own in this change;
@@ -78,6 +85,88 @@ entries in the lock).
   a blocking `transcribe` call, and `router(engine)` storing the engine in
   the router's state; request handlers call the engine inside
   `spawn_blocking`.
+- The hub's Rust client at its tag (VERIFIED, `hf-hub` 1.0.0, read from the
+  crate source at that release): the home resolution `HF_HUB_CACHE` →
+  `HUGGINGFACE_HUB_CACHE` → `<hf_home>/hub`, with `hf_home` = `HF_HOME` →
+  `$XDG_CACHE_HOME/huggingface` → `~/.cache/huggingface`, and an explicit
+  builder `cache_dir` setting winning over all of them (`src/constants.rs`,
+  `src/client.rs`); the hub cache layout — repository folders joining the
+  repo type and the repository id's segments with `--`
+  (`models--openai--whisper-large-v3-turbo`), content-addressed
+  `blobs/<etag>`,
+  `snapshots/<commit>/<file>` pointers, `refs/<name>`
+  (`src/cache/storage.rs`); a snapshot already on disk answered with no
+  network call when the revision is a full 40-hex commit sha, and a
+  cache-only mode that never issues a network request and answers a typed
+  local-miss error (`local_files_only`, `src/repository/download.rs`); an
+  existing cached blob is served without re-verification — a conditional
+  request whose etag matches finalizes the cached file unchanged (the 304
+  path, `src/repository/download.rs`), no download path re-checks bytes,
+  and the hash dependency serves only the upload path; downloads streamed
+  to `<blob>.incomplete` and renamed onto the blob on
+  both the HTTP and the xet transfer paths, the plain stream opened with
+  `File::create`, so an interrupted partial is replaced on the next fetch
+  (`src/repository/download.rs`, `src/xet.rs`); an on-disk lock at
+  `.locks/<repo>/<etag>.lock` with a ten-second acquisition timeout
+  answering a typed lock-timeout error (`src/cache/storage.rs`,
+  `src/constants.rs`); a retry schedule bounded at five attempts from a
+  100 ms doubling base, covering transient statuses and transport errors,
+  with a pre-jitter sleep budget bounded by the doubling cap
+  (`src/retry.rs`); no request timeout set anywhere in the client — an
+  HTTP wait is unbounded by default; a `blocking` feature whose
+  synchronous client runs
+  on a dedicated background runtime, safe to call from inside another
+  runtime, with xet transfers backed by their own thread pool
+  (`src/blocking.rs`); the endpoint override by builder setting or
+  `HF_ENDPOINT`, and the token from `HF_TOKEN` or its path variable,
+  resolved by the client and carried in request headers
+  (`src/constants.rs`, `src/client.rs`); typed errors distinguishing
+  repository, revision, entry and local-entry absence, lock timeout,
+  transport and I/O (`src/error.rs`).
+- The Whisper checkpoint repository (VERIFIED against the hub's API at
+  authoring): `openai/whisper-large-v3-turbo`, head at authoring time
+  `41f01f3fe87f28c78e2fbf8b568835947dd65ed9`, serves the three files the
+  loader reads — `config.json`, `generation_config.json` and
+  `model.safetensors`. The tokenizer the decode path uses is committed in
+  the model crate and is not part of the source.
+- The served model input's shape, from the serving engine's precedent: vLLM,
+  read at tag `v0.35.0`, documents its `model` argument as "Name or path of
+  the Hugging Face model to use" (`vllm/config/model.py`, `ModelConfig.model`)
+  and its `revision` argument as "The specific model version to use. It can be
+  a branch name, a tag name, or a commit id. If unspecified, will use the
+  default version" (same file); its configuration resolution takes a hub
+  repository id or a local directory — "Provide a valid Hugging Face
+  repository ID" or "Specify a local directory that contains a recognized
+  configuration file" (`vllm/transformers_utils/config.py`, `get_config`),
+  where an explicit path's validation is the recognized configuration file it
+  contains; and its engine kind resolves against a registry open to external
+  registration (`vllm/model_executor/models/registry.py`,
+  `ModelRegistry.register_model`: "Register an external model to be used in
+  vLLM"). VERIFIED (source named, read at tag v0.35.0). The precedent's
+  difference: the engine type here is passed in with the input rather than
+  read from the checkpoint's own configuration, and `ArchitectureId` stays
+  open so a GGUF source or an ONNX engine registers later without touching
+  the inputs.
+- The serving engine's loader registry, the precedent for the seam
+  (VERIFIED, vLLM read at tag `v0.35.0`):
+  `vllm/model_executor/model_loader/__init__.py` holds
+  `_LOAD_FORMAT_TO_MODEL_LOADER: dict[str, type[BaseModelLoader]]`,
+  `register_model_loader(load_format)` adds a loader class under its name,
+  and `get_model_loader(load_config)` selects the loader by
+  `LoadConfig.load_format`;
+  `vllm/model_executor/model_loader/base_loader.py` defines
+  `class BaseModelLoader(ABC)` with the abstract
+  `download_model(self, model_config: ModelConfig) -> None` — the loader
+  makes the model's files present, the model's own code consumes them; and
+  `default_loader.py`'s `_prepare_weights` resolves
+  `maybe_download_from_modelscope(model_name_or_path, revision) or
+  model_name_or_path`, then `is_local = os.path.isdir(model_name_or_path)`,
+  and downloads only `if not is_local` — a local directory is a first-class
+  source there too. The registry is the part that makes any downloader or
+  loader a registration rather than a design change. The precedent's
+  difference, as before: the engine type here is passed in with the input,
+  and the loader name is a configuration choice with a default — the first
+  registered loader.
 
 ## Decisions
 
@@ -93,9 +182,10 @@ entries in the lock).
 - **The trait surface.** The executor defines one small trait that a served
   architecture implements, with five responsibilities: name the
   architecture id the registry keys on; configure the device and load the
-  engine from a checkpoint source — the configure-before-first-tensor
-  order, the header cross-check and the count assertions stay the model
-  crate's loader code, which the implementation calls; allocate one decoder
+  engine from the checkpoint directory the startup's resolution hands it
+  — the configure-before-first-tensor order, the header cross-check and
+  the count assertions stay the model crate's loader code, which the
+  implementation calls; allocate one decoder
   cache slot from the loaded engine's checkpoint configuration; enumerate
   the served shapes that must be compiled before serving; and run one shape
   once for warm-up, reporting its wall duration. The engine and cache types
@@ -103,15 +193,166 @@ entries in the lock).
   or boxed handles — the implementer's choice within this contract). What
   is fixed: every responsibility above is a trait method, no model type
   appears in the executor's interface, and the server's engine seam is
-  wired to the loaded engine in the application crate.
-- **Startup order.** Configuration, device, load, allocate one cache slot,
-  warm every served shape, `router(engine)`, bind — the bind last. A
-  request cannot arrive before the engine exists and its shapes are
-  compiled, so no request pays a compilation; the dtype lock forces
-  configure-before-load, and the slot reads the configured dtype, so
-  allocation follows load. Fail-fast survives: a device absence, a refused
-  checkpoint or a failed warm-up exits the process non-zero before any
-  bind.
+  wired to the loaded engine in the application crate. The executor owns a
+  second small trait — the loader, the loader/downloader seam, the name
+  carrying no host — that the checkpoint resolution is written against,
+  with one contract: given a source and the model home, make the
+  architecture's declared files present there and return the directory, as
+  a typed result; no weights are parsed by it — the architecture's existing
+  loader consumes that directory, the `download_model` split the Facts
+  record. Resolving a source's head revision to a commit sha — the one
+  request an unpinned source pays — and landing declared files at a
+  revision are that contract's remote arm. Loaders register in a registry
+  under open names; the configuration selects the loader by name, the
+  first registered serving by default; the hub-backed loader (`hf-hub`, the
+  dependency decision) is the first registration, and registering another —
+  another host, a plain `https://` directory, a git remote, an object
+  store — is a registration, never a change to the executor, the trait or
+  the source type. The engine's crates depend on the trait and the
+  registry, never on a client.
+- **Startup order.** Configuration, checkpoint resolution, device, load,
+  allocate one cache slot, warm every served shape, `router(engine)`, bind
+  — the bind last. A request cannot arrive before the engine exists and its
+  shapes are compiled, so no request pays a compilation and no request path
+  ever resolves a checkpoint; the dtype lock forces configure-before-load,
+  and the slot reads the configured dtype, so allocation follows load;
+  resolution precedes configure because the load consumes the directory the
+  resolution hands it. Fail-fast survives: a device absence, an unresolvable
+  or refused checkpoint or a failed warm-up exits the process non-zero
+  before any bind.
+- **Checkpoint resolution from one shared model home.** The executor owns
+  the resolution machinery, model-independent per the repository's
+  code-layout rule: the home's precedence — the delta names it once, and
+  here it is decided as a pure function over an injectable environment
+  snapshot, so the order is tested without mutating the process
+  environment — the loader trait behind the crate's typed errors, with
+  loaders registered by name and the configuration selecting one, the
+  hub-backed loader first, an unregistered name — one no registered
+  loader carries — a typed startup refusal naming it, raised before any
+  fetch or load, the executor's own error, not a loader's, and one
+  resolve entry: startup settles the revision, consults the home, and
+  fetches only what is absent; the host-test paths take the same resolve,
+  and a cold home on the test host fetches once. The resolved home is
+  validated before any fetch or load: the check
+  resolves symlinks — through the nearest existing ancestor when the home
+  does not exist yet — and refuses, typed and naming the path, a resolved
+  location inside the repository's own tree or one that is world-writable.
+  The repository's own tree is known at build time — the
+  workspace the executor crate was compiled from, carried as a build-time
+  constant — so the wrapper or unit that points the cache at the checkout
+  is refused where the mistake happens. The validation is the control
+  because the client re-verifies nothing it finds cached, as the Facts
+  record: a tree planted under a hostile or mistaken home would otherwise
+  load. The executor bounds every fetch itself: a deadline around the
+  blocking resolve covering the connect and the total transfer wall, with
+  bounded retries, answered on expiry by the same typed refusal naming the
+  source, the revision and the home — the client's own bounds, which
+  the Facts record, stop a stuck lock and a transient failure but never an
+  endpoint that accepts and does not finish. The existing loaders keep
+  taking a directory; resolution hands them one. The configuration's model
+  input — a remote reference or a local path, passed with the engine type
+  that names the registered architecture — selects the source, the shape the
+  serving engine's precedent gives it (the vLLM fact): a local path is read
+  directly, with no remote contact, its validation its existence and readability
+  and the load its presence proof — the path is the user's explicit choice,
+  as an unpinned revision is. The source is typed `Remote { reference,
+  revision }` — `revision` latest or a pin, a commit sha or a tag name
+  exactly as given — or `Local { path }`; `reference` is interpreted by the
+  selected loader and nothing in the executor parses it. The shared model
+  home is the only source of a remote-resolved checkpoint: the checkpoint
+  environment constant and
+  its readers go — the `Config` checkpoint directory and `MissingCheckpoint`
+  are removed — the endpoint test resolves from the home, a cold home on
+  the test host fetching once, no test skips for want of a checkpoint, and
+  the whisper crate's README describes the two inputs — a remote reference
+  or a local path, with the engine type — and the home;
+  the server's model-home setting (`MODEL_HOME`, a `Config` field) is the
+  precedence's second tier. The endpoint override is configuration surface
+  only: the endpoint is read once at startup from the same environment
+  snapshot the home precedence reads, and nothing on a request path can
+  name an endpoint — the loaded engine carries no loader. Each
+  architecture's source — the remote reference and the files its loader
+  reads, revision latest by default — is published as typed constants by
+  the model crate, which names no client, and carried by the registration
+  into the registry entry.
+  The source is a typed enum — `Remote { reference, revision }` and
+  `Local { path }` — and
+  the engine type is an open `ArchitectureId`, not a closed enumeration: a
+  later source format (a GGUF file) or engine (an ONNX runtime) registers
+  without touching the inputs; neither is designed here.
+  Latest is the default: an unpinned source resolves the source's head
+  revision at startup with one request, the home holding that revision
+  loads without a fetch, and an absent one is fetched. The user's
+  configuration pins the revision when they choose: a full commit sha, or a
+  tag that resolves to the commit it names at fetch time; a pin the home
+  holds loads without any request, a pin it lacks is fetched, and a pin
+  that is neither a full commit sha nor a resolvable tag is a typed
+  startup refusal. An unpinned source trusts the source's current
+  head; pinning is the user's control. The home records the commit sha
+  each snapshot holds — the cache layout's `refs/<name>` beside its
+  snapshots — and keys the snapshots by that sha, so a moving head never
+  aliases an older snapshot; when the head request cannot complete, the
+  resolve serves the snapshot keyed by the last head revision the home
+  recorded and writes one metadata-only log line naming it, and a home
+  with no recorded snapshot answers the typed refusal. The resolution
+  tests run against a fake loader implementing the trait — the trait's
+  fake is a fake loader, never a fake host — and no resolution
+  test touches a network. At most one integration test drives the real
+  hub-backed loader against a loopback endpoint the test starts itself,
+  and it asserts the
+  trait's contract only. No test in any crate asserts a dependency's
+  feature set, version, dependency tree, cache layout, internal paths or
+  request headers — those facts stay the dependency decision's record,
+  read at the tag, never a test's subject: the suite proves the fetch byte-identical, the cache
+  hit (a second resolve on a pinned source makes zero requests; on an
+  unpinned one, the head request and no fetch), the interrupted download
+  (nothing under the served path; the next resolve replaces the partial),
+  concurrent fetches leaving one valid home, the offline refusal in both
+  arms — a refused connection and a body that never completes within the
+  deadline — the unresolved head with a snapshot present served with one
+  log line naming the revision, the unpinned head resolution and the pin's
+  request-free load, and the unknown-revision refusal naming the source, the
+  revision and the home, the corrupt-bytes load refusal, the unsafe-home
+  refusals — a planted tree under a world-writable, repository-internal or
+  symlinked home never loaded — the credential's absence from every error text
+  and log line, the
+  home tree laid by the hub's tooling served without a request, a second
+  registered loader serving a remote source, the first-registered default,
+  a second architecture sharing the one home, and no endpoint traffic after the
+  startup returns. The real-checkpoint host tests in both crates resolve
+  from the home through the same resolve — a cold home on the test host
+  fetches once — and no test skips for want of a checkpoint. A cold home
+  means the first start also pays the
+  checkpoint download; that wall is measured in the startup measurement's
+  run evidence beside the warm-start figures and is never written into a
+  document.
+- **The hub-backed loader's dependency.** The hub-backed loader rides the
+  hub's own Rust client, `hf-hub` — the first registered implementation of
+  the executor's loader trait, swappable by registration without a
+  resolution edit — pinned in the executor's manifest
+  and cited there —
+  `default-features = false` with the `blocking` and `rustls-tls` features:
+  the blocking client gives the synchronous startup its own background
+  runtime, safe inside the server's, and rustls keeps the build off any
+  system TLS library. The client is Apache-2.0 at the tag, as is its xet
+  transfer client, and its own default feature set is empty —
+  `default-features = false` only makes the minimized surface explicit,
+  `blocking` pulling tokio's runtime feature and `rustls-tls` pulling
+  reqwest's rustls. Its direct dependency set, exactly as read at the tag:
+  reqwest 0.13 with `json`, `stream`, `multipart` and `query` over its own
+  defaults; the xet transfer client 1.5.3, non-optional; serde and its
+  JSON form; sha2 0.11, which serves only the upload path; thiserror 2,
+  already resolved in the lockfile; tokio 1 with its I/O utilities and the
+  runtime feature the blocking client runs as a dedicated current-thread
+  background thread; tracing, hyper, url, percent-encoding, base64, bytes,
+  futures, globset, pathdiff, bon, tokio-retry and tokio-util. No response
+  decompression anywhere: no compression feature is enabled in the tree —
+  reqwest's defaults carry none and the xet stack enables none — so no
+  gzip, brotli or zstd dependency lands. The Facts section's citations are
+  the API read at that tag — a record, never a test's subject. The
+  dependency is the executor crate's alone —
+  the model crate gains the executor as a test-only dependency for its
+  home resolve, and its library surface stays network-free.
 - **Warm-up.** Each served shape runs once at startup — the encoder at each
   served window length, one decoder step, the front-end — and each logs one
   structured line carrying the shape and its duration, metadata only: never
@@ -184,8 +425,9 @@ entries in the lock).
 - **Two stages.** The first stage runs now and touches nothing the
   transcription endpoint change is editing: the executor crate with the
   device factory moved in, loading behind the executor with the Whisper
-  architecture registered, and one cache slot allocated at startup with the
-  decode trait's cache-taking method added beside the existing entries.
+  architecture registered, checkpoint resolution from the shared model
+  home, and one cache slot allocated at startup with the decode trait's
+  cache-taking method added beside the existing entries.
   The second stage is gated on that change's landing: the startup wiring
   and warm-up in the server's `main`, this change's `audio-serving` delta,
   the startup measurement record and the README updates. Two active
@@ -218,18 +460,19 @@ not exist yet; it is not a second source of truth beside the delta.
 
 The server SHALL load the engine and warm every served shape before the
 port binds and before any request is served, SHALL exit non-zero before
-the port binds when the checkpoint load is refused or a warm-up fails —
-never hanging and serving no request — SHALL log one structured line per
-warmed shape carrying its duration and no other payload, and SHALL offer a
-configuration field that skips the warm-up for host tests.
+the port binds when the checkpoint's resolution or load is refused or a
+warm-up fails — never hanging and serving no request — SHALL log one
+structured line per warmed shape carrying its duration and no other
+payload, and SHALL offer a configuration field that skips the warm-up for
+host tests.
 
 #### Scenario: No bind before the warm-up completes
 - **WHEN** the server starts with the warm-up enabled
-- **THEN** the listener binds only after the configuration, the device, the load, the slot allocation and every served shape's warm-up have completed, and no request can arrive before the warm-up is done
+- **THEN** the listener binds only after the configuration, the checkpoint resolution, the device, the load, the slot allocation and every served shape's warm-up have completed, and no request can arrive before the warm-up is done
 - Proved by: host test `bind_follows_warm_up` in `crates/colcheia-audio-server` (planned; not built)
 
 #### Scenario: A failed warm-up refuses to serve
-- **WHEN** a served shape's warm-up fails at startup, or the checkpoint load is refused
+- **WHEN** a served shape's warm-up fails at startup, or the checkpoint's resolution or load is refused
 - **THEN** the process exits non-zero before the port binds, never hangs, serves no request, and one metadata-only log line names the failure
 - Proved by: host test `failed_warm_up_refuses_to_serve` in `crates/colcheia-audio-server` (planned; not built)
 
@@ -292,6 +535,14 @@ work in the task:
   change decides. If the startup measurement shows the warm-up wall is
   unacceptable, this alternative is reconsidered on the numbers; the
   decision is not pre-made.
+- **A hand-rolled downloader against the hub's HTTP endpoints.** Loses on
+  everything the resolution needs and the client already carries: the hub
+  cache layout, so a tree fetched by hub tooling is a hit; content-addressed
+  blobs with conditional etag requests; the on-disk fetch lock; the atomic
+  incomplete-to-rename landing on both the HTTP and the xet paths; the xet
+  transfer protocol large files are served through; retries on transient
+  failures; and the typed hub errors. Re-implementing that surface is a
+  larger risk than the dependency's footprint.
 - **CUDA-graph-style capture and replay.** Banned on the device this
   repository measures on: capture runs have taken the host down.
 - **Memory profiling to size the cache.** The cache is sized by the
