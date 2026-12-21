@@ -19,7 +19,7 @@ casting at the output.
 #### Scenario: The 30-second waveform yields 3000 frames
 - **WHEN** `whisper-conform frontend` feeds the committed `(1, 480000)` waveform through `log_mel_f32`
 - **THEN** the output is `(1, 128, 3000)` f32 and is compared band by band against the fp64 reference
-- Proved by: `crates/colcheia-whisper/src/bin/conform.rs` (`frontend`) and `crates/colcheia-whisper/results/conformance.md`, "Frontend"
+- Proved by: `crates/colcheia-whisper-harness/src/bin/conform.rs` (`frontend`) and `crates/colcheia-whisper-harness/results/conformance.md`, "Frontend"
 
 ### Requirement: The STFT runs on burn-signal's native 400-point path
 The frontend SHALL compute the STFT with `burn::signal::stft` and
@@ -34,7 +34,7 @@ native path passed the frontend tolerance rule.
 - **THEN** the candidate's per-band P50 error is 7.1603e-8 against the fp64
   reference, the fp32 baseline's is 3.9539e-8, the ratio is 1.811 and the
   sub-test passes with no NaN or Inf
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Frontend"
+- Proved by: `crates/colcheia-whisper-harness/results/conformance.md`, "Frontend"
 
 ### Requirement: Power drops the last frame and projects through the mel filterbank
 The frontend SHALL form power as `re² + im²` from the STFT output's real and
@@ -49,7 +49,7 @@ and hop 160, a 480 000-sample input produces 3001 frames before the drop and
 - **THEN** the frontend output's frame axis is 3000, the STFT's 3001 less the
   dropped last frame
 - Proved by: the `(1, 128, 3000)` shape check in `whisper-conform frontend`
-  (`crates/colcheia-whisper/src/bin/conform.rs`); the frame arithmetic is the
+  (`crates/colcheia-whisper-harness/src/bin/conform.rs`); the frame arithmetic is the
   `frames = spectrum.dims()[1] - 1` line in `log_mel_f32`
   (`crates/colcheia-whisper/src/frontend.rs`)
 
@@ -69,7 +69,7 @@ about 1e-45.
   1.3887e-6 against the baseline's 3.9539e-8, 1.2334e-7, 3.2565e-7 and
   3.7797e-7, and the P50 ratio 1.811 passes the derived line (2.5×, and a P50
   under 1e-5)
-- Proved by: `crates/colcheia-whisper/results/conformance.md`, "Frontend"
+- Proved by: `crates/colcheia-whisper-harness/results/conformance.md`, "Frontend"
 
 ### Requirement: The window and filterbank are embedded constants
 
@@ -105,7 +105,7 @@ tracks the content maximum.
 #### Scenario: A six-second waveform yields the whole log-mel
 - **WHEN** a 96 000-sample waveform runs through the frontend with the committed preprocessor record (n_samples 480 000)
 - **THEN** the output is (1, 128, 3000) and its padding region is the constant silence floor the reference's extractor produces for that content, not zero
-- Proved by: a host test on a constructed short waveform and the frontend-short conformance sub-test on the window fixture (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run")
+- Proved by: a host test on a constructed short waveform and the frontend-short conformance sub-test on the window fixture (record: crates/colcheia-whisper-harness/results/conformance.md, "Timestamped decode conformance, second run")
 
 #### Scenario: The thirty-second path is unchanged
 - **WHEN** the committed 480 000-sample waveform runs through the padded frontend

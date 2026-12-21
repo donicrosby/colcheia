@@ -53,7 +53,7 @@ warm-up and five repetitions.
 
 #### Scenario: The recorded baseline versions
 - **WHEN** the recorded sessions ran
-- **THEN** the baseline was CTranslate2 4.8.2, faster-whisper 1.2.1, on the faster-whisper-large-v3-turbo snapshot with the models volume mounted read-only
+- **THEN** the baseline was CTranslate2 4.8.2, faster-whisper 1.2.1, torch 2.14.0+rocm10.1.0, HIP 7.16.26385, on the faster-whisper-large-v3-turbo snapshot with the models volume mounted read-only
 - Proved by: `crates/colcheia-whisper/results/rtf.md`, "Protocol"
 
 ### Requirement: The ratio is same-session and the baseline's batch 16 is not measured
@@ -473,8 +473,8 @@ Every decoder-line record SHALL state, per repetition, each arm's generated toke
 
 #### Scenario: Arms that end at different lengths
 - **WHEN** a decoder-line session's arms generate different token counts in a repetition
-- **THEN** the record's dated subsection states both arms' generated counts for that repetition from the raw's `generated` field and says the line compares two transcriptions of the same audio, not the same decode; in that session the candidate generated 444 in every repetition and the baseline 221 in its first repetition and 224 in each of the other four
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Decoder line with the fused LayerNorm", the paragraph stating each arm's generated tokens; the session's raw JSONL is not published
+- **THEN** the record's dated subsection states both arms' generated counts for that repetition from the raw's `generated` field and says the line compares two transcriptions of the same audio, not the same decode; in the session of 2026-12-08 the candidate generated 444 in every repetition and the baseline 221 in its first repetition and 224 in each of the other four
+- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Decoder line with the fused LayerNorm (2026-12-08)", the paragraph stating each arm's generated tokens; the session's raw JSONL is not published
 
 #### Scenario: Equal counts are still stated
 - **WHEN** a decoder-line session's arms generate equal token counts in every repetition
@@ -846,7 +846,7 @@ with the pre-tune's own record of where it stopped.
 #### Scenario: Both pre-tune outcomes are written
 - **WHEN** a fixture's pre-tune completes
 - **THEN** its autotune-on line is timed; and when a fixture's pre-tune does not complete, its autotune-on line is listed as not measured with the pre-tune's stop record
-- Proved by: the pre-tune record and the timing record (record: `crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice fixtures")
+- Proved by: the pre-tune record and the timing record (record: `crates/colcheia-whisper/results/rtf.md`, "Long-form breakdown on the voice fixtures (2026-12-13)")
 
 #### Scenario: The autotune-off build is the measured one
 - **WHEN** the long-form line is timed
