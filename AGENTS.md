@@ -84,6 +84,17 @@
   are captured once, in the run's or build's evidence, and never written
   into a document.
 
+## Tests
+
+- A test proves this repository's own behavior, never a dependency's internals: no test
+  asserts a dependency's feature set, version, dependency tree, cache layout, internal
+  paths or request headers. A dependency's facts are recorded, at the tag, in the document
+  that decided to depend on it — never in a test.
+- Code that depends on such a library depends on an abstraction this repository owns, so
+  the library can be swapped without rewriting the code or its tests. Every proof runs
+  against a fake of the abstraction; at most one integration test drives the real library,
+  and it asserts the abstraction's contract only.
+
 ## Benchmarks
 
 - Benchmarks run on the local Strix Halo inside a ROCm container, started through
