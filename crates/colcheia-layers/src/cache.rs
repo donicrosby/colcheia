@@ -50,7 +50,7 @@ impl KVCache {
         )
     }
 
-    pub(super) fn allocate(
+    pub fn allocate(
         batch: usize,
         layers: usize,
         heads: usize,
