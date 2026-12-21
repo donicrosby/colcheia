@@ -102,6 +102,7 @@ impl SourceDType {
         }
     }
 }
+
 /// One source tensor's header metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceTensor {
@@ -774,8 +775,9 @@ pub(crate) fn parameter_tensors(
     Ok(tensors)
 }
 
-fn destinations_for(spec: &SourceSpec, config: FramingConfig) -> Vec<Destination> {
-    let order = config.cell_row_order();
+/// The module parameter images one source tensor lands on.
+fn destinations_for(spec: &SourceSpec, framing: FramingConfig) -> Vec<Destination> {
+    let order = framing.cell_row_order();
     match spec.rule {
         SourceRule::Whole { target } => vec![Destination {
             path: target.to_owned(),
