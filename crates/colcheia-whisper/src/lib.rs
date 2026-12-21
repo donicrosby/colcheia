@@ -8,7 +8,6 @@
 pub mod config;
 pub mod decoder;
 mod encoder;
-mod error;
 mod loader;
 mod long_form;
 pub mod provenance;
@@ -23,7 +22,7 @@ pub use provenance::{
     PINNED_CONFIG_SHA256,
 };
 
-pub use error::DecodeError;
+pub use colcheia_executor::DecodeError;
 
 pub use decoder::{
     beam_decode, build_timestamped_segments, decode_transcript, greedy_decode,
