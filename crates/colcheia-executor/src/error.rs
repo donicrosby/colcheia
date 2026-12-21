@@ -67,7 +67,6 @@ pub enum RuntimeProbe {
 
 /// Why no accelerator device was found at startup.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
-#[allow(clippy::needless_pass_by_value)]
 #[error("{}", format_probed(.probed))]
 pub struct DeviceAbsence {
     pub(super) probed: Vec<RuntimeProbe>,
