@@ -147,6 +147,26 @@ entries in the lock).
   read from the checkpoint's own configuration, and `ArchitectureId` stays
   open so a GGUF source or an ONNX engine registers later without touching
   the inputs.
+- The serving engine's loader registry, the precedent for the seam
+  (VERIFIED, vLLM read at tag `v0.35.0`):
+  `vllm/model_executor/model_loader/__init__.py` holds
+  `_LOAD_FORMAT_TO_MODEL_LOADER: dict[str, type[BaseModelLoader]]`,
+  `register_model_loader(load_format)` adds a loader class under its name,
+  and `get_model_loader(load_config)` selects the loader by
+  `LoadConfig.load_format`;
+  `vllm/model_executor/model_loader/base_loader.py` defines
+  `class BaseModelLoader(ABC)` with the abstract
+  `download_model(self, model_config: ModelConfig) -> None` — the loader
+  makes the model's files present, the model's own code consumes them; and
+  `default_loader.py`'s `_prepare_weights` resolves
+  `maybe_download_from_modelscope(model_name_or_path, revision) or
+  model_name_or_path`, then `is_local = os.path.isdir(model_name_or_path)`,
+  and downloads only `if not is_local` — a local directory is a first-class
+  source there too. The registry is the part that makes any downloader or
+  loader a registration rather than a design change. The precedent's
+  difference, as before: the engine type here is passed in with the input,
+  and the loader name is a configuration choice with a default — the first
+  registered loader.
 
 ## Decisions
 
@@ -174,13 +194,22 @@ entries in the lock).
   is fixed: every responsibility above is a trait method, no model type
   appears in the executor's interface, and the server's engine seam is
   wired to the loaded engine in the application crate. The executor owns a
-  second small trait — the fetcher — that the checkpoint resolution is
-  written against: resolve a repository's head revision to a commit sha,
-  the one request an unpinned source pays, and land declared files at a
-  revision, from an endpoint, into a home, as a typed result. The hub
-  client (`hf-hub`, the dependency decision) is one implementation of the
-  fetcher trait; the engine's crates depend on the trait, never on the
-  client.
+  second small trait — the loader, the loader/downloader seam, the name
+  carrying no host — that the checkpoint resolution is written against,
+  with one contract: given a source and the model home, make the
+  architecture's declared files present there and return the directory, as
+  a typed result; no weights are parsed by it — the architecture's existing
+  loader consumes that directory, the `download_model` split the Facts
+  record. Resolving a source's head revision to a commit sha — the one
+  request an unpinned source pays — and landing declared files at a
+  revision are that contract's remote arm. Loaders register in a registry
+  under open names; the configuration selects the loader by name, the
+  first registered serving by default; the hub-backed loader (`hf-hub`, the
+  dependency decision) is the first registration, and registering another —
+  another host, a plain `https://` directory, a git remote, an object
+  store — is a registration, never a change to the executor, the trait or
+  the source type. The engine's crates depend on the trait and the
+  registry, never on a client.
 - **Startup order.** Configuration, checkpoint resolution, device, load,
   allocate one cache slot, warm every served shape, `router(engine)`, bind
   — the bind last. A request cannot arrive before the engine exists and its
@@ -196,8 +225,9 @@ entries in the lock).
   code-layout rule: the home's precedence — the delta names it once, and
   here it is decided as a pure function over an injectable environment
   snapshot, so the order is tested without mutating the process
-  environment — the fetcher trait behind the crate's typed errors, with
-  the hub client as its one implementation, and one
+  environment — the loader trait behind the crate's typed errors, with
+  loaders registered by name and the configuration selecting one, the
+  hub-backed loader first, and one
   resolve entry: startup settles the revision, consults the home, and
   fetches only what is absent; the host-test paths take the same resolve,
   and a cold home on the test host fetches once. The resolved home is
@@ -214,42 +244,48 @@ entries in the lock).
   load. The executor bounds every fetch itself: a deadline around the
   blocking resolve covering the connect and the total transfer wall, with
   bounded retries, answered on expiry by the same typed refusal naming the
-  repository, the revision and the home — the client's own bounds, which
+  source, the revision and the home — the client's own bounds, which
   the Facts record, stop a stuck lock and a transient failure but never an
   endpoint that accepts and does not finish. The existing loaders keep
   taking a directory; resolution hands them one. The configuration's model
-  input — a hub repository id or a local path, passed with the engine type
+  input — a remote reference or a local path, passed with the engine type
   that names the registered architecture — selects the source, the shape the
   serving engine's precedent gives it (the vLLM fact): a local path is read
-  directly, with no hub contact, its validation its existence and readability
+  directly, with no remote contact, its validation its existence and readability
   and the load its presence proof — the path is the user's explicit choice,
-  as an unpinned revision is. The shared model home is the only source of a
-  hub-resolved checkpoint: the checkpoint environment constant and
+  as an unpinned revision is. The source is typed `Remote { reference,
+  revision }` — `revision` latest or a pin, a commit sha or a tag name
+  exactly as given — or `Local { path }`; `reference` is interpreted by the
+  selected loader and nothing in the executor parses it. The shared model
+  home is the only source of a remote-resolved checkpoint: the checkpoint
+  environment constant and
   its readers go — the `Config` checkpoint directory and `MissingCheckpoint`
   are removed — the endpoint test resolves from the home, a cold home on
   the test host fetching once, no test skips for want of a checkpoint, and
-  the whisper crate's README describes the two inputs — a repository id or a
-  local path, with the engine type — and the home;
+  the whisper crate's README describes the two inputs — a remote reference
+  or a local path, with the engine type — and the home;
   the server's model-home setting (`MODEL_HOME`, a `Config` field) is the
   precedence's second tier. The endpoint override is configuration surface
   only: the endpoint is read once at startup from the same environment
   snapshot the home precedence reads, and nothing on a request path can
-  name an endpoint — the loaded engine carries no fetcher. Each
-  architecture's source — the hub repository id and the loader's files, no
-  revision — is published as typed constants by the model crate, which
-  names no client, and carried by the registration into the registry entry.
-  The source is a typed enum — a hub variant and a local-path variant — and
+  name an endpoint — the loaded engine carries no loader. Each
+  architecture's source — the remote reference and the files its loader
+  reads, revision latest by default — is published as typed constants by
+  the model crate, which names no client, and carried by the registration
+  into the registry entry.
+  The source is a typed enum — `Remote { reference, revision }` and
+  `Local { path }` — and
   the engine type is an open `ArchitectureId`, not a closed enumeration: a
   later source format (a GGUF file) or engine (an ONNX runtime) registers
   without touching the inputs; neither is designed here.
-  Latest is the default: an unpinned source resolves the repository's head
+  Latest is the default: an unpinned source resolves the source's head
   revision at startup with one request, the home holding that revision
   loads without a fetch, and an absent one is fetched. The user's
   configuration pins the revision when they choose: a full commit sha, or a
   tag that resolves to the commit it names at fetch time; a pin the home
   holds loads without any request, a pin it lacks is fetched, and a pin
   that is neither a full commit sha nor a resolvable tag is a typed
-  startup refusal. An unpinned source trusts the repository's current
+  startup refusal. An unpinned source trusts the source's current
   head; pinning is the user's control. The home records the commit sha
   each snapshot holds — the cache layout's `refs/<name>` beside its
   snapshots — and keys the snapshots by that sha, so a moving head never
@@ -257,9 +293,11 @@ entries in the lock).
   resolve serves the snapshot keyed by the last head revision the home
   recorded and writes one metadata-only log line naming it, and a home
   with no recorded snapshot answers the typed refusal. The resolution
-  tests run against a fake fetcher implementing the trait — no resolution
+  tests run against a fake loader implementing the trait — the trait's
+  fake is a fake loader, never a fake host — and no resolution
   test touches a network. At most one integration test drives the real
-  client against a loopback hub the test starts itself, and it asserts the
+  hub-backed loader against a loopback endpoint the test starts itself,
+  and it asserts the
   trait's contract only. No test in any crate asserts a dependency's
   feature set, version, dependency tree, cache layout, internal paths or
   request headers — those facts stay the dependency decision's record,
@@ -271,13 +309,14 @@ entries in the lock).
   arms — a refused connection and a body that never completes within the
   deadline — the unresolved head with a snapshot present served with one
   log line naming the revision, the unpinned head resolution and the pin's
-  request-free load, and the unknown-revision refusal naming the repository, the
+  request-free load, and the unknown-revision refusal naming the source, the
   revision and the home, the corrupt-bytes load refusal, the unsafe-home
   refusals — a planted tree under a world-writable, repository-internal or
-  symlinked home never loaded — the token's absence from every error text
+  symlinked home never loaded — the credential's absence from every error text
   and log line, the
-  home tree laid by hub tooling served without a request, a second
-  architecture sharing the one home, and no endpoint traffic after the
+  home tree laid by the hub's tooling served without a request, a second
+  registered loader serving a remote source, the first-registered default,
+  a second architecture sharing the one home, and no endpoint traffic after the
   startup returns. The real-checkpoint host tests in both crates resolve
   from the home through the same resolve — a cold home on the test host
   fetches once — and no test skips for want of a checkpoint. A cold home
@@ -285,9 +324,10 @@ entries in the lock).
   checkpoint download; that wall is measured in the startup measurement's
   run evidence beside the warm-start figures and is never written into a
   document.
-- **The hub client dependency.** The resolution rides the hub's own Rust
-  client, `hf-hub` — one implementation of the executor's fetcher trait,
-  swappable without a resolution edit — pinned in the executor's manifest
+- **The hub-backed loader's dependency.** The hub-backed loader rides the
+  hub's own Rust client, `hf-hub` — the first registered implementation of
+  the executor's loader trait, swappable by registration without a
+  resolution edit — pinned in the executor's manifest
   and cited there —
   `default-features = false` with the `blocking` and `rustls-tls` features:
   the blocking client gives the synchronous startup its own background
