@@ -54,9 +54,9 @@ a time.
   source is typed registry data — the hub repository id, the full revision
   commit sha, never a moving branch name, and the loader's files — and a
   hub that cannot serve answers a typed refusal naming the repository, the
-  revision and the home, never a fallback. `WHISPER_CHECKPOINT` stays as
-  the optional local-directory escape; its absence stops being a startup
-  refusal. Resolution runs at startup and on explicit test paths only —
+  revision and the home, never a fallback. The checkpoint environment
+  variable and its startup refusal go: the shared model home is the only
+  source of a checkpoint, and no test skips for want of one. Resolution runs at startup and on explicit test paths only —
   never on a request path — and no gate touches a network: the resolution
   tests run against a fake hub on a loopback endpoint.
 - Server startup becomes: configuration, checkpoint resolution, device,
@@ -111,8 +111,8 @@ moves.
 - Crates: new `colcheia-executor`, which carries the hub client (`hf-hub`,
   pinned) — the change's only new runtime dependency;
   `colcheia-audio-server` (device module
-  becomes a re-export, startup wiring, configuration warm-up field, the
-  checkpoint directory an optional escape and a model-home setting);
+  becomes a re-export, startup wiring, configuration warm-up field and a
+  model-home setting);
   `colcheia-whisper` (a decode trait whose cache-taking method serves the
   executor-owned slot, added beside the existing free entries, which stay
   unchanged, the published checkpoint-source constants, the executor as a

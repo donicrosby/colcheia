@@ -40,27 +40,21 @@ server's model-home setting; else the hub's default location.
 
 ### Requirement: The resolved home is validated before any fetch or load
 
-The home the precedence resolves — and a configured local checkpoint
-directory — SHALL be validated before any fetch or load: a path inside the
-repository's own tree, a world-writable path, or a symlink resolving to
-either is a typed startup refusal naming the path.
+The home the precedence resolves SHALL be validated before any fetch or
+load: a path inside the repository's own tree, a world-writable path, or a
+symlink resolving to either is a typed startup refusal naming the path.
 
 #### Scenario: A planted tree under an unsafe home is refused, never loaded
 - **WHEN** the precedence resolves a home that is world-writable, inside the repository's own tree, or a symlink into either, and that home holds a tree planted to look like the pinned revision
 - **THEN** the startup answers a typed refusal naming the home path before any fetch or load, the planted tree never reaches the loader, and the resolution issues no request
 - Proved by: host test `an_unsafe_home_is_refused_and_a_planted_tree_never_loads` in `crates/colcheia-executor` — the fake hub's request counter stays at zero and the loader is never entered (planned; not built)
 
-#### Scenario: The local-directory escape gets the same validation
-- **WHEN** the configuration names a local checkpoint directory that is world-writable, inside the repository's own tree, or a symlink into either
-- **THEN** the startup answers the same typed refusal naming the path, and the loader takes no directory the validation refused
-- Proved by: host test `the_local_directory_escape_gets_the_same_validation` in `crates/colcheia-executor` (planned; not built)
-
 ### Requirement: The engine resolves at load and the load is the proof of presence
 
 The engine's startup SHALL resolve the architecture's checkpoint before
-configure and load: a configured local directory wins and bypasses the
-hub; else the home is consulted for the pinned revision, an absent
-revision fetched first. A file's existence SHALL never prove
+configure and load: the shared model home is the only source — the home is
+consulted for the pinned revision, an absent revision fetched first. A
+file's existence SHALL never prove
 a usable checkpoint — the load is the proof — and a checkpoint present or
 fetched that fails the load is a typed startup refusal. Resolution SHALL
 run at startup and on explicit test paths only.
@@ -74,16 +68,6 @@ run at startup and on explicit test paths only.
 - **WHEN** the home holds the pinned revision
 - **THEN** the startup loads from the snapshot directory and the resolution makes no HTTP request
 - Proved by: host test `a_warm_home_loads_without_a_request` in `crates/colcheia-executor` — the fake hub's request counter stays at zero across the resolve (planned; not built)
-
-#### Scenario: The local directory escape bypasses the hub
-- **WHEN** the configuration names a local checkpoint directory
-- **THEN** the loader takes that directory and the hub endpoint is never contacted, even when it is unreachable
-- Proved by: host test `the_configured_directory_bypasses_the_hub` in `crates/colcheia-executor` (planned; not built)
-
-#### Scenario: An unset local directory resolves instead of refusing
-- **WHEN** the environment names no local checkpoint directory
-- **THEN** the configuration settles and the engine's startup resolves from the home — the absent variable is neither a startup refusal nor a skipped load, and the real-checkpoint host tests take their directory the same way: the escape when set, else a cache-only resolve from the home that never touches the network, with their pass-without-assertions reserved for the typed answer that the home cannot produce the checkpoint
-- Proved by: host test `an_unset_checkpoint_variable_resolves_from_the_home` in `crates/colcheia-audio-server`, and the rewritten checkpoint helpers of `crates/colcheia-whisper/tests` and `crates/colcheia-audio-server/tests` (planned; not built)
 
 #### Scenario: Fetched bytes that fail the load are a typed refusal
 - **WHEN** a checkpoint present in the home or freshly fetched fails the loader's header cross-check or its count assertions

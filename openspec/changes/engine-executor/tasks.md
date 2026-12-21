@@ -31,27 +31,27 @@ the entry gate fails, the task does not run.
       owns the configure, load, allocate order so no caller can violate
       the dtype lock; the engine binaries keep calling the model crate
       directly.
-  Gate: `cargo test -p colcheia-whisper` green on the host with the header and checkpoint-count assertions unchanged — the real-checkpoint tests' unset case stops being a skip and becomes a cache-only resolve from the shared model home in task 3, and no gate fetches; a host test in `crates/colcheia-audio-server` loads the committed fixture checkpoint through the registry and asserts the configure-before-load order; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`.
+  Gate: `cargo test -p colcheia-whisper` green on the host with the header and checkpoint-count assertions unchanged — the real-checkpoint tests' unset case stops being a skip and becomes a resolve from the shared model home in task 3; this task's gate fetches nothing; a host test in `crates/colcheia-audio-server` loads the committed fixture checkpoint through the registry and asserts the configure-before-load order; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`.
 
 - [ ] 3. Build checkpoint resolution into the executor: a `checkpoints`
       module owning the shared model home — the precedence the
       `checkpoint-resolution` delta names once, decided as a pure function
       over an injectable environment snapshot — the hub client of the
       design's dependency decision behind the crate's typed errors, and
-      the two entries the delta fixes: the fetching resolve the engine's
-      startup takes, and the cache-only resolve the host-test paths take,
-      which never issues a network call. The executor's engine startup
+      the resolve the delta fixes: startup settles the revision, consults
+      the home, and fetches only what is absent; the host-test paths take
+      the same resolve. The executor's engine startup
       becomes resolve → configure → load → allocate; the registry entry
-      gains the typed checkpoint source and refuses a revision that is not
-      a full 40-hex commit sha; the Whisper crate publishes its source
-      constants — the hub repository id, the full revision sha, the
-      loader's files — and gains the executor as a dev-dependency; the
-      real-checkpoint host tests in both crates take their directory from
-      `WHISPER_CHECKPOINT` when set and otherwise resolve cache-only from
-      the home, passing without assertions only on the typed not-in-home
-      answer; the server's `Config` makes the checkpoint directory an
-      optional escape, removes `MissingCheckpoint` and gains the
-      `MODEL_HOME` model-home setting. Every resolution test runs against
+      gains the typed checkpoint source; the Whisper crate publishes its
+      source constants and gains the executor as a dev-dependency; the
+      checkpoint environment constant and its readers go: the server's
+      `Config` removes the checkpoint directory and `MissingCheckpoint` and
+      gains the `MODEL_HOME` model-home setting, the endpoint test resolves
+      from the home — a cold home on the test host fetches once — and the
+      real-checkpoint host tests in both crates resolve from the home
+      through the same resolve, never skipping for want of a checkpoint;
+      the whisper crate's README describes the home rather than the
+      variable. Every resolution test runs against
       a fake hub on a loopback endpoint the client's builder names — never
       the real hub: the fetch byte-identical, the cache hit (a second
       resolve makes zero requests), the interrupted download (nothing
@@ -63,11 +63,8 @@ the entry gate fails, the task does not run.
       repository, the revision and the home, the corrupt-bytes load
       refusal, the unsafe-home refusals — a planted tree under a
       world-writable, repository-internal or symlinked home never loaded
-      (`an_unsafe_home_is_refused_and_a_planted_tree_never_loads`) and the
-      local-directory escape held to the same check
-      (`the_local_directory_escape_gets_the_same_validation`) — the token
-      absent from every error text and log line, and the escape directory
-      loading while the endpoint is unreachable. The delta's remaining
+      (`an_unsafe_home_is_refused_and_a_planted_tree_never_loads`) — and
+      the token absent from every error text and log line. The delta's remaining
       proofs ride the same suite: the home tree laid by hub tooling served
       without a request
       (`a_home_tree_laid_by_hub_tooling_is_served_without_a_request`), a

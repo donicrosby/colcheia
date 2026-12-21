@@ -67,14 +67,14 @@ entries in the lock).
   `crates/colcheia-audio-server/src/models.rs`): one hard-coded constant
   feeds the `/v1/models` list and the transcription request's model
   validation; the checkpoint path is already read from the environment by
-  the server's `Config` (`WHISPER_CHECKPOINT`).
+  the server's `Config` (a checkpoint environment variable).
 - Checkpoint provenance today (VERIFIED,
   `crates/colcheia-audio-server/src/config.rs` and the test helpers of both
   crates): the loaders take a directory; the server's `Config` reads it
-  from `WHISPER_CHECKPOINT` and refuses startup with `MissingCheckpoint`
-  when the variable is unset; the host tests that need the real checkpoint
-  print a reason and pass without asserting when it is unset. No code path
-  fetches a checkpoint.
+  from that variable and refuses startup with `MissingCheckpoint` when it
+  is unset; the host tests that need the real checkpoint print a reason and
+  pass without asserting when it is unset. No code path fetches a
+  checkpoint.
 - A second model crate (VERIFIED,
   `crates/colcheia-voice-activity/src/loader/safetensors.rs`): the
   voice-activity model has its own loader and stays its own in this change;
@@ -171,15 +171,15 @@ entries in the lock).
   code-layout rule: the home's precedence — the delta names it once, and
   here it is decided as a pure function over an injectable environment
   snapshot, so the order is tested without mutating the process
-  environment — the hub client behind the crate's typed errors, and two
-  entries: the fetching resolve the engine's startup takes, and the
-  cache-only resolve the host-test paths take, which never issues a network
-  call. The resolved home is validated before any fetch or load: the check
+  environment — the hub client behind the crate's typed errors, and one
+  resolve entry: startup settles the revision, consults the home, and
+  fetches only what is absent; the host-test paths take the same resolve,
+  and a cold home on the test host fetches once. The resolved home is
+  validated before any fetch or load: the check
   resolves symlinks — through the nearest existing ancestor when the home
   does not exist yet — and refuses, typed and naming the path, a resolved
-  location inside the repository's own tree or one that is world-writable;
-  a configured local checkpoint directory gets the same check before the
-  loader takes it. The repository's own tree is known at build time — the
+  location inside the repository's own tree or one that is world-writable.
+  The repository's own tree is known at build time — the
   workspace the executor crate was compiled from, carried as a build-time
   constant — so the wrapper or unit that points the cache at the checkout
   is refused where the mistake happens. The validation is the control
@@ -191,11 +191,13 @@ entries in the lock).
   repository, the revision and the home — the client's own bounds, which
   the Facts record, stop a stuck lock and a transient failure but never an
   endpoint that accepts and does not finish. The existing loaders keep
-  taking a directory; resolution hands them
-  one, and the escape stays: `WHISPER_CHECKPOINT` set means the loader
-  takes that directory with no hub interaction, so the `Config` field
-  becomes optional and its absence stops being a startup refusal; the
-  server's model-home setting (`MODEL_HOME`, a `Config` field) is the
+  taking a directory; resolution hands them one. The shared model home is
+  the only source of a checkpoint: the checkpoint environment constant and
+  its readers go — the `Config` checkpoint directory and `MissingCheckpoint`
+  are removed — the endpoint test resolves from the home, a cold home on
+  the test host fetching once, no test skips for want of a checkpoint, and
+  the whisper crate's README describes the home rather than the variable;
+  the server's model-home setting (`MODEL_HOME`, a `Config` field) is the
   precedence's second tier. The endpoint override is configuration surface
   only: the endpoint is read once at startup from the same environment
   snapshot the home precedence reads, and nothing on a request path can
@@ -214,14 +216,14 @@ entries in the lock).
   deadline — and the unknown-revision refusal naming the repository, the
   revision and the home, the corrupt-bytes load refusal, the unsafe-home
   refusals — a planted tree under a world-writable, repository-internal or
-  symlinked home never loaded, and the local-directory escape held to the
-  same check — the token's absence from every error text and log line, the
+  symlinked home never loaded — the token's absence from every error text
+  and log line, the
   home tree laid by hub tooling served without a request, a second
   architecture sharing the one home, and no endpoint traffic after the
-  startup returns. The real-checkpoint host tests in both crates
-  take their directory from the escape when set and otherwise resolve
-  cache-only from the home, passing without assertions only on the typed
-  not-in-home answer. A cold home means the first start also pays the
+  startup returns. The real-checkpoint host tests in both crates resolve
+  from the home through the same resolve — a cold home on the test host
+  fetches once — and no test skips for want of a checkpoint. A cold home
+  means the first start also pays the
   checkpoint download; that wall is measured in the startup measurement's
   run evidence beside the warm-start figures and is never written into a
   document.
@@ -247,7 +249,7 @@ entries in the lock).
   gzip, brotli or zstd dependency lands. The Facts section's citations are
   the API read at that tag. The dependency is the executor crate's alone —
   the model crate gains the executor as a test-only dependency for its
-  cache-only home resolve, and its library surface stays network-free.
+  home resolve, and its library surface stays network-free.
 - **Warm-up.** Each served shape runs once at startup — the encoder at each
   served window length, one decoder step, the front-end — and each logs one
   structured line carrying the shape and its duration, metadata only: never
