@@ -5,10 +5,10 @@ use burn::tensor::activation::gelu;
 use burn::tensor::{Device, Tensor};
 
 use crate::config::WhisperModelConfig;
-use crate::layernorm_direct;
+use colcheia_layers::layernorm_direct;
 
 use super::attention::MultiHeadAttention;
-use super::cache::{CacheError, KVCache};
+use colcheia_layers::cache::{CacheError, KVCache};
 
 /// One Whisper decoder block in the checkpoint's field order.
 #[derive(burn::module::Module, Debug)]
