@@ -136,11 +136,10 @@ fn checkpoint_record() -> Result<WhisperCheckpointConfig, String> {
     WhisperCheckpointConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
-/// Resolve the golden root from its environment override or the default directory.
 fn golden_root() -> PathBuf {
     env::var_os("CONFORM_GOLDEN_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("golden"))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("golden"))
 }
 
 /// Select fixture provenance first, then root provenance, preserving the fixture path on absence.
@@ -3745,7 +3744,7 @@ fn checkpoint_file() -> Result<PathBuf, String> {
 fn golden_dir() -> PathBuf {
     env::var_os("CONFORM_GOLDEN_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("golden"))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("golden"))
 }
 
 fn run_id() -> String {
