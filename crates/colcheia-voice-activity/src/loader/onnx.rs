@@ -288,12 +288,10 @@ fn scan_tensor<R: Read + Seek>(
             (1, 2) => {
                 let length = tensor.read_varint()?;
                 let mut packed = tensor.enter(length)?;
-                while let Some((field, wire)) = packed.field()? {
-                    if field != 1 || wire != 0 {
-                        return Err(LoadParseError::Malformed(ParseFailure::TensorInfo));
-                    }
+                while packed.remaining > 0 {
                     dims.push(usize_from(packed.read_varint()?)?);
                 }
+                packed.finish()?;
             }
             (2, 0) => {
                 let code = tensor.read_varint()?;

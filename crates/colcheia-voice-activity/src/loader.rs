@@ -100,6 +100,25 @@ impl Header {
     }
 }
 
+/// Load a network from a weights file.
+///
+/// The file's header is read first and its keys proved against the network's
+/// parameters; only then are payloads read and applied.
+///
+/// # Errors
+///
+/// Returns [`LoadError::Io`] when the file cannot be read;
+/// [`LoadError::Header`] with its `failure` when the header is malformed; a
+/// key-proof variant ([`LoadError::MissingSourceTensor`],
+/// [`LoadError::UnknownSourceTensor`], [`LoadError::DuplicateSourceTensor`],
+/// [`LoadError::SourceDType`], [`LoadError::SourceShape`],
+/// [`LoadError::DuplicateParameter`], [`LoadError::UnfilledSourceTensor`],
+/// [`LoadError::MissingParameter`], [`LoadError::ParameterShape`],
+/// [`LoadError::ParameterDType`]) when the header does not prove the key
+/// equality; [`LoadError::Payload`], [`LoadError::MalformedPayload`] with its
+/// `failure`, or [`LoadError::PackedFloatWidth`] with its `bytes` when a
+/// payload cannot be read or parsed; and [`LoadError::Apply`] when the
+/// framework refuses the tensor application.
 pub fn load_network(
     path: impl AsRef<Path>,
     device: &Device,
