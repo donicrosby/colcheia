@@ -40,7 +40,7 @@ FMIN = 0.0
 FMAX = SAMPLE_RATE / 2  # 8000
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_OUT = os.path.join(REPO_ROOT, "crates", "colcheia-whisper", "frontend")
+DEFAULT_OUT = os.path.join(REPO_ROOT, "frontend")
 
 HANN_WINDOW_NAME = "hann_window_400.npy"
 MEL_FILTERBANK_NAME = "mel_filterbank_128x201.npy"
@@ -113,7 +113,7 @@ def main() -> None:
     parser.add_argument(
         "--out",
         default=DEFAULT_OUT,
-        help="output directory (default: crates/colcheia-whisper/frontend/)",
+        help="output directory (default: crates/colcheia-audio-frontend/frontend/)",
     )
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)
