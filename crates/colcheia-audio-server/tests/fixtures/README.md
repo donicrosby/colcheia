@@ -11,8 +11,8 @@ keeps the output quiet.
 
 | file | produced by | what it proves |
 |---|---|---|
-| `passage.wav` | byte copy of `crates/colcheia-whisper/golden/voice/kokoro-pride-and-prejudice/speech.wav` | the lossless twin: 24 kHz mono PCM, 21.542 s; decodes to its own samples exactly |
-| `librispeech.flac` | byte copy of `crates/colcheia-whisper/golden/voice/librispeech-scarlet-letter/1221-135767-0000.flac` | the FLAC container: 16 kHz mono, 24.85 s; decodes to its own samples exactly |
+| `passage.wav` | byte copy of `crates/colcheia-whisper-harness/golden/voice/kokoro-pride-and-prejudice/speech.wav` | the lossless twin: 24 kHz mono PCM, 21.542 s; decodes to its own samples exactly |
+| `librispeech.flac` | byte copy of `crates/colcheia-whisper-harness/golden/voice/librispeech-scarlet-letter/1221-135767-0000.flac` | the FLAC container: 16 kHz mono, 24.85 s; decodes to its own samples exactly |
 | `passage.mp3` | `ffmpeg -y -loglevel error -i passage.wav -c:a libmp3lame -b:a 64k passage.mp3` | the MP3 container (MPEG audio layer III) |
 | `passage.mpga` | `ffmpeg -y -loglevel error -i passage.wav -c:a libmp3lame -b:a 64k -f mp3 passage.mpga` | a bare MPEG-audio stream (the upload API's `mpga`) — the MP3 demuxer without an ID3 header |
 | `passage.mpeg` | `ffmpeg -y -loglevel error -i passage.wav -c:a libmp3lame -b:a 64k -f mp3 passage.mpeg` | the MPEG audio elementary stream the upload API names `mpeg`: the same bytes as `passage.mp3` under its other name. An MPEG program stream wrapping MP3 is a different container, one the pinned decoder refuses; the API does not name it |

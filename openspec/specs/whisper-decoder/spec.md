@@ -23,7 +23,7 @@ run `config.decoder_layers` blocks and apply the final LayerNorm.
 #### Scenario: Teacher-forced forward on the committed fixture
 - **WHEN** the decoder runs over the committed 14-token input with the encoder output of the golden mel and no cache
 - **THEN** the final hidden state projects to logits that meet the conformance rule against the torch reference
-- Proved by: `whisper-conform decoder-golden` (record: `crates/colcheia-whisper/results/conformance.md`, "Teacher-forced logits golden")
+- Proved by: `whisper-conform decoder-golden` (record: `crates/colcheia-whisper-harness/results/conformance.md`, "Teacher-forced logits golden")
 
 #### Scenario: Learned position table indexed at the cache offset
 - **WHEN** an incremental forward runs with a cache that already holds `len` committed positions
@@ -56,7 +56,7 @@ linear) and add a third time. Blocks MUST NOT apply dropout.
 #### Scenario: Block outputs track the reference layer by layer
 - **WHEN** the layer observer captures the embedding output and each block output on the teacher-forced fixture
 - **THEN** each observer's median per-row relative error sits at ratio 1.0000 (embedding) and between 1.076 and 1.113 (blocks 0 to 3) against the torch F16 baseline
-- Proved by: `whisper-conform decoder-golden --layers <dir>` (record: `results/conformance.md`, decoder per-layer table)
+- Proved by: `whisper-conform decoder-golden --layers <dir>` (record: `crates/colcheia-whisper-harness/results/conformance.md`, decoder per-layer table)
 
 ### Requirement: Attention scales the query before the head split and disables the routine's own scale
 
@@ -173,7 +173,7 @@ once on write.
 #### Scenario: F16 path meets the conformance rule
 - **WHEN** the teacher-forced logits golden runs on the F16 decoder
 - **THEN** the median per-row relative error is 6.21e-4 against the torch F16 baseline's 4.71e-4 on the same fp32 reference (ratio 1.32), with no NaN and no Inf
-- Proved by: `whisper-conform decoder-golden` (record: `results/conformance.md`)
+- Proved by: `whisper-conform decoder-golden` (record: `crates/colcheia-whisper-harness/results/conformance.md`)
 
 #### Scenario: No explicit F32 cast in the block
 - **WHEN** the block source is read
@@ -216,7 +216,7 @@ panic.
 #### Scenario: The cache controls hold under the routine
 - **WHEN** `whisper-conform decoder-cache-identity` runs on the direct-launch build
 - **THEN** poison invariance and the one-position first step stay bitwise
-- Proved by: `whisper-conform decoder-cache-identity` (record: `crates/colcheia-whisper/results/conformance.md`; planned re-run)
+- Proved by: `whisper-conform decoder-cache-identity` (record: `crates/colcheia-whisper-harness/results/conformance.md`; planned re-run)
 
 ### Requirement: The direct launch keeps the landed decoder numerics and widens no tolerance
 
@@ -229,7 +229,7 @@ SHALL NOT widen any tolerance, and a restatement SHALL ride a later change.
 #### Scenario: Transcript identity under the routine
 - **WHEN** `whisper-conform decoder-greedy` runs on the direct-launch build
 - **THEN** the 444 generated tokens equal the reference and the transcript's sha256 equals `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377`
-- Proved by: `whisper-conform decoder-greedy` (record: `crates/colcheia-whisper/results/conformance.md`; planned re-run)
+- Proved by: `whisper-conform decoder-greedy` (record: `crates/colcheia-whisper-harness/results/conformance.md`; planned re-run)
 
 #### Scenario: A failing bound is recorded, not widened
 - **WHEN** the batched-against-incremental bound fails under the routine
@@ -271,12 +271,12 @@ a later change.
 #### Scenario: Transcript identity under the kernel
 - **WHEN** `whisper-conform decoder-greedy` runs on the fused-kernel build
 - **THEN** the 444 generated tokens equal the reference and the transcript's sha256 equals `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377`
-- Proved by: `whisper-conform decoder-greedy` (record: `crates/colcheia-whisper/results/conformance.md`; planned re-run)
+- Proved by: `whisper-conform decoder-greedy` (record: `crates/colcheia-whisper-harness/results/conformance.md`; planned re-run)
 
 #### Scenario: The logits rules hold at every percentile
 - **WHEN** `whisper-conform decoder-golden` and `decoder-golden-incremental` run on the fused-kernel build
 - **THEN** the candidate's per-row relative error is at most twice the torch F16 baseline's at every percentile, with no NaN and no Inf
-- Proved by: those sub-tests (record: `results/conformance.md`; planned re-run)
+- Proved by: those sub-tests (record: `crates/colcheia-whisper-harness/results/conformance.md`; planned re-run)
 
 #### Scenario: A failing bound is recorded, not widened
 - **WHEN** a landed bound fails under the kernel

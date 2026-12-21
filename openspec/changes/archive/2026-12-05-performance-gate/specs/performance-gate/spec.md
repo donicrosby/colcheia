@@ -1,7 +1,7 @@
 # performance-gate Specification
 
 ## Purpose
-Defines the performance gate that decides whether the speech engine is built on the CubeCL HIP kernels: the GEMM shapes, sides and arithmetic it compares, what a closed gate stops, the measurement protocol every performance comparison follows (one timing method, fixed warm-up and repetition counts, records that name their conditions and co-tenant state, a baseline-relative numerics rule, raw records before any verdict), the kernel comparisons that run without a threshold, and the encoder line whose real-time factor decides whether the backend is worth building further. The measurements, their conditions and what each of them decided are recorded in the design of the change that added this capability and in the records under `crates/colcheia-whisper/results/`.
+Defines the performance gate that decides whether the speech engine is built on the CubeCL HIP kernels: the GEMM shapes, sides and arithmetic it compares, what a closed gate stops, the measurement protocol every performance comparison follows (one timing method, fixed warm-up and repetition counts, records that name their conditions and co-tenant state, a baseline-relative numerics rule, raw records before any verdict), the kernel comparisons that run without a threshold, and the encoder line whose real-time factor decides whether the backend is worth building further. The measurements, their conditions and what each of them decided are recorded in the design of the change that added this capability and in the records under `crates/colcheia-whisper-harness/results/`.
 
 ## ADDED Requirements
 
