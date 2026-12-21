@@ -156,6 +156,11 @@ source type: it is a registration.
 - **THEN** the first registered loader serves the remote source
 - Proved by: host test `the_first_registered_loader_is_the_default` in `crates/colcheia-executor` (planned; not built)
 
+#### Scenario: A configuration naming an unregistered loader is a typed refusal
+- **WHEN** the configuration names a loader that no registration carries
+- **THEN** startup refuses with the typed refusal naming the unknown name, before any fetch or load, with one metadata-only log line carrying the name and nothing else
+- Proved by: host test `a_configuration_naming_an_unregistered_loader_refuses_before_any_fetch` in `crates/colcheia-executor` (planned; not built)
+
 ### Requirement: The hub-backed loader is the first registered loader
 
 The first registered loader SHALL be the hub-backed loader: it reads

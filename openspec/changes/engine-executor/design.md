@@ -227,7 +227,9 @@ entries in the lock).
   snapshot, so the order is tested without mutating the process
   environment — the loader trait behind the crate's typed errors, with
   loaders registered by name and the configuration selecting one, the
-  hub-backed loader first, and one
+  hub-backed loader first, an unregistered name — one no registered
+  loader carries — a typed startup refusal naming it, raised before any
+  fetch or load, the executor's own error, not a loader's, and one
   resolve entry: startup settles the revision, consults the home, and
   fetches only what is absent; the host-test paths take the same resolve,
   and a cold home on the test host fetches once. The resolved home is
