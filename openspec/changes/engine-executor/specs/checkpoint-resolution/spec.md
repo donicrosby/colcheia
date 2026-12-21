@@ -54,15 +54,8 @@ symlink resolving to either is a typed startup refusal naming the path.
 ### Requirement: The engine resolves at load and the load is the proof of presence
 
 The engine's startup SHALL resolve the architecture's checkpoint before
-configure and load, at the revision resolution settles on, fetching an
-absent revision first. The configuration's model input — a hub repository
-id or a local path, passed with the engine type that names the registered
-architecture — SHALL select the source: a local path wins and bypasses the
-hub, the loader reads the declared files from it, and its validation is its
-existence and readability — the path is the user's explicit choice, as an
-unpinned revision is; with no model input, the architecture's declared hub
-source resolves from the shared model home, the only source of a
-hub-resolved checkpoint. The
+configure and load from the shared model home or a local-path input at the
+revision resolution settles on, fetching an absent revision first. The
 load, never a file's existence, is the proof of a usable checkpoint: a
 present or fetched checkpoint that fails the load is a typed startup
 refusal. Resolution is written against the executor's fetcher trait, never
@@ -100,14 +93,20 @@ startup has returned the hub endpoint sees no traffic.
 - **THEN** the hub endpoint sees no further traffic and the served path holds no resolution call — the loaded engine carries the resolved directory and no fetcher
 - Proved by: host test `no_endpoint_traffic_after_start_returns` in `crates/colcheia-executor` (the fake fetcher's call counter is unchanged after the startup returns) and the executor's loaded-engine surface, which names no fetcher (planned; not built)
 
+### Requirement: The model input selects the source
+
+The configuration's model input — a hub repository id or a local path, passed with the engine type that names the registered architecture — SHALL select the source the loader reads: a local path bypasses the hub, and with no input the architecture's declared hub source resolves from the shared model home.
+
+#### Scenario: The model input selects the source
+- **WHEN** the configuration carries a model input with the engine type, or carries none
+- **THEN** the input names the source — a hub repository id resolved as the declared source, or a local path read directly, the path the user's explicit choice as an unpinned revision is — and with no input the declared hub source resolves
+- Proved by: host test `the_model_input_selects_the_source` in `crates/colcheia-executor` against the fake fetcher (planned; not built)
+
 ### Requirement: Architectures declare typed checkpoint sources; latest by default, pinning is the user's option
 
 Every registered architecture SHALL declare its checkpoint source as typed
 constants in its registry entry: the hub repository id and the files the
-loader reads — no revision, never a string parsed at runtime. The source
-is a typed enum — a hub variant and a local-path variant — and the engine
-type is an open `ArchitectureId`, so a later source format or engine
-registers without a change to the inputs. An unpinned
+loader reads — no revision, never a string parsed at runtime. An unpinned
 source — the default — SHALL resolve the repository's head revision with
 one request; the user's configuration MAY pin a full commit sha or a tag
 resolved at fetch time. The home SHALL key snapshots by the commit sha
@@ -122,6 +121,11 @@ each holds — a moving head never aliases an older one.
 - **WHEN** the user's configuration pins a revision — a full commit sha, or a tag that resolves to the commit it names at fetch time
 - **THEN** the pinned source carries the commit sha beside the registry entry's declared repository id and loader's files — the constants the model crate publishes, which names no client; the home holding the snapshot keyed by that sha loads without any request, a pin the home lacks is fetched, and a pin that is neither a full commit sha nor a resolvable tag is a typed startup refusal
 - Proved by: host test `the_registered_source_pins_a_commit_sha_and_the_loaders_files` in `crates/colcheia-audio-server` — the pinned source pins the commit sha beside the loader's declared files, the warm pin resolves with its request counter at zero, and a malformed pin answers the typed refusal (planned; not built)
+
+#### Scenario: A later source format or engine registers without touching the inputs
+- **WHEN** an architecture the registry does not yet carry registers — a source format or an engine kind added later
+- **THEN** the typed source enum — a hub variant and a local-path variant — and the open `ArchitectureId` take it with no change to the inputs
+- Proved by: host test `a_second_engine_registers_without_a_change_to_the_inputs` in `crates/colcheia-executor` (planned; not built)
 
 #### Scenario: An unresolved head with a snapshot present serves it
 - **WHEN** an unpinned source's head request cannot complete — the hub offline, the connection refused, the deadline expired — and the home holds a snapshot
