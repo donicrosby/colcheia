@@ -48,7 +48,7 @@ symlink resolving to either is a typed startup refusal naming the path.
 #### Scenario: A planted tree under an unsafe home is refused, never loaded
 - **WHEN** the precedence resolves a home that is world-writable, inside the repository's own tree, or a symlink into either, and that home holds a tree planted to look like a resolved revision
 - **THEN** the startup answers a typed refusal naming the home path before any fetch or load, the planted tree never reaches the loader, and the resolution issues no request
-- Proved by: host test `an_unsafe_home_is_refused_and_a_planted_tree_never_loads` in `crates/colcheia-executor` — the fake hub's request counter stays at zero and the loader is never entered (planned; not built)
+- Proved by: host test `an_unsafe_home_is_refused_and_a_planted_tree_never_loads` in `crates/colcheia-executor` — the fake fetcher's call counter stays at zero and the loader is never entered (planned; not built)
 
 ### Requirement: The engine resolves at load and the load is the proof of presence
 
@@ -60,17 +60,20 @@ fetched first. A
 file's existence SHALL never prove
 a usable checkpoint — the load is the proof — and a checkpoint present or
 fetched that fails the load is a typed startup refusal. Resolution SHALL
-run at startup and on explicit test paths only.
+be written against the executor's fetcher trait — the hub client is one
+implementation behind it — so the engine's crates depend on the trait,
+never on a client. Resolution SHALL run at startup and on explicit test
+paths only.
 
 #### Scenario: A cold home fetches at startup and then loads
 - **WHEN** the home lacks the revision resolution settled on and the hub serves it
 - **THEN** the engine's startup fetches the declared files into the home and loads from the landed snapshot directory, and the startup completes with the engine ready to serve
-- Proved by: host test `a_cold_home_fetches_then_loads` in `crates/colcheia-executor` — a fake hub on a loopback endpoint the client's builder names serves the committed fixture checkpoint; no test reaches an endpoint it did not start (planned; not built)
+- Proved by: host test `a_cold_home_fetches_then_loads` in `crates/colcheia-executor` — a fake fetcher behind the executor's trait lands the committed fixture checkpoint; no resolution test reaches a network endpoint at all (planned; not built)
 
 #### Scenario: A warm home loads without a request
 - **WHEN** the home holds the pinned revision
 - **THEN** the startup loads from the snapshot directory and the resolution makes no HTTP request
-- Proved by: host test `a_warm_home_loads_without_a_request` in `crates/colcheia-executor` — the fake hub's request counter stays at zero across the resolve (planned; not built)
+- Proved by: host test `a_warm_home_loads_without_a_request` in `crates/colcheia-executor` — the fake fetcher's call counter stays at zero across the resolve (planned; not built)
 
 #### Scenario: Fetched bytes that fail the load are a typed refusal
 - **WHEN** a checkpoint present in the home or freshly fetched fails the loader's header cross-check or its count assertions
@@ -79,14 +82,14 @@ run at startup and on explicit test paths only.
 
 ### Requirement: No resolution on a request path
 
-A served request SHALL pay no resolution and no hub call: the loaded
-engine carries the resolved directory and no hub client, and once the
+A served request SHALL pay no resolution and no fetch: the loaded
+engine carries the resolved directory and no fetcher, and once the
 startup has returned the hub endpoint sees no traffic.
 
 #### Scenario: No resolution on a request path
 - **WHEN** the engine's startup has returned and requests are served
-- **THEN** the hub endpoint sees no further traffic and the served path holds no resolution call — the loaded engine carries the resolved directory and no hub client
-- Proved by: host test `no_endpoint_traffic_after_start_returns` in `crates/colcheia-executor` (the fake hub's request counter is unchanged after the startup returns) and the executor's loaded-engine surface, which names no hub client (planned; not built)
+- **THEN** the hub endpoint sees no further traffic and the served path holds no resolution call — the loaded engine carries the resolved directory and no fetcher
+- Proved by: host test `no_endpoint_traffic_after_start_returns` in `crates/colcheia-executor` (the fake fetcher's call counter is unchanged after the startup returns) and the executor's loaded-engine surface, which names no fetcher (planned; not built)
 
 ### Requirement: Architectures declare typed checkpoint sources; latest by default, pinning is the user's option
 
@@ -120,7 +123,7 @@ that sha, so a moving head never aliases an older snapshot.
 - **THEN** resolution answers a typed missing-file refusal naming the repository, the revision and the file
 - **WHEN** the hub serves every declared file
 - **THEN** the landed snapshot directory holds exactly the declared files, byte-identical to what was served
-- Proved by: host test `resolution_fetches_exactly_the_declared_files` in `crates/colcheia-executor` (planned; not built)
+- Proved by: host test `resolution_fetches_exactly_the_declared_files` in `crates/colcheia-executor` — the fetch names exactly the declared files at the resolved revision through the fake fetcher — and the one integration test that drives the real client against a loopback hub it starts itself, `the_hub_client_fetcher_lands_the_declared_files`, which asserts the trait's contract on the bytes served and nothing else (planned; not built)
 
 ### Requirement: Fetches land atomically and survive interruption and concurrency
 
@@ -128,13 +131,14 @@ A fetch SHALL write outside the served path and SHALL land under its final
 content-addressed name only when complete; a half-fetched or interrupted
 download SHALL never load, and the next start SHALL replace or resume it.
 Two processes fetching the same revision into one home SHALL not corrupt
-it — the client's on-disk lock serializes the writers — and a lock wait
-that times out is a typed answer, never corruption.
+it — the fetcher's contract serializes the writers, the client's on-disk
+lock being one implementation's means — and a wait that times out is a
+typed answer, never corruption.
 
 #### Scenario: An interrupted download never serves
 - **WHEN** a transfer stops mid-body
 - **THEN** the served snapshot path holds no file, the partial artifact stays outside it, and the next resolve replaces the partial and completes the fetch byte-identically
-- Proved by: host test `an_interrupted_download_never_loads_and_is_replaced` in `crates/colcheia-executor` (the fake hub aborts the body mid-stream) (planned; not built)
+- Proved by: host test `an_interrupted_download_never_loads_and_is_replaced` in `crates/colcheia-executor` (the fake fetcher aborts the transfer mid-way) (planned; not built)
 
 #### Scenario: Concurrent fetches leave one valid home
 - **WHEN** two concurrent fetches of one absent revision run against one home
@@ -158,7 +162,7 @@ appear in a log line or an error text.
 #### Scenario: An unreachable hub is a typed refusal
 - **WHEN** the endpoint does not answer — or accepts the connection and the transfer does not finish within the executor's fetch deadline, which bounds the connect and the total transfer wall with bounded retries — and the home lacks the revision
 - **THEN** the startup answers a typed error naming the repository id, the revision and the home path — a deadline expiry is that same typed refusal, never an open wait; the refused start's exit belongs to the audio-serving requirement "The engine is loaded and warmed before serving starts", whose "A failed warm-up refuses to serve" scenario names the refused checkpoint
-- Proved by: host test `an_unreachable_hub_is_a_typed_refusal` in `crates/colcheia-executor` — both arms: a connection the fake hub refuses, and a body it accepts and never completes within the deadline (planned; not built)
+- Proved by: host test `an_unreachable_hub_is_a_typed_refusal` in `crates/colcheia-executor` — both arms: a connection the fake fetcher refuses, and a transfer it accepts and never completes within the deadline (planned; not built)
 
 #### Scenario: An unknown revision is refused, never rerouted
 - **WHEN** the hub answers that it does not know the revision resolution settled on — a pin the repository does not carry, or the commit a pinned tag names

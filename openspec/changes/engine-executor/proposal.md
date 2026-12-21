@@ -59,11 +59,14 @@ a time.
   by not pinning. Each architecture's source is typed registry data — the
   hub repository id and the loader's files, no revision — and a hub that
   cannot serve answers a typed refusal naming the repository, the revision
-  and the home, never a fallback to a different revision or repository. The checkpoint environment
-  variable and its startup refusal go: the shared model home is the only
-  source of a checkpoint, and no test skips for want of one. Resolution runs at startup and on explicit test paths only —
-  never on a request path — and no gate touches a network: the resolution
-  tests run against a fake hub on a loopback endpoint.
+  and the home, never a fallback to a different revision or repository.
+  The checkpoint environment variable and its startup refusal go: the shared model home is the only
+  source of a checkpoint, and no test skips for want of one.
+  Resolution runs at startup and on explicit test paths only — never on a
+  request path — and no gate touches a network: the resolution tests run
+  against a fake fetcher behind the executor's trait, and at most one
+  integration test drives the real client against a loopback hub and
+  asserts the trait's contract only.
 - Server startup becomes: configuration, checkpoint resolution, device,
   load, allocate one cache
   slot, warm every served shape, `router(engine)`, bind — in that order,
@@ -113,8 +116,9 @@ moves.
   device-absence requirement, added by the stage gated on that capability's
   main spec existing — today it stands only as the transcription endpoint
   change's delta).
-- Crates: new `colcheia-executor`, which carries the hub client (`hf-hub`,
-  pinned) — the change's only new runtime dependency;
+- Crates: new `colcheia-executor`, which owns the fetcher trait and
+  carries the hub client (`hf-hub`, pinned) as its one implementation —
+  the change's only new runtime dependency;
   `colcheia-audio-server` (device module
   becomes a re-export, startup wiring, configuration warm-up field, a
   model-home setting and the optional revision pin);

@@ -155,7 +155,14 @@ entries in the lock).
   or boxed handles — the implementer's choice within this contract). What
   is fixed: every responsibility above is a trait method, no model type
   appears in the executor's interface, and the server's engine seam is
-  wired to the loaded engine in the application crate.
+  wired to the loaded engine in the application crate. The executor owns a
+  second small trait — the fetcher — that the checkpoint resolution is
+  written against: resolve a repository's head revision to a commit sha,
+  the one request an unpinned source pays, and land declared files at a
+  revision, from an endpoint, into a home, as a typed result. The hub
+  client (`hf-hub`, the dependency decision) is one implementation of the
+  fetcher trait; the engine's crates depend on the trait, never on the
+  client.
 - **Startup order.** Configuration, checkpoint resolution, device, load,
   allocate one cache slot, warm every served shape, `router(engine)`, bind
   — the bind last. A request cannot arrive before the engine exists and its
@@ -171,7 +178,8 @@ entries in the lock).
   code-layout rule: the home's precedence — the delta names it once, and
   here it is decided as a pure function over an injectable environment
   snapshot, so the order is tested without mutating the process
-  environment — the hub client behind the crate's typed errors, and one
+  environment — the fetcher trait behind the crate's typed errors, with
+  the hub client as its one implementation, and one
   resolve entry: startup settles the revision, consults the home, and
   fetches only what is absent; the host-test paths take the same resolve,
   and a cold home on the test host fetches once. The resolved home is
@@ -201,7 +209,7 @@ entries in the lock).
   precedence's second tier. The endpoint override is configuration surface
   only: the endpoint is read once at startup from the same environment
   snapshot the home precedence reads, and nothing on a request path can
-  name an endpoint — the loaded engine carries no hub client. Each
+  name an endpoint — the loaded engine carries no fetcher. Each
   architecture's source — the hub repository id and the loader's files, no
   revision — is published as typed constants by the model crate, which
   names no client, and carried by the registration into the registry entry.
@@ -219,9 +227,14 @@ entries in the lock).
   aliases an older snapshot; when the head request cannot complete, the
   resolve serves the snapshot keyed by the last head revision the home
   recorded and writes one metadata-only log line naming it, and a home
-  with no recorded snapshot answers the typed refusal. Tests run against a fake hub on a loopback
-  endpoint the client's builder names — never the real hub, so no gate
-  touches a network: the suite proves the fetch byte-identical, the cache
+  with no recorded snapshot answers the typed refusal. The resolution
+  tests run against a fake fetcher implementing the trait — no resolution
+  test touches a network. At most one integration test drives the real
+  client against a loopback hub the test starts itself, and it asserts the
+  trait's contract only. No test in any crate asserts a dependency's
+  feature set, version, dependency tree, cache layout, internal paths or
+  request headers — those facts stay the dependency decision's record,
+  read at the tag, never a test's subject: the suite proves the fetch byte-identical, the cache
   hit (a second resolve on a pinned source makes zero requests; on an
   unpinned one, the head request and no fetch), the interrupted download
   (nothing under the served path; the next resolve replaces the partial),
@@ -244,7 +257,9 @@ entries in the lock).
   run evidence beside the warm-start figures and is never written into a
   document.
 - **The hub client dependency.** The resolution rides the hub's own Rust
-  client, `hf-hub`, pinned in the executor's manifest and cited there —
+  client, `hf-hub` — one implementation of the executor's fetcher trait,
+  swappable without a resolution edit — pinned in the executor's manifest
+  and cited there —
   `default-features = false` with the `blocking` and `rustls-tls` features:
   the blocking client gives the synchronous startup its own background
   runtime, safe inside the server's, and rustls keeps the build off any
@@ -263,7 +278,8 @@ entries in the lock).
   decompression anywhere: no compression feature is enabled in the tree —
   reqwest's defaults carry none and the xet stack enables none — so no
   gzip, brotli or zstd dependency lands. The Facts section's citations are
-  the API read at that tag. The dependency is the executor crate's alone —
+  the API read at that tag — a record, never a test's subject. The
+  dependency is the executor crate's alone —
   the model crate gains the executor as a test-only dependency for its
   home resolve, and its library surface stays network-free.
 - **Warm-up.** Each served shape runs once at startup — the encoder at each
