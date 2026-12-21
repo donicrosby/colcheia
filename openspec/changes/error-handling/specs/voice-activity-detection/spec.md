@@ -39,7 +39,7 @@ error instead of panicking. No signature in the crate SHALL carry
 - Proved by: host test `malformed_weights_are_typed_load_errors` in
   `crates/colcheia-voice-activity`, and
   `git grep ', *String>' -- crates/colcheia-voice-activity/src` printing
-  nothing (planned; not built)
+  nothing
 
 #### Scenario: A guarded arithmetic invariant stays debug-only
 
@@ -49,4 +49,3 @@ error instead of panicking. No signature in the crate SHALL carry
   reaches a release-mode panic
 - Proved by: host test `packed_float_width_is_a_typed_error` in
   `crates/colcheia-voice-activity` and the guard's doc comment
-  (planned; not built)

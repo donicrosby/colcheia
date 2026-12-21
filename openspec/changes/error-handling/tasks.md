@@ -53,7 +53,7 @@ edit rides this stage.
   `cargo test -p colcheia-voice-activity unsupported_lstm_flags_are_typed_errors`
   and `cargo test -p colcheia-voice-activity forget_gate_layout_is_a_typed_error`
   pass (today neither test exists).
-- [ ] The detector's loader plumbing is typed: every `, String>` result in
+- [x] The detector's loader plumbing is typed: every `, String>` result in
   the crate becomes a typed load error (new `LoadError` variants, or an
   internal parse error with a `From` conversion into `LoadError`); the
   packed-floats width keeps its explicit typed refusal and its residual

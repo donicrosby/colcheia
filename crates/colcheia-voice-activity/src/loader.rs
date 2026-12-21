@@ -435,6 +435,239 @@ mod tests {
         assert!(matches!(error, LoadError::Header { .. }), "got {error:?}");
     }
 
+    /// A temporary directory that removes itself when the test ends.
+    struct TemporaryDirectory {
+        path: std::path::PathBuf,
+    }
+
+    impl TemporaryDirectory {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "colcheia-voice-activity-{name}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("the temporary directory is created");
+            Self { path }
+        }
+
+        fn write(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+            let path = self.path.join(name);
+            std::fs::write(&path, bytes).expect("the weights fixture is written");
+            path
+        }
+    }
+
+    impl Drop for TemporaryDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn assert_path_free_refusal(error: &LoadError, temporary: &std::path::Path, violation: &str) {
+        let message = error.to_string();
+        let temporary = temporary.display().to_string();
+        assert!(
+            !message.contains(&temporary),
+            "the message names the temporary directory: {message}"
+        );
+        assert!(
+            message.contains(violation),
+            "the message does not name the {violation:?} violation: {message}"
+        );
+    }
+
+    fn safetensors_with_json_header(header: &str) -> Vec<u8> {
+        let mut file = Vec::new();
+        file.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        file.extend_from_slice(header.as_bytes());
+        file
+    }
+
+    #[test]
+    fn malformed_weights_are_typed_load_errors() {
+        let temporary = TemporaryDirectory::new("malformed-weights");
+        let device = Device::flex();
+
+        let missing = temporary.path.join("absent.safetensors");
+        let error = load_network(&missing, &device, &release_config())
+            .expect_err("an absent weights file is refused");
+        assert!(matches!(error, LoadError::Io { .. }), "got {error:?}");
+        assert_path_free_refusal(&error, &temporary.path, "could not be read");
+
+        let header = temporary.write(
+            "bad-header.safetensors",
+            &safetensors_with_json_header("not a tensor header"),
+        );
+        let error = load_network(&header, &device, &release_config())
+            .expect_err("a non-JSON safetensors header is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::Header {
+                    weights_file: WeightsFile::ReleaseSafetensors,
+                    failure: ParseFailure::Header,
+                }
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "header");
+
+        let tensor_info = temporary.write(
+            "bad-tensor-info.safetensors",
+            &safetensors_with_json_header(
+                r#"{"conv1.bias":{"dtype":"F32","shape":7,"data_offsets":[0,4]}}"#,
+            ),
+        );
+        let error = load_network(&tensor_info, &device, &release_config())
+            .expect_err("a safetensors entry of the wrong form is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::Header {
+                    failure: ParseFailure::TensorInfo,
+                    ..
+                }
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "tensor info");
+
+        let offset = temporary.write(
+            "bad-offset.safetensors",
+            &safetensors_with_json_header(
+                r#"{"conv1.bias":{"dtype":"F32","shape":[128],"data_offsets":[4,0]}}"#,
+            ),
+        );
+        let error = load_network(&offset, &device, &release_config())
+            .expect_err("a safetensors entry whose range runs backwards is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::Header {
+                    failure: ParseFailure::Offset,
+                    ..
+                }
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "offset");
+
+        let mut truncated = release_bytes();
+        truncated.truncate(truncated.len() - 7);
+        let payload = temporary.write("truncated-payload.safetensors", &truncated);
+        let error = load_network(&payload, &device, &release_config())
+            .expect_err("a truncated payload is refused after the key proof");
+        assert!(
+            matches!(
+                error,
+                LoadError::MalformedPayload {
+                    weights_file: WeightsFile::ReleaseSafetensors,
+                    failure: ParseFailure::Io(std::io::ErrorKind::UnexpectedEof),
+                }
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "payload could not be read");
+
+        let mut tensors = test_support::release_tensors();
+        tensors.retain(|tensor| tensor.name != "conv1.bias");
+        let bytes = test_support::safetensors_bytes(&tensors);
+        let partial = temporary.write("partial-keys.safetensors", &bytes);
+        let error = load_network(&partial, &device, &release_config())
+            .expect_err("a missing source key is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::MissingSourceTensor { ref name, .. } if name == "conv1.bias"
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "holds no tensor named");
+
+        let mut tensors = test_support::release_tensors();
+        tensors
+            .iter_mut()
+            .find(|tensor| tensor.name == "conv1.bias")
+            .expect("the fixture holds the first convolution bias")
+            .name = "conv1.bias_renamed".to_owned();
+        let bytes = test_support::safetensors_bytes(&tensors);
+        let renamed = temporary.write("renamed-keys.safetensors", &bytes);
+        let error = load_network(&renamed, &device, &release_config())
+            .expect_err("a renamed source key is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::UnknownSourceTensor { ref name, .. } if name == "conv1.bias_renamed"
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "does not know");
+
+        let mut tensors = test_support::release_tensors();
+        tensors
+            .iter_mut()
+            .find(|tensor| tensor.name == "conv1.bias")
+            .expect("the fixture holds the first convolution bias")
+            .shape = vec![127];
+        let bytes = test_support::safetensors_bytes(&tensors);
+        let dimension = temporary.write("bad-dimension.safetensors", &bytes);
+        let error = load_network(&dimension, &device, &release_config())
+            .expect_err("a dimension that does not fit the layout is refused");
+        assert!(
+            matches!(error, LoadError::SourceShape { ref name, .. } if name == "conv1.bias"),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "has shape");
+
+        let initializers = test_support::baseline_initializers();
+        let packed = test_support::onnx_bytes_with_packed_float_data(
+            &initializers,
+            "encoder.conv_layers.0.weight",
+            &[0x01, 0x02, 0x03],
+        );
+        let packed = temporary.write("packed-width.onnx", &packed);
+        let error = load_network(&packed, &device, &baseline_config())
+            .expect_err("a packed ONNX payload of three bytes is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::PackedFloatWidth {
+                    weights_file: WeightsFile::BaselineOnnx,
+                    bytes: 3,
+                }
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "multiple of four");
+    }
+
+    #[test]
+    fn packed_float_width_is_a_typed_error() {
+        let initializers = test_support::baseline_initializers();
+        let bytes = test_support::onnx_bytes_with_packed_float_data(
+            &initializers,
+            "encoder.conv_layers.0.weight",
+            &[0x01, 0x02, 0x03],
+        );
+        let error = load_network_from_bytes(&bytes, &Device::flex(), &baseline_config())
+            .expect_err("a packed float payload whose width is not a multiple of four is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::PackedFloatWidth {
+                    weights_file: WeightsFile::BaselineOnnx,
+                    bytes: 3,
+                }
+            ),
+            "got {error:?}"
+        );
+        assert!(
+            error.to_string().contains("not a multiple of four"),
+            "the message does not name the packed-width violation: {error}"
+        );
+    }
+
     #[derive(Default)]
     struct ParameterValues {
         path: Vec<String>,
