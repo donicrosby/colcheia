@@ -292,8 +292,6 @@ impl BeamSearch {
                 mapping.push(BeamMapping { parent, token });
             }
         }
-        // Keep the best normalized hypotheses in descending order, including
-        // duplicate token sequences.
         self.finished
             .sort_by(|a, b| b.normalized_score.total_cmp(&a.normalized_score));
         self.finished.truncate(self.num_beams);
