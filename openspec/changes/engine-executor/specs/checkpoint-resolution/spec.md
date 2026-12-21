@@ -4,7 +4,8 @@
 
 Where the engine's checkpoints come from: one model home every registered
 architecture resolves from, laid out so a single download serves every
-consumer, pinned typed sources per architecture, a fetch at load when the
+consumer, typed sources per architecture — the repository's head by
+default, the user's pin by choice — a fetch at load when the
 home is cold, and typed answers whenever the hub cannot serve — never a
 fallback, never a resolution on a request path.
 
@@ -45,22 +46,24 @@ load: a path inside the repository's own tree, a world-writable path, or a
 symlink resolving to either is a typed startup refusal naming the path.
 
 #### Scenario: A planted tree under an unsafe home is refused, never loaded
-- **WHEN** the precedence resolves a home that is world-writable, inside the repository's own tree, or a symlink into either, and that home holds a tree planted to look like the pinned revision
+- **WHEN** the precedence resolves a home that is world-writable, inside the repository's own tree, or a symlink into either, and that home holds a tree planted to look like a resolved revision
 - **THEN** the startup answers a typed refusal naming the home path before any fetch or load, the planted tree never reaches the loader, and the resolution issues no request
 - Proved by: host test `an_unsafe_home_is_refused_and_a_planted_tree_never_loads` in `crates/colcheia-executor` — the fake hub's request counter stays at zero and the loader is never entered (planned; not built)
 
 ### Requirement: The engine resolves at load and the load is the proof of presence
 
 The engine's startup SHALL resolve the architecture's checkpoint before
-configure and load: the shared model home is the only source — the home is
-consulted for the pinned revision, an absent revision fetched first. A
+configure and load: the shared model home is the only source — resolution
+settles the revision, the repository's head for an unpinned source or the
+user's pin — the home is consulted for that revision, an absent revision
+fetched first. A
 file's existence SHALL never prove
 a usable checkpoint — the load is the proof — and a checkpoint present or
 fetched that fails the load is a typed startup refusal. Resolution SHALL
 run at startup and on explicit test paths only.
 
 #### Scenario: A cold home fetches at startup and then loads
-- **WHEN** the home lacks the pinned revision and the hub serves it
+- **WHEN** the home lacks the revision resolution settled on and the hub serves it
 - **THEN** the engine's startup fetches the declared files into the home and loads from the landed snapshot directory, and the startup completes with the engine ready to serve
 - Proved by: host test `a_cold_home_fetches_then_loads` in `crates/colcheia-executor` — a fake hub on a loopback endpoint the client's builder names serves the committed fixture checkpoint; no test reaches an endpoint it did not start (planned; not built)
 
@@ -85,27 +88,35 @@ startup has returned the hub endpoint sees no traffic.
 - **THEN** the hub endpoint sees no further traffic and the served path holds no resolution call — the loaded engine carries the resolved directory and no hub client
 - Proved by: host test `no_endpoint_traffic_after_start_returns` in `crates/colcheia-executor` (the fake hub's request counter is unchanged after the startup returns) and the executor's loaded-engine surface, which names no hub client (planned; not built)
 
-### Requirement: Architectures declare pinned typed checkpoint sources
+### Requirement: Architectures declare typed checkpoint sources; latest by default, pinning is the user's option
 
 Every registered architecture SHALL declare its checkpoint source as typed
-constants in its registry entry: the hub repository id, the full revision
-commit sha — never a moving branch or tag name — and the exact files the
-loader reads. The source SHALL be data the registry holds, never a string
-parsed at runtime, and the registry SHALL refuse a revision that is not a
-full commit sha.
+constants in its registry entry: the hub repository id and the exact files
+the loader reads — no revision. The source SHALL be data the registry
+holds, never a string parsed at runtime. An unpinned source — the default
+— SHALL resolve the repository's head revision at startup with one
+request. The user's configuration MAY pin the revision: a full commit sha,
+or a tag that resolves to the commit it names at fetch time. The home
+SHALL record the commit sha each snapshot holds and key the snapshots by
+that sha, so a moving head never aliases an older snapshot.
 
-#### Scenario: The Whisper entry pins a commit sha and the loader's files
-- **WHEN** the Whisper architecture is registered
-- **THEN** its source names its hub repository id, a 40-hex-digit revision commit sha, and the files its loader reads — the configuration record, the generation record and the weights file — published as constants by the model crate, which names no client
-- Proved by: host test `the_registered_source_pins_a_commit_sha_and_the_loaders_files` in `crates/colcheia-audio-server` (planned; not built)
+#### Scenario: An unpinned source resolves the repository's head
+- **WHEN** a source carries no pin
+- **THEN** startup resolves the repository's head revision with one request: the home holding a snapshot keyed by that sha loads without a fetch, an absent one is fetched, and a head that moved since the last fetch lands under its new sha — never aliased to the older snapshot
+- Proved by: host test `an_unpinned_source_resolves_the_head` in `crates/colcheia-executor` — one request resolves the head, the second startup on an unmoved head fetches nothing, and a moved head never aliases the older snapshot (planned; not built)
 
-#### Scenario: A moving ref is refused at registration
-- **WHEN** a registry entry declares a branch name or any revision that is not a 40-hex-digit commit sha
-- **THEN** the registration answers a typed refusal
-- Proved by: host test `a_moving_ref_is_refused_at_registration` in `crates/colcheia-executor` (planned; not built)
+#### Scenario: A pinned source loads the revision the user's configuration names
+- **WHEN** the user's configuration pins a revision — a full commit sha, or a tag that resolves to the commit it names at fetch time
+- **THEN** the pinned source carries the commit sha beside the registry entry's declared repository id and loader's files — the constants the model crate publishes, which names no client; the home holding the snapshot keyed by that sha loads without any request, a pin the home lacks is fetched, and a pin that is neither a full commit sha nor a resolvable tag is a typed startup refusal
+- Proved by: host test `the_registered_source_pins_a_commit_sha_and_the_loaders_files` in `crates/colcheia-audio-server` — the pinned source pins the commit sha beside the loader's declared files, the warm pin resolves with its request counter at zero, and a malformed pin answers the typed refusal (planned; not built)
+
+#### Scenario: An unresolved head with a snapshot present serves it
+- **WHEN** an unpinned source's head request cannot complete — the hub offline, the connection refused, the deadline expired — and the home holds a snapshot
+- **THEN** startup loads the snapshot the home holds and writes exactly one metadata-only log line naming the revision it holds; the user who chose not to pin accepted serving the home's recorded snapshot
+- Proved by: host test `an_unreachable_head_with_a_snapshot_present_serves_it` in `crates/colcheia-executor` — the load succeeds, the single log line names the revision, and no other source is consulted (planned; not built)
 
 #### Scenario: Resolution fetches exactly the declared files
-- **WHEN** the hub serves the pinned revision but lacks one declared file
+- **WHEN** the hub serves the revision resolution settled on but lacks one declared file
 - **THEN** resolution answers a typed missing-file refusal naming the repository, the revision and the file
 - **WHEN** the hub serves every declared file
 - **THEN** the landed snapshot directory holds exactly the declared files, byte-identical to what was served
@@ -132,11 +143,15 @@ that times out is a typed answer, never corruption.
 
 ### Requirement: Hub failures answer as typed refusals
 
-A hub that cannot serve the pinned revision — unreachable, silent past the
-executor's fetch deadline, revision unknown, file missing, disk full, a
-lock wait timed out — SHALL answer a typed error naming the repository id,
-the revision and the home path. The engine SHALL never fall back to
-another revision, another runtime or an empty router. Credentials SHALL
+A hub that cannot serve the revision resolution settled on — unreachable,
+silent past the executor's fetch deadline, revision unknown, file missing,
+disk full, a lock wait timed out — SHALL answer a typed error naming the
+repository id, the revision and the home path. The engine SHALL never fall
+back to another revision, another runtime or an empty router; the unpinned
+source whose head request cannot complete while the home holds a snapshot
+serves it under the sources requirement — the revision the home recorded,
+named in its one metadata-only log line — the user's accepted choice, not
+a fallback. Credentials SHALL
 come only from the hub's standard environment variable and SHALL never
 appear in a log line or an error text.
 
@@ -146,7 +161,7 @@ appear in a log line or an error text.
 - Proved by: host test `an_unreachable_hub_is_a_typed_refusal` in `crates/colcheia-executor` — both arms: a connection the fake hub refuses, and a body it accepts and never completes within the deadline (planned; not built)
 
 #### Scenario: An unknown revision is refused, never rerouted
-- **WHEN** the hub answers that it does not know the pinned revision
+- **WHEN** the hub answers that it does not know the revision resolution settled on — a pin the repository does not carry, or the commit a pinned tag names
 - **THEN** the answer is the typed unknown-revision refusal — never a fetch of a branch head or any other revision
 - Proved by: host test `an_unknown_revision_is_refused_never_rerouted` in `crates/colcheia-executor` (planned; not built)
 

@@ -123,8 +123,8 @@ entries in the lock).
   (`src/constants.rs`, `src/client.rs`); typed errors distinguishing
   repository, revision, entry and local-entry absence, lock timeout,
   transport and I/O (`src/error.rs`).
-- The pinned Whisper checkpoint (VERIFIED against the hub's API at
-  authoring): repository `openai/whisper-large-v3-turbo`, revision
+- The Whisper checkpoint repository (VERIFIED against the hub's API at
+  authoring): `openai/whisper-large-v3-turbo`, head at authoring time
   `41f01f3fe87f28c78e2fbf8b568835947dd65ed9`, serves the three files the
   loader reads — `config.json`, `generation_config.json` and
   `model.safetensors`. The tokenizer the decode path uses is committed in
@@ -202,18 +202,34 @@ entries in the lock).
   only: the endpoint is read once at startup from the same environment
   snapshot the home precedence reads, and nothing on a request path can
   name an endpoint — the loaded engine carries no hub client. Each
-  architecture's source — the hub repository id, the full revision commit
-  sha and the loader's files — is published as
-  typed constants by the model crate, which names no client, and carried by
-  the registration into the registry entry; the registry refuses a revision
-  that is not a full commit sha. Tests run against a fake hub on a loopback
+  architecture's source — the hub repository id and the loader's files, no
+  revision — is published as typed constants by the model crate, which
+  names no client, and carried by the registration into the registry entry.
+  Latest is the default: an unpinned source resolves the repository's head
+  revision at startup with one request, the home holding that revision
+  loads without a fetch, and an absent one is fetched. The user's
+  configuration pins the revision when they choose: a full commit sha, or a
+  tag that resolves to the commit it names at fetch time; a pin the home
+  holds loads without any request, a pin it lacks is fetched, and a pin
+  that is neither a full commit sha nor a resolvable tag is a typed
+  startup refusal. An unpinned source trusts the repository's current
+  head; pinning is the user's control. The home records the commit sha
+  each snapshot holds — the cache layout's `refs/<name>` beside its
+  snapshots — and keys the snapshots by that sha, so a moving head never
+  aliases an older snapshot; when the head request cannot complete, the
+  resolve serves the snapshot keyed by the last head revision the home
+  recorded and writes one metadata-only log line naming it, and a home
+  with no recorded snapshot answers the typed refusal. Tests run against a fake hub on a loopback
   endpoint the client's builder names — never the real hub, so no gate
   touches a network: the suite proves the fetch byte-identical, the cache
-  hit (a second resolve makes zero requests), the interrupted download
+  hit (a second resolve on a pinned source makes zero requests; on an
+  unpinned one, the head request and no fetch), the interrupted download
   (nothing under the served path; the next resolve replaces the partial),
   concurrent fetches leaving one valid home, the offline refusal in both
   arms — a refused connection and a body that never completes within the
-  deadline — and the unknown-revision refusal naming the repository, the
+  deadline — the unresolved head with a snapshot present served with one
+  log line naming the revision, the unpinned head resolution and the pin's
+  request-free load, and the unknown-revision refusal naming the repository, the
   revision and the home, the corrupt-bytes load refusal, the unsafe-home
   refusals — a planted tree under a world-writable, repository-internal or
   symlinked home never loaded — the token's absence from every error text

@@ -42,8 +42,12 @@ the entry gate fails, the task does not run.
       the home, and fetches only what is absent; the host-test paths take
       the same resolve. The executor's engine startup
       becomes resolve → configure → load → allocate; the registry entry
-      gains the typed checkpoint source; the Whisper crate publishes its
-      source constants and gains the executor as a dev-dependency; the
+      gains the typed checkpoint source — the hub repository id and the
+      loader's files, no revision; the user's configuration carries the
+      optional pin, a full commit sha or a tag, and anything else is a
+      typed startup refusal; the Whisper crate publishes its source
+      constants — the hub repository id, the loader's files — and gains
+      the executor as a dev-dependency; the
       checkpoint environment constant and its readers go: the server's
       `Config` removes the checkpoint directory and `MissingCheckpoint` and
       gains the `MODEL_HOME` model-home setting, the endpoint test resolves
@@ -54,12 +58,19 @@ the entry gate fails, the task does not run.
       variable. Every resolution test runs against
       a fake hub on a loopback endpoint the client's builder names — never
       the real hub: the fetch byte-identical, the cache hit (a second
-      resolve makes zero requests), the interrupted download (nothing
+      resolve on a pinned source makes zero requests; on an unpinned one,
+      the head request and no fetch), the interrupted download (nothing
       under the served path; the next resolve replaces the partial and
       completes), two concurrent fetches leaving one valid home, the
       offline refusal in both arms — a connection the fake hub
       refuses and a transfer that never completes within the executor's
-      deadline — and the unknown-revision refusal naming the
+      deadline — the unresolved head with a snapshot present served with
+      one log line naming the revision
+      (`an_unreachable_head_with_a_snapshot_present_serves_it`), the
+      unpinned head resolution (`an_unpinned_source_resolves_the_head`)
+      and the pin's request-free load
+      (`the_registered_source_pins_a_commit_sha_and_the_loaders_files`),
+      and the unknown-revision refusal naming the
       repository, the revision and the home, the corrupt-bytes load
       refusal, the unsafe-home refusals — a planted tree under a
       world-writable, repository-internal or symlinked home never loaded
@@ -74,7 +85,7 @@ the entry gate fails, the task does not run.
       (`no_endpoint_traffic_after_start_returns`).
       Clear the `(planned; not built)` markers of the proofs this task
       builds in `specs/checkpoint-resolution/spec.md` in this commit.
-  Gate: `cargo test -p colcheia-executor && cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the fake-endpoint suite — the byte-identical fetch and the cold-home fetch-then-load, the cache hit, the interrupted-download replacement, the concurrent fetches, the unsafe-home refusals and the offline refusal in both arms (a refused connection and a transfer that never completes within the deadline) naming the repository, the revision and the home — with no test reaching an endpoint the test itself did not start; `cargo build --workspace && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/checkpoint-resolution/spec.md` prints nothing.
+  Gate: `cargo test -p colcheia-executor && cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the fake-endpoint suite — the byte-identical fetch and the cold-home fetch-then-load, the cache hit, the interrupted-download replacement, the concurrent fetches, the unsafe-home refusals, the offline refusal in both arms (a refused connection and a transfer that never completes within the deadline) naming the repository, the revision and the home, and the unresolved head with a snapshot present served with one log line naming the revision — with no test reaching an endpoint the test itself did not start; `cargo build --workspace && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/checkpoint-resolution/spec.md` prints nothing.
 
 - [ ] 4. Allocate one cache slot at startup and add the decode trait's
       cache-taking method: the Whisper crate gains a decode trait whose

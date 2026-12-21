@@ -48,13 +48,18 @@ a time.
 - The executor resolves every architecture's checkpoint from one shared
   model home — the hub's cache layout, located by the hub's cache
   environment when set, else the server's model-home setting, else the
-  hub's default: the pinned revision present in the home loads, and an
-  absent one is fetched into the home first, atomically and under the
-  home's lock, through the hub's own Rust client. Each architecture's
-  source is typed registry data — the hub repository id, the full revision
-  commit sha, never a moving branch name, and the loader's files — and a
-  hub that cannot serve answers a typed refusal naming the repository, the
-  revision and the home, never a fallback. The checkpoint environment
+  hub's default: latest by default, pinning the user's option — an
+  unpinned source resolves the repository's head revision at startup with
+  one request, and a pinned source — a full commit sha or a tag in the
+  user's configuration — loads from the home without any request when the
+  home holds it. An absent revision is fetched into the home first,
+  atomically and under the home's lock, through the hub's own Rust client;
+  an unresolved head whose home holds a snapshot serves it with one
+  metadata-only log line naming the revision — the choice the user made
+  by not pinning. Each architecture's source is typed registry data — the
+  hub repository id and the loader's files, no revision — and a hub that
+  cannot serve answers a typed refusal naming the repository, the revision
+  and the home, never a fallback to a different revision or repository. The checkpoint environment
   variable and its startup refusal go: the shared model home is the only
   source of a checkpoint, and no test skips for want of one. Resolution runs at startup and on explicit test paths only —
   never on a request path — and no gate touches a network: the resolution
@@ -111,8 +116,8 @@ moves.
 - Crates: new `colcheia-executor`, which carries the hub client (`hf-hub`,
   pinned) — the change's only new runtime dependency;
   `colcheia-audio-server` (device module
-  becomes a re-export, startup wiring, configuration warm-up field and a
-  model-home setting);
+  becomes a re-export, startup wiring, configuration warm-up field, a
+  model-home setting and the optional revision pin);
   `colcheia-whisper` (a decode trait whose cache-taking method serves the
   executor-owned slot, added beside the existing free entries, which stay
   unchanged, the published checkpoint-source constants, the executor as a
