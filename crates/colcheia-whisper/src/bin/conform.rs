@@ -4206,8 +4206,10 @@ impl WindowSummary<'_> {
 /// absolute difference frame by frame, and the non-finite counts.
 fn detector_verdict(candidate: &[f32], oracle: &[f32], audio_samples: usize) -> DetectorVerdict {
     let options = BoundaryOptions::default();
-    let candidate_chunks = speech_chunks(candidate, audio_samples, SPEECH_SAMPLING_RATE, &options);
-    let oracle_chunks = speech_chunks(oracle, audio_samples, SPEECH_SAMPLING_RATE, &options);
+    let candidate_chunks = speech_chunks(candidate, audio_samples, SPEECH_SAMPLING_RATE, &options)
+        .expect("conformance harness audio matches the candidate frame count");
+    let oracle_chunks = speech_chunks(oracle, audio_samples, SPEECH_SAMPLING_RATE, &options)
+        .expect("conformance harness audio matches the oracle frame count");
     let chunks_equal = candidate_chunks == oracle_chunks;
     let (nan, inf) = nonfinite(candidate);
     let mut max_abs_diff = 0.0_f64;
