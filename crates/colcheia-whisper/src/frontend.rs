@@ -327,7 +327,7 @@ mod tests {
         include_str!("../tests/fixtures/whisper-large-v3-turbo/preprocessor_config.json");
     /// The committed thirty-second waveform, `[1, 480000]` f32 (sha256
     /// `81f72d03ed280f4b0d04b0ce0ec2cf434847a7f61bfcf2d3e97fdc6cbd4bc61f`).
-    const COMMITTED_WAVEFORM_NPY: &[u8] = include_bytes!("../golden/waveform_f32.npy");
+    const COMMITTED_WAVEFORM_NPY: &[u8] = include_bytes!("../../colcheia-whisper-harness/golden/waveform_f32.npy");
 
     fn model_config() -> WhisperModelConfig {
         WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
