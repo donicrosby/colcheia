@@ -8,7 +8,7 @@
 use std::sync::Mutex;
 
 use burn::nn::LayerNormConfig;
-use burn::tensor::{DType, Device, FloatDType, Tensor, TensorData};
+use burn::tensor::{Device, Tensor, TensorData};
 use colcheia_layers::layernorm_direct::{
     decline_count, layer_norm, layernorm, layernorm_with_attempt, LAYER_NORM_EPSILON,
 };

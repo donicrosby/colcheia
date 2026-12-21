@@ -16,7 +16,6 @@ use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, Exec
 use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use colcheia_layers::attention_direct::{decline_count, ATTENTION_PATH};
-use colcheia_layers::cache::KVCache;
 use colcheia_layers::layernorm_direct::{decline_count as layernorm_decline_count, LAYERNORM_PATH};
 use colcheia_voice_activity::VoiceActivityDetector;
 use colcheia_whisper::decoder::{DecodeWithSlot, TimestampedDecodeEvent};

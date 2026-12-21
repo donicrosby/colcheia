@@ -28,8 +28,8 @@ use colcheia_voice_activity::{DetectorConfig, VoiceActivityDetector, WeightsFile
 use colcheia_whisper::{
     beam_decode, build_timestamped_segments, decode_transcript, device_configured_for_checkpoint,
     greedy_decode, greedy_decode_timestamped, guard_config_provenance, load_decoder,
-    load_decoder_report, load_encoder, load_encoder_report, sha256_hex,
-    transcribe_long_form_windows, KVCache, LongFormOptions, LongFormPieces, TimestampedSegment,
+    load_decoder_report, load_encoder, load_encoder_report, new_cache, sha256_hex,
+    transcribe_long_form_windows, LongFormOptions, LongFormPieces, TimestampedSegment,
     TranscribedSegment, WhisperCheckpointConfig, WhisperDecoder, WhisperFrontend,
     WhisperGenerationConfig, WhisperModelConfig, WhisperPreprocessorConfig, WhisperTokenizer,
 };

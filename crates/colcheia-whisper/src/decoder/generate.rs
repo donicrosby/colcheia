@@ -1369,6 +1369,7 @@ mod tests {
         leading_candidates, suppression_mask, LogitMarginCapture, TimestampedDecodeEvent,
     };
     use crate::config::{WhisperCheckpointConfig, WhisperGenerationConfig};
+    use crate::decoder::new_cache;
     use crate::decoder::whisper_tokenizer;
     use crate::decoder::{DecoderPositions, WhisperDecoder, WhisperDecoderBlock};
     use colcheia_layers::cache::KVCache;

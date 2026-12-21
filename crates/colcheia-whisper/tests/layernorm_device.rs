@@ -5,8 +5,8 @@
 //! configuration, so it stays with the model crate while the kernel it
 //! exercises lives in the shared layers crate.
 
-use burn::tensor::{DType, Device, Tensor, TensorData};
-use colcheia_layers::layernorm_direct::{decline_count, layer_norm, layernorm, LAYERNORM_PATH};
+use burn::tensor::{DType, Device, FloatDType, Tensor, TensorData};
+use colcheia_layers::layernorm_direct::{decline_count, layer_norm, layernorm};
 use colcheia_whisper::WhisperModelConfig;
 
 /// Run the fused kernel against burn's composed LayerNorm on representative
