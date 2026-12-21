@@ -57,13 +57,13 @@ impl From<Decline> for FusedFailure {
 #[cfg(any(feature = "accel", test))]
 fn fused_or_portable<T>(
     fused_result: Result<T, FusedStepFailure>,
-    portable: impl FnOnce() -> T,
+    portable: impl FnOnce() -> Result<T, RecurrentError>,
 ) -> Result<T, RecurrentError> {
     match fused_result {
         Ok(output) => Ok(output),
         Err(FusedStepFailure::StepAllocation) => Err(RecurrentError::StepAllocation),
         Err(FusedStepFailure::DeviceMismatch) => Err(RecurrentError::DeviceMismatch),
-        Err(FusedStepFailure::BeforeLaunch) => Ok(portable()),
+        Err(FusedStepFailure::BeforeLaunch) => portable(),
     }
 }
 
@@ -84,23 +84,22 @@ enum FusedStepFailure {
 ///
 /// # Errors
 ///
-/// Returns [`RecurrentError::StepAllocation`] when the fused path fails to
-/// allocate a buffer after launching its first step, and
+/// Returns [`RecurrentError::BatchFirst`] when `batch_first` is true,
+/// [`RecurrentError::CellClip`] when a cell clip is configured,
+/// [`RecurrentError::CoupledInputForget`] when input and forget gates are
+/// coupled, [`RecurrentError::Reversed`] when sequence reversal is enabled,
+/// or [`RecurrentError::MissingForgetGate`] when an uncoupled LSTM has no
+/// forget gate. The fused path also returns [`RecurrentError::StepAllocation`]
+/// when it fails to allocate a buffer after launching its first step, and
 /// [`RecurrentError::DeviceMismatch`] when its input, state and weights are
 /// not all on one device.
-///
-/// # Panics
-///
-/// Panics when the module was built with `batch_first` true, a cell clip,
-/// input-forget coupling or reversal, any of which this step does not
-/// implement.
 #[cfg(feature = "accel")]
 pub(crate) fn forward(
     lstm: &Lstm,
     input: Tensor<3>,
     state: Option<LstmState<2>>,
 ) -> Result<(Tensor<3>, LstmState<2>), RecurrentError> {
-    assert_supported(lstm);
+    check_supported(lstm)?;
     let fused = fused::forward(lstm, &input, state.as_ref()).map_err(|failure| match failure {
         FusedFailure::StepAllocation => FusedStepFailure::StepAllocation,
         FusedFailure::DeviceMismatch => FusedStepFailure::DeviceMismatch,
@@ -118,34 +117,31 @@ pub(crate) fn forward(
     input: Tensor<3>,
     state: Option<LstmState<2>>,
 ) -> Result<(Tensor<3>, LstmState<2>), RecurrentError> {
-    assert_supported(lstm);
-    Ok(forward_per_step(lstm, input, state))
+    check_supported(lstm)?;
+    forward_per_step(lstm, input, state)
 }
 
-fn assert_supported(lstm: &Lstm) {
-    assert!(
-        !lstm.batch_first,
-        "the crate's recurrent step takes `[sequence, batch, input]`; the module is batch-first"
-    );
-    assert!(
-        lstm.clip.is_none(),
-        "the crate's recurrent step does not apply the module's cell clip"
-    );
-    assert!(
-        !lstm.input_forget,
-        "the crate's recurrent step does not compute the module's coupled input-forget gate"
-    );
-    assert!(
-        !lstm.reverse,
-        "the crate's recurrent step does not process the module's reversed sequence"
-    );
+fn check_supported(lstm: &Lstm) -> Result<(), RecurrentError> {
+    if lstm.batch_first {
+        return Err(RecurrentError::BatchFirst);
+    }
+    if lstm.clip.is_some() {
+        return Err(RecurrentError::CellClip);
+    }
+    if lstm.input_forget {
+        return Err(RecurrentError::CoupledInputForget);
+    }
+    if lstm.reverse {
+        return Err(RecurrentError::Reversed);
+    }
+    Ok(())
 }
 
 fn forward_per_step(
     lstm: &Lstm,
     input: Tensor<3>,
     state: Option<LstmState<2>>,
-) -> (Tensor<3>, LstmState<2>) {
+) -> Result<(Tensor<3>, LstmState<2>), RecurrentError> {
     let [sequence, batch_size, _] = input.dims();
     let device = input.device();
 
@@ -160,6 +156,10 @@ fn forward_per_step(
         }
     };
 
+    let forget_gate = lstm
+        .forget_gate
+        .as_ref()
+        .ok_or(RecurrentError::MissingForgetGate)?;
     let mut outputs = Vec::with_capacity(sequence);
     for input_t in input.iter_dim(0) {
         let input_t = input_t.squeeze_dim::<2>(0);
@@ -169,10 +169,6 @@ fn forward_per_step(
             .gate_product(input_t.clone(), hidden_state.clone());
         let input_values = lstm.gate_activation.forward(biased_input_gate);
 
-        let forget_gate = lstm
-            .forget_gate
-            .as_ref()
-            .expect("an uncoupled LSTM has a forget gate");
         let biased_forget_gate = forget_gate.gate_product(input_t.clone(), hidden_state.clone());
         let forget_values = lstm.gate_activation.forward(biased_forget_gate);
 
@@ -195,7 +191,7 @@ fn forward_per_step(
         Tensor::cat(outputs, 1).swap_dims(0, 1)
     };
 
-    (output, LstmState::new(cell_state, hidden_state))
+    Ok((output, LstmState::new(cell_state, hidden_state)))
 }
 
 /// The fused step, compiled for the runtime supplied by the consumer.

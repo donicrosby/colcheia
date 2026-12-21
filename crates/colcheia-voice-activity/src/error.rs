@@ -18,7 +18,7 @@ pub enum DetectorError {
     },
 }
 
-/// An error produced when the recurrent accelerator path cannot continue.
+/// An error the recurrent step returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum RecurrentError {
     /// A buffer allocation failed after the fused path launched its first step.
@@ -27,6 +27,23 @@ pub enum RecurrentError {
     /// The fused path's input, state and weights are not all on one device.
     #[error("the fused recurrent step needs its input, state and weights on one device")]
     DeviceMismatch,
+    /// The recurrent step does not accept batch-first LSTM modules.
+    #[error(
+        "the crate's recurrent step takes `[sequence, batch, input]`; the module is batch-first"
+    )]
+    BatchFirst,
+    /// The recurrent step does not apply an LSTM cell clip.
+    #[error("the crate's recurrent step does not apply the module's cell clip")]
+    CellClip,
+    /// The recurrent step does not compute coupled input and forget gates.
+    #[error("the crate's recurrent step does not compute the module's coupled input-forget gate")]
+    CoupledInputForget,
+    /// The recurrent step does not process reversed sequences.
+    #[error("the crate's recurrent step does not process the module's reversed sequence")]
+    Reversed,
+    /// An uncoupled LSTM module must carry a forget gate.
+    #[error("an uncoupled LSTM has no forget gate")]
+    MissingForgetGate,
 }
 
 /// A weights-file load error.
