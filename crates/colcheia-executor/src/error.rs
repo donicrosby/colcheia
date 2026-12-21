@@ -1,5 +1,36 @@
+//! Executor refusals:
+//! - DuplicateArchitecture refuses a second registration.
+//! - ArchitectureMismatch refuses lookup with another engine type.
+//! - UnknownArchitecture refuses an unregistered identifier.
+//! - ArchitectureNotLoaded refuses engine access before loading.
+//! - ArchitectureLoad carries the loader's typed refusal.
+
 use burn::cubecl::RuntimeId;
 use thiserror::Error;
+
+/// Refusal to access an executor resource.
+#[derive(Debug, Error)]
+pub enum ExecutorError {
+    /// The identifier is already registered.
+    #[error("architecture `{id}` is already registered")]
+    DuplicateArchitecture { id: crate::ArchitectureId },
+    /// The identifier is registered to a different engine type.
+    #[error("architecture `{id}` is registered with another engine type")]
+    ArchitectureMismatch { id: crate::ArchitectureId },
+    /// No architecture is registered under this identifier.
+    #[error("unknown architecture `{id}`")]
+    UnknownArchitecture { id: crate::ArchitectureId },
+    /// The architecture has not loaded its engine yet.
+    #[error("architecture `{id}` has not been loaded")]
+    ArchitectureNotLoaded { id: crate::ArchitectureId },
+    /// The registered architecture refused to load its engine.
+    #[error("failed to load architecture `{id}`")]
+    ArchitectureLoad {
+        id: crate::ArchitectureId,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+}
 
 /// What one probed runtime answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
