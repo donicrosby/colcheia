@@ -438,16 +438,69 @@ mod tests {
     /// Extreme finite values keep candidate and completed-score sorting total.
     #[test]
     fn extreme_scores_order_without_panicking() {
-        let mut search = BeamSearch::new(config(2)).unwrap();
-        let outcome = search
+        let mut beam_config = config(3);
+        beam_config.length_penalty = 200.0;
+        beam_config.max_length = 7;
+        let mut search = BeamSearch::new(beam_config).unwrap();
+
+        let first = search
             .step(&[vec![
-                candidate(8, -f32::MAX),
                 candidate(7, f32::MAX),
+                candidate(8, f32::MAX),
                 candidate(9, 0.0),
             ]])
             .unwrap();
-        assert_eq!(outcome.mapping[0].token, 7);
-        assert_eq!(outcome.mapping[1].token, 9);
+        assert_eq!(
+            first.mapping.iter().map(|m| m.token).collect::<Vec<_>>(),
+            vec![7, 8, 9]
+        );
+        assert!(search.active.iter().all(|beam| beam.sum.is_finite()));
+
+        // Two steps of +f32::MAX candidates overflow accumulated sums to +inf.
+        let second = search
+            .step(&[
+                vec![candidate(10, f32::MAX)],
+                vec![candidate(11, f32::MAX)],
+                vec![candidate(12, f32::MAX)],
+            ])
+            .unwrap();
+        let sums: Vec<f32> = search.active.iter().map(|beam| beam.sum).collect();
+        assert_eq!(sums, vec![f32::INFINITY, f32::INFINITY, f32::MAX]);
+        assert_eq!(
+            second.mapping.iter().map(|m| m.token).collect::<Vec<_>>(),
+            vec![10, 11, 12]
+        );
+
+        // At the length bound every candidate finishes, and 3^200 overflows to
+        // +inf so the infinite sums normalize to NaN while the finite sum
+        // normalizes to 0.0; the finished ordering stays total.
+        let third = search
+            .step(&[
+                vec![candidate(20, 0.0)],
+                vec![candidate(21, 0.0)],
+                vec![candidate(22, 0.0)],
+            ])
+            .unwrap();
+        assert!(third.stopped);
+        let finished = search.finished();
+        assert_eq!(finished.len(), 3);
+        assert!(finished.windows(2).all(|pair| pair[0]
+            .normalized_score
+            .total_cmp(&pair[1].normalized_score)
+            != std::cmp::Ordering::Less));
+        let finite: Vec<_> = finished
+            .iter()
+            .filter(|hypothesis| !hypothesis.normalized_score.is_nan())
+            .collect();
+        assert_eq!(finite.len(), 1);
+        assert_eq!(finite[0].tokens, vec![9, 12, 22]);
+        assert_eq!(finite[0].normalized_score, 0.0);
+        let nan_tokens: Vec<Vec<u32>> = finished
+            .iter()
+            .filter(|hypothesis| hypothesis.normalized_score.is_nan())
+            .map(|hypothesis| hypothesis.tokens.clone())
+            .collect();
+        assert_eq!(nan_tokens, vec![vec![7, 10, 20], vec![8, 11, 21]]);
     }
 
     /// A stopped search refuses another step and preserves its result.
