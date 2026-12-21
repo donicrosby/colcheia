@@ -181,8 +181,12 @@ impl ArchitectureRegistry {
     ///
     /// # Errors
     ///
-    /// As [`Self::engine`], with [`ExecutorError::CacheReset`] carrying the
-    /// architecture's typed refusal when the reset is refused.
+    /// Returns [`ExecutorError::UnknownArchitecture`] when `id` is not
+    /// registered, [`ExecutorError::ArchitectureMismatch`] when the cache
+    /// type does not match `A`, [`ExecutorError::CacheNotAllocated`] when no
+    /// cache has been allocated for the architecture yet, and
+    /// [`ExecutorError::CacheReset`] carrying the architecture's typed
+    /// refusal when the reset is refused.
     pub fn cache<A: Architecture>(
         &mut self,
         id: &ArchitectureId,
@@ -195,7 +199,7 @@ impl ArchitectureRegistry {
             .cache
             .as_mut()
             .and_then(|cache| cache.downcast_mut::<A::Cache>())
-            .ok_or_else(|| ExecutorError::ArchitectureNotLoaded { id: id.clone() })?;
+            .ok_or_else(|| ExecutorError::CacheNotAllocated { id: id.clone() })?;
         entry
             .architecture
             .reset_cache(cache)
@@ -467,7 +471,10 @@ mod tests {
         registry.load(&id, &local_source()).expect("load succeeds");
 
         assert!(
-            registry.cache::<CountingArchitecture>(&id).is_err(),
+            matches!(
+                registry.cache::<CountingArchitecture>(&id),
+                Err(ExecutorError::CacheNotAllocated { .. })
+            ),
             "no slot exists before the allocation"
         );
         registry

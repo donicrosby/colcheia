@@ -3,6 +3,7 @@
 //! - ArchitectureMismatch refuses lookup with another engine type.
 //! - UnknownArchitecture refuses an unregistered identifier.
 //! - ArchitectureNotLoaded refuses engine access before loading.
+//! - CacheNotAllocated refuses cache access before the slot's allocation.
 //! - CacheAllocation carries the slot allocation's typed refusal.
 //! - CacheReset carries the slot reset's typed refusal.
 //! - ArchitectureLoad carries the loader's typed refusal.
@@ -25,6 +26,9 @@ pub enum ExecutorError {
     /// The architecture has not loaded its engine yet.
     #[error("architecture `{id}` has not been loaded")]
     ArchitectureNotLoaded { id: crate::ArchitectureId },
+    /// No cache slot has been allocated for this architecture.
+    #[error("architecture `{id}` has no cache slot allocated")]
+    CacheNotAllocated { id: crate::ArchitectureId },
     /// The registered architecture refused to allocate its cache slot.
     #[error("failed to allocate architecture `{id}` cache")]
     CacheAllocation {
