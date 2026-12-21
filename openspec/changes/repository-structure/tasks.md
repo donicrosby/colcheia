@@ -11,7 +11,7 @@ and the stage's citation sweep committed with the move. Proof lines marked
 commit. No task adds or edits a script; the mechanical rewrites a stage
 needs are applied with tooling kept outside the repository.
 
-- [ ] 1. Move the harness binaries out of the model crate. Create
+- [x] 1. Move the harness binaries out of the model crate. Create
   `colcheia-whisper-harness` with the `conform` and `rtf` binaries moved
   verbatim, their `[[bin]]` target names `whisper-conform` and
   `whisper-rtf` preserved; flags, subcommands and output formats unchanged;
