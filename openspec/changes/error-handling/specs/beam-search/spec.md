@@ -17,14 +17,14 @@ reach.
 - **THEN** the step returns a typed error naming the violation and leaves
   the search unchanged
 - Proved by: host test `step_contract_violations_are_typed_errors` in
-  `crates/colcheia-beam-search` (planned; not built)
+  `crates/colcheia-beam-search`
 
 #### Scenario: A non-finite candidate score is a typed refusal
 
 - **WHEN** a consulted candidate's log-probability is NaN or infinite
 - **THEN** the step returns a typed error and does not panic
 - Proved by: host test `nonfinite_candidate_is_a_typed_error` in
-  `crates/colcheia-beam-search` (planned; not built)
+  `crates/colcheia-beam-search`
 
 #### Scenario: Extreme scores order without panicking
 
@@ -33,7 +33,7 @@ reach.
 - **THEN** both score orderings stay total and deterministic and no step
   panics
 - Proved by: host test `extreme_scores_order_without_panicking` in
-  `crates/colcheia-beam-search` (planned; not built)
+  `crates/colcheia-beam-search`
 
 #### Scenario: The length guard is unreachable by a legal sequence
 
@@ -42,4 +42,3 @@ reach.
   length guard is a debug assertion documented as such
 - Proved by: host test `stepping_after_stop_is_refused` in
   `crates/colcheia-beam-search` and the guard's doc comment
-  (planned; not built)
