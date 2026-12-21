@@ -1255,6 +1255,8 @@ name = "colcheia-executor"
 version = "0.1.0"
 dependencies = [
  "burn",
+ "colcheia-beam-search",
+ "colcheia-layers",
  "thiserror 2.0.21",
 ]
 
@@ -1302,6 +1304,7 @@ dependencies = [
  "burn-store",
  "colcheia-audio-frontend",
  "colcheia-beam-search",
+ "colcheia-executor",
  "colcheia-layers",
  "colcheia-speech-windowing",
  "colcheia-voice-activity",

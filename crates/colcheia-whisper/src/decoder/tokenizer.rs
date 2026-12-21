@@ -171,6 +171,12 @@ impl WhisperTokenizer {
     }
 }
 
+impl colcheia_executor::decode::TranscriptText for WhisperTokenizer {
+    fn decode_transcript(&self, tokens: &[u32]) -> Result<String, String> {
+        self.decode(tokens)
+    }
+}
+
 fn byte_level_byte(character: char) -> u8 {
     let code = character as u32;
     if let Some(byte) = BYTE_LEVEL_UNICODE.iter().position(|&mapped| mapped == code) {
