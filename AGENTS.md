@@ -34,6 +34,19 @@
 - Mark every external-behaviour claim in a spec or a result as VERIFIED (source
   named, read at a tag) or ASSUMED (needs a run to confirm).
 
+## Dependencies
+
+- A need that a standard crate meets is met by that crate, never by code written for it.
+  Argument parsing is `clap` (the derive API); errors are `thiserror` in library crates and
+  `anyhow` in a binary, as the error-handling rule above says; the same holds for every other
+  well-known need (serialization, time, logging, regular expressions, random numbers) — name the
+  standard crate in the change that introduces it rather than writing an equivalent.
+- A dependency is pinned at an exact tag and recorded in the README of the crate that first
+  depends on it: what it is, what this repository uses it for, and the tag. "Latest" is not a
+  pin.
+- A test never asserts a dependency's internals (the Tests section); the repository's code
+  depends on the dependency through its public API only.
+
 ## Code layout
 
 - An algorithm that is not specific to one model lives in its own crate or in a
