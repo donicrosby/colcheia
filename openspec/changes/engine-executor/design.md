@@ -516,8 +516,8 @@ value whatever its source.
 
 #### Scenario: An unknown flag exits non-zero before any device is opened
 - **WHEN** the binary is invoked with a flag it does not define
-- **THEN** the process exits non-zero with the parser's text before any device is opened
-- Proved by: host test `an_unknown_flag_exits_before_any_device_is_opened` in `crates/colcheia-audio-server/tests/startup.rs` (planned; not built)
+- **THEN** the process exits non-zero with the parser's text before any device is opened, and that text names the failing argument only: no other argument's value — a checkpoint path given by flag — is echoed, and the text for a refused or unknown flag never carries that flag's value
+- Proved by: host test `an_unknown_flag_exits_before_any_device_is_opened` in `crates/colcheia-audio-server/tests/startup.rs` — the failure text names the failing flag and contains none of the other flags' value strings, nor the value attempted with `--token` (planned; not built)
 
 #### Scenario: Exposure without authentication is refused from a flag value
 - **WHEN** the bind address arrives by flag, is non-loopback, and no token is configured
