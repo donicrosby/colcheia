@@ -20,7 +20,7 @@ use crate::decode::{build_timestamped_segments, TimestampedDecodeEvent, Transcri
 
 /// The recording rate the detector, the boundary machine and the frontend
 /// share.
-const SAMPLING_RATE: usize = 16_000;
+pub const SAMPLING_RATE: usize = 16_000;
 
 /// The reference's timestamp time precision, in seconds
 /// (`models/whisper/generation_whisper.py:407` at transformers 4.57.3 in the

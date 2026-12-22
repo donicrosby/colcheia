@@ -818,3 +818,799 @@ pub fn build_timestamped_segments<T: TranscriptText + ?Sized>(
     }
     Ok(segments)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use burn::tensor::{DType, Device, Tensor, TensorData};
+    use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate};
+    use colcheia_layers::cache::KVCache;
+
+    /// The timestamped greedy loop's one body, over the unobserved step seam.
+    ///
+    /// [`greedy_decode_timestamped_with_timing_observer`] is this body with a
+    /// step observer installed; the observed decode entry passes the real one.
+    /// The loop brackets the scored closure with the step's device events: the
+    /// closure is the step's device work (the incremental forward, the logits
+    /// projection and the blocking readback that synchronizes the step), and the
+    /// span the loop opens after it is the step's host work (the two top-logit
+    /// lists the capture may take, the suppression lists, the timestamp rules and
+    /// the argmax). Both spans close on the error path too, so a failed step
+    /// leaves the observer with a balanced sequence.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn greedy_decode_timestamped_with<F>(
+        forced_prefix: &[u32],
+        max_length: usize,
+        eos_token: u32,
+        suppress_tokens: &[u32],
+        begin_suppress_tokens: &[u32],
+        timestamp_begin: u32,
+        max_initial_timestamp_index: Option<u32>,
+        score_next: F,
+    ) -> Result<Vec<u32>, String>
+    where
+        F: FnMut(u32) -> Result<Vec<f32>, String>,
+    {
+        greedy_decode_timestamped_captured(
+            forced_prefix,
+            max_length,
+            eos_token,
+            suppress_tokens,
+            begin_suppress_tokens,
+            timestamp_begin,
+            max_initial_timestamp_index,
+            None,
+            score_next,
+        )
+    }
+
+    /// [`greedy_decode_timestamped_with`] with an optional step capture.
+    ///
+    /// With `capture` set, each step appends one line before the chosen id is
+    /// pushed: the step index counted after the prefix, the chosen id and the two
+    /// top-eight lists. With it unset, the loop copies nothing beyond what the
+    /// step already reads back. This seam installs no observer: it is the
+    /// uninstrumented loop body, and `greedy_decode_timestamped_captured_observed`
+    /// is the same body with one.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn greedy_decode_timestamped_captured<F>(
+        forced_prefix: &[u32],
+        max_length: usize,
+        eos_token: u32,
+        suppress_tokens: &[u32],
+        begin_suppress_tokens: &[u32],
+        timestamp_begin: u32,
+        max_initial_timestamp_index: Option<u32>,
+        capture: Option<&mut LogitMarginCapture>,
+        mut score_next: F,
+    ) -> Result<Vec<u32>, String>
+    where
+        F: FnMut(u32) -> Result<Vec<f32>, String>,
+    {
+        let observer = std::cell::RefCell::new(|_: TimestampedDecodeEvent| {});
+        greedy_decode_timestamped_captured_observed(
+            forced_prefix,
+            max_length,
+            eos_token,
+            suppress_tokens,
+            begin_suppress_tokens,
+            timestamp_begin,
+            max_initial_timestamp_index,
+            capture,
+            &observer,
+            |_step, input_token| score_next(input_token),
+        )
+    }
+
+    #[test]
+    fn greedy_generation_breaks_ties_by_lowest_token_id_and_stops_on_eos() {
+        let prefix = [100, 101];
+        let mut scored = Vec::new();
+        let tokens = greedy_decode_with(&prefix, 8, 3, &[0], &[2], None, |input| {
+            scored.push(input);
+            match scored.len() {
+                1 => Ok(vec![10.0, 9.0, 9.0, 9.0]),
+                _ => Ok(vec![0.0, 0.0, 0.0, 5.0]),
+            }
+        })
+        .expect("greedy generation");
+
+        assert_eq!(tokens, vec![100, 101, 1, 3]);
+        assert_eq!(scored, vec![101, 1]);
+    }
+
+    #[test]
+    fn greedy_generation_stops_at_total_sequence_length() {
+        let tokens = greedy_decode_with(&[5, 6], 4, 99, &[], &[], None, |_| {
+            Ok(vec![0.0, 0.0, 0.0, 1.0])
+        })
+        .expect("greedy generation");
+
+        assert_eq!(tokens, vec![5, 6, 3, 3]);
+    }
+
+    #[test]
+    fn greedy_generation_rejects_empty_prefix_and_unusable_logits() {
+        assert!(greedy_decode_with(&[], 4, 3, &[], &[], None, |_| Ok(vec![0.0])).is_err());
+        assert!(
+            greedy_decode_with(&[0], 2, 3, &[0, 1], &[], None, |_| Ok(vec![0.0, 1.0])).is_err()
+        );
+    }
+
+    #[test]
+    fn observer_receives_the_logits_used_for_each_argmax_without_changing_tokens() {
+        let prefix = [10, 11];
+        let mut observed = Vec::new();
+        let make_scores = || {
+            let mut step = 0;
+            move |_| {
+                step += 1;
+                Ok(if step == 1 {
+                    vec![0.0, 3.0, 2.0]
+                } else {
+                    vec![0.0, 1.0, 4.0]
+                })
+            }
+        };
+        let tokens = greedy_decode_with(&prefix, 4, 99, &[], &[], None, make_scores())
+            .expect("unobserved generation");
+        let observed_tokens = greedy_decode_with(
+            &prefix,
+            4,
+            99,
+            &[],
+            &[],
+            Some(&mut |step, logits, _leading| observed.push((step, logits.to_vec()))),
+            make_scores(),
+        )
+        .expect("observed generation");
+
+        assert_eq!(observed_tokens, tokens);
+        assert_eq!(
+            observed,
+            vec![(0, vec![0.0, 3.0, 2.0]), (1, vec![0.0, 1.0, 4.0])]
+        );
+    }
+
+    #[test]
+    fn leading_candidates_apply_step_suppression_and_lowest_id_ties() {
+        let logits = [9.0, 5.0, 5.0, f32::NAN, 7.0];
+        let candidates = leading_candidates(&logits, &[0, 4], &[1], true);
+        assert_eq!(candidates, vec![(2, 5.0)]);
+        let later = leading_candidates(&logits, &[0, 4], &[1], false);
+        assert_eq!(later, vec![(1, 5.0), (2, 5.0)]);
+    }
+
+    #[test]
+    fn beam_step_excludes_suppressed_tokens() {
+        let device = Device::flex();
+        // Two beam rows over an 8-token vocabulary; tokens 1 and 3 carry the
+        // highest scores in beam 0 and token 1 in beam 1.
+        let logits = Tensor::<3>::from_data(
+            TensorData::new(
+                vec![
+                    0.0_f32, 8.0, 6.0, 9.0, 7.0, 5.0, 4.0, 3.0, // beam 0
+                    0.0, 10.0, 5.5, 6.5, 4.0, 3.0, 2.0, 1.0, // beam 1
+                ],
+                [2, 1, 8],
+            ),
+            &device,
+        );
+        let mask = suppression_mask(&[1_u32, 3], 8, &device).expect("non-empty mask");
+
+        let lists = beam_candidates(logits, 2, 4, Some(&mask)).expect("beam candidates");
+
+        assert_eq!(lists.len(), 2);
+        let beam0_tokens: Vec<u32> = lists[0].iter().map(|c| c.token).collect();
+        let beam1_tokens: Vec<u32> = lists[1].iter().map(|c| c.token).collect();
+        assert_eq!(beam0_tokens, vec![4, 2, 5, 6]);
+        assert_eq!(beam1_tokens, vec![2, 4, 5, 6]);
+        for list in &lists {
+            assert!(list.iter().all(|c| c.log_prob.is_finite()));
+            assert!(list
+                .windows(2)
+                .all(|pair| pair[0].log_prob >= pair[1].log_prob));
+        }
+    }
+
+    #[test]
+    fn beam_first_step_suppression_reaches_every_beam() {
+        let device = Device::flex();
+        let suppress = [0_u32];
+        let begin_suppress = [1_u32, 2];
+        let suppress_mask = suppression_mask(&suppress, 8, &device).expect("suppress mask");
+        let first_step_mask =
+            suppression_mask(suppress.iter().chain(begin_suppress.iter()), 8, &device)
+                .expect("first-step mask");
+
+        // Token 1 is the highest logit in every beam row, token 0 in row 1 and
+        // token 2 in row 2; all three are excluded at the first generated step.
+        let first_logits = Tensor::<3>::from_data(
+            TensorData::new(
+                vec![
+                    1.0_f32, 9.0, 8.0, 5.0, 4.0, 3.0, 2.0, 0.5, // beam 0
+                    8.5, 10.0, 4.0, 6.0, 3.0, 2.0, 1.0, 0.5, // beam 1
+                    7.0, 11.0, 8.5, 5.0, 6.5, 3.0, 2.0, 0.5, // beam 2
+                ],
+                [3, 1, 8],
+            ),
+            &device,
+        );
+        let first_lists =
+            beam_candidates(first_logits, 3, 2, Some(&first_step_mask)).expect("first step");
+        let first_tokens: Vec<Vec<u32>> = first_lists
+            .iter()
+            .map(|list| list.iter().map(|c| c.token).collect())
+            .collect();
+        assert_eq!(first_tokens, vec![vec![3, 4], vec![3, 4], vec![4, 3]]);
+
+        // At a later step only `suppress_tokens` applies: tokens 1 and 2 are
+        // eligible again in every beam row while token 0 stays excluded.
+        let later_logits = Tensor::<3>::from_data(
+            TensorData::new(
+                vec![
+                    9.0_f32, 8.0, 7.0, 5.0, 4.0, 3.0, 2.0, 0.5, // beam 0
+                    9.5, 10.0, 4.0, 6.0, 3.0, 2.0, 1.0, 0.5, // beam 1
+                    8.5, 11.0, 7.5, 5.0, 4.0, 3.0, 2.0, 0.5, // beam 2
+                ],
+                [3, 1, 8],
+            ),
+            &device,
+        );
+        let later_lists =
+            beam_candidates(later_logits, 3, 2, Some(&suppress_mask)).expect("later step");
+        let later_tokens: Vec<Vec<u32>> = later_lists
+            .iter()
+            .map(|list| list.iter().map(|c| c.token).collect())
+            .collect();
+        assert_eq!(later_tokens, vec![vec![1, 2], vec![1, 3], vec![1, 2]]);
+    }
+
+    #[test]
+    fn beam_decode_follows_a_beam_other_than_the_first() {
+        let device = Device::flex();
+        let mut search = BeamSearch::new(BeamSearchConfig {
+            num_beams: 2,
+            length_penalty: 1.0,
+            max_length: 6,
+            end_token: 99,
+            pad_token: 0,
+            prefix: vec![10, 11],
+        })
+        .expect("valid search");
+        let mut cache = KVCache::allocate(2, 1, 1, 8, 1, &device, DType::F32);
+
+        // Prime the prefix's first token, as the production entry point does.
+        let prefix_key =
+            Tensor::from_data(TensorData::new(vec![10.0_f32, 10.0], [2, 1, 1, 1]), &device);
+        let prefix_value =
+            Tensor::from_data(TensorData::new(vec![10.0_f32, 10.0], [2, 1, 1, 1]), &device);
+        cache
+            .write_self(0, prefix_key, prefix_value)
+            .expect("prime prefix");
+        cache.advance().expect("advance prefix");
+
+        let expected_inputs = [[11_u32, 11], [21, 20], [32, 33], [42, 40]];
+        let expected_histories: [&[f32]; 4] = [
+            &[10.0, 11.0, 10.0, 11.0],
+            // Step 0 expanded both slots from parent 0, then fed [21, 20].
+            &[10.0, 11.0, 21.0, 10.0, 11.0, 20.0],
+            // Step 1 promoted slot 1 ([10, 11, 20]) into both slots.
+            &[10.0, 11.0, 20.0, 32.0, 10.0, 11.0, 20.0, 33.0],
+            // Step 2 rotated parent 1 into slot 0 and parent 0 into slot 1.
+            &[10.0, 11.0, 20.0, 33.0, 42.0, 10.0, 11.0, 20.0, 32.0, 40.0],
+        ];
+        let crafted: [Vec<Vec<Candidate>>; 4] = [
+            vec![
+                vec![
+                    Candidate {
+                        token: 20,
+                        log_prob: -0.5,
+                    },
+                    Candidate {
+                        token: 21,
+                        log_prob: -0.1,
+                    },
+                    Candidate {
+                        token: 22,
+                        log_prob: -0.9,
+                    },
+                    Candidate {
+                        token: 23,
+                        log_prob: -1.0,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 20,
+                        log_prob: -0.5,
+                    },
+                    Candidate {
+                        token: 21,
+                        log_prob: -0.1,
+                    },
+                    Candidate {
+                        token: 22,
+                        log_prob: -0.9,
+                    },
+                    Candidate {
+                        token: 23,
+                        log_prob: -1.0,
+                    },
+                ],
+            ],
+            vec![
+                vec![
+                    Candidate {
+                        token: 30,
+                        log_prob: -0.50,
+                    },
+                    Candidate {
+                        token: 31,
+                        log_prob: -0.60,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 32,
+                        log_prob: -0.01,
+                    },
+                    Candidate {
+                        token: 33,
+                        log_prob: -0.08,
+                    },
+                ],
+            ],
+            vec![
+                vec![
+                    Candidate {
+                        token: 40,
+                        log_prob: -0.10,
+                    },
+                    Candidate {
+                        token: 41,
+                        log_prob: -0.50,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 42,
+                        log_prob: -0.02,
+                    },
+                    Candidate {
+                        token: 43,
+                        log_prob: -0.50,
+                    },
+                ],
+            ],
+            vec![
+                vec![
+                    Candidate {
+                        token: 99,
+                        log_prob: -0.05,
+                    },
+                    Candidate {
+                        token: 44,
+                        log_prob: -0.50,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 46,
+                        log_prob: -0.20,
+                    },
+                    Candidate {
+                        token: 47,
+                        log_prob: -0.30,
+                    },
+                ],
+            ],
+        ];
+
+        let mut step = 0;
+        let result = beam_decode_with(&mut search, &mut cache, 11, |input_tokens, cache| {
+            assert_eq!(input_tokens, expected_inputs[step], "step {step} inputs");
+            assert_eq!(cache.len(), step + 1, "step {step} cache length");
+            let row: Vec<f32> = input_tokens.iter().map(|&t| t as f32).collect();
+            let key = Tensor::from_data(TensorData::new(row.clone(), [2, 1, 1, 1]), &device);
+            let value = Tensor::from_data(TensorData::new(row, [2, 1, 1, 1]), &device);
+            let (keys, _) = cache.write_self(0, key, value).expect("step cache write");
+            cache.advance().expect("step cache advance");
+            let committed = keys
+                .narrow(2, 0, cache.len())
+                .to_data()
+                .try_to_vec::<f32>()
+                .expect("committed rows");
+            assert_eq!(
+                committed, expected_histories[step],
+                "step {step} slots must hold their parent's rows after reorder"
+            );
+            let lists = crafted[step].clone();
+            step += 1;
+            Ok(lists)
+        })
+        .expect("beam decode");
+
+        assert_eq!(step, 4);
+        assert_eq!(result.hypothesis.tokens, vec![20, 33, 42, 99]);
+        assert!((result.hypothesis.normalized_score - -0.1625).abs() < 1e-6);
+        // The fourth step reaches the length cap, so both top-ranked
+        // candidates join the finished set.
+        assert_eq!(result.finished_set_size, search.finished().len());
+        assert_eq!(result.finished_set_size, 2);
+    }
+
+    #[test]
+    fn the_logit_margin_capture_is_inert_unless_set() {
+        std::env::remove_var("CONFORM_LOGIT_MARGINS");
+        assert!(
+            LogitMarginCapture::from_env()
+                .expect("an unset capture reads no file")
+                .is_none(),
+            "no capture is opened while the variable is unset"
+        );
+
+        // Three post-prefix steps on a twenty-token vocabulary whose timestamp
+        // range starts at ten: 15 first; then the text id 4, enforced by the
+        // pair rule; then 17, because rule 3 suppresses 10..=15 and 17 is the
+        // nearest finite timestamp above them.
+        let prefix = [1_u32, 2, 3];
+        let step_logits = |call: usize| -> Vec<f32> {
+            let mut scores = vec![-5.0_f32; 20];
+            match call {
+                0 => {
+                    scores[15] = 5.0;
+                    scores[14] = 4.6;
+                }
+                1 => {
+                    scores[4] = 6.0;
+                    scores[5] = 5.99;
+                }
+                _ => {
+                    scores[17] = 7.0;
+                    scores[18] = 0.5;
+                }
+            }
+            scores
+        };
+        let run = |capture: Option<&mut LogitMarginCapture>| {
+            let mut call = 0usize;
+            greedy_decode_timestamped_captured(&prefix, 6, 2, &[], &[], 10, None, capture, |_| {
+                let scores = step_logits(call);
+                call += 1;
+                Ok(scores)
+            })
+            .expect("the timestamped loop runs")
+        };
+
+        let uncaptured = run(None);
+        assert_eq!(uncaptured, vec![1, 2, 3, 15, 4, 17]);
+
+        let path = std::env::temp_dir().join(format!(
+            "colcheia-logit-margins-{}-{}.jsonl",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("the clock reads")
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut capture = Some(LogitMarginCapture::open(&path).expect("the capture opens"));
+        let captured = run(capture.as_mut());
+        assert_eq!(captured, uncaptured, "the capture does not move ids");
+
+        let text = std::fs::read_to_string(&path).expect("the capture file exists");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "one line per generated step");
+        let first: serde_json::Value = serde_json::from_str(lines[0]).expect("a JSON line");
+        assert_eq!(first["step"], 0);
+        assert_eq!(first["chosen"], 15);
+        assert_eq!(first["processed"][0]["id"], 15);
+        assert_eq!(first["processed"][0]["logit"], 5.0);
+        assert_eq!(first["raw"][0]["id"], 15);
+        assert_eq!(
+            first["processed"].as_array().expect("an array").len(),
+            super::LOGIT_MARGIN_DEPTH
+        );
+        assert_eq!(
+            first["raw"].as_array().expect("an array").len(),
+            super::LOGIT_MARGIN_DEPTH
+        );
+        let third: serde_json::Value = serde_json::from_str(lines[2]).expect("a JSON line");
+        assert_eq!(third["step"], 2);
+        assert_eq!(third["chosen"], 17);
+        let _ = std::fs::remove_file(&path);
+
+        // The variable path opens the file it names.
+        std::env::set_var("CONFORM_LOGIT_MARGINS", &path);
+        let from_env = LogitMarginCapture::from_env()
+            .expect("the named capture opens")
+            .expect("the variable installs a capture");
+        drop(from_env);
+        std::env::remove_var("CONFORM_LOGIT_MARGINS");
+        assert!(path.exists(), "the named file is created");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_timestamp_after_an_open_pair_is_suppressed() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 2,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                scores[50_365] = 50.0;
+                scores[1_000] = -1.0;
+                if calls >= 2 {
+                    scores[50_366] = 60.0;
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(&tokens[prefix.len()..], &[50_365, 1_000]);
+    }
+
+    #[test]
+    fn the_no_timestamps_token_is_suppressed_at_every_step() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 2,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                if calls == 1 {
+                    scores[50_365] = 50.0;
+                } else {
+                    scores[50_364] = 60.0;
+                    scores[1_000] = -1.0;
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(&tokens[prefix.len()..], &[50_365, 1_000]);
+    }
+
+    #[test]
+    fn text_below_the_end_token_is_suppressed_after_a_closing_timestamp() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 4,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                match calls {
+                    1 => scores[50_365] = 30.0,
+                    2 => scores[1_000] = 20.0,
+                    3 => scores[50_366] = 30.0,
+                    _ => {
+                        scores[1_000] = 50.0;
+                        scores[50_257] = 10.0;
+                    }
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(
+            &tokens[prefix.len()..],
+            &[50_365, 1_000, 50_366, 50_257],
+            "the text token's 50.0 loses to the pair rule and the end token wins"
+        );
+    }
+
+    #[test]
+    fn a_timestamp_must_be_strictly_greater_before_a_pair_closes() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 3,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                match calls {
+                    1 => scores[50_365] = 30.0,
+                    2 => scores[1_000] = 20.0,
+                    _ => {
+                        scores[50_365] = 50.0;
+                        scores[1_000] = -50.0;
+                    }
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(
+            &tokens[prefix.len()..],
+            &[50_365, 1_000, 1_000],
+            "the equal opening timestamp 50365 is suppressed before the pair closes"
+        );
+    }
+
+    #[test]
+    fn a_timestamp_may_equal_the_closing_timestamp() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 4,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                match calls {
+                    1 => scores[50_365] = 30.0,
+                    2 => scores[1_000] = 20.0,
+                    3 => scores[50_366] = 30.0,
+                    _ => scores[50_366] = 40.0,
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(
+            &tokens[prefix.len()..],
+            &[50_365, 1_000, 50_366, 50_366],
+            "the closing timestamp may be picked again"
+        );
+    }
+
+    #[test]
+    fn the_timestamp_mass_beats_every_text_token() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let run = |text_logit: f32, language_logit: f32| {
+            let mut calls = 0usize;
+            greedy_decode_timestamped_with(
+                &prefix,
+                prefix.len() + 3,
+                50_257,
+                &[],
+                &[],
+                50_365,
+                None,
+                |_| {
+                    calls += 1;
+                    let mut scores = vec![-100.0_f32; 51_866];
+                    match calls {
+                        1 => scores[50_365] = 30.0,
+                        2 => scores[1_000] = 20.0,
+                        _ => {
+                            scores[1_000] = text_logit;
+                            scores[50_259] = language_logit;
+                        }
+                    }
+                    Ok(scores)
+                },
+            )
+            .expect("the timestamped loop runs")
+        };
+
+        let above = run(-95.0, -100.0);
+        assert_eq!(
+            above[prefix.len() + 2],
+            50_366,
+            "the timestamp mass (-92.7) beats the text maximum (-95.0)"
+        );
+        let below = run(-50.0, -100.0);
+        assert_eq!(
+            below[prefix.len() + 2],
+            1_000,
+            "a text maximum of -50.0 beats the timestamp mass"
+        );
+        let language = run(-100.0, -50.0);
+        assert_eq!(
+            language[prefix.len() + 2],
+            50_259,
+            "the language token carries the text maximum the mass is compared against"
+        );
+    }
+
+    #[test]
+    fn one_readback_per_step_is_kept() {
+        let prefix = [50_258_u32, 50_259, 50_360];
+        let mut calls = 0usize;
+        let mut inputs = Vec::new();
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 4,
+            50_257,
+            &[],
+            &[],
+            50_365,
+            None,
+            |input| {
+                inputs.push(input);
+                calls += 1;
+                let mut scores = vec![-100.0_f32; 51_866];
+                match calls {
+                    1 => scores[50_365] = 10.0,
+                    2 => scores[1_000] = 10.0,
+                    3 => scores[2_000] = 10.0,
+                    _ => scores[50_257] = 10.0,
+                }
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+
+        assert_eq!(calls, 4, "one scorer call per generated position");
+        assert_eq!(
+            &tokens[prefix.len()..],
+            &[50_365, 1_000, 2_000, 50_257],
+            "each pick follows its own step's read-back logits"
+        );
+        assert_eq!(inputs, vec![50_360, 50_365, 1_000, 2_000]);
+    }
+
+    #[test]
+    fn timestamped_loop_reports_each_steps_device_and_host_boundaries_in_order() {
+        use std::cell::RefCell;
+
+        // A stub readback over an eight-entry vocabulary whose timestamp range
+        // starts at 4: token 4 carries the mass, so the loop selects one id a
+        // step and stops at the length bound rather than the end token.
+        let mut logits = vec![0.0_f32; 8];
+        logits[4] = 9.0;
+        let events = RefCell::new(Vec::new());
+        let observer = |event| events.borrow_mut().push(event);
+
+        let tokens = greedy_decode_timestamped_captured_observed(
+            &[1, 2, 3],
+            6,
+            7,
+            &[],
+            &[],
+            4,
+            None,
+            None,
+            &RefCell::new(observer),
+            |_step, _token| Ok(logits.clone()),
+        )
+        .expect("the stub loop decodes");
+
+        assert_eq!(tokens.len(), 6, "three steps past the three-token prefix");
+        let mut expected = Vec::new();
+        for step in 0..3 {
+            expected.push(TimestampedDecodeEvent::StepDeviceStart { step });
+            expected.push(TimestampedDecodeEvent::StepDeviceComplete { step });
+            expected.push(TimestampedDecodeEvent::StepHostStart { step });
+            expected.push(TimestampedDecodeEvent::StepHostComplete { step });
+        }
+        assert_eq!(*events.borrow(), expected);
+    }
+}
