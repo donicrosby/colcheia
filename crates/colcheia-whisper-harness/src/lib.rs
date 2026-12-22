@@ -6,26 +6,6 @@
 //! module and referenced everywhere else. The conformance suite's tests keep
 //! their own literal copies as independent oracles of the emitted documents.
 
-/// CLI flags the harness binaries accept.
-pub mod flags {
-    /// Dump per-layer arrays under the given directory.
-    pub const LAYERS: &str = "--layers";
-    /// Refuse unless every checkpoint tensor maps to a model parameter.
-    pub const CHECK_ALL_KEYS: &str = "--check-all-keys";
-    /// Set the beam width.
-    pub const BEAMS: &str = "--beams";
-    /// Point the run at a checkpoint directory.
-    pub const CHECKPOINT: &str = "--checkpoint";
-    /// Limit the long-form run to the named clips.
-    pub const CLIPS: &str = "--clips";
-    /// Limit the decode serve protocol to this many steps.
-    pub const STEPS: &str = "--steps";
-    /// Limit the launch-count measurement to this many launches.
-    pub const LAUNCH_COUNT: &str = "--launch-count";
-    /// Print the userspace component's version.
-    pub const VERSION: &str = "--version";
-}
-
 /// Subcommand names the harness binaries dispatch on.
 pub mod subcommands {
     pub const GOLDEN: &str = "golden";

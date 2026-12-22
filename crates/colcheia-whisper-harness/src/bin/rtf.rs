@@ -12,8 +12,9 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use clap::Parser;
 use colcheia_whisper_harness::{
-    environment, fixtures, flags, operations, result_keys, stop_reason, subcommands,
+    environment, fixtures, operations, result_keys, stop_reason, subcommands,
 };
 
 use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, ExecutionObserver};
@@ -59,48 +60,46 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), String> {
-    let mut args = env::args().skip(1);
-    let mode = args.next().unwrap_or_default();
-    let rest: Vec<String> = args.collect();
+/// The timing binary's command line: one mode subcommand.
+#[derive(Parser)]
+#[command(
+    name = "whisper-rtf",
+    version,
+    about = "The Whisper engine's timing harness"
+)]
+struct Cli {
+    #[command(subcommand)]
+    mode: TimingMode,
+}
 
-    match mode.as_str() {
-        subcommands::RUN | subcommands::SERVE => {
-            if !rest.is_empty() {
-                return Err(format!(
-                    "usage: whisper-rtf <{run}|{serve}>",
-                    run = subcommands::RUN,
-                    serve = subcommands::SERVE
-                ));
+/// The timing modes, one variant per subcommand; the subcommand spellings
+/// match the `subcommands` result-key module.
+#[derive(clap::Subcommand, Debug)]
+enum TimingMode {
+    /// The encoder-only line: one timed full forward per batch, plus the breakdown.
+    Run,
+    /// The encoder's serve protocol over stdin.
+    Serve,
+    /// The one-shot decode line.
+    Decode(DecodeConfig),
+    /// The decode serve protocol over stdin.
+    DecodeServe(DecodeConfig),
+    /// The long-form serve protocol over stdin.
+    LongFormServe(LongFormConfig),
+}
+
+fn run() -> Result<(), String> {
+    match Cli::parse().mode {
+        TimingMode::Run => run_encoder(subcommands::RUN),
+        TimingMode::Serve => run_encoder(subcommands::SERVE),
+        TimingMode::Decode(config) => decode_once_shot(&config),
+        TimingMode::DecodeServe(config) => {
+            if config.beams.is_some() {
+                return Err("--beams is supported only on the one-shot decode line".to_owned());
             }
-            run_encoder(&mode)
+            decode_serve(&config)
         }
-        subcommands::DECODE | subcommands::DECODE_SERVE => {
-            let config = DecodeConfig::parse(&rest)?;
-            if mode == subcommands::DECODE_SERVE {
-                if config.beams.is_some() {
-                    return Err(format!(
-                        "{} is supported only on the one-shot decode line",
-                        flags::BEAMS
-                    ));
-                }
-                decode_serve(&config)
-            } else {
-                decode_once_shot(&config)
-            }
-        }
-        subcommands::LONG_FORM_SERVE => {
-            let config = LongFormConfig::parse(&rest)?;
-            long_form_serve(&config)
-        }
-        _ => Err(format!(
-            "usage: whisper-rtf <{run}|{serve}|{decode}|{decode_serve}|{long_form_serve}>",
-            run = subcommands::RUN,
-            serve = subcommands::SERVE,
-            decode = subcommands::DECODE,
-            decode_serve = subcommands::DECODE_SERVE,
-            long_form_serve = subcommands::LONG_FORM_SERVE
-        )),
+        TimingMode::LongFormServe(config) => long_form_serve(&config),
     }
 }
 
@@ -941,84 +940,69 @@ fn parse_shape(header: &str) -> Result<Vec<usize>, String> {
 
 // --- Decoder line (greedy) ------------------------------------------------
 
-/// Where a decode sub-command takes its inputs.
+/// Where a decode sub-command takes its inputs: the flag and environment
+/// overrides, resolved to files after parsing. The parser reads the
+/// `WHISPER_CHECKPOINT` environment override itself.
+#[derive(clap::Parser, Debug)]
 struct DecodeConfig {
-    checkpoint: PathBuf,
-    mel: PathBuf,
+    /// The checkpoint directory; the weights file name is joined under it.
+    /// Falls back to the `WHISPER_CHECKPOINT` environment variable.
+    #[arg(
+        long,
+        value_name = "dir",
+        env = environment::CHECKPOINT,
+        overrides_with = "checkpoint"
+    )]
+    checkpoint: Option<PathBuf>,
+    /// The directory the committed mel input is read from.
+    #[arg(long, value_name = "dir", overrides_with = "clips")]
+    clips: Option<PathBuf>,
+    /// Limit the decode to this many steps.
+    #[arg(long, value_name = "n", overrides_with = "steps")]
     steps: Option<usize>,
+    /// Count the first step's kernel launches.
+    #[arg(long, overrides_with = "launch_count")]
     launch_count: bool,
+    /// Run the decode at this beam width (a decimal integer of at least 1).
+    #[arg(
+        long,
+        value_name = "width",
+        value_parser = beam_width,
+        overrides_with = "beams"
+    )]
     beams: Option<usize>,
 }
 
+/// The beam width from a decimal integer of at least 1, with the refusal
+/// wording the harness has always printed.
+fn beam_width(argument: &str) -> Result<usize, String> {
+    let width: usize = argument
+        .parse()
+        .map_err(|error| format!("invalid --beams: {error}"))?;
+    if width == 0 {
+        return Err("invalid --beams: width must be at least 1".to_owned());
+    }
+    Ok(width)
+}
+
 impl DecodeConfig {
-    /// Parse `[--checkpoint <dir>] [--clips <dir>] [--steps <n>] [--launch-count] [--beams <width>]`.
-    fn parse(args: &[String]) -> Result<Self, String> {
-        let mut checkpoint = None;
-        let mut clips = None;
-        let mut steps = None;
-        let mut launch_count = false;
-        let mut beams = None;
-        let mut index = 0;
-        while index < args.len() {
-            match args[index].as_str() {
-                flags::CHECKPOINT => {
-                    index += 1;
-                    checkpoint =
-                        Some(PathBuf::from(args.get(index).ok_or_else(|| {
-                            format!("{} needs a directory", flags::CHECKPOINT)
-                        })?));
-                }
-                flags::CLIPS => {
-                    index += 1;
-                    clips =
-                        Some(PathBuf::from(args.get(index).ok_or_else(|| {
-                            format!("{} needs a directory", flags::CLIPS)
-                        })?));
-                }
-                flags::STEPS => {
-                    index += 1;
-                    steps = Some(
-                        args.get(index)
-                            .ok_or_else(|| format!("{} needs a count", flags::STEPS))?
-                            .parse::<usize>()
-                            .map_err(|error| format!("invalid {}: {error}", flags::STEPS))?,
-                    );
-                }
-                flags::LAUNCH_COUNT => launch_count = true,
-                flags::BEAMS => {
-                    index += 1;
-                    let width = args
-                        .get(index)
-                        .ok_or_else(|| format!("{} needs a width", flags::BEAMS))?
-                        .parse::<usize>()
-                        .map_err(|error| format!("invalid {}: {error}", flags::BEAMS))?;
-                    if width == 0 {
-                        return Err(format!(
-                            "invalid {}: width must be at least 1",
-                            flags::BEAMS
-                        ));
-                    }
-                    beams = Some(width);
-                }
-                other => return Err(format!("unknown decode argument {other}")),
-            }
-            index += 1;
+    /// The checkpoint's weights file: the directory flag (or
+    /// `WHISPER_CHECKPOINT`, read by the parser) with the weights file name
+    /// joined under it.
+    fn checkpoint_path(&self) -> Result<PathBuf, String> {
+        match &self.checkpoint {
+            Some(dir) => Ok(dir.join(fixtures::CHECKPOINT_WEIGHTS)),
+            None => checkpoint_path(),
         }
-        let checkpoint = match checkpoint {
-            Some(dir) => dir.join(DEFAULT_CHECKPOINT),
-            None => checkpoint_path()?,
-        };
-        let mel = match clips {
-            Some(dir) => dir.join(fixtures::MEL_INPUT),
-            None => golden_path()?,
-        };
-        Ok(Self {
-            checkpoint,
-            mel,
-            steps,
-            launch_count,
-            beams,
-        })
+    }
+
+    /// The committed mel input: the clips directory with the mel file name
+    /// joined under it, or the default golden path.
+    fn mel_path(&self) -> Result<PathBuf, String> {
+        match &self.clips {
+            Some(dir) => Ok(dir.join(fixtures::MEL_INPUT)),
+            None => golden_path(),
+        }
     }
 }
 
@@ -1053,7 +1037,8 @@ struct DecodeSample {
 impl DecodeRunner {
     fn load(config: &DecodeConfig) -> Result<Self, String> {
         let device = Device::rocm(0);
-        let record = model_record_for(&config.checkpoint)?;
+        let checkpoint = config.checkpoint_path()?;
+        let record = model_record_for(&checkpoint)?;
         let model_config = &record.model;
         let features = model_config.num_mel_bins as usize;
         let frames = model_config.max_source_positions as usize * 2;
@@ -1064,13 +1049,13 @@ impl DecodeRunner {
              (num_mel_bins {}, max_source_positions {})",
             model_config.num_mel_bins, model_config.max_source_positions
         );
-        let encoder = load_encoder(&config.checkpoint, &device, model_config)
-            .map_err(|error| error.to_string())?;
-        let decoder = load_decoder(&config.checkpoint, &device, model_config)
-            .map_err(|error| error.to_string())?;
+        let encoder =
+            load_encoder(&checkpoint, &device, model_config).map_err(|error| error.to_string())?;
+        let decoder =
+            load_decoder(&checkpoint, &device, model_config).map_err(|error| error.to_string())?;
         let cube_device = CubeDevice::rocm(0).map_err(|error| error.to_string())?;
         let client = cube_device.client();
-        let input = Npy::load(&config.mel)?;
+        let input = Npy::load(&config.mel_path()?)?;
         input.expect_shape(&[1, features, frames])?;
         let mel = Tensor::from_data(
             TensorData::from_bytes_vec(input.bytes.clone(), [1, features, frames], DType::F16),
@@ -1500,18 +1485,8 @@ fn decode_serve(config: &DecodeConfig) -> Result<(), String> {
 // --- Long-form line -------------------------------------------------------
 
 /// The long-form line's command-line inputs: none.
-#[derive(Debug)]
+#[derive(clap::Args, Debug)]
 struct LongFormConfig;
-
-impl LongFormConfig {
-    /// The mode takes no arguments; any argument is refused by name.
-    fn parse(args: &[String]) -> Result<Self, String> {
-        match args {
-            [] => Ok(Self),
-            other => Err(format!("long-form-serve takes no arguments, got {other:?}")),
-        }
-    }
-}
 
 /// One `measure` reply on the long-form line: the composition's wall clock,
 /// its windows' generated ids and stop reasons, and the segments it produced.
@@ -2258,6 +2233,9 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(sha256_hex(&bytes))
 }
 
+/// The hipconfig probe's version-query argument.
+const VERSION_QUERY: &str = "--version";
+
 /// The HIP runtime the engine loads, read from the toolkit its loader path
 /// points into — the first `LD_LIBRARY_PATH` entry whose toolkit carries
 /// `bin/hipconfig`, the same read the runner makes inside the same container.
@@ -2276,7 +2254,7 @@ fn engine_userspace() -> Result<String, String> {
             format!("no toolkit hipconfig is reachable through LD_LIBRARY_PATH {loader}")
         })?;
     let output = std::process::Command::new(&hipconfig)
-        .arg(flags::VERSION)
+        .arg(VERSION_QUERY)
         .output()
         .map_err(|error| format!("run {}: {error}", hipconfig.display()))?;
     if !output.status.success() {
@@ -2414,26 +2392,59 @@ mod tests {
 
     #[test]
     fn decode_config_parses_the_beam_width_and_refuses_zero() {
-        let args = |extra: &[&str]| {
-            ["--checkpoint", "checkpoint", "--clips", "clips"]
-                .into_iter()
-                .chain(extra.iter().copied())
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
+        let parse = |extra: &[&str]| {
+            let argv: Vec<String> = [
+                "whisper-rtf",
+                "decode",
+                "--checkpoint",
+                "checkpoint",
+                "--clips",
+                "clips",
+            ]
+            .into_iter()
+            .chain(extra.iter().copied())
+            .map(str::to_owned)
+            .collect();
+            match Cli::try_parse_from(argv).expect("decode mode parses").mode {
+                TimingMode::Decode(config) => config,
+                other => panic!("expected the decode mode, got {other:?}"),
+            }
         };
 
-        let greedy = DecodeConfig::parse(&args(&[])).expect("greedy decode config");
+        let greedy = parse(&[]);
         assert_eq!(greedy.beams, None);
 
         for width in [1, 2, 5] {
-            let config = DecodeConfig::parse(&args(&["--beams", &width.to_string()]))
-                .expect("beam decode config");
+            let config = parse(&["--beams", &width.to_string()]);
             assert_eq!(config.beams, Some(width));
         }
 
-        assert!(DecodeConfig::parse(&args(&["--beams"])).is_err());
-        assert!(DecodeConfig::parse(&args(&["--beams", "0"])).is_err());
-        assert!(DecodeConfig::parse(&args(&["--beams", "x"])).is_err());
+        assert!(Cli::try_parse_from([
+            "whisper-rtf",
+            "decode",
+            "--checkpoint",
+            "checkpoint",
+            "--beams"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "whisper-rtf",
+            "decode",
+            "--checkpoint",
+            "checkpoint",
+            "--beams",
+            "0"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "whisper-rtf",
+            "decode",
+            "--checkpoint",
+            "checkpoint",
+            "--beams",
+            "x"
+        ])
+        .is_err());
     }
 
     #[test]
@@ -3284,11 +3295,15 @@ mod tests {
     }
 
     #[test]
-    fn long_form_config_takes_no_arguments() {
-        assert!(LongFormConfig::parse(&[]).is_ok());
-        let args = vec!["--checkpoint".to_owned(), "checkpoint".to_owned()];
-        let error = LongFormConfig::parse(&args).expect_err("extra arguments are refused");
-        assert!(error.contains("takes no arguments"));
+    fn long_form_serve_mode_takes_no_arguments() {
+        assert!(Cli::try_parse_from(["whisper-rtf", "long-form-serve"]).is_ok());
+        let refused = Cli::try_parse_from([
+            "whisper-rtf",
+            "long-form-serve",
+            "--checkpoint",
+            "checkpoint",
+        ]);
+        assert!(refused.is_err(), "extra arguments are refused");
     }
 
     /// The userspace read addresses the toolkit the loader path points into;
