@@ -31,9 +31,10 @@ pub struct RequestLog {
     status: u16,
     /// Wall time from the request's arrival at the handler to its answer.
     duration_ms: u64,
-    /// Wait between the intake permit's release and the engine call — the
-    /// interval a bounded queue would occupy. The queue requirement is not
-    /// built yet, so today this is the pre-inference validation wait.
+    /// Wait between the intake permit's release and the engine call's start
+    /// — the interval a bounded queue would occupy. The queue requirement is
+    /// not built yet, so today this spans the pre-inference validation and
+    /// the blocking pool's queue for the engine.
     queue_wait_ms: u64,
     /// Size of the uploaded audio file.
     uploaded_bytes: u64,

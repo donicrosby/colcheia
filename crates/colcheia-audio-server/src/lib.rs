@@ -127,10 +127,14 @@ async fn serve(
     line.record_options(&options.model, options.response_format, options.stream);
     let engine = Arc::clone(&state.engine);
     let engine_options = options.clone();
-    let engine_started = Instant::now();
-    let segments = tokio::task::spawn_blocking(move || engine.transcribe(&audio, &engine_options))
-        .await
-        .map_err(|_| ApiError::internal())??;
+    let (engine_started, segments) = tokio::task::spawn_blocking(move || {
+        let started = Instant::now();
+        let segments = engine.transcribe(&audio, &engine_options);
+        (started, segments)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let segments = segments?;
     line.record_queue_wait(engine_started.duration_since(wait_started));
     let (content_type, body) = encode_response(options.response_format, &segments)?;
     let compose_done = Instant::now();

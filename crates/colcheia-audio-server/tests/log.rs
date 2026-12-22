@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::future::Future as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::{to_bytes, Body};
 use axum::http::header::CONTENT_TYPE;
@@ -78,6 +81,54 @@ impl Transcriber for SentinelTranscriber {
             end: 1.25,
             text: format!("the caller hears {TRANSCRIPT_SENTINEL}"),
         }])
+    }
+}
+
+/// Set by the test to release the held engine call and the decoy blocking
+/// task that pins the spare blocking-pool thread.
+static RELEASED: AtomicBool = AtomicBool::new(false);
+
+/// Park the current blocking-pool thread until [`RELEASED`] is set.
+fn hold_until_released() {
+    while !RELEASED.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A transcriber whose first call signals `entered` and then holds its
+/// blocking-pool thread until release, standing in for the engine while a
+/// request arrives and queues behind it.
+struct HeldEngineTranscriber {
+    entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
+
+impl Transcriber for HeldEngineTranscriber {
+    fn transcribe(
+        &self,
+        _audio: &DecodedAudio,
+        _options: &TranscriptionOptions,
+    ) -> Result<Vec<TranscribedSegment>, ApiError> {
+        let entered = self.entered.lock().expect("the entered slot").take();
+        if let Some(entered) = entered {
+            let _ = entered.send(());
+            hold_until_released();
+        }
+        Ok(vec![TranscribedSegment {
+            start: 0.0,
+            end: 1.25,
+            text: "served after the hold".to_owned(),
+        }])
+    }
+}
+
+/// A waker that signals through a channel, so a test can drive one request
+/// future by hand: each manual poll runs the future until it parks, and each
+/// wake queues the signal for the next poll.
+struct ChannelWaker(std::sync::mpsc::Sender<()>);
+
+impl std::task::Wake for ChannelWaker {
+    fn wake(self: Arc<Self>) {
+        let _ = self.0.send(());
     }
 }
 
@@ -220,4 +271,162 @@ async fn log_lines_carry_no_content() {
     assert_eq!(line["status"], 400);
     assert_eq!(line["error_class"], "invalid_request_error");
     assert!(line["model"].is_null(), "no options were validated");
+}
+
+/// Queue wait spans the intake permit's release to the engine call's start.
+#[test]
+fn queue_wait_spans_permit_release_to_engine_call() {
+    // Two blocking threads: one carries the held first engine call, one the
+    // second request's intake decode; a decoy pins the thread the decode
+    // frees, so the second engine call queues in the pool until the hold
+    // releases.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .max_blocking_threads(2)
+        .enable_all()
+        .build()
+        .expect("the test runtime builds");
+    runtime.block_on(queue_wait_spans_permit_release_to_engine_call_inner());
+}
+
+/// A short synthetic wav of silence, so the intake decode is fast and the
+/// queue-wait proof is not dominated by fixture decode time.
+fn short_wav(seconds: u32) -> Vec<u8> {
+    const RATE: u32 = 16_000;
+    let data_len = RATE * seconds * 2;
+    let mut bytes = Vec::with_capacity(44 + data_len as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVE");
+    bytes.extend_from_slice(b"fmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&RATE.to_le_bytes());
+    bytes.extend_from_slice(&(RATE * 2).to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    bytes.resize(44 + data_len as usize, 0);
+    bytes
+}
+
+async fn queue_wait_spans_permit_release_to_engine_call_inner() {
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let transcriber: Arc<dyn Transcriber> = Arc::new(HeldEngineTranscriber {
+        entered: Mutex::new(Some(entered_tx)),
+    });
+    let (logger, capture) = RequestLogger::to_memory();
+    let app = router_with_logger(Arc::clone(&transcriber), logger);
+    let wav = short_wav(5);
+    let body = multipart_body(
+        &[Part {
+            name: "model",
+            value: "whisper-1",
+        }],
+        &[FilePart {
+            name: "file",
+            filename: "proof.wav",
+            content_type: "audio/wav",
+            bytes: &wav,
+        }],
+    );
+
+    // The first request's engine call takes the entered slot, signals and
+    // holds its blocking-pool thread — the engine is busy.
+    let first = tokio::spawn({
+        let app = app.clone();
+        let body = body.clone();
+        async move { app.oneshot(request(body)).await }
+    });
+    entered_rx
+        .await
+        .expect("the first engine call started and holds the engine");
+
+    // The second request is driven by hand: polling it once runs its intake
+    // as far as its decode submission — the in-memory body never yields to
+    // the executor — so the decode claims the pool's free blocking thread
+    // before anything else can.
+    let (wake_tx, wake_rx) = std::sync::mpsc::channel();
+    let waker = std::task::Waker::from(Arc::new(ChannelWaker(wake_tx)));
+    let mut second_fut = std::pin::pin!(app.clone().oneshot(request(body)));
+    {
+        let mut cx = std::task::Context::from_waker(&waker);
+        assert!(
+            second_fut.as_mut().poll(&mut cx).is_pending(),
+            "one poll runs the intake to its decode submission and parks"
+        );
+    }
+
+    // The decoy queues behind the running decode — the pool's two blocking
+    // threads carry the held engine call and that decode. When the decode
+    // finishes, the decoy takes the freed thread and pins it; the second
+    // request's engine call, submitted on the next poll, queues in the pool
+    // behind the decoy — the interval the queue wait names.
+    let (decoy_tx, decoy_rx) = tokio::sync::oneshot::channel();
+    tokio::task::spawn_blocking(move || {
+        let _ = decoy_tx.send(());
+        hold_until_released();
+    });
+    decoy_rx
+        .await
+        .expect("the decoy started, so the second intake's decode finished");
+
+    // The next poll runs the handler from its decoded audio to its engine
+    // call: it drops the intake permit and submits the engine call behind
+    // the decoy, then parks.
+    while wake_rx.try_recv().is_ok() {}
+    {
+        let mut cx = std::task::Context::from_waker(&waker);
+        assert!(
+            second_fut.as_mut().poll(&mut cx).is_pending(),
+            "the handler submitted its engine call and parked on it"
+        );
+    }
+
+    // Hold the engine past the permit's release so the queue wait is
+    // measurable, then release the hold and the decoy.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    RELEASED.store(true, Ordering::Relaxed);
+
+    // Drive the second request to its answer.
+    let second = loop {
+        {
+            let mut cx = std::task::Context::from_waker(&waker);
+            if let std::task::Poll::Ready(response) = second_fut.as_mut().poll(&mut cx) {
+                break response;
+            }
+        }
+        wake_rx.recv().expect("the parked request is woken");
+    };
+    let second = second.unwrap();
+    assert_eq!(second.status(), StatusCode::OK);
+
+    let first = first.await.expect("the first task joined").unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+
+    let lines = capture.lines();
+    assert_eq!(lines.len(), 2, "one log line per request");
+    let line = |req: u64| -> Value {
+        lines
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).expect("one json object"))
+            .find(|line| line["req"] == req)
+            .expect("a line for the request")
+    };
+    let first_wait = line(1)["queue_wait_ms"]
+        .as_u64()
+        .expect("the first queue wait is a number");
+    let second_wait = line(2)["queue_wait_ms"]
+        .as_u64()
+        .expect("the second queue wait is a number");
+    assert!(
+        second_wait > 0,
+        "the queued request waited for the engine, first {first_wait} ms, second {second_wait} ms"
+    );
+    assert!(
+        first_wait < second_wait,
+        "the unqueued request waited less: first {first_wait} ms, second {second_wait} ms"
+    );
 }
