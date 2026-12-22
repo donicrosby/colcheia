@@ -575,8 +575,13 @@ fn frontend(run_id: &str) -> Result<bool, String> {
         TensorData::new(waveform.f32_values(), [1, 480_000]),
         (&device, DType::F32),
     );
-    let frontend =
-        WhisperFrontend::new(&device, &config, &preprocessor).map_err(|error| error.to_string())?;
+    let frontend = WhisperFrontend::new(
+        &device,
+        config.num_mel_bins,
+        preprocessor.n_fft,
+        preprocessor.n_samples,
+    )
+    .map_err(|error| error.to_string())?;
     let output = frontend
         .log_mel_f32(audio)
         .map_err(|error| error.to_string())?;
@@ -3192,8 +3197,13 @@ fn frontend_short(run_id: &str) -> Result<bool, String> {
         TensorData::new(waveform.f32_values(), [1, SHORT_WAVEFORM_SAMPLES]),
         (&device, DType::F32),
     );
-    let frontend =
-        WhisperFrontend::new(&device, &config, &preprocessor).map_err(|error| error.to_string())?;
+    let frontend = WhisperFrontend::new(
+        &device,
+        config.num_mel_bins,
+        preprocessor.n_fft,
+        preprocessor.n_samples,
+    )
+    .map_err(|error| error.to_string())?;
     let output = frontend
         .log_mel_f32(audio)
         .map_err(|error| error.to_string())?;

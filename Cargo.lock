@@ -1221,17 +1221,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "colcheia-audio-frontend"
+version = "0.1.0"
+dependencies = [
+ "burn",
+ "rubato",
+ "symphonia",
+]
+
+[[package]]
 name = "colcheia-audio-server"
 version = "0.1.0"
 dependencies = [
  "axum",
  "burn",
+ "colcheia-audio-frontend",
  "colcheia-test-backends",
  "colcheia-whisper",
- "rubato",
  "serde",
  "serde_json",
- "symphonia",
  "tokio",
  "tower",
 ]
@@ -1280,6 +1288,7 @@ dependencies = [
  "burn-cubecl",
  "burn-signal",
  "burn-store",
+ "colcheia-audio-frontend",
  "colcheia-beam-search",
  "colcheia-speech-windowing",
  "colcheia-voice-activity",
