@@ -29,6 +29,20 @@ pub enum ResponseFormat {
     Vtt,
 }
 
+impl ResponseFormat {
+    /// The format's wire spelling, as the request names it and as the
+    /// response's `Content-Type` names it.
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Text => "text",
+            Self::VerboseJson => "verbose_json",
+            Self::Srt => "srt",
+            Self::Vtt => "vtt",
+        }
+    }
+}
+
 /// Validate the request's text fields against the endpoint's allow-lists.
 ///
 /// # Errors

@@ -261,7 +261,7 @@ measurement item.
 
 ## 11. Logging: metadata only — host
 
-- [ ] Add `crates/colcheia-audio-server/src/log.rs`: one structured JSON line
+- [x] Add `crates/colcheia-audio-server/src/log.rs`: one structured JSON line
   per request to stderr with the design §4.7 fields (timestamp, request
   counter, status, duration, queue wait, uploaded bytes, decoded seconds,
   model id, response format, stream flag, error class on failure). Add the
