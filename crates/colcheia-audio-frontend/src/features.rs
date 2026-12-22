@@ -2,9 +2,9 @@
 //!
 //! The pipeline is f32 throughout — the sole exception to the engine's F16
 //! policy (spec §3) — and the result is cast to F16 at the output boundary.
-//! It mirrors the reference pipeline the pin-bump spike's harness ran as its
-//! Whisper STFT cell at the bumped pins (spec §4.1): measured 2026-12-01, the
-//! cell passed parity against the torch reference (RFE 3.830e-07).
+//! It mirrors the reference pipeline the engine's Whisper STFT cell runs at
+//! the pinned dependency versions (spec §4.1); the cell passed parity against
+//! the torch reference (RFE 3.830e-07).
 //!
 //! Audio shorter than the preprocessor record's `n_samples` is zero-padded on
 //! the right to that many samples before the STFT, as the reference pads the

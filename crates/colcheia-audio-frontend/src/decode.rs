@@ -111,7 +111,7 @@ pub fn decode(bytes: Vec<u8>, max_duration_seconds: f64) -> Result<DecodeOutcome
 /// packet at a time, and the resampler holds one input chunk.
 ///
 /// Audio already at the engine's rate is kept as it decodes. Every failure
-/// to probe or decode is an [`DecodeError::Unsupported`]; the duration cap
+/// to probe or decode is a [`DecodeError::Unsupported`]; the duration cap
 /// refuses as soon as the running total crosses it, before the rest is
 /// decoded.
 ///

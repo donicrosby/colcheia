@@ -380,11 +380,11 @@ pub struct BeamDecodeOutput {
     pub finished_set_size: usize,
 }
 
-/// Drive the beam search loop over a step-scoring seam.
+/// Drives the beam search loop over the score-step seam.
 ///
-/// The loop owns the continuation mapping, the cache reorder and the next
-/// step's input tokens; `score_step` owns the forward, the cache advance, the
-/// device-side reduction and its single readback.
+/// The loop owns continuation mapping, cache reorder and the next step's
+/// input tokens; `score_step` owns forward evaluation, cache advance,
+/// device-side reduction and the single readback.
 pub fn beam_decode_with<F>(
     search: &mut BeamSearch,
     cache: &mut KVCache,
@@ -397,15 +397,25 @@ where
     let mut input_tokens = vec![initial_token; cache.batch()];
     loop {
         let candidates = score_step(&input_tokens, cache)?;
-        let outcome = search.step(&candidates);
-        let parents: Vec<usize> = outcome.mapping.iter().map(|m| m.parent).collect();
+        let outcome = search
+            .step(&candidates)
+            .map_err(|error| error.to_string())?;
+        let parents: Vec<usize> = outcome
+            .mapping
+            .iter()
+            .map(|mapping| mapping.parent)
+            .collect();
         cache
             .reorder_beams(&parents)
             .map_err(|error| error.to_string())?;
         if outcome.stopped || outcome.active == 0 {
             break;
         }
-        input_tokens = outcome.mapping.into_iter().map(|m| m.token).collect();
+        input_tokens = outcome
+            .mapping
+            .into_iter()
+            .map(|mapping| mapping.token)
+            .collect();
     }
     let finished_set_size = search.finished().len();
     Ok(BeamDecodeOutput {
