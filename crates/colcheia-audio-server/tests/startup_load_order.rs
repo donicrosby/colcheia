@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use burn::tensor::{Device, FloatDType};
-use colcheia_audio_server::architecture::{WhisperArchitecture, WhisperLoadError};
+use colcheia_audio_server::architecture::whisper::{WhisperArchitecture, WhisperLoadError};
 use colcheia_executor::{CheckpointSource, EngineStartup, ExecutorError};
 
 fn fixture_dir() -> PathBuf {
