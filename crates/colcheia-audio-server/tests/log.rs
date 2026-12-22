@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::body::{to_bytes, Body};
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{Request, StatusCode};
 use colcheia_audio_server::error::ApiError;
 use colcheia_audio_server::intake::DecodedAudio;
@@ -16,6 +16,7 @@ const BOUNDARY: &str = "colcheia-log-boundary";
 const TRANSCRIPT_SENTINEL: &str = "SENTINEL-TRANSCRIPT-7f3a9c1e";
 const PROMPT_SENTINEL: &str = "SENTINEL-PROMPT-4b82d6f0";
 const TOKEN_SENTINEL: &str = "SENTINEL-TOKEN-9c05a3b7";
+const FILENAME_SENTINEL: &str = "SENTINEL-FILENAME-2e64b8f1";
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!(
@@ -32,7 +33,7 @@ struct Part<'a> {
 
 struct FilePart<'a> {
     name: &'a str,
-    filename: &'a str,
+    filename: String,
     content_type: &'a str,
     bytes: &'a [u8],
 }
@@ -87,6 +88,9 @@ fn request(body: Vec<u8>) -> Request<Body> {
             CONTENT_TYPE,
             format!("multipart/form-data; boundary={BOUNDARY}"),
         )
+        // The token's own carrier: a request carries its credential in an
+        // Authorization header, and no header value may reach the line.
+        .header(AUTHORIZATION, format!("Bearer {TOKEN_SENTINEL}"))
         .body(Body::from(body))
         .expect("the test request is well formed")
 }
@@ -101,7 +105,8 @@ async fn log_lines_carry_no_content() {
     let wav_magic = String::from_utf8(wav[..4].to_vec()).expect("the fixture magic is ascii");
 
     // A request whose transcript and unrecognized token field carry
-    // sentinels, answered 200.
+    // sentinels, whose Authorization header carries the token's sentinel
+    // and whose uploaded filename carries its own, answered 200.
     let ok_body = multipart_body(
         &[
             Part {
@@ -118,7 +123,7 @@ async fn log_lines_carry_no_content() {
         ],
         &[FilePart {
             name: "file",
-            filename: "passage.wav",
+            filename: format!("passage-{FILENAME_SENTINEL}.wav"),
             content_type: "audio/wav",
             bytes: &wav,
         }],
@@ -149,7 +154,7 @@ async fn log_lines_carry_no_content() {
         ],
         &[FilePart {
             name: "file",
-            filename: "passage.wav",
+            filename: format!("passage-{FILENAME_SENTINEL}.wav"),
             content_type: "audio/wav",
             bytes: &wav,
         }],
@@ -168,7 +173,12 @@ async fn log_lines_carry_no_content() {
             !line.contains(&wav_magic),
             "no audio byte may appear in a log line: {line}"
         );
-        for sentinel in [TRANSCRIPT_SENTINEL, PROMPT_SENTINEL, TOKEN_SENTINEL] {
+        for sentinel in [
+            TRANSCRIPT_SENTINEL,
+            PROMPT_SENTINEL,
+            TOKEN_SENTINEL,
+            FILENAME_SENTINEL,
+        ] {
             assert!(
                 !line.contains(sentinel),
                 "the log line leaked content ({sentinel}): {line}"
