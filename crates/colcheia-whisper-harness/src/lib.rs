@@ -87,12 +87,22 @@ pub mod fixtures {
     pub const PROVENANCE: &str = "PROVENANCE.json";
     /// The committed frontend mel input.
     pub const MEL_INPUT: &str = "mel_input_f16.npy";
+    /// The frontend's committed fp64 reference log-mel features.
+    pub const FRONTEND_LOGMEL_FP64: &str = "frontend_logmel_fp64.npy";
+    /// The frontend's committed fp32 baseline log-mel features.
+    pub const FRONTEND_LOGMEL_FP32: &str = "frontend_logmel_fp32.npy";
     /// The decoder layer-dump vocabulary's fp32 logits.
     pub const DECODER_LOGITS_FP32: &str = "decoder_logits_fp32.npy";
     /// The decoder layer-dump vocabulary's f16 logits.
     pub const DECODER_LOGITS_F16: &str = "decoder_logits_f16.npy";
     /// The greedy decode's token ids in the decoder layer dump.
     pub const TOKENS: &str = "tokens.npy";
+    /// The greedy decode's committed reference token ids.
+    pub const DECODER_GREEDY_FP32: &str = "decoder_greedy_fp32.npy";
+    /// The decode's committed reference transcript.
+    pub const TRANSCRIPT: &str = "transcript.txt";
+    /// The committed single-channel f32 waveform.
+    pub const WAVEFORM_F32: &str = "waveform_f32.npy";
     /// The beam search's candidate file.
     pub const CANDIDATE: &str = "candidate.npy";
     /// The golden tree's root directory.
@@ -115,6 +125,7 @@ pub mod result_keys {
     pub const AUDIO_LENGTH_EQUAL: &str = "audio_length_equal";
     pub const BASELINE: &str = "baseline";
     pub const BATCH: &str = "batch";
+    pub const BATCHED_INCREMENTAL_BITWISE_EQUAL: &str = "batched_incremental_bitwise_equal";
     pub const BATCHES: &str = "batches";
     pub const BATCH_INF: &str = "batch_inf";
     pub const BATCH_MAX_RFE: &str = "batch_max_rfe";
@@ -127,8 +138,10 @@ pub mod result_keys {
     pub const BREAKDOWN: &str = "breakdown";
     pub const BUILD: &str = "build";
     pub const CALLS: &str = "calls";
+    pub const CACHE_LENGTH_INVARIANT_BITWISE: &str = "cache_length_invariant_bitwise";
     pub const CANDIDATE: &str = "candidate";
     pub const CANDIDATE_BUILD: &str = "candidate_build";
+    pub const CANDIDATE_CHUNKS: &str = "candidate_chunks";
     pub const CANDIDATE_P50_LIMIT: &str = "candidate_p50_limit";
     pub const CHECKPOINT: &str = "checkpoint";
     pub const CHECK_ALL_KEYS: &str = "check_all_keys";
@@ -138,6 +151,7 @@ pub mod result_keys {
     pub const CHUNK_LIST_EQUAL: &str = "chunk_list_equal";
     pub const CHUNK_LIST_PATH: &str = "chunk_list_path";
     pub const CHUNK_LIST_SHA256: &str = "chunk_list_sha256";
+    pub const COUNT: &str = "count";
     pub const COUNTS: &str = "counts";
     pub const DATA: &str = "data";
     pub const DECLINE_COUNT: &str = "decline_count";
@@ -155,10 +169,13 @@ pub mod result_keys {
     pub const END: &str = "end";
     pub const ERROR: &str = "error";
     pub const EVENT: &str = "event";
+    pub const FAILURES: &str = "failures";
     pub const FIELD: &str = "field";
     pub const FINAL_LAYER_NORM: &str = "final_layer_norm";
     pub const FINISHED_SET_SIZE: &str = "finished_set_size";
     pub const FIRST_DIFFERENCE: &str = "first_difference";
+    pub const FIRST_DIFFERENCE_CANDIDATE: &str = "first_difference_candidate";
+    pub const FIRST_DIFFERENCE_REFERENCE: &str = "first_difference_reference";
     pub const FIRST_DIVERGING_LAYER: &str = "first_diverging_layer";
     pub const FIRST_DIVERGING_POSITION: &str = "first_diverging_position";
     pub const FIXTURE: &str = "fixture";
@@ -177,6 +194,9 @@ pub mod result_keys {
     pub const INSTRUMENTED_TOTAL: &str = "instrumented_total";
     pub const LAUNCHCOUNT: &str = "launchcount";
     pub const LAUNCH_COUNT: &str = "launch_count";
+    pub const LAYER_BITWISE_EQUAL: &str = "layer_bitwise_equal";
+    pub const LAYER_MAX_ULP_RATIO: &str = "layer_max_ulp_ratio";
+    pub const LAYER_WITHIN_BOUND: &str = "layer_within_bound";
     pub const LAYERNORM_DECLINE_COUNT: &str = "layernorm_decline_count";
     pub const LAYERNORM_PATH: &str = "layernorm_path";
     pub const LEADING: &str = "leading";
@@ -184,6 +204,8 @@ pub mod result_keys {
     pub const MATCHES_GREEDY: &str = "matches_greedy";
     pub const MAX_ABS_DIFF: &str = "max_abs_diff";
     pub const MAX_ABS_DIFFERENCE: &str = "max_abs_difference";
+    pub const MAX_ABS_DIFFERENCE_POISONED: &str = "max_abs_difference_poisoned";
+    pub const MAX_BOUNDARY_DIFFERENCE_SECONDS: &str = "max_boundary_difference_seconds";
     pub const MAX_LAYER_ABS_DIFFERENCE: &str = "max_layer_abs_difference";
     pub const MAX_PER_ROW_RFE: &str = "max_per_row_rfe";
     pub const MAX_SPEECH_DURATION_S: &str = "max_speech_duration_s";
@@ -203,6 +225,8 @@ pub mod result_keys {
     pub const NUM_BEAMS: &str = "num_beams";
     pub const OBSERVED_BLOCK: &str = "observed_block";
     pub const ONE_BLOCK: &str = "one_block";
+    pub const ONE_POSITION_QUERY_BITWISE_EQUAL: &str = "one_position_query_bitwise_equal";
+    pub const ONE_POSITION_QUERY_MAX_DIFFERENCE: &str = "one_position_query_max_difference";
     pub const OPERATION: &str = "operation";
     pub const OPTIONS: &str = "options";
     pub const ORACLE: &str = "oracle";
@@ -216,6 +240,7 @@ pub mod result_keys {
     pub const PADDING_FIRST_FRAME: &str = "padding_first_frame";
     pub const PADDING_MAX_ABS_DIFF: &str = "padding_max_abs_diff";
     pub const PASS: &str = "pass";
+    pub const POISONED_VS_BATCHED_BITWISE_EQUAL: &str = "poisoned_vs_batched_bitwise_equal";
     pub const PER_SEQUENCE_RFE: &str = "per_sequence_rfe";
     pub const PER_STEP_SECONDS: &str = "per_step_seconds";
     pub const POSITIONS: &str = "positions";
@@ -224,12 +249,16 @@ pub mod result_keys {
     pub const RATIO_LIMIT: &str = "ratio_limit";
     pub const READY: &str = "ready";
     pub const REFERENCE: &str = "reference";
+    pub const REFERENCE_GENERATED_LENGTH_EQUAL: &str = "reference_generated_length_equal";
     pub const REFERENCE_INDEX: &str = "reference_index";
     pub const REFERENCE_INPUT_SHA256: &str = "reference_input_sha256";
     pub const REFERENCE_LEN: &str = "reference_len";
+    pub const REFERENCE_NORMALIZED_SCORE: &str = "reference_normalized_score";
     pub const REFERENCE_STOP: &str = "reference_stop";
     pub const REFERENCE_WINDOWS: &str = "reference_windows";
     pub const REPETITIONS: &str = "repetitions";
+    pub const RESTORED_DIFFERENCE: &str = "restored_difference";
+    pub const RESTORED_LIBRARY: &str = "restored_library";
     pub const RESTORED_ROUNDING: &str = "restored_rounding";
     pub const RTF: &str = "rtf";
     pub const RULE: &str = "rule";
@@ -239,6 +268,7 @@ pub mod result_keys {
     pub const SEGMENTS_GENERATED: &str = "segments_generated";
     pub const SEGMENTS_REFERENCE: &str = "segments_reference";
     pub const SEGMENT_COUNT_EQUAL: &str = "segment_count_equal";
+    pub const SEGMENT_DIFFERENCE: &str = "segment_difference";
     pub const SHARE: &str = "share";
     pub const SPEECH_PAD_MS: &str = "speech_pad_ms";
     pub const STAGES: &str = "stages";
@@ -252,9 +282,11 @@ pub mod result_keys {
     pub const TEXTS_EQUAL: &str = "texts_equal";
     pub const THRESHOLD: &str = "threshold";
     pub const TIMED_REPETITIONS: &str = "timed_repetitions";
-    pub const TOKENS_PER_SECOND: &str = "tokens_per_second";
+    pub const TIMESTAMPED: &str = "timestamped";
     pub const TOKEN_ID: &str = "token_id";
     pub const TOKEN_IDS: &str = "token_ids";
+    pub const TOKENS: &str = "tokens";
+    pub const TOKENS_PER_SECOND: &str = "tokens_per_second";
     pub const TOP_TWO_GAP: &str = "top_two_gap";
     pub const TOTAL_LAUNCHES: &str = "total_launches";
     pub const TOTAL_SECONDS: &str = "total_seconds";
@@ -270,4 +302,14 @@ pub mod result_keys {
     pub const WINDOW: &str = "window";
     pub const WINDOWS: &str = "windows";
     pub const WORDS_EQUAL: &str = "words_equal";
+}
+
+/// The `stop` key's labels: why a decode ended.
+pub mod stop_reason {
+    /// The decode emitted the end-of-sequence token.
+    pub const EOS: &str = "eos";
+    /// The decode reached the generation length cap.
+    pub const MAX_LENGTH: &str = "max_length";
+    /// The decode ended for any other reason.
+    pub const OTHER: &str = "other";
 }

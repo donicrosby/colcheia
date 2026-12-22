@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use colcheia_whisper_harness::{
-    environment, fixtures, flags, operations, result_keys, subcommands,
+    environment, fixtures, flags, operations, result_keys, stop_reason, subcommands,
 };
 
 use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, ExecutionObserver};
@@ -1108,11 +1108,11 @@ impl DecodeRunner {
 
         let transcript = decode_transcript(&self.record.model, &token_ids)?;
         let stop = if token_ids.last() == Some(&self.record.generation.eos_token_id) {
-            "eos"
+            stop_reason::EOS
         } else if total_len == max_length {
-            "max_length"
+            stop_reason::MAX_LENGTH
         } else {
-            "other"
+            stop_reason::OTHER
         };
         Ok(DecodeSample {
             encoder_seconds,
@@ -1499,13 +1499,6 @@ fn decode_serve(config: &DecodeConfig) -> Result<(), String> {
 
 // --- Long-form line -------------------------------------------------------
 
-/// The detector weights file's variable, shared with the `long-form`
-/// conformance sub-test.
-const DETECTOR_WEIGHTS_VARIABLE: &str = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
-
-/// The waveform file's variable: a `(1, N)` little-endian f32 `.npy`.
-const LONG_FORM_WAVEFORM_VARIABLE: &str = "WHISPER_LONG_FORM_WAVEFORM";
-
 /// The long-form line's command-line inputs: none.
 #[derive(Debug)]
 struct LongFormConfig;
@@ -1548,11 +1541,11 @@ impl LongFormSample {
         for window in windows {
             generated += window.ids.len();
             stops.push(if window.ids.last() == Some(&eos_token_id) {
-                "eos"
+                stop_reason::EOS
             } else if prefix_length + window.ids.len() == max_length {
-                "max_length"
+                stop_reason::MAX_LENGTH
             } else {
-                "other"
+                stop_reason::OTHER
             });
             segments.extend(window.segments.iter().cloned());
         }
@@ -1825,18 +1818,21 @@ impl LongFormRunner {
                     environment::CHECKPOINT
                 )
             })?;
-        let waveform_path =
-            env::var_os(LONG_FORM_WAVEFORM_VARIABLE)
-                .map(PathBuf::from)
-                .ok_or_else(|| {
-                    format!(
-                        "set {LONG_FORM_WAVEFORM_VARIABLE} to the fixture's (1, N) little-endian f32 .npy waveform"
-                    )
-                })?;
-        let weights_path = env::var_os(DETECTOR_WEIGHTS_VARIABLE)
+        let waveform_path = env::var_os(environment::LONG_FORM_WAVEFORM)
             .map(PathBuf::from)
             .ok_or_else(|| {
-                format!("set {DETECTOR_WEIGHTS_VARIABLE} to the detector's weights file")
+                format!(
+                    "set {} to the fixture's (1, N) little-endian f32 .npy waveform",
+                    environment::LONG_FORM_WAVEFORM
+                )
+            })?;
+        let weights_path = env::var_os(environment::VOICE_ACTIVITY_BASELINE_WEIGHTS)
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                format!(
+                    "set {} to the detector's weights file",
+                    environment::VOICE_ACTIVITY_BASELINE_WEIGHTS
+                )
             })?;
         let record = WhisperCheckpointConfig::from_checkpoint_dir(&checkpoint)
             .map_err(|error| error.to_string())?;
