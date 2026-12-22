@@ -119,7 +119,8 @@ const LOGIT_MARGIN_DEPTH: usize = 8;
 /// timestamped decode appends one JSON line per generated step: the step index
 /// counted after the prefix, the chosen id, and the eight highest ids with
 /// their logits, both as argmax sees them (after the suppression lists and the
-
+/// timestamp rules) and as they were read back. Unset, no line is written and
+/// the loop's ids and allocations are unchanged.
 pub struct LogitMarginCapture {
     file: std::fs::File,
 }
@@ -210,15 +211,18 @@ fn top_logits(logits: &[f32], count: usize) -> Vec<(u32, f32)> {
     leading
 }
 
-/// Drive the timestamped loop over a step-scoring seam.
+/// The timestamped greedy loop's one body, with a boundary observer installed.
 ///
-/// `score_next` returns the step's read-back logits — exactly one call per
-/// generated position — and the suppression lists and the six rules run on
-/// that same tensor. Ties select the lower token id, as [`argmax_suppressed`]
-/// does for the production loop. This seam installs no capture: the
-/// diagnostic is the environment-driven entry points' alone, and the seam
-/// itself exists for this module's tests.
-
+/// `greedy_decode_timestamped_captured` is this body with a no-op observer;
+/// the observed decode entry passes the real one. The loop brackets the scored
+/// closure with the step's device events: the closure is the step's device
+/// work (the incremental forward, the logits projection and the blocking
+/// readback that synchronizes the step), and the span the loop opens after it
+/// is the step's host work (the two top-logit lists the capture may take, the
+/// suppression lists, the timestamp rules and the argmax). Both spans close on
+/// the error path too, so a failed step leaves the observer with a balanced
+/// sequence.
+#[allow(clippy::too_many_arguments)]
 pub fn greedy_decode_timestamped_captured_observed<F, O>(
     forced_prefix: &[u32],
     max_length: usize,
@@ -376,6 +380,11 @@ pub struct BeamDecodeOutput {
     pub finished_set_size: usize,
 }
 
+/// Drive the beam search loop over a step-scoring seam.
+///
+/// The loop owns the continuation mapping, the cache reorder and the next
+/// step's input tokens; `score_step` owns the forward, the cache advance, the
+/// device-side reduction and its single readback.
 pub fn beam_decode_with<F>(
     search: &mut BeamSearch,
     cache: &mut KVCache,
@@ -479,6 +488,16 @@ pub fn token_batch_tensor(tokens: &[u32], device: &Device) -> Tensor<2, Int> {
     Tensor::<2, Int>::from_data(TensorData::new(ids, [len, 1]), device)
 }
 
+/// Generate tokens to an explicit total length, resolving the prefix and
+/// suppression lists from the record.
+///
+/// Tooling that varies the number of generated steps uses this entry point; the
+/// production loop uses [`greedy_decode`], whose length bound is the generation
+/// config's `max_length`.
+///
+/// # Errors
+///
+/// As [`greedy_decode`].
 pub fn greedy_decode_with<F>(
     forced_prefix: &[u32],
     max_length: usize,
