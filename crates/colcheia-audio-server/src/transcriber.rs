@@ -1,14 +1,14 @@
 use std::sync::Mutex;
 
+use colcheia::{transcribe_long_form, LongFormPieces};
 use colcheia_executor::{ArchitectureId, EngineStartup};
 use colcheia_executor::{LongFormOptions, TranscribedSegment};
-use colcheia_whisper::{transcribe_long_form, LongFormPieces};
 
-use crate::architecture::{WhisperArchitecture, WhisperEngine};
 use crate::error::ApiError;
 use crate::intake::DecodedAudio;
 use crate::validate::TranscriptionOptions;
 use crate::Transcriber;
+use colcheia::architecture::{WhisperArchitecture, WhisperEngine};
 
 /// Long-form transcription over an engine the executor started.
 pub struct LongFormTranscriber {

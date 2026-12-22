@@ -184,7 +184,7 @@ needs are applied with tooling kept outside the repository.
   bitwise-identical; the long-form host tests pass from their new home;
   whole suite; the edge read shows the engine naming no model; validate;
   scan.
-- [ ] 5. Create the facade crate with the registry. `colcheia` holds the
+- [x] 5. Create the facade crate with the registry. `colcheia` holds the
   explicit architecture-name → factory list, citing each model crate's
   name constant; the registration the engine-executor change wired in the
   server moves here; the server depends on the facade and drops its model
