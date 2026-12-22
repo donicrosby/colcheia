@@ -212,7 +212,9 @@ entries in the lock).
   registry, never on a client.
 - **Startup order.** Configuration, checkpoint resolution, device, load,
   allocate one cache slot, warm every served shape, `router(engine)`, bind
-  — the bind last. A request cannot arrive before the engine exists and its
+  — the bind last. The configuration inputs arrive by flag or by
+  environment through clap, built with the second stage's startup task.
+  A request cannot arrive before the engine exists and its
   shapes are compiled, so no request pays a compilation and no request path
   ever resolves a checkpoint; the dtype lock forces configure-before-load,
   and the slot reads the configured dtype, so allocation follows load;
@@ -490,6 +492,42 @@ host tests.
 - **WHEN** the first request after a cold-cache startup is served on the device
 - **THEN** no framework kernel compilation runs during the request — the compile-cache directory gains no entry while the request is served, and the warm-up's log lines carry every served shape's duration
 - Proved by: the startup section of the measurement record in `crates/colcheia-whisper/results/` (planned; not built)
+
+### Requirement: The server's configuration flags mirror its environment variables
+
+The serving binary SHALL take its configuration from long flags parsed
+with clap's derive API, one per environment-read input,
+`--<kebab-case of the input>`; precedence runs flag, environment
+variable, default. The authentication token stays environment-only,
+never a flag: a flag's value is visible in the process list. An unknown
+flag or invalid value exits non-zero with the parser's text before any
+device is opened; exposure-and-authentication applies to the resolved
+value whatever its source.
+
+#### Scenario: A flag overrides a set environment variable
+- **WHEN** an input's environment variable is set and its flag is given with a different value
+- **THEN** the resolved configuration carries the flag's value
+- Proved by: host test `a_flag_overrides_a_set_environment_variable` in `crates/colcheia-audio-server/tests/startup.rs` (planned; not built)
+
+#### Scenario: The environment alone configures as before
+- **WHEN** no flag is given and the environment variables carry the configuration
+- **THEN** every input resolves exactly as before the flags existed: the variable's value, or the default where the variable is unset
+- Proved by: host test `the_environment_alone_configures_as_before` in `crates/colcheia-audio-server/tests/startup.rs` (planned; not built)
+
+#### Scenario: An unknown flag exits non-zero before any device is opened
+- **WHEN** the binary is invoked with a flag it does not define
+- **THEN** the process exits non-zero with the parser's text before any device is opened
+- Proved by: host test `an_unknown_flag_exits_before_any_device_is_opened` in `crates/colcheia-audio-server/tests/startup.rs` (planned; not built)
+
+#### Scenario: Exposure without authentication is refused from a flag value
+- **WHEN** the bind address arrives by flag, is non-loopback, and no token is configured
+- **THEN** startup is refused exactly as when the same address arrives by environment: exposure-and-authentication applies to the resolved value whatever its source
+- Proved by: host test `exposure_without_authentication_is_refused_from_a_flag_value` in `crates/colcheia-audio-server/tests/startup.rs` (planned; not built)
+
+#### Scenario: The token is refused as a flag
+- **WHEN** the binary is invoked with `--token`
+- **THEN** `--token` is an unknown flag: the process exits non-zero with the parser's text before any device is opened, and the token arrives only through its environment variable
+- Proved by: host test `the_token_is_refused_as_a_flag` in `crates/colcheia-audio-server/tests/startup.rs` (planned; not built)
 
 ## MODIFIED Requirements
 

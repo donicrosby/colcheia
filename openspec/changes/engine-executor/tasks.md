@@ -145,8 +145,9 @@ the executor's trait.
 
 ## Stage 2 — gated on the transcription endpoint change's landing
 
-- [ ] 5. Wire the server's startup and warm-up: `main` runs configuration,
-      and the engine startup resolves the checkpoint, selects the device,
+- [ ] 5. Wire the server's startup and warm-up: `main` runs configuration —
+      its flags mirror the environment variables (clap derive) — and the
+      engine startup resolves the checkpoint, selects the device,
       loads through the registry, allocates one cache slot and warms
       every served shape — the encoder at each served window length, one
       decoder step, the front-end — with one structured log line per shape

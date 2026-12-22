@@ -80,7 +80,12 @@ a time.
 - Server startup becomes: configuration, checkpoint resolution, device,
   load, allocate one cache
   slot, warm every served shape, `router(engine)`, bind — in that order,
-  with the bind last. Each served shape is run once at startup and logs one
+  with the bind last. The configuration inputs — the bind address, the
+  checkpoint path, the detector weights — arrive by flag or by environment
+  through clap, one long flag per input named `--<kebab-case of the
+  input>`; the authentication token stays environment-only, never a flag;
+  the second stage's startup task builds the wiring. Each served shape is
+  run once at startup and logs one
   structured line with its duration, metadata only. A configuration field
   skips the warm-up for host tests; the served-models list stays the
   hard-coded constant.
@@ -89,8 +94,9 @@ a time.
   capability carries the shared-home requirements (this change's delta,
   added now; its proofs are built by the first stage). The `audio-serving`
   capability gains
-  the startup requirement and the amended device-absence requirement as a
-  delta added by a gated stage, once `audio-serving` exists as a main spec
+  the startup and configuration-flag requirements and the amended
+  device-absence requirement as a delta added by a gated stage, once
+  `audio-serving` exists as a main spec
   (the transcription endpoint change archived); the intended requirement
   text is decided in this change's design.
 - A measurement record of startup timing — cold against warm compile
@@ -133,10 +139,10 @@ moves.
   archived changes name the variable as history and stand),
   `checkpoint-resolution` (new capability, ten ADDED requirements, now —
   its proofs are built by the first stage) and
-  `audio-serving` (one ADDED startup requirement and one MODIFIED
-  device-absence requirement, added by the stage gated on that capability's
-  main spec existing — today it stands only as the transcription endpoint
-  change's delta).
+  `audio-serving` (the ADDED startup and configuration-flag requirements
+  and one MODIFIED device-absence requirement, added by the stage gated on
+  that capability's main spec existing — today it stands only as the
+  transcription endpoint change's delta).
 - Crates: new `colcheia-executor`, which owns the loader trait and its
   registry and carries the hub-backed loader (`hf-hub`, pinned) as its
   first registered implementation —
