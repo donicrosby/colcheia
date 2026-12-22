@@ -107,7 +107,7 @@ enum ConformMode {
     /// committed golden mel, with the torch F16 output as the tolerance baseline.
     Golden {
         /// Dump per-layer arrays beside the sub-test's result directory.
-        #[arg(long, value_name = "DIR", overrides_with = "layers")]
+        #[arg(long, value_name = "DIR")]
         layers: Option<PathBuf>,
     },
     /// §6.2: the f32 log-mel frontend against the torch fp64 reference, with
@@ -124,7 +124,7 @@ enum ConformMode {
     /// The decoder layer-dump logits against the reference per-layer dump.
     DecoderGolden {
         /// Dump per-layer arrays beside the sub-test's result directory.
-        #[arg(long, value_name = "DIR", overrides_with = "layers")]
+        #[arg(long, value_name = "DIR")]
         layers: Option<PathBuf>,
     },
     /// The incremental decode's stepwise stage against the layer dump.
@@ -135,8 +135,7 @@ enum ConformMode {
         #[arg(
             long,
             value_name = "WIDTH",
-            value_parser = beam_width,
-            overrides_with = "beams"
+            value_parser = beam_width
         )]
         beams: Option<usize>,
     },
