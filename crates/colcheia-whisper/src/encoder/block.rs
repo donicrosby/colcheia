@@ -74,10 +74,10 @@ impl SelfAttention {
 
         // The attention call launches cubek's fused routine directly through
         // the selection's rule plan, no tuner; a call the routines decline runs
-        // burn's attention and is counted (`crate::attention_direct`). The
+        // burn's attention and is counted (`colcheia_layers::attention_direct`). The
         // Whisper encoder is unmasked: no mask, no attention bias, no KV
         // cache (spec §4.4).
-        let out = crate::attention_direct::attention(
+        let out = colcheia_layers::attention_direct::attention(
             q,
             k,
             v,

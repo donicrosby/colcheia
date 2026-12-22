@@ -23,14 +23,15 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
+use colcheia_executor::decode::{build_timestamped_segments, TimestampedSegment};
+use colcheia_executor::{LongFormOptions, TranscribedSegment};
 use colcheia_speech_windowing::{speech_chunks, BoundaryOptions, SpeechChunk, WindowingError};
 use colcheia_voice_activity::{DetectorConfig, VoiceActivityDetector, WeightsFile};
 use colcheia_whisper::{
-    beam_decode, build_timestamped_segments, decode_transcript, device_configured_for_checkpoint,
-    greedy_decode, greedy_decode_timestamped, guard_config_provenance, load_decoder,
-    load_decoder_report, load_encoder, load_encoder_report, sha256_hex,
-    transcribe_long_form_windows, KVCache, LongFormOptions, LongFormPieces, TimestampedSegment,
-    TranscribedSegment, WhisperCheckpointConfig, WhisperDecoder, WhisperFrontend,
+    beam_decode, decode_transcript, device_configured_for_checkpoint, greedy_decode,
+    greedy_decode_timestamped, guard_config_provenance, load_decoder, load_decoder_report,
+    load_encoder, load_encoder_report, new_cache, sha256_hex, transcribe_long_form_windows,
+    LongFormPieces, WhisperCheckpointConfig, WhisperDecoder, WhisperFrontend,
     WhisperGenerationConfig, WhisperModelConfig, WhisperPreprocessorConfig, WhisperTokenizer,
 };
 use serde::Deserialize;
@@ -526,8 +527,13 @@ fn frontend(run_id: &str) -> Result<bool, String> {
         TensorData::new(waveform.f32_values(), [1, 480_000]),
         (&device, DType::F32),
     );
-    let frontend =
-        WhisperFrontend::new(&device, &config, &preprocessor).map_err(|error| error.to_string())?;
+    let frontend = WhisperFrontend::new(
+        &device,
+        config.num_mel_bins,
+        preprocessor.n_fft,
+        preprocessor.n_samples,
+    )
+    .map_err(|error| error.to_string())?;
     let output = frontend
         .log_mel_f32(audio)
         .map_err(|error| error.to_string())?;
@@ -763,7 +769,7 @@ fn incremental_layers(
     config: &WhisperModelConfig,
     options: IncrementalOptions,
 ) -> Result<(Vec<Tensor<3>>, Tensor<3>, Option<Tensor<3>>), String> {
-    let mut cache = KVCache::new(options.batch, device, config);
+    let mut cache = new_cache(options.batch, device, config);
     let mut layers: Vec<Vec<Tensor<3>>> = (0..=config.decoder_layers as usize)
         .map(|_| Vec::new())
         .collect();
@@ -1536,12 +1542,12 @@ mod tests {
         assert_eq!(json["attention_path"], "direct-launch");
         assert_eq!(
             json["decline_count"],
-            colcheia_whisper::attention_direct::decline_count()
+            colcheia_layers::attention_direct::decline_count()
         );
         assert_eq!(json["layernorm_path"], "fused-layernorm");
         assert_eq!(
             json["layernorm_decline_count"],
-            colcheia_whisper::layernorm_direct::decline_count()
+            colcheia_layers::layernorm_direct::decline_count()
         );
         assert!(json.get("engine_commit").is_none());
     }
@@ -3122,8 +3128,13 @@ fn frontend_short(run_id: &str) -> Result<bool, String> {
         TensorData::new(waveform.f32_values(), [1, SHORT_WAVEFORM_SAMPLES]),
         (&device, DType::F32),
     );
-    let frontend =
-        WhisperFrontend::new(&device, &config, &preprocessor).map_err(|error| error.to_string())?;
+    let frontend = WhisperFrontend::new(
+        &device,
+        config.num_mel_bins,
+        preprocessor.n_fft,
+        preprocessor.n_samples,
+    )
+    .map_err(|error| error.to_string())?;
     let output = frontend
         .log_mel_f32(audio)
         .map_err(|error| error.to_string())?;
@@ -3827,19 +3838,19 @@ fn summary_json() -> Json {
         .string("build", "Burn autotune-off")
         .string(
             "attention_path",
-            colcheia_whisper::attention_direct::ATTENTION_PATH,
+            colcheia_layers::attention_direct::ATTENTION_PATH,
         )
         .uint(
             "decline_count",
-            colcheia_whisper::attention_direct::decline_count(),
+            colcheia_layers::attention_direct::decline_count(),
         )
         .string(
             "layernorm_path",
-            colcheia_whisper::layernorm_direct::LAYERNORM_PATH,
+            colcheia_layers::layernorm_direct::LAYERNORM_PATH,
         )
         .uint(
             "layernorm_decline_count",
-            colcheia_whisper::layernorm_direct::decline_count(),
+            colcheia_layers::layernorm_direct::decline_count(),
         )
 }
 

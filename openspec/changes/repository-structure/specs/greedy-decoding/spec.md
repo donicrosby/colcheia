@@ -67,7 +67,7 @@ spanning the window.
 - **WHEN** a generated sequence holds two consecutive timestamp pairs around text
 - **THEN** each slice's start and end are its first and last timestamp's (token − 50365) × 0.02 in float64 with no rounding, the slice's tokens include its timestamps, and its text excludes them
 - Proved by: the host test `consecutive_pairs_bound_the_segments` in
-  `crates/colcheia-whisper/src/decoder/generate.rs`, on a constructed id
+  `crates/colcheia-executor/src/decode.rs`, on a constructed id
   sequence through the committed tokenizer.
 
 #### Scenario: A single trailing timestamp and the no-pair case
@@ -77,7 +77,7 @@ spanning the window.
   `a_lone_opening_timestamp_spans_from_zero_to_its_position`,
   `no_timestamp_yields_the_window_length` and
   `a_lone_timestamp_begin_yields_the_window_length` in
-  `crates/colcheia-whisper/src/decoder/generate.rs`.
+  `crates/colcheia-executor/src/decode.rs`.
 
 #### Scenario: The reference's paired segments on the goldens
 - **WHEN** the engine's segment builder runs on each voice fixture's timestamped reference ids
