@@ -63,8 +63,12 @@ pub mod environment {
     pub const CHECKPOINT: &str = "WHISPER_CHECKPOINT";
     /// Golden fixture root for the conformance binary.
     pub const CONFORM_GOLDEN_ROOT: &str = "CONFORM_GOLDEN_ROOT";
+    /// Golden directory for the conformance binary.
+    pub const CONFORM_GOLDEN_DIR: &str = "CONFORM_GOLDEN_DIR";
     /// Result directory override for the conformance binary.
     pub const CONFORM_RESULTS_DIR: &str = "CONFORM_RESULTS_DIR";
+    /// Waveform selection for the conformance binary.
+    pub const CONFORM_WAVEFORM: &str = "CONFORM_WAVEFORM";
     /// Result directory override for the timing binary.
     pub const RTF_RESULTS_DIR: &str = "WHISPER_RTF_RESULTS_DIR";
     /// Input selection for the golden-timing mode.
@@ -73,6 +77,10 @@ pub mod environment {
     pub const LONG_FORM_WAVEFORM: &str = "WHISPER_LONG_FORM_WAVEFORM";
     /// Baseline weights for the detector's baseline arm.
     pub const VOICE_ACTIVITY_BASELINE_WEIGHTS: &str = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
+    /// Golden directory for the detector's voice-activity stage.
+    pub const VOICE_ACTIVITY_GOLDEN_DIR: &str = "VOICE_ACTIVITY_GOLDEN_DIR";
+    /// Release weights for the detector's voice-activity stage.
+    pub const VOICE_ACTIVITY_RELEASE_WEIGHTS: &str = "VOICE_ACTIVITY_RELEASE_WEIGHTS";
     /// Shared-library search path for the userspace probe.
     pub const LIBRARY_PATH: &str = "LD_LIBRARY_PATH";
 }
@@ -282,7 +290,6 @@ pub mod result_keys {
     pub const TEXTS_EQUAL: &str = "texts_equal";
     pub const THRESHOLD: &str = "threshold";
     pub const TIMED_REPETITIONS: &str = "timed_repetitions";
-    pub const TIMESTAMPED: &str = "timestamped";
     pub const TOKEN_ID: &str = "token_id";
     pub const TOKEN_IDS: &str = "token_ids";
     pub const TOKENS: &str = "tokens";

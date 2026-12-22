@@ -3414,7 +3414,7 @@ fn long_form(run_id: &str) -> Result<bool, String> {
         ));
     }
 
-    let waveform_path = env::var_os("CONFORM_WAVEFORM")
+    let waveform_path = env::var_os(environment::CONFORM_WAVEFORM)
         .map(PathBuf::from)
         .ok_or("set CONFORM_WAVEFORM to the fixture's (1, N) little-endian f32 .npy waveform")?;
     let waveform = Npy::load(&waveform_path)?;
@@ -3677,13 +3677,13 @@ impl From<&str> for DetectorRunError {
 /// The detector's device proof: each requested weights file against its own
 /// committed oracle dumps, with the chunk lists derived on both sides.
 fn detector(run_id: &str) -> Result<bool, DetectorRunError> {
-    let golden_directory = env::var_os("VOICE_ACTIVITY_GOLDEN_DIR")
+    let golden_directory = env::var_os(environment::VOICE_ACTIVITY_GOLDEN_DIR)
         .map(PathBuf::from)
         .ok_or("set VOICE_ACTIVITY_GOLDEN_DIR to the detector crate's golden directory")?;
     let golden = DetectorGolden::load(&golden_directory.join(fixtures::PROVENANCE))?;
 
     let mut requested: Vec<(PathBuf, WeightsFile)> = Vec::new();
-    if let Some(path) = env::var_os("VOICE_ACTIVITY_RELEASE_WEIGHTS") {
+    if let Some(path) = env::var_os(environment::VOICE_ACTIVITY_RELEASE_WEIGHTS) {
         requested.push((PathBuf::from(path), WeightsFile::ReleaseSafetensors));
     }
     if let Some(path) = env::var_os(environment::VOICE_ACTIVITY_BASELINE_WEIGHTS) {
@@ -3865,7 +3865,7 @@ fn checkpoint_file() -> Result<PathBuf, String> {
 }
 
 fn golden_dir() -> PathBuf {
-    env::var_os("CONFORM_GOLDEN_DIR")
+    env::var_os(environment::CONFORM_GOLDEN_DIR)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(fixtures::GOLDEN_DIR))
 }
