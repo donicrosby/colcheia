@@ -28,7 +28,7 @@ Stage 1 touches the whisper crate only at the three leaf crates' call sites
 change owns that crate's decode entry points and loader, and no other whisper
 edit rides this stage.
 
-- [ ] The three leaf crates gain one error module each. Add
+- [x] The three leaf crates gain one error module each. Add
   `thiserror = "2.0.21"` to the manifests of `colcheia-voice-activity`,
   `colcheia-speech-windowing` and `colcheia-beam-search`; create
   `src/error.rs` in each; move the existing error enums (`DetectorError`,
@@ -42,7 +42,7 @@ edit rides this stage.
   Gate: `cargo check --workspace` passes and
   `git grep -nE 'impl (std::)?fmt::Display for (DetectorError|RecurrentError|LoadError|ConfigError)' -- crates/colcheia-voice-activity/src crates/colcheia-beam-search/src`
   prints nothing (today it prints every hand-written impl).
-- [ ] The detector's recurrent step refuses unsupported LSTM configurations
+- [x] The detector's recurrent step refuses unsupported LSTM configurations
   with a typed error: the four flag asserts (batch-first, cell clip, coupled
   input-forget, reversed) become `RecurrentError` variants returned from
   `forward`, and the weights-derived forget-gate `.expect(` becomes one
@@ -53,7 +53,7 @@ edit rides this stage.
   `cargo test -p colcheia-voice-activity unsupported_lstm_flags_are_typed_errors`
   and `cargo test -p colcheia-voice-activity forget_gate_layout_is_a_typed_error`
   pass (today neither test exists).
-- [ ] The detector's loader plumbing is typed: every `, String>` result in
+- [x] The detector's loader plumbing is typed: every `, String>` result in
   the crate becomes a typed load error (new `LoadError` variants, or an
   internal parse error with a `From` conversion into `LoadError`); the
   packed-floats width keeps its explicit typed refusal and its residual
@@ -65,7 +65,7 @@ edit rides this stage.
   `git grep -n ', *String>' -- crates/colcheia-voice-activity/src` prints
   nothing (today it prints 23 lines) and `cargo test -p colcheia-voice-activity`
   passes.
-- [ ] The windowing crate refuses invalid input with a typed error: a new
+- [x] The windowing crate refuses invalid input with a typed error: a new
   `WindowingError` in `src/error.rs`; `SilenceMap::new`, the window-cut
   collection and the speech-chunk derivation return `Result` — the
   constructor refuses zero chunks, unordered or overlapping chunks and a
@@ -84,7 +84,7 @@ edit rides this stage.
   pass, `git grep -n '#\[must_use\]' -- crates/colcheia-speech-windowing/src`
   prints nothing (today it prints 9 lines), and `git diff --stat HEAD -- crates/colcheia-whisper`
   for this item's commit names only `long_form.rs`.
-- [ ] The search's step contract is typed: a new `StepError` in `src/error.rs`
+- [x] The search's step contract is typed: a new `StepError` in `src/error.rs`
   with variants for stepping a stopped search, too few candidate lists and a
   non-finite log-probability — NaN or infinite, replacing today's
   `is_nan`-only entry check; `step()` returns `Result<StepOutcome, StepError>`;
@@ -108,7 +108,7 @@ edit rides this stage.
   word for word against the quote. Gate:
   `git grep -c 'expensive or unsafe to drop' AGENTS.md` prints 1 (today the
   grep exits nonzero).
-- [ ] The stage's full gate at the tip: `scripts/openspec-validate.sh`
+- [x] The stage's full gate at the tip: `scripts/openspec-validate.sh`
   prints `openspec: OK`, `uvx --from pre-commit pre-commit run --all-files`
   passes, `cargo test --workspace` passes on the host, and the family grep
   over the three leaf crates' library source prints exactly two sites — the

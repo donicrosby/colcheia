@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 
+use crate::error::ParseFailure;
+
 use serde::Deserialize;
 
 /// The largest header this reader accepts; a larger one is refused rather
@@ -59,43 +61,38 @@ impl Header {
 ///
 /// # Errors
 ///
-/// Returns a message when the length cannot be read, the header is too large,
-/// the header is not a JSON object of tensor entries, or an entry's offsets
-/// run backwards.
-pub(crate) fn read_header<R: Read + Seek>(reader: &mut R) -> Result<Header, String> {
+/// Returns [`ParseFailure`] when the length cannot be read, the header is too
+/// large, the header is not a JSON object of tensor entries, or an entry's
+/// offsets run backwards.
+pub(crate) fn read_header<R: Read + Seek>(reader: &mut R) -> Result<Header, ParseFailure> {
     reader
         .seek(SeekFrom::Start(0))
-        .map_err(|error| format!("seek to the file start: {error}"))?;
+        .map_err(|error| ParseFailure::Io(error.kind()))?;
     let mut length_bytes = [0u8; 8];
     reader
         .read_exact(&mut length_bytes)
-        .map_err(|error| format!("read the header length: {error}"))?;
+        .map_err(|error| ParseFailure::Io(error.kind()))?;
     let header_length = u64::from_le_bytes(length_bytes);
     if header_length > MAX_HEADER_BYTES {
-        return Err(format!(
-            "the header declares {header_length} bytes, above the {MAX_HEADER_BYTES}-byte bound"
-        ));
+        return Err(ParseFailure::Header);
     }
-    let header_length = usize::try_from(header_length)
-        .map_err(|_| format!("the header length {header_length} does not fit in usize"))?;
+    let header_length = usize::try_from(header_length).map_err(|_| ParseFailure::Header)?;
     let mut buffer = vec![0u8; header_length];
     reader
         .read_exact(&mut buffer)
-        .map_err(|error| format!("read the header bytes: {error}"))?;
-    let value: serde_json::Value = serde_json::from_slice(&buffer)
-        .map_err(|error| format!("parse the header as JSON: {error}"))?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| "the header is not a JSON object".to_owned())?;
+        .map_err(|error| ParseFailure::Io(error.kind()))?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&buffer).map_err(|_| ParseFailure::Header)?;
+    let object = value.as_object().ok_or(ParseFailure::Header)?;
     let mut entries = BTreeMap::new();
     for (name, entry) in object {
         if name == "__metadata__" {
             continue;
         }
-        let entry: Entry = serde_json::from_value(entry.clone())
-            .map_err(|error| format!("parse the header entry for {name}: {error}"))?;
+        let entry: Entry =
+            serde_json::from_value(entry.clone()).map_err(|_| ParseFailure::TensorInfo)?;
         if entry.data_offsets[0] > entry.data_offsets[1] {
-            return Err(format!("the header entry for {name} ends before it starts"));
+            return Err(ParseFailure::Offset);
         }
         entries.insert(name.clone(), entry);
     }
@@ -109,31 +106,26 @@ pub(crate) fn read_header<R: Read + Seek>(reader: &mut R) -> Result<Header, Stri
 ///
 /// # Errors
 ///
-/// Returns a message when the tensor is not in the header or its payload
-/// cannot be read.
+/// Returns [`ParseFailure`] when the tensor is not in the header or its
+/// payload cannot be read.
 pub(crate) fn read_payload<R: Read + Seek>(
     reader: &mut R,
     header: &Header,
     name: &str,
-) -> Result<Vec<u8>, String> {
-    let entry = header
-        .entries()
-        .get(name)
-        .ok_or_else(|| format!("the header holds no tensor named {name}"))?;
+) -> Result<Vec<u8>, ParseFailure> {
+    let entry = header.entries().get(name).ok_or(ParseFailure::TensorInfo)?;
     let [start, end] = entry.data_offsets();
-    let length = end
-        .checked_sub(start)
-        .ok_or_else(|| format!("the header entry for {name} ends before it starts"))?;
+    let length = end.checked_sub(start).ok_or(ParseFailure::Offset)?;
     let offset = header
         .data_start
         .checked_add(start as u64)
-        .ok_or_else(|| format!("the payload offset for {name} overflows"))?;
+        .ok_or(ParseFailure::Offset)?;
     reader
         .seek(SeekFrom::Start(offset))
-        .map_err(|error| format!("seek to {name}'s payload: {error}"))?;
+        .map_err(|error| ParseFailure::Io(error.kind()))?;
     let mut bytes = vec![0u8; length];
     reader
         .read_exact(&mut bytes)
-        .map_err(|error| format!("read {name}'s payload: {error}"))?;
+        .map_err(|error| ParseFailure::Io(error.kind()))?;
     Ok(bytes)
 }

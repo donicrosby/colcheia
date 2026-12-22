@@ -21,6 +21,7 @@
 //! and `VOICE_ACTIVITY_BASELINE_WEIGHTS` (the speed baseline's bundled ONNX
 //! file); a test whose variable is unset is skipped with the reason printed.
 
+pub mod error;
 pub mod framing;
 pub mod loader;
 pub mod network;

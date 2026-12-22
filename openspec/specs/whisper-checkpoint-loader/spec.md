@@ -57,7 +57,7 @@ loaded from `model.encoder.embed_positions.weight`.
 - **WHEN** the golden mel is encoded with the checkpoint-loaded table
 - **THEN** the output passes the golden rule at 1.0492× the torch F16 baseline
 - Proved by: `whisper-conform golden`
-  (`crates/colcheia-whisper/results/conformance.md`, "Stem as F32 unfold +
+  (`crates/colcheia-whisper-harness/results/conformance.md`, "Stem as F32 unfold +
   GEMM")
 
 ### Requirement: The module record exposes exactly the checkpoint's parameter paths
@@ -210,4 +210,4 @@ missing 0 and exit zero.
 - **WHEN** `whisper-conform loader --check-all-keys` runs on the checkpoint
 - **THEN** it prints applied 587, unused 0, missing 0 and `check_all_keys: true` and exits zero
 - Proved by: `whisper-conform loader --check-all-keys`
-  (`crates/colcheia-whisper/src/bin/conform.rs`, `loader_check`)
+  (`crates/colcheia-whisper-harness/src/bin/conform.rs`, `loader_check`)

@@ -41,7 +41,7 @@ import sys
 
 import numpy as np
 
-#: The harness's RFE denominator epsilon (`crates/colcheia-whisper/src/bin/conform.rs`).
+#: The harness's RFE denominator epsilon (`crates/colcheia-whisper-harness/src/bin/conform.rs`).
 RFE_EPSILON = 1e-8
 #: The harness's percentiles, in report order.
 PERCENTILE_LABELS = ("P50", "P95", "P99", "P100")

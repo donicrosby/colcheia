@@ -15,7 +15,7 @@ and no windowing derivation SHALL panic on a non-finite intermediate value.
 - **WHEN** the silence map is constructed from zero speech chunks
 - **THEN** construction returns a typed error and does not panic
 - Proved by: host test `empty_silence_map_is_a_typed_error` in
-  `crates/colcheia-speech-windowing` (planned; not built)
+  `crates/colcheia-speech-windowing`
 
 #### Scenario: Mismatched probabilities and frames are a typed refusal
 
@@ -23,7 +23,7 @@ and no windowing derivation SHALL panic on a non-finite intermediate value.
   count differs from the frame count
 - **THEN** the derivation returns a typed error and does not panic
 - Proved by: host test `frame_count_mismatch_is_a_typed_error` in
-  `crates/colcheia-speech-windowing` (planned; not built)
+  `crates/colcheia-speech-windowing`
 
 #### Scenario: Out-of-order, overlapping or inverted chunks are typed refusals
 
@@ -31,18 +31,18 @@ and no windowing derivation SHALL panic on a non-finite intermediate value.
   are out of order, overlapping, or inverted
 - **THEN** the derivation returns a typed error and does not panic
 - Proved by: host test `out_of_order_chunks_are_typed_errors` in
-  `crates/colcheia-speech-windowing` (planned; not built)
+  `crates/colcheia-speech-windowing`
 
 #### Scenario: A zero sampling rate is a typed refusal
 
 - **WHEN** the silence map is constructed with a sampling rate of zero
 - **THEN** construction returns a typed error and does not panic
 - Proved by: host test `zero_sampling_rate_is_a_typed_error` in
-  `crates/colcheia-speech-windowing` (planned; not built)
+  `crates/colcheia-speech-windowing`
 
 #### Scenario: A non-finite intermediate never panics a derivation
 
 - **WHEN** a value reaching the two-decimal rounding is non-finite
 - **THEN** the rounding passes it through unchanged instead of panicking
 - Proved by: host test `nonfinite_values_pass_through_rounding` in
-  `crates/colcheia-speech-windowing` (planned; not built)
+  `crates/colcheia-speech-windowing`
