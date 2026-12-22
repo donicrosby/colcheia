@@ -5,9 +5,9 @@
 //! names: it strips `model.encoder.` and remaps these names into module paths (the
 //! loader requirements in `openspec/specs/whisper-checkpoint-loader/spec.md`).
 
-/// The architecture identifier whisper registers under: the checkpoint's
-/// architecture name, spelled once in the model crate and cited by the
-/// facade crate's compile-time architecture list.
+/// The architecture identifier whisper registers under: the architecture's
+/// name in the engine's registry, spelled once in the model crate and cited
+/// by the facade crate's compile-time architecture list.
 pub const ARCHITECTURE_ID: &str = "whisper";
 
 pub mod config;
