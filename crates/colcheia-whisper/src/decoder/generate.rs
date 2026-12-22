@@ -543,3 +543,645 @@ pub fn beam_decode(
         },
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use burn::module::Param;
+    use burn::nn::EmbeddingConfig;
+    use burn::tensor::{DType, Device, Int, Tensor, TensorData};
+
+    use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate};
+    use colcheia_executor::decode::{
+        beam_decode_with, build_timestamped_segments, LogitMarginCapture, TimestampedDecodeEvent,
+    };
+    use colcheia_layers::cache::KVCache;
+    use colcheia_layers::layernorm_direct;
+
+    use super::{beam_decode, greedy_decode_with_length};
+    use crate::config::{WhisperCheckpointConfig, WhisperGenerationConfig};
+    use crate::decoder::new_cache;
+    use crate::decoder::whisper_tokenizer;
+    use crate::decoder::{DecoderPositions, WhisperDecoder, WhisperDecoderBlock};
+
+    /// The timestamped greedy loop's one body, over the unobserved step seam.
+    ///
+    /// [`greedy_decode_timestamped_with_timing_observer`] is this body with a
+    /// step observer installed; the observed decode entry passes the real one.
+    /// The loop brackets the scored closure with the step's device events: the
+    /// closure is the step's device work (the incremental forward, the logits
+    /// projection and the blocking readback that synchronizes the step), and the
+    /// span the loop opens after it is the step's host work (the two top-logit
+    /// lists the capture may take, the suppression lists, the timestamp rules and
+    /// the argmax). Both spans close on the error path too, so a failed step
+    /// leaves the observer with a balanced sequence.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn greedy_decode_timestamped_with<F>(
+        forced_prefix: &[u32],
+        max_length: usize,
+        eos_token: u32,
+        suppress_tokens: &[u32],
+        begin_suppress_tokens: &[u32],
+        timestamp_begin: u32,
+        max_initial_timestamp_index: Option<u32>,
+        score_next: F,
+    ) -> Result<Vec<u32>, String>
+    where
+        F: FnMut(u32) -> Result<Vec<f32>, String>,
+    {
+        greedy_decode_timestamped_captured(
+            forced_prefix,
+            max_length,
+            eos_token,
+            suppress_tokens,
+            begin_suppress_tokens,
+            timestamp_begin,
+            max_initial_timestamp_index,
+            None,
+            score_next,
+        )
+    }
+
+    /// [`greedy_decode_timestamped_with`] with an optional step capture.
+    ///
+    /// With `capture` set, each step appends one line before the chosen id is
+    /// pushed: the step index counted after the prefix, the chosen id and the two
+    /// top-eight lists. With it unset, the loop copies nothing beyond what the
+    /// step already reads back. This seam installs no observer: it is the
+    /// uninstrumented loop body, and `greedy_decode_timestamped_captured_observed`
+    /// is the same body with one.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn greedy_decode_timestamped_captured<F>(
+        forced_prefix: &[u32],
+        max_length: usize,
+        eos_token: u32,
+        suppress_tokens: &[u32],
+        begin_suppress_tokens: &[u32],
+        timestamp_begin: u32,
+        max_initial_timestamp_index: Option<u32>,
+        capture: Option<&mut LogitMarginCapture>,
+        mut score_next: F,
+    ) -> Result<Vec<u32>, String>
+    where
+        F: FnMut(u32) -> Result<Vec<f32>, String>,
+    {
+        let observer = std::cell::RefCell::new(|_: TimestampedDecodeEvent| {});
+        colcheia_executor::decode::greedy_decode_timestamped_captured_observed(
+            forced_prefix,
+            max_length,
+            eos_token,
+            suppress_tokens,
+            begin_suppress_tokens,
+            timestamp_begin,
+            max_initial_timestamp_index,
+            capture,
+            &observer,
+            |_step, input_token| score_next(input_token),
+        )
+    }
+
+    const COMMITTED_CONFIG_JSON: &str =
+        include_str!("../../tests/fixtures/whisper-large-v3-turbo/config.json");
+
+    const COMMITTED_GENERATION_JSON: &str =
+        include_str!("../../tests/fixtures/whisper-large-v3-turbo/generation_config.json");
+
+    #[test]
+    fn generation_config_lists_match_the_committed_checkpoint() {
+        let generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
+            .expect("the committed generation config parses");
+        assert_eq!(
+            generation.suppress_tokens,
+            vec![
+                1, 2, 7, 8, 9, 10, 14, 25, 26, 27, 28, 29, 31, 58, 59, 60, 61, 62, 63, 90, 91, 92,
+                93, 359, 503, 522, 542, 873, 893, 902, 918, 922, 931, 1350, 1853, 1982, 2460, 2627,
+                3246, 3253, 3268, 3536, 3846, 3961, 4183, 4667, 6585, 6647, 7273, 9061, 9383,
+                10428, 10929, 11938, 12033, 12331, 12562, 13793, 14157, 14635, 15265, 15618, 16553,
+                16604, 18362, 18956, 20075, 21675, 22520, 26130, 26161, 26435, 28279, 29464, 31650,
+                32302, 32470, 36865, 42863, 47425, 49870, 50254, 50258, 50359, 50360, 50361, 50362,
+                50363,
+            ]
+        );
+        assert_eq!(generation.begin_suppress_tokens, vec![220, 50257]);
+        assert_eq!(generation.eos_token_id, 50257);
+        assert_eq!(generation.max_length, 448);
+    }
+
+    fn tiny_flex_fixture() -> (WhisperDecoder, WhisperCheckpointConfig, Tensor<3>, Vec<u32>) {
+        let device = Device::flex();
+        let mut model = crate::config::WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("committed model config");
+        model.d_model = 4;
+        model.decoder_ffn_dim = 8;
+        model.decoder_attention_heads = 2;
+        model.decoder_layers = 1;
+        model.vocab_size = 8;
+        model.max_target_positions = 16;
+        let mut generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
+            .expect("committed generation config");
+        generation.lang_to_id.insert("<|en|>".to_owned(), 2);
+        generation.task_to_id.insert("transcribe".to_owned(), 3);
+        generation.no_timestamps_token_id = Some(4);
+        generation.decoder_start_token_id = 1;
+        generation.eos_token_id = 7;
+        generation.max_length = 6;
+        generation.suppress_tokens = vec![0, 6];
+        generation.begin_suppress_tokens = vec![1];
+        let config = WhisperCheckpointConfig { model, generation };
+
+        let d_model = config.model.d_model as usize;
+        let decoder = WhisperDecoder {
+            embed_tokens: EmbeddingConfig::new(config.model.vocab_size as usize, d_model)
+                .init(&device),
+            embed_positions: DecoderPositions {
+                weight: Param::from_tensor(Tensor::zeros(
+                    [config.model.max_target_positions as usize, d_model],
+                    (&device, DType::F32),
+                )),
+            },
+            layers: vec![WhisperDecoderBlock::new(&device, &config.model)],
+            layer_norm: layernorm_direct::layer_norm(d_model, &device),
+        };
+        let encoder_hidden = Tensor::<3>::ones([1, 5, d_model], (&device, DType::F32));
+        let prefix = config.generation.forced_prefix().expect("prefix");
+        (decoder, config, encoder_hidden, prefix)
+    }
+
+    #[test]
+    fn beam_decode_runs_end_to_end_on_the_host_backend() {
+        let (decoder, config, encoder_hidden, prefix) = tiny_flex_fixture();
+
+        assert!(beam_decode(
+            &decoder,
+            encoder_hidden.clone(),
+            &config,
+            &prefix,
+            0,
+            6,
+            1.0
+        )
+        .is_err());
+        assert!(beam_decode(
+            &decoder,
+            encoder_hidden.clone(),
+            &config,
+            &prefix,
+            2,
+            6,
+            f32::NAN
+        )
+        .is_err());
+
+        let greedy = greedy_decode_with_length(&decoder, encoder_hidden.clone(), &config, 6)
+            .expect("greedy on flex");
+        let beam = beam_decode(
+            &decoder,
+            encoder_hidden.clone(),
+            &config,
+            &prefix,
+            1,
+            6,
+            1.0,
+        )
+        .expect("width-1 beam on flex");
+        assert_eq!(beam.hypothesis.tokens, greedy[prefix.len()..]);
+        assert!(beam.hypothesis.normalized_score.is_finite());
+        assert_eq!(beam.finished_set_size, 1);
+
+        let beam = beam_decode(&decoder, encoder_hidden, &config, &prefix, 2, 6, 1.0)
+            .expect("width-2 beam on flex");
+        assert!(beam.hypothesis.normalized_score.is_finite());
+        assert!(beam.finished_set_size <= 2);
+    }
+
+    #[test]
+    fn beam_decode_reports_the_finished_set_size() {
+        let (decoder, config, encoder_hidden, prefix) = tiny_flex_fixture();
+
+        for num_beams in [1, 2] {
+            let output = beam_decode(
+                &decoder,
+                encoder_hidden.clone(),
+                &config,
+                &prefix,
+                num_beams,
+                6,
+                1.0,
+            )
+            .expect("beam decode on flex");
+            assert!(output.finished_set_size >= 1);
+            assert!(output.finished_set_size <= num_beams);
+        }
+
+        // Drive the loop over a caller-owned search whose finished set is read
+        // directly after the loop, so the reported size is checked against the
+        // search's own state rather than the loop's bookkeeping alone.
+        let mut search = BeamSearch::new(BeamSearchConfig {
+            num_beams: 2,
+            length_penalty: 1.0,
+            max_length: 6,
+            end_token: 7,
+            pad_token: 7,
+            prefix: prefix.clone(),
+        })
+        .expect("valid search");
+        let mut cache = KVCache::allocate(2, 1, 1, 8, 1, &Device::flex(), DType::F32);
+        let crafted = [
+            vec![
+                vec![
+                    Candidate {
+                        token: 2,
+                        log_prob: -0.1,
+                    },
+                    Candidate {
+                        token: 3,
+                        log_prob: -0.2,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 2,
+                        log_prob: -0.1,
+                    },
+                    Candidate {
+                        token: 3,
+                        log_prob: -0.2,
+                    },
+                ],
+            ],
+            vec![
+                vec![
+                    Candidate {
+                        token: 7,
+                        log_prob: -0.05,
+                    },
+                    Candidate {
+                        token: 4,
+                        log_prob: -0.30,
+                    },
+                ],
+                vec![
+                    Candidate {
+                        token: 7,
+                        log_prob: -0.10,
+                    },
+                    Candidate {
+                        token: 5,
+                        log_prob: -0.40,
+                    },
+                ],
+            ],
+        ];
+        let mut step = 0;
+        let output = beam_decode_with(&mut search, &mut cache, 4, |_input, _cache| {
+            let lists = crafted[step].clone();
+            step += 1;
+            Ok(lists)
+        })
+        .expect("crafted beam decode");
+
+        assert_eq!(step, 2);
+        assert_eq!(search.finished().len(), 2);
+        assert_eq!(output.finished_set_size, search.finished().len());
+        assert!(output.finished_set_size <= 2);
+    }
+
+    #[test]
+    fn cache_controls_hold_at_a_beam_batch_on_the_host_backend() {
+        let (decoder, config, encoder_hidden, _) = tiny_flex_fixture();
+        let device = Device::flex();
+        let batch = 2;
+        let rows: [[i64; 4]; 2] = [[1, 2, 3, 4], [1, 5, 4, 2]];
+        let positions = rows[0].len();
+        let d_model = config.model.d_model as usize;
+        let input_ids = Tensor::<2, Int>::from_data(
+            TensorData::new(rows.concat(), [batch, positions]),
+            &device,
+        );
+        let encoder_batch = Tensor::cat(
+            vec![encoder_hidden.clone(), encoder_hidden.mul_scalar(2.0)],
+            0,
+        );
+
+        let run_incremental = |poison: bool| {
+            let mut cache = new_cache(batch, &device, &config.model);
+            let mut steps = Vec::with_capacity(positions);
+            for position in 0..positions {
+                if poison {
+                    cache
+                        .fill_unfilled_self_slots(1.0)
+                        .expect("poison unfilled self-attention slots");
+                }
+                let token_ids: Vec<i64> = rows.iter().map(|row| row[position]).collect();
+                let step_ids =
+                    Tensor::<2, Int>::from_data(TensorData::new(token_ids, [batch, 1]), &device);
+                let hidden = decoder
+                    .forward(step_ids, encoder_batch.clone(), Some(&mut cache))
+                    .expect("incremental forward");
+                cache.advance().expect("advance cache");
+                steps.push(
+                    hidden
+                        .to_data()
+                        .try_to_vec_as::<f32>()
+                        .expect("read incremental hidden state"),
+                );
+            }
+            steps
+        };
+
+        let clean_steps = run_incremental(false);
+        let poisoned_steps = run_incremental(true);
+        assert_eq!(clean_steps.len(), positions);
+        for (position, (clean, poisoned)) in clean_steps.iter().zip(&poisoned_steps).enumerate() {
+            assert_eq!(
+                clean, poisoned,
+                "step {position} poisoned vs clean final hidden state"
+            );
+        }
+
+        let first_ids = Tensor::<2, Int>::from_data(
+            TensorData::new(
+                rows.iter().map(|row| row[0]).collect::<Vec<_>>(),
+                [batch, 1],
+            ),
+            &device,
+        );
+        let first_control = decoder
+            .forward(first_ids, encoder_batch.clone(), None)
+            .expect("one-position teacher-forced forward")
+            .to_data()
+            .try_to_vec_as::<f32>()
+            .expect("read one-position hidden state");
+        assert_eq!(
+            first_control, clean_steps[0],
+            "first incremental step must match the [2, 1] forward bitwise"
+        );
+
+        let teacher_final = decoder
+            .forward(input_ids, encoder_batch, None)
+            .expect("teacher-forced forward")
+            .to_data()
+            .try_to_vec_as::<f32>()
+            .expect("read teacher-forced hidden state");
+        let mut max_difference = 0.0_f64;
+        for row in 0..batch {
+            for (position, step) in clean_steps.iter().enumerate() {
+                let base = (row * positions + position) * d_model;
+                for column in 0..d_model {
+                    let teacher = teacher_final[base + column];
+                    let incremental = step[row * d_model + column];
+                    let difference = (f64::from(teacher) - f64::from(incremental)).abs();
+                    assert!(
+                        difference <= 1.0 / 256.0,
+                        "row {row} position {position} column {column}: \
+                         |{teacher} - {incremental}| = {difference} exceeds 2^-8"
+                    );
+                    max_difference = max_difference.max(difference);
+                }
+            }
+        }
+        eprintln!("host beam-batch teacher-vs-incremental max_abs_difference={max_difference:e}");
+    }
+
+    #[test]
+    fn reset_slot_decodes_identically_to_a_fresh_cache() {
+        use super::DecodeWithSlot;
+
+        let (decoder, config, encoder_hidden, _) = tiny_flex_fixture();
+        let device = encoder_hidden.device();
+        let max_length = config.generation.max_length as usize;
+
+        let decode_on = |cache: &mut KVCache| {
+            let mut steps = Vec::new();
+            let tokens = decoder
+                .decode_timestamped_with_slot(
+                    encoder_hidden.clone(),
+                    &config,
+                    max_length,
+                    cache,
+                    |step, logits| steps.push((step, logits.to_vec())),
+                )
+                .expect("decode through the trait");
+            (tokens, steps)
+        };
+
+        let mut slot = new_cache(1, &device, &config.model);
+        let (first_tokens, _) = decode_on(&mut slot);
+        slot.reset().expect("reset the slot");
+        assert_eq!(slot.len(), 0, "reset returns the committed length to zero");
+        let (reset_tokens, reset_steps) = decode_on(&mut slot);
+
+        let mut fresh = new_cache(1, &device, &config.model);
+        let (fresh_tokens, fresh_steps) = decode_on(&mut fresh);
+
+        assert_eq!(reset_tokens, fresh_tokens);
+        assert_eq!(reset_tokens, first_tokens);
+        assert_eq!(reset_steps.len(), fresh_steps.len());
+        for ((step_a, logits_a), (step_b, logits_b)) in reset_steps.iter().zip(&fresh_steps) {
+            assert_eq!(step_a, step_b);
+            assert_eq!(logits_a.len(), logits_b.len());
+            for (value_a, value_b) in logits_a.iter().zip(logits_b) {
+                assert_eq!(
+                    value_a.to_bits(),
+                    value_b.to_bits(),
+                    "logits after a reset must be bitwise identical to a fresh cache"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn resolved_timestamped_prefix_reads_from_the_committed_record() {
+        let generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
+            .expect("the committed generation config parses");
+        // The timestamped entry point resolves its prefix through this helper.
+        let prefix = generation
+            .timestamped_prefix()
+            .expect("the committed record resolves the timestamped prefix");
+        assert_eq!(prefix, vec![50_258, 50_259, 50_360]);
+        assert_eq!(
+            generation.timestamp_begin().expect("timestamp range"),
+            50_365
+        );
+        // The production prefix still carries the no-timestamps token.
+        assert_eq!(
+            generation.forced_prefix().expect("the production prefix"),
+            vec![50_258, 50_259, 50_360, 50_364]
+        );
+    }
+
+    #[test]
+    fn the_length_cap_counts_the_three_token_prompt() {
+        let generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
+            .expect("the committed generation config parses");
+        let prefix = generation.timestamped_prefix().expect("timestamped prefix");
+        let mut calls = 0usize;
+        let tokens = greedy_decode_timestamped_with(
+            &prefix,
+            448,
+            generation.eos_token_id,
+            &[],
+            &[],
+            50_365,
+            Some(50),
+            |_| {
+                calls += 1;
+                let mut scores = vec![-10.0_f32; 51_866];
+                scores[50_365] = 10.0;
+                scores[1_000] = 5.0;
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+
+        assert_eq!(tokens.len(), 448, "the cap counts the prefix");
+        assert_eq!(tokens.len() - prefix.len(), 445, "445 generated tokens");
+        assert_eq!(calls, 445, "one readback per generated position");
+        assert_eq!(
+            &tokens[prefix.len()..prefix.len() + 2],
+            &[50_365, 1_000],
+            "the first timestamp, then text enforced by the pair rule"
+        );
+    }
+
+    #[test]
+    fn the_first_generated_token_is_a_bounded_timestamp() {
+        let generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
+            .expect("the committed generation config parses");
+        let prefix = generation.timestamped_prefix().expect("timestamped prefix");
+        assert_eq!(generation.max_initial_timestamp_index, Some(50));
+
+        let bounded = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 1,
+            generation.eos_token_id,
+            &[],
+            &[],
+            50_365,
+            generation.max_initial_timestamp_index,
+            |_| {
+                let mut scores = vec![-100.0_f32; 51_866];
+                scores[100] = 100.0;
+                scores[50_416] = 90.0;
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(bounded.len(), prefix.len() + 1);
+        assert!(
+            (50_365..=50_415).contains(&bounded[prefix.len()]),
+            "the pick is a timestamp at most 50415, got {}",
+            bounded[prefix.len()]
+        );
+
+        let unbounded = greedy_decode_timestamped_with(
+            &prefix,
+            prefix.len() + 1,
+            generation.eos_token_id,
+            &[],
+            &[],
+            50_365,
+            None,
+            |_| {
+                let mut scores = vec![-100.0_f32; 51_866];
+                scores[100] = 100.0;
+                scores[50_416] = 90.0;
+                Ok(scores)
+            },
+        )
+        .expect("the timestamped loop runs");
+        assert_eq!(
+            unbounded[prefix.len()],
+            50_416,
+            "with the field absent the high timestamp wins"
+        );
+    }
+
+    #[test]
+    fn consecutive_pairs_bound_the_segments() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![
+            50_365, 15_947, 1_002, 50_465, 50_465, 220, 380, 50_565, 50_585,
+        ];
+        let segments = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect("the segments build");
+
+        assert_eq!(segments.len(), 2);
+        assert_eq!(segments[0].start, 0.0);
+        assert_eq!(segments[0].end, 2.0);
+        assert_eq!(segments[0].tokens, vec![50_365, 15_947, 1_002, 50_465]);
+        assert_eq!(segments[0].text, "Hello world");
+        assert_eq!(segments[1].start, 2.0);
+        assert_eq!(segments[1].end, 4.0);
+        assert_eq!(segments[1].tokens, vec![50_465, 220, 380, 50_565, 50_585]);
+        assert_eq!(segments[1].text, " 't");
+    }
+
+    #[test]
+    fn a_single_trailing_timestamp_closes_the_last_segment() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![50_365, 50_365, 15_947, 1_002, 50_465];
+        let segments = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect("the segments build");
+
+        assert_eq!(segments.len(), 2);
+        assert_eq!((segments[0].start, segments[0].end), (0.0, 0.0));
+        assert_eq!(segments[0].tokens, vec![50_365]);
+        assert_eq!((segments[1].start, segments[1].end), (0.0, 2.0));
+        assert_eq!(segments[1].tokens, vec![50_365, 15_947, 1_002, 50_465]);
+        assert_eq!(segments[1].text, "Hello world");
+    }
+
+    #[test]
+    fn a_lone_opening_timestamp_spans_from_zero_to_its_position() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![50_365, 15_947, 1_002, 50_465];
+        let segments = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect("the segments build");
+
+        assert_eq!(segments.len(), 1);
+        assert_eq!((segments[0].start, segments[0].end), (0.0, 2.0));
+        assert_eq!(segments[0].tokens, generated);
+        assert_eq!(segments[0].text, "Hello world");
+    }
+
+    #[test]
+    fn no_timestamp_yields_the_window_length() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![15_947, 1_002];
+        let segments = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect("the segments build");
+
+        assert_eq!(segments.len(), 1);
+        assert_eq!((segments[0].start, segments[0].end), (0.0, 30.0));
+        assert_eq!(segments[0].tokens, generated);
+        assert_eq!(segments[0].text, "Hello world");
+    }
+
+    #[test]
+    fn a_lone_timestamp_begin_yields_the_window_length() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![50_365];
+        let segments = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect("the segments build");
+
+        assert_eq!(segments.len(), 1);
+        assert_eq!((segments[0].start, segments[0].end), (0.0, 30.0));
+        assert_eq!(segments[0].tokens, vec![50_365]);
+        assert_eq!(segments[0].text, "");
+    }
+
+    #[test]
+    fn a_text_first_sequence_is_refused_by_name() {
+        let tokenizer = whisper_tokenizer().expect("the committed tokenizer parses");
+        let generated = vec![100, 50_365, 50_365, 220];
+        let error = build_timestamped_segments(&generated, 50_365, 0.02, 1500.0, &tokenizer)
+            .expect_err("a text-first slice is refused");
+
+        assert!(
+            error.contains("100") && error.contains("50365"),
+            "the error names the id and timestamp_begin: {error}"
+        );
+    }
+}

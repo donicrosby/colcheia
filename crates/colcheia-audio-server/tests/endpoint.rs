@@ -9,7 +9,7 @@ use colcheia_audio_server::intake::{DecodedAudio, IntakeLimits};
 use colcheia_audio_server::models::model_list;
 use colcheia_audio_server::validate::TranscriptionOptions;
 use colcheia_audio_server::{router, Transcriber};
-use colcheia_whisper::TranscribedSegment;
+use colcheia_executor::TranscribedSegment;
 use serde_json::Value;
 use tower::ServiceExt;
 
