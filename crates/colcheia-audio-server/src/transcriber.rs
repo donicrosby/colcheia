@@ -1,7 +1,8 @@
 use std::sync::Mutex;
 
 use colcheia_executor::{ArchitectureId, EngineStartup};
-use colcheia_whisper::{transcribe_long_form, LongFormOptions, LongFormPieces, TranscribedSegment};
+use colcheia_executor::{LongFormOptions, TranscribedSegment};
+use colcheia_whisper::{transcribe_long_form, LongFormPieces};
 
 use crate::architecture::{WhisperArchitecture, WhisperEngine};
 use crate::error::ApiError;

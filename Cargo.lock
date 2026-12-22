@@ -1257,6 +1257,7 @@ dependencies = [
  "burn",
  "colcheia-beam-search",
  "colcheia-layers",
+ "colcheia-speech-windowing",
  "thiserror 2.0.21",
 ]
 
@@ -1319,6 +1320,7 @@ name = "colcheia-whisper-harness"
 version = "0.1.0"
 dependencies = [
  "burn",
+ "colcheia-executor",
  "colcheia-layers",
  "colcheia-speech-windowing",
  "colcheia-voice-activity",

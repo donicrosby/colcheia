@@ -23,14 +23,15 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
+use colcheia_executor::decode::{build_timestamped_segments, TimestampedSegment};
+use colcheia_executor::{LongFormOptions, TranscribedSegment};
 use colcheia_speech_windowing::{speech_chunks, BoundaryOptions, SpeechChunk};
 use colcheia_voice_activity::{DetectorConfig, VoiceActivityDetector, WeightsFile};
 use colcheia_whisper::{
-    beam_decode, build_timestamped_segments, decode_transcript, device_configured_for_checkpoint,
-    greedy_decode, greedy_decode_timestamped, guard_config_provenance, load_decoder,
-    load_decoder_report, load_encoder, load_encoder_report, new_cache, sha256_hex,
-    transcribe_long_form_windows, LongFormOptions, LongFormPieces, TimestampedSegment,
-    TranscribedSegment, WhisperCheckpointConfig, WhisperDecoder, WhisperFrontend,
+    beam_decode, decode_transcript, device_configured_for_checkpoint, greedy_decode,
+    greedy_decode_timestamped, guard_config_provenance, load_decoder, load_decoder_report,
+    load_encoder, load_encoder_report, new_cache, sha256_hex, transcribe_long_form_windows,
+    LongFormPieces, WhisperCheckpointConfig, WhisperDecoder, WhisperFrontend,
     WhisperGenerationConfig, WhisperModelConfig, WhisperPreprocessorConfig, WhisperTokenizer,
 };
 use serde::Deserialize;
