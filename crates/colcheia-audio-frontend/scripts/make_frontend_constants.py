@@ -13,15 +13,15 @@ Two arrays are written as `.npy` (little-endian float32, C order):
   16 kHz), reimplemented here so the array is reproducible from numpy alone.
 
 The Rust crate embeds the output with ``include_bytes!`` and parses it with a
-dependency-free reader (``crates/colcheia-whisper/src/frontend.rs``); it reads
-no file at runtime.
+dependency-free reader (``crates/colcheia-audio-frontend/src/features.rs``);
+it reads no file at runtime.
 
 Usage::
 
-    python3 scripts/make_frontend_constants.py [--out DIR]
+    python3 crates/colcheia-audio-frontend/scripts/make_frontend_constants.py [--out DIR]
 
-``--out`` defaults to ``crates/colcheia-whisper/frontend/`` so a plain run
-regenerates the committed arrays byte-for-byte.
+``--out`` defaults to ``crates/colcheia-audio-frontend/frontend/`` so a plain
+run regenerates the committed arrays byte-for-byte.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ FMIN = 0.0
 FMAX = SAMPLE_RATE / 2  # 8000
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_OUT = os.path.join(REPO_ROOT, "crates", "colcheia-whisper", "frontend")
+DEFAULT_OUT = os.path.join(REPO_ROOT, "frontend")
 
 HANN_WINDOW_NAME = "hann_window_400.npy"
 MEL_FILTERBANK_NAME = "mel_filterbank_128x201.npy"
@@ -113,7 +113,7 @@ def main() -> None:
     parser.add_argument(
         "--out",
         default=DEFAULT_OUT,
-        help="output directory (default: crates/colcheia-whisper/frontend/)",
+        help="output directory (default: crates/colcheia-audio-frontend/frontend/)",
     )
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)

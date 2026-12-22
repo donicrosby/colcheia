@@ -229,7 +229,8 @@ mod tests {
     const COMMITTED_CONFIG_JSON: &str =
         include_str!("../tests/fixtures/whisper-large-v3-turbo/config.json");
     /// The committed golden provenance record.
-    const COMMITTED_PROVENANCE_JSON: &str = include_str!("../../colcheia-whisper-harness/golden/PROVENANCE.json");
+    const COMMITTED_PROVENANCE_JSON: &str =
+        include_str!("../../colcheia-whisper-harness/golden/PROVENANCE.json");
 
     #[test]
     fn sha256_matches_the_standard_vectors() {
