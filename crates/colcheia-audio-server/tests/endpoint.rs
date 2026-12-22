@@ -406,14 +406,12 @@ async fn end_to_end_librispeech_fixture_json() {
     let backend = colcheia_test_backends::report("end_to_end_librispeech_fixture_json");
     let device = backend.device();
     let mut startup = colcheia_executor::EngineStartup::new();
-    let id = colcheia_audio_server::architecture::WhisperArchitecture::architecture_id();
+    let id = colcheia::architecture::WhisperArchitecture::architecture_id();
     startup
-        .register(
-            colcheia_audio_server::architecture::WhisperArchitecture::new(
-                device.clone(),
-                config.detector_weights.clone(),
-            ),
-        )
+        .register(colcheia::architecture::WhisperArchitecture::new(
+            device.clone(),
+            config.detector_weights.clone(),
+        ))
         .expect("register the Whisper architecture");
     let source = colcheia_executor::CheckpointSource::Local {
         path: config.checkpoint.clone(),

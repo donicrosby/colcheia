@@ -17,7 +17,7 @@ use axum::Router;
 #[cfg(feature = "real-engine")]
 use burn::tensor::Device;
 #[cfg(feature = "real-engine")]
-use colcheia_audio_server::architecture::WhisperArchitecture;
+use colcheia::architecture::WhisperArchitecture;
 use colcheia_audio_server::config::{Config, ConfigError};
 #[cfg(feature = "real-engine")]
 use colcheia_audio_server::device::{first_present_device, DeviceAbsence};
