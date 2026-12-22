@@ -708,6 +708,13 @@ mod tests {
         (decoder, config, encoder_hidden, prefix)
     }
 
+    /// The public entry point validates its configuration and runs the whole
+    /// step (priming, batched forward, shared cross cache, reduction and
+    /// reorder) on the host `flex` backend; width 1 matches greedy decoding,
+    /// and width 2 primes and decodes over the beam batch.
+    /// `beam_decode` reports the finished set's size at the end of the search:
+    /// no larger than the beam width on the host backend, and equal to what
+    /// the search itself holds in `finished()`.
     #[test]
     fn beam_decode_runs_end_to_end_on_the_host_backend() {
         let (decoder, config, encoder_hidden, prefix) = tiny_flex_fixture();
@@ -755,6 +762,11 @@ mod tests {
         assert!(beam.finished_set_size <= 2);
     }
 
+    /// The cache controls at a two-row beam batch on the host `flex` backend:
+    /// poisoned and clean incremental steps are bitwise equal at every step's
+    /// final hidden state, the first step is bitwise equal to a `[2, 1]`
+    /// teacher-forced forward, and the `[2, positions]` teacher-forced pass
+    /// agrees with the incremental decode within 2^-8.
     #[test]
     fn beam_decode_reports_the_finished_set_size() {
         let (decoder, config, encoder_hidden, prefix) = tiny_flex_fixture();
@@ -847,6 +859,9 @@ mod tests {
         assert!(output.finished_set_size <= 2);
     }
 
+    /// A decode through the decode trait on a slot a previous decode used and
+    /// reset reads back logits bitwise identical to the same decode on a
+    /// freshly allocated cache.
     #[test]
     fn cache_controls_hold_at_a_beam_batch_on_the_host_backend() {
         let (decoder, config, encoder_hidden, _) = tiny_flex_fixture();
@@ -944,6 +959,26 @@ mod tests {
         eprintln!("host beam-batch teacher-vs-incremental max_abs_difference={max_difference:e}");
     }
 
+    /// The committed record's timestamp range and the three-token prefix,
+    /// resolved from the record the timestamped entry point reads.
+    ///
+    /// Arithmetic: the record carries `no_timestamps_token_id` 50364, so
+    /// `timestamp_begin = 50364 + 1 = 50365` (`generation/logits_process.py:1988`
+    /// at transformers 4.57.3 in the pinned reference image); the timestamped
+    /// prefix is the production prefix without that token
+    /// (`models/whisper/generation_whisper.py:1603-1608`).
+    /// The total length bound counts the three-token prefix: with a scorer that
+    /// never lets the end token win, the sequence stops at 448 positions, 445
+    /// generated (`models/whisper/generation_whisper.py:1943-1968`).
+    ///
+    /// Arithmetic, step by step: the first position's rule 4 suppresses every
+    /// id below 50365, so the 10.0 at 50365 wins; the second position's rule 2
+    /// (last was a timestamp, fewer than two generated so the penultimate
+    /// counts, `:2024`) suppresses every timestamp, so the 5.0 at text token
+    /// 1000 wins; from then on rule 3 suppresses only 50365 (`timestamp_last =
+    /// last + 1`, `:2040`) and the remaining timestamps' mass (1500 entries at
+    /// -10: logsumexp ≈ -10 + ln(1500) = -2.69) stays below 1000's 5.0, so
+    /// 1000 keeps winning.
     #[test]
     fn reset_slot_decodes_identically_to_a_fresh_cache() {
         use super::DecodeWithSlot;
@@ -991,6 +1026,15 @@ mod tests {
         }
     }
 
+    /// The first generated position is a timestamp at most
+    /// `timestamp_begin + max_initial_timestamp_index` = 50365 + 50 = 50415
+    /// (`generation/logits_process.py:2044-2050`), and with the field absent
+    /// the position carries no upper bound (`:2048`).
+    ///
+    /// Arithmetic: a text token (100) at 100.0 and a timestamp above the bound
+    /// (50416) at 90.0 are both excluded, so the pick is the lowest allowed
+    /// timestamp (50365, all remaining at -100.0). Without the field, 50416's
+    /// 90.0 wins.
     #[test]
     fn resolved_timestamped_prefix_reads_from_the_committed_record() {
         let generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
@@ -1045,6 +1089,43 @@ mod tests {
         );
     }
 
+    /// Two consecutive timestamp pairs around text: each slice's start and end
+    /// are its first and last timestamp's `(token − 50365) × 0.02`, its tokens
+    /// include its timestamps and its text excludes them
+    /// (`_retrieve_segment`, `models/whisper/generation_whisper.py:1999-2096`).
+    ///
+    /// Arithmetic: the sequence is [50365, "Hello", " world", 50465, 50465,
+    /// " ", "'t", 50565, 50565]. The consecutive pairs at indices (3,4) and
+    /// (7,8) give boundaries 4 and 8; the ending is not single (its last two
+    /// tokens are timestamps), so the last boundary moves to 9. The slices are
+    /// [0..4] → start (50365−50365)×0.02 = 0.0, end (50465−50365)×0.02 = 2.0;
+    /// and [4..9] → start 2.0, end (second-to-last 50565−50365)×0.02 = 4.0.
+    /// A single trailing timestamp after text closes the last slice at the
+    /// decode's end (`:2016`, `:2029-2030`).
+    ///
+    /// Arithmetic: [50365, 50365, "Hello", " world", 50465] opens with a
+    /// consecutive pair (boundary 1) and ends [text, timestamp] (single), so
+    /// the last boundary is the sequence's length 5. Slice [0..1] is a
+    /// zero-length segment at 0.0; slice [1..5] runs 0.0 → (50465−50365)×0.02
+    /// = 2.0 with its closing timestamp.
+    /// A lone opening timestamp (no consecutive pair) is one segment from zero
+    /// to the last timestamp's position (`_retrieve_segment`'s else branch,
+    /// `:2071-2084`).
+    ///
+    /// Arithmetic: [50365, "Hello", " world", 50465] has no consecutive pair;
+    /// the end is (50465−50365)×0.02 = 2.0 and the whole sequence is the
+    /// segment.
+    /// No timestamp at all: one segment over the whole decode, ending at the
+    /// window's length in timestamp units (`:2075`). Arithmetic: 1500 × 0.02 =
+    /// 30.0 s for the whole three-thousand-frame window.
+    /// A lone `timestamp_begin` also takes the window's length: the reference
+    /// keeps the default end when the last timestamp is `timestamp_begin`
+    /// itself (`:2076-2077`).
+    /// A sequence whose first slice opens with a text token has no time for
+    /// that position: `(token − timestamp_begin)` would wrap below zero, so the
+    /// builder refuses it by name instead. The sequence [text, 50365, 50365,
+    /// text] holds one consecutive pair at index 2, so the first slice
+    /// [0..3] starts at the text token 100.
     #[test]
     fn the_first_generated_token_is_a_bounded_timestamp() {
         let generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)

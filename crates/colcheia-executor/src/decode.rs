@@ -1097,6 +1097,14 @@ mod tests {
         assert_eq!(later_tokens, vec![vec![1, 2], vec![1, 3], vec![1, 2]]);
     }
 
+    /// Drive the loop for four steps at width 2 with crafted candidate lists so
+    /// the winning hypothesis descends from beam 1 rather than beam 0, and
+    /// check every slot's committed cache rows after each step's reorder.
+    /// The logit-margin capture is inert unless it is installed: an unset
+    /// variable opens no file, the loop with no capture returns the ids it
+    /// always returns and writes nothing, and an installed capture appends one
+    /// JSON line per step with the chosen id and both top-eight lists without
+    /// moving a single id.
     #[test]
     fn beam_decode_follows_a_beam_other_than_the_first() {
         let device = Device::flex();
@@ -1271,6 +1279,15 @@ mod tests {
         assert_eq!(result.finished_set_size, 2);
     }
 
+    /// Rule 2's pair rule: after an opening timestamp the next pick is not a
+    /// timestamp (`generation/logits_process.py:2026-2028`).
+    ///
+    /// Arithmetic, per step: step 1 gives the opening timestamp 50365 the
+    /// greatest raw value (50.0) and picks it; step 2 gives a timestamp that
+    /// only rule 2 can stop — 50366 at 60.0, above 50365's 50.0, while text
+    /// token 1000 sits at -1.0. Rule 3 alone would suppress only the equal
+    /// opening timestamp (50365), so the 60.0 would win; rule 2 suppresses the
+    /// whole timestamp range and 1000 (-1.0) wins.
     #[test]
     fn the_logit_margin_capture_is_inert_unless_set() {
         std::env::remove_var("CONFORM_LOGIT_MARGINS");
@@ -1363,6 +1380,14 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// Rule 1: the no-timestamps token is suppressed at every step
+    /// (`generation/logits_process.py:2015-2016`).
+    ///
+    /// Arithmetic, per step: step 1 picks 50365 (50.0); step 2 gives the
+    /// no-timestamps token 50364 the greatest raw value (60.0) while text
+    /// token 1000 sits at -1.0 and the timestamp range is suppressed by rule
+    /// 2, so only rule 1 stops 50364 — it is below `timestamp_begin` and no
+    /// other rule touches it.
     #[test]
     fn a_timestamp_after_an_open_pair_is_suppressed() {
         let prefix = [50_258_u32, 50_259, 50_360];
@@ -1390,6 +1415,16 @@ mod tests {
         assert_eq!(&tokens[prefix.len()..], &[50_365, 1_000]);
     }
 
+    /// Rule 2's closing rule: after a closing timestamp ordinary text ids are
+    /// suppressed and the end token survives (`generation/logits_process.py:2029-2030`).
+    ///
+    /// Arithmetic, per step: step 1 picks 50365 (30.0); step 2's pair rule
+    /// suppresses the timestamp range and picks text 1000 (20.0); step 3
+    /// returns the closing timestamp 50366 (30.0, rule 3 suppresses only
+    /// 50365); step 4 gives text 1000 the greatest raw value (50.0) while the
+    /// end token sits at 10.0 and every timestamp at -100.0 — rule 2 excludes
+    /// every id below 50257, the timestamp mass (logsumexp ≈ -100 + ln(1500) =
+    /// -92.7) stays below 10.0, so the end token wins.
     #[test]
     fn the_no_timestamps_token_is_suppressed_at_every_step() {
         let prefix = [50_258_u32, 50_259, 50_360];
@@ -1418,6 +1453,21 @@ mod tests {
         assert_eq!(&tokens[prefix.len()..], &[50_365, 1_000]);
     }
 
+    /// Rule 3's strict case: before a pair closes, a timestamp must be strictly
+    /// greater than the last one (`generation/logits_process.py:2036-2042`).
+    ///
+    /// Arithmetic, per step: step 1 picks 50365; step 2 picks text 1000; step 3
+    /// gives 50365 the greatest raw value (50.0) — rule 3 suppresses
+    /// `[50365, 50366)` because the last token is text, so 1000 (-50.0) wins
+    /// over every remaining timestamp (-100.0, mass ≈ -92.7 is below -50.0).
+    /// Rule 3's equal-after-a-closing case: after a pair's closing timestamp
+    /// the next timestamp may equal it (`generation/logits_process.py:2036-2040`).
+    ///
+    /// Arithmetic, per step: step 1 picks 50365; step 2 picks text 1000; step 3
+    /// returns the closing timestamp 50366 (30.0; only 50365 is suppressed);
+    /// step 4 gives 50366 the greatest raw value (40.0) with every text id at
+    /// -100.0, and rule 3 suppresses `[50365, 50366)` only, so 50366 is picked
+    /// again — a timestamp equal to its closing neighbour.
     #[test]
     fn text_below_the_end_token_is_suppressed_after_a_closing_timestamp() {
         let prefix = [50_258_u32, 50_259, 50_360];
@@ -1453,6 +1503,16 @@ mod tests {
         );
     }
 
+    /// Rule 5: the timestamp mass beats every text token when the timestamp
+    /// range's log-sum-exp exceeds the greatest text log-probability
+    /// (`generation/logits_process.py:2052-2058`).
+    ///
+    /// Arithmetic: at step 3 (seq = [50365, 1000]) the 1500 timestamps sit at
+    /// -100.0, so their logsumexp is -100 + ln(1500) ≈ -92.7. With text 1000
+    /// at -95.0 the mass is greater and the text id is suppressed; with 1000 at
+    /// -50.0 it is not. A language token (50259) at -50.0 carries the text
+    /// maximum of the reference's rule, which reads every id below 50365, not
+    /// only the ids below the end token.
     #[test]
     fn a_timestamp_must_be_strictly_greater_before_a_pair_closes() {
         let prefix = [50_258_u32, 50_259, 50_360];
@@ -1487,6 +1547,15 @@ mod tests {
         );
     }
 
+    /// One readback per generated step, and the pick follows the logits that
+    /// step read back — not a neighbour's.
+    ///
+    /// Arithmetic, per step: four calls return a 10.0 at 50365, 1000, 2000 and
+    /// the end token in turn; each step's rules leave that entry finite and
+    /// greatest (rule 4 at the first position, the pair rule at the second,
+    /// rule 3's `[50365, 50366)` suppression at the third), so the generated
+    /// sequence follows the four read-backs in order and the loop's last-token
+    /// input follows the previous pick.
     #[test]
     fn a_timestamp_may_equal_the_closing_timestamp() {
         let prefix = [50_258_u32, 50_259, 50_360];
@@ -1519,6 +1588,15 @@ mod tests {
         );
     }
 
+    /// The loop's observer reports each step's device work and then its host
+    /// work, once per generated step and in the loop's own step index.
+    ///
+    /// This drives the pure loop body with a stub score: no tensor and no
+    /// device, so the assertion is the sequence alone. The device span brackets
+    /// the scored closure — the incremental forward, the logits projection and
+    /// the blocking readback that is production's only per-step device
+    /// synchronization; the host span brackets the selection after it. A
+    /// dropped or reordered emission changes the vector this compares whole.
     #[test]
     fn the_timestamp_mass_beats_every_text_token() {
         let prefix = [50_258_u32, 50_259, 50_360];
