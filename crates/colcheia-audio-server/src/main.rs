@@ -16,15 +16,13 @@ use std::process::ExitCode;
 use axum::Router;
 #[cfg(feature = "real-engine")]
 use burn::tensor::Device;
-#[cfg(feature = "real-engine")]
-use colcheia::architecture::WhisperArchitecture;
 use colcheia_audio_server::config::{Config, ConfigError};
 #[cfg(feature = "real-engine")]
 use colcheia_audio_server::device::{first_present_device, DeviceAbsence};
 #[cfg(feature = "real-engine")]
 use colcheia_audio_server::transcriber::LongFormTranscriber;
 #[cfg(feature = "real-engine")]
-use colcheia_executor::{CheckpointSource, EngineStartup, ExecutorError};
+use colcheia_executor::{CheckpointSource, ExecutorError};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -50,23 +48,22 @@ async fn run() -> Result<(), StartupError> {
         .map_err(StartupError::Listener)
 }
 
-/// Register the served architecture, load its engine from the checkpoint
-/// source and resolve the engine typed — before any listener binds.
+/// Start the served architecture through the facade — register, load from
+/// the checkpoint source and resolve the engine typed — before any listener
+/// binds.
 #[cfg(feature = "real-engine")]
 fn start_transcriber(
     device: &Device,
     config: &Config,
 ) -> Result<LongFormTranscriber, ExecutorError> {
-    let mut startup = EngineStartup::new();
-    let id = WhisperArchitecture::architecture_id();
-    startup.register(WhisperArchitecture::new(
-        device.clone(),
-        config.detector_weights.clone(),
-    ))?;
+    let arguments = colcheia::ServeArguments {
+        device: device.clone(),
+        detector_weights: config.detector_weights.clone(),
+    };
     let source = CheckpointSource::Local {
         path: config.checkpoint.clone(),
     };
-    startup.start::<WhisperArchitecture>(&id, &source)?;
+    let (startup, id) = colcheia::start_engine(&arguments, &source)?;
     Ok(LongFormTranscriber::new(startup, id))
 }
 

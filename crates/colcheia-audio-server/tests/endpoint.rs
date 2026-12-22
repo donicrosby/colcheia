@@ -417,7 +417,7 @@ async fn end_to_end_librispeech_fixture_json() {
         path: config.checkpoint.clone(),
     };
     startup
-        .start::<colcheia_audio_server::architecture::WhisperArchitecture>(&id, &source)
+        .start::<colcheia::architecture::WhisperArchitecture>(&id, &source)
         .expect("load the committed checkpoint and detector weights");
     let real = LongFormTranscriber::new(startup, id);
 
