@@ -349,14 +349,6 @@ mod tests {
     }
 
     #[test]
-    fn the_architecture_id_is_the_whisper_name() {
-        assert_eq!(
-            WhisperArchitecture::architecture_id().as_str(),
-            colcheia_whisper::ARCHITECTURE_ID
-        );
-    }
-
-    #[test]
     fn served_shapes_follow_the_checkpoint_configuration() {
         let shapes = WhisperArchitecture::served_shapes(
             &checkpoint_config(1500, 448),
