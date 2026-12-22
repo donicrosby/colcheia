@@ -12,6 +12,10 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use colcheia_whisper_harness::{
+    environment, fixtures, flags, operations, result_keys, stop_reason, subcommands,
+};
+
 use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, ExecutionObserver};
 use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
@@ -35,7 +39,7 @@ const WARMUPS: usize = 10;
 const REPETITIONS: usize = 5;
 
 const OBSERVED_BLOCK: usize = 0;
-const DEFAULT_CHECKPOINT: &str = "model.safetensors";
+const DEFAULT_CHECKPOINT: &str = fixtures::CHECKPOINT_WEIGHTS;
 const DEFAULT_GOLDEN: &str = "golden/mel_input_f16.npy";
 const DEFAULT_OUTPUT: &str = "results/raw/rtf";
 /// The reference's effective length penalty, shared with the `decoder-beam`
@@ -61,28 +65,42 @@ fn run() -> Result<(), String> {
     let rest: Vec<String> = args.collect();
 
     match mode.as_str() {
-        "run" | "serve" => {
+        subcommands::RUN | subcommands::SERVE => {
             if !rest.is_empty() {
-                return Err("usage: whisper-rtf <run|serve>".to_owned());
+                return Err(format!(
+                    "usage: whisper-rtf <{run}|{serve}>",
+                    run = subcommands::RUN,
+                    serve = subcommands::SERVE
+                ));
             }
             run_encoder(&mode)
         }
-        "decode" | "decode-serve" => {
+        subcommands::DECODE | subcommands::DECODE_SERVE => {
             let config = DecodeConfig::parse(&rest)?;
-            if mode == "decode-serve" {
+            if mode == subcommands::DECODE_SERVE {
                 if config.beams.is_some() {
-                    return Err("--beams is supported only on the one-shot decode line".to_owned());
+                    return Err(format!(
+                        "{} is supported only on the one-shot decode line",
+                        flags::BEAMS
+                    ));
                 }
                 decode_serve(&config)
             } else {
                 decode_once_shot(&config)
             }
         }
-        "long-form-serve" => {
+        subcommands::LONG_FORM_SERVE => {
             let config = LongFormConfig::parse(&rest)?;
             long_form_serve(&config)
         }
-        _ => Err("usage: whisper-rtf <run|serve|decode|decode-serve|long-form-serve>".to_owned()),
+        _ => Err(format!(
+            "usage: whisper-rtf <{run}|{serve}|{decode}|{decode_serve}|{long_form_serve}>",
+            run = subcommands::RUN,
+            serve = subcommands::SERVE,
+            decode = subcommands::DECODE,
+            decode_serve = subcommands::DECODE_SERVE,
+            long_form_serve = subcommands::LONG_FORM_SERVE
+        )),
     }
 }
 
@@ -101,7 +119,7 @@ fn run_encoder(mode: &str) -> Result<(), String> {
     let input = Npy::load(&golden_path()?)?;
     input.expect_shape(&[1, features, frames])?;
 
-    if mode == "serve" {
+    if mode == subcommands::SERVE {
         return serve(encoder, &client, &input, &device, features, frames);
     }
 
@@ -128,10 +146,10 @@ fn run_encoder(mode: &str) -> Result<(), String> {
         timings: results,
     };
     let output = output_dir(&summary.run_id)?;
-    fs::write(output.join("summary.json"), summary.json())
+    fs::write(output.join(fixtures::SUMMARY), summary.json())
         .map_err(|error| format!("write summary: {error}"))?;
     let table = summary.markdown();
-    fs::write(output.join("summary.md"), &table)
+    fs::write(output.join(fixtures::SUMMARY_MARKDOWN), &table)
         .map_err(|error| format!("write markdown: {error}"))?;
     println!("{}", summary.json());
     println!("{table}");
@@ -140,7 +158,13 @@ fn run_encoder(mode: &str) -> Result<(), String> {
 
 /// The serve protocol's ready line: one JSON object naming the device.
 fn ready_line(device: &str) -> String {
-    format!("{{\"event\":\"ready\",\"device\":{}}}", json_string(device))
+    format!(
+        "{{\"{EVENT}\":\"{READY}\",\"{DEVICE}\":{}}}",
+        json_string(device),
+        DEVICE = result_keys::DEVICE,
+        EVENT = result_keys::EVENT,
+        READY = result_keys::READY
+    )
 }
 
 fn serve(
@@ -173,18 +197,22 @@ fn serve(
         let command: serde_json::Value =
             serde_json::from_str(&line).map_err(|error| format!("parse command: {error}"))?;
         let operation = command
-            .get("operation")
+            .get(result_keys::OPERATION)
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| "command missing operation".to_owned())?;
-        if operation == "stop" {
-            println!("{{\"event\":\"stopped\"}}");
+        if operation == operations::STOP {
+            println!(
+                "{{\"{EVENT}\":\"{STOPPED}\"}}",
+                STOPPED = result_keys::STOPPED,
+                EVENT = result_keys::EVENT
+            );
             io::stdout()
                 .flush()
                 .map_err(|error| format!("flush stdout: {error}"))?;
             return Ok(());
         }
         let batch = command
-            .get("batch")
+            .get(result_keys::BATCH)
             .and_then(serde_json::Value::as_u64)
             .and_then(|value| usize::try_from(value).ok())
             .ok_or_else(|| "command missing integer batch".to_owned())?;
@@ -203,15 +231,21 @@ fn serve(
             }
         };
         let response = match operation {
-            "warmup" => {
+            operations::WARMUP => {
                 for _ in 0..WARMUPS {
                     let output = encoder.forward(mel.clone());
                     sync(client)?;
                     drop(output);
                 }
-                format!("{{\"event\":\"warmed\",\"batch\":{batch},\"calls\":{WARMUPS}}}")
+                format!(
+                    "{{\"{EVENT}\":\"{WARMED}\",\"{BATCH}\":{batch},\"{CALLS}\":{WARMUPS}}}",
+                    WARMED = result_keys::WARMED,
+                    EVENT = result_keys::EVENT,
+                    BATCH = result_keys::BATCH,
+                    CALLS = result_keys::CALLS
+                )
             }
-            "measure" => {
+            operations::MEASURE => {
                 let declines_before = decline_count();
                 let layernorm_declines_before = layernorm_decline_count();
                 let elapsed = time_one_forward(&encoder, client, mel)?;
@@ -225,7 +259,7 @@ fn serve(
                 }
                 .json()
             }
-            "breakdown" => BreakdownReply {
+            operations::BREAKDOWN => BreakdownReply {
                 batch,
                 breakdown: time_breakdown(&encoder, client, mel.clone())?,
             }
@@ -426,9 +460,15 @@ fn mel_for_batch(
 
 /// The checkpoint's model configuration, built from the `WHISPER_CHECKPOINT` directory.
 fn checkpoint_config() -> Result<WhisperModelConfig, String> {
-    let directory = env::var_os("WHISPER_CHECKPOINT")
+    let directory = env::var_os(environment::CHECKPOINT)
         .map(PathBuf::from)
-        .ok_or("set WHISPER_CHECKPOINT to the directory containing model.safetensors")?;
+        .ok_or_else(|| {
+            format!(
+                "set {} to the directory containing {}",
+                environment::CHECKPOINT,
+                fixtures::CHECKPOINT_WEIGHTS
+            )
+        })?;
     WhisperModelConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
@@ -444,22 +484,26 @@ fn model_record_for(checkpoint: &Path) -> Result<WhisperCheckpointConfig, String
 }
 
 fn checkpoint_path() -> Result<PathBuf, String> {
-    env::var_os("WHISPER_CHECKPOINT")
+    env::var_os(environment::CHECKPOINT)
         .map(PathBuf::from)
         .map(|path| path.join(DEFAULT_CHECKPOINT))
         .ok_or_else(|| {
-            "set WHISPER_CHECKPOINT to the directory containing model.safetensors".to_owned()
+            format!(
+                "set {} to the directory containing {}",
+                environment::CHECKPOINT,
+                fixtures::CHECKPOINT_WEIGHTS,
+            )
         })
 }
 
 fn golden_path() -> Result<PathBuf, String> {
-    Ok(env::var_os("WHISPER_GOLDEN_INPUT")
+    Ok(env::var_os(environment::GOLDEN_INPUT)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_GOLDEN)))
 }
 
 fn output_dir(run_id: &str) -> Result<PathBuf, String> {
-    let base = env::var_os("WHISPER_RTF_RESULTS_DIR")
+    let base = env::var_os(environment::RTF_RESULTS_DIR)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_OUTPUT));
     let directory = base.join(run_id);
@@ -492,8 +536,14 @@ struct EncoderSample {
 impl EncoderSample {
     fn json(&self) -> String {
         format!(
-            "{{\"event\":\"sample\",\"batch\":{},\"elapsed_seconds\":{},\"decline_count\":{},\"layernorm_decline_count\":{}}}",
-            self.batch, self.elapsed_seconds, self.decline_count, self.layernorm_decline_count
+            "{{\"{EVENT}\":\"{SAMPLE}\",\"{BATCH}\":{},\"{ELAPSED_SECONDS}\":{},\"{DECLINE_COUNT}\":{},\"{LAYERNORM_DECLINE_COUNT}\":{}}}",
+            self.batch, self.elapsed_seconds, self.decline_count, self.layernorm_decline_count,
+            LAYERNORM_DECLINE_COUNT = result_keys::LAYERNORM_DECLINE_COUNT,
+            ELAPSED_SECONDS = result_keys::ELAPSED_SECONDS,
+            DECLINE_COUNT = result_keys::DECLINE_COUNT,
+            SAMPLE = result_keys::SAMPLE,
+            EVENT = result_keys::EVENT,
+            BATCH = result_keys::BATCH,
         )
     }
 }
@@ -507,9 +557,13 @@ struct BreakdownReply {
 impl BreakdownReply {
     fn json(&self) -> String {
         format!(
-            "{{\"event\":\"breakdown\",\"batch\":{},\"data\":{}}}",
+            "{{\"{EVENT}\":\"{BREAKDOWN}\",\"{BATCH}\":{},\"{DATA}\":{}}}",
             self.batch,
-            self.breakdown.json()
+            self.breakdown.json(),
+            BREAKDOWN = result_keys::BREAKDOWN,
+            EVENT = result_keys::EVENT,
+            BATCH = result_keys::BATCH,
+            DATA = result_keys::DATA,
         )
     }
 }
@@ -566,7 +620,7 @@ impl Summary {
             .map(|result| {
                 let statistic = Statistic::from_values(result.timings.clone());
                 format!(
-                    "\"{}\":{{\"elapsed_seconds\":{{\"min\":{},\"median\":{},\"repetitions\":[{}]}},\"rtf\":{{\"min\":{},\"median\":{}}},\"breakdown\":{}}}",
+                    "\"{}\":{{\"{ELAPSED_SECONDS}\":{{\"{MIN}\":{},\"{MEDIAN}\":{},\"{REPETITIONS}\":[{}]}},\"{RTF}\":{{\"{MIN}\":{},\"{MEDIAN}\":{}}},\"{BREAKDOWN}\":{}}}",
                     result.batch,
                     statistic.min,
                     statistic.median,
@@ -574,12 +628,18 @@ impl Summary {
                     statistic.min / 30.0,
                     statistic.median / 30.0,
                     result.breakdown.json(),
+                    ELAPSED_SECONDS = result_keys::ELAPSED_SECONDS,
+                    REPETITIONS = result_keys::REPETITIONS,
+                    BREAKDOWN = result_keys::BREAKDOWN,
+                    MEDIAN = result_keys::MEDIAN,
+                    MIN = result_keys::MIN,
+                    RTF = result_keys::RTF,
                 )
             })
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "{{\"run_id\":{},\"device\":{},\"candidate_build\":{},\"attention_path\":{},\"decline_count\":{},\"layernorm_path\":{},\"layernorm_decline_count\":{},\"warmup_calls\":{},\"timed_repetitions\":{},\"instrumented_breakdown\":true,\"batches\":{{{batches}}}}}",
+            "{{\"{RUN_ID}\":{},\"{DEVICE}\":{},\"{CANDIDATE_BUILD}\":{},\"{ATTENTION_PATH}\":{},\"{DECLINE_COUNT}\":{},\"{LAYERNORM_PATH}\":{},\"{LAYERNORM_DECLINE_COUNT}\":{},\"{WARMUP_CALLS}\":{},\"{TIMED_REPETITIONS}\":{},\"{INSTRUMENTED_BREAKDOWN}\":true,\"{BATCHES}\":{{{batches}}}}}",
             json_string(&self.run_id),
             json_string(&self.device),
             json_string(&self.candidate_build),
@@ -589,6 +649,17 @@ impl Summary {
             self.layernorm_decline_count,
             WARMUPS,
             REPETITIONS,
+            LAYERNORM_DECLINE_COUNT = result_keys::LAYERNORM_DECLINE_COUNT,
+            INSTRUMENTED_BREAKDOWN = result_keys::INSTRUMENTED_BREAKDOWN,
+            TIMED_REPETITIONS = result_keys::TIMED_REPETITIONS,
+            CANDIDATE_BUILD = result_keys::CANDIDATE_BUILD,
+            ATTENTION_PATH = result_keys::ATTENTION_PATH,
+            LAYERNORM_PATH = result_keys::LAYERNORM_PATH,
+            DECLINE_COUNT = result_keys::DECLINE_COUNT,
+            WARMUP_CALLS = result_keys::WARMUP_CALLS,
+            BATCHES = result_keys::BATCHES,
+            DEVICE = result_keys::DEVICE,
+            RUN_ID = result_keys::RUN_ID,
         )
     }
 
@@ -619,7 +690,7 @@ impl Summary {
 impl Breakdown {
     fn json(&self) -> String {
         format!(
-            "{{\"instrumented\":{},\"observed_block\":{},\"instrumented_total\":{},\"stages\":{{\"stem\":{},\"block_loop\":{},\"final_layer_norm\":{}}},\"blocks\":[{}],\"one_block\":{{\"attention\":{},\"mlp\":{}}}}}",
+            "{{\"{INSTRUMENTED}\":{},\"{OBSERVED_BLOCK}\":{},\"{INSTRUMENTED_TOTAL}\":{},\"{STAGES}\":{{\"{STEM}\":{},\"{BLOCK_LOOP}\":{},\"{FINAL_LAYER_NORM}\":{}}},\"{BLOCKS}\":[{}],\"{ONE_BLOCK}\":{{\"{ATTENTION}\":{},\"{MLP}\":{}}}}}",
             self.instrumented,
             self.observed_block,
             self.instrumented_total.json(),
@@ -633,6 +704,17 @@ impl Breakdown {
                 .join(","),
             self.one_block[0].json(),
             self.one_block[1].json(),
+            INSTRUMENTED_TOTAL = result_keys::INSTRUMENTED_TOTAL,
+            FINAL_LAYER_NORM = result_keys::FINAL_LAYER_NORM,
+            OBSERVED_BLOCK = result_keys::OBSERVED_BLOCK,
+            INSTRUMENTED = result_keys::INSTRUMENTED,
+            BLOCK_LOOP = result_keys::BLOCK_LOOP,
+            ONE_BLOCK = result_keys::ONE_BLOCK,
+            ATTENTION = result_keys::ATTENTION,
+            STAGES = result_keys::STAGES,
+            BLOCKS = result_keys::BLOCKS,
+            STEM = result_keys::STEM,
+            MLP = result_keys::MLP,
         )
     }
 
@@ -700,10 +782,13 @@ impl Breakdown {
 impl Statistic {
     fn json(&self) -> String {
         format!(
-            "{{\"min\":{},\"median\":{},\"repetitions\":[{}]}}",
+            "{{\"{MIN}\":{},\"{MEDIAN}\":{},\"{REPETITIONS}\":[{}]}}",
             self.min,
             self.median,
             number_list(&self.samples),
+            REPETITIONS = result_keys::REPETITIONS,
+            MEDIAN = result_keys::MEDIAN,
+            MIN = result_keys::MIN,
         )
     }
 
@@ -716,11 +801,15 @@ impl Statistic {
             0.0
         };
         format!(
-            "{{\"min\":{},\"median\":{},\"share\":{},\"repetitions\":[{}]}}",
+            "{{\"{MIN}\":{},\"{MEDIAN}\":{},\"{SHARE}\":{},\"{REPETITIONS}\":[{}]}}",
             self.min,
             self.median,
             share,
             number_list(&self.samples),
+            REPETITIONS = result_keys::REPETITIONS,
+            MEDIAN = result_keys::MEDIAN,
+            SHARE = result_keys::SHARE,
+            MIN = result_keys::MIN,
         )
     }
 }
@@ -872,37 +961,42 @@ impl DecodeConfig {
         let mut index = 0;
         while index < args.len() {
             match args[index].as_str() {
-                "--checkpoint" => {
+                flags::CHECKPOINT => {
                     index += 1;
-                    checkpoint = Some(PathBuf::from(
-                        args.get(index).ok_or("--checkpoint needs a directory")?,
-                    ));
+                    checkpoint =
+                        Some(PathBuf::from(args.get(index).ok_or_else(|| {
+                            format!("{} needs a directory", flags::CHECKPOINT)
+                        })?));
                 }
-                "--clips" => {
+                flags::CLIPS => {
                     index += 1;
-                    clips = Some(PathBuf::from(
-                        args.get(index).ok_or("--clips needs a directory")?,
-                    ));
+                    clips =
+                        Some(PathBuf::from(args.get(index).ok_or_else(|| {
+                            format!("{} needs a directory", flags::CLIPS)
+                        })?));
                 }
-                "--steps" => {
+                flags::STEPS => {
                     index += 1;
                     steps = Some(
                         args.get(index)
-                            .ok_or("--steps needs a count")?
+                            .ok_or_else(|| format!("{} needs a count", flags::STEPS))?
                             .parse::<usize>()
-                            .map_err(|error| format!("invalid --steps: {error}"))?,
+                            .map_err(|error| format!("invalid {}: {error}", flags::STEPS))?,
                     );
                 }
-                "--launch-count" => launch_count = true,
-                "--beams" => {
+                flags::LAUNCH_COUNT => launch_count = true,
+                flags::BEAMS => {
                     index += 1;
                     let width = args
                         .get(index)
-                        .ok_or("--beams needs a width")?
+                        .ok_or_else(|| format!("{} needs a width", flags::BEAMS))?
                         .parse::<usize>()
-                        .map_err(|error| format!("invalid --beams: {error}"))?;
+                        .map_err(|error| format!("invalid {}: {error}", flags::BEAMS))?;
                     if width == 0 {
-                        return Err("invalid --beams: width must be at least 1".to_owned());
+                        return Err(format!(
+                            "invalid {}: width must be at least 1",
+                            flags::BEAMS
+                        ));
                     }
                     beams = Some(width);
                 }
@@ -915,7 +1009,7 @@ impl DecodeConfig {
             None => checkpoint_path()?,
         };
         let mel = match clips {
-            Some(dir) => dir.join("mel_input_f16.npy"),
+            Some(dir) => dir.join(fixtures::MEL_INPUT),
             None => golden_path()?,
         };
         Ok(Self {
@@ -1014,11 +1108,11 @@ impl DecodeRunner {
 
         let transcript = decode_transcript(&self.record.model, &token_ids)?;
         let stop = if token_ids.last() == Some(&self.record.generation.eos_token_id) {
-            "eos"
+            stop_reason::EOS
         } else if total_len == max_length {
-            "max_length"
+            stop_reason::MAX_LENGTH
         } else {
-            "other"
+            stop_reason::OTHER
         };
         Ok(DecodeSample {
             encoder_seconds,
@@ -1198,29 +1292,38 @@ impl DecodeDiagnostic {
                 && step.top_two_gap.is_none_or(|gap| gap.is_finite())
         });
         if !finite {
-            return "{\"event\":\"error\",\"message\":\"diagnostic serialization failed\"}"
-                .to_owned();
+            return format!(
+                "{{\"{EVENT}\":\"{ERROR}\",\"{MESSAGE}\":\"diagnostic serialization failed\"}}",
+                EVENT = result_keys::EVENT,
+                ERROR = result_keys::ERROR,
+                MESSAGE = result_keys::MESSAGE,
+            );
         }
         let leading = self
             .leading
             .iter()
             .map(|step| {
                 serde_json::json!({
-                    "index": step.index,
-                    "leading": step.candidates.iter().map(|(token_id, logit)| {
-                        serde_json::json!({"token_id": token_id, "logit": logit})
+                    (result_keys::INDEX): step.index,
+                    (result_keys::LEADING): step.candidates.iter().map(|(token_id, logit)| {
+                        serde_json::json!({(result_keys::TOKEN_ID): token_id, (result_keys::LOGIT): logit})
                     }).collect::<Vec<_>>(),
-                    "top_two_gap": step.top_two_gap,
+                    (result_keys::TOP_TWO_GAP): step.top_two_gap,
                 })
             })
             .collect::<Vec<_>>();
         serde_json::to_string(&serde_json::json!({
-            "event": "diagnostic",
-            "token_ids": self.token_ids,
-            "leading": leading,
+            (result_keys::EVENT): result_keys::DIAGNOSTIC,
+            (result_keys::TOKEN_IDS): self.token_ids,
+            (result_keys::LEADING): leading,
         }))
         .unwrap_or_else(|_| {
-            "{\"event\":\"error\",\"message\":\"diagnostic serialization failed\"}".to_owned()
+            format!(
+                "{{\"{EVENT}\":\"{ERROR}\",\"{MESSAGE}\":\"diagnostic serialization failed\"}}",
+                EVENT = result_keys::EVENT,
+                ERROR = result_keys::ERROR,
+                MESSAGE = result_keys::MESSAGE,
+            )
         })
     }
 }
@@ -1243,14 +1346,26 @@ impl LaunchReport {
             .join(",");
         let num_beams = self
             .num_beams
-            .map(|width| format!(",\"num_beams\":{width}"))
+            .map(|width| {
+                format!(
+                    ",\"{NUM_BEAMS}\":{width}",
+                    NUM_BEAMS = result_keys::NUM_BEAMS
+                )
+            })
             .unwrap_or_default();
         format!(
-            "{{\"event\":\"launch_count\",\"generated\":{},\"prefix_forwards\":{},\"forwards\":{},\"total_launches\":{},\"counts\":{{{counts}}}{num_beams}}}",
+            "{{\"{EVENT}\":\"{LAUNCH_COUNT}\",\"{GENERATED}\":{},\"{PREFIX_FORWARDS}\":{},\"{FORWARDS}\":{},\"{TOTAL_LAUNCHES}\":{},\"{COUNTS}\":{{{counts}}}{num_beams}}}",
             self.generated,
             self.prefix_forwards,
             self.generated + self.prefix_forwards,
             self.total,
+            PREFIX_FORWARDS = result_keys::PREFIX_FORWARDS,
+            TOTAL_LAUNCHES = result_keys::TOTAL_LAUNCHES,
+            LAUNCH_COUNT = result_keys::LAUNCH_COUNT,
+            GENERATED = result_keys::GENERATED,
+            FORWARDS = result_keys::FORWARDS,
+            COUNTS = result_keys::COUNTS,
+            EVENT = result_keys::EVENT,
         )
     }
 }
@@ -1262,10 +1377,15 @@ impl DecodeSample {
         let tokens_per_second = self.generated as f64 / self.decoder_seconds.max(f64::MIN_POSITIVE);
         let num_beams = self
             .num_beams
-            .map(|width| format!(",\"num_beams\":{width}"))
+            .map(|width| {
+                format!(
+                    ",\"{NUM_BEAMS}\":{width}",
+                    NUM_BEAMS = result_keys::NUM_BEAMS
+                )
+            })
             .unwrap_or_default();
         format!(
-            "{{\"event\":\"decode_sample\",\"encoder_seconds\":{},\"decoder_seconds\":{},\"total_seconds\":{},\"generated\":{},\"token_ids\":[{}],\"per_step_seconds\":{},\"tokens_per_second\":{},\"stop\":{},\"transcript\":{},\"decline_count\":{},\"layernorm_decline_count\":{}{num_beams}}}",
+            "{{\"{EVENT}\":\"{DECODE_SAMPLE}\",\"{ENCODER_SECONDS}\":{},\"{DECODER_SECONDS}\":{},\"{TOTAL_SECONDS}\":{},\"{GENERATED}\":{},\"{TOKEN_IDS}\":[{}],\"{PER_STEP_SECONDS}\":{},\"{TOKENS_PER_SECOND}\":{},\"{STOP}\":{},\"{TRANSCRIPT}\":{},\"{DECLINE_COUNT}\":{},\"{LAYERNORM_DECLINE_COUNT}\":{}{num_beams}}}",
             self.encoder_seconds,
             self.decoder_seconds,
             total,
@@ -1277,6 +1397,19 @@ impl DecodeSample {
             json_string(&self.transcript),
             self.decline_count,
             self.layernorm_decline_count,
+            LAYERNORM_DECLINE_COUNT = result_keys::LAYERNORM_DECLINE_COUNT,
+            TOKENS_PER_SECOND = result_keys::TOKENS_PER_SECOND,
+            PER_STEP_SECONDS = result_keys::PER_STEP_SECONDS,
+            ENCODER_SECONDS = result_keys::ENCODER_SECONDS,
+            DECODER_SECONDS = result_keys::DECODER_SECONDS,
+            DECODE_SAMPLE = result_keys::DECODE_SAMPLE,
+            DECLINE_COUNT = result_keys::DECLINE_COUNT,
+            TOTAL_SECONDS = result_keys::TOTAL_SECONDS,
+            TRANSCRIPT = result_keys::TRANSCRIPT,
+            TOKEN_IDS = result_keys::TOKEN_IDS,
+            GENERATED = result_keys::GENERATED,
+            EVENT = result_keys::EVENT,
+            STOP = result_keys::STOP,
         )
     }
 }
@@ -1318,34 +1451,43 @@ fn decode_serve(config: &DecodeConfig) -> Result<(), String> {
         let command: serde_json::Value =
             serde_json::from_str(&line).map_err(|error| format!("parse command: {error}"))?;
         let operation = command
-            .get("operation")
+            .get(result_keys::OPERATION)
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| "command missing operation".to_owned())?;
         let response = match operation {
-            "stop" => {
-                println!("{{\"event\":\"stopped\"}}");
+            operations::STOP => {
+                println!(
+                    "{{\"{EVENT}\":\"{STOPPED}\"}}",
+                    STOPPED = result_keys::STOPPED,
+                    EVENT = result_keys::EVENT
+                );
                 io::stdout()
                     .flush()
                     .map_err(|error| format!("flush stdout: {error}"))?;
                 return Ok(());
             }
-            "warmup" => {
+            operations::WARMUP => {
                 for _ in 0..WARMUPS {
                     let _ = runner.decode_once()?;
                 }
-                format!("{{\"event\":\"warmed\",\"calls\":{WARMUPS}}}")
+                format!(
+                    "{{\"{EVENT}\":\"{WARMED}\",\"{CALLS}\":{WARMUPS}}}",
+                    WARMED = result_keys::WARMED,
+                    EVENT = result_keys::EVENT,
+                    CALLS = result_keys::CALLS
+                )
             }
-            "decode" => runner.decode_once()?.json(),
-            "launchcount" => {
+            subcommands::DECODE => runner.decode_once()?.json(),
+            result_keys::LAUNCHCOUNT => {
                 let steps = command
-                    .get("steps")
+                    .get(result_keys::STEPS)
                     .and_then(serde_json::Value::as_u64)
                     .and_then(|value| usize::try_from(value).ok());
                 // The runner sends a warm-up before any launch count, so the
                 // kernels are already compiled here.
                 runner.launch_count(steps, false)?.json()
             }
-            "diagnostic" => runner.diagnostic()?.json(),
+            result_keys::DIAGNOSTIC => runner.diagnostic()?.json(),
             other => return Err(format!("unsupported operation {other}")),
         };
         println!("{response}");
@@ -1356,13 +1498,6 @@ fn decode_serve(config: &DecodeConfig) -> Result<(), String> {
 }
 
 // --- Long-form line -------------------------------------------------------
-
-/// The detector weights file's variable, shared with the `long-form`
-/// conformance sub-test.
-const DETECTOR_WEIGHTS_VARIABLE: &str = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
-
-/// The waveform file's variable: a `(1, N)` little-endian f32 `.npy`.
-const LONG_FORM_WAVEFORM_VARIABLE: &str = "WHISPER_LONG_FORM_WAVEFORM";
 
 /// The long-form line's command-line inputs: none.
 #[derive(Debug)]
@@ -1406,11 +1541,11 @@ impl LongFormSample {
         for window in windows {
             generated += window.ids.len();
             stops.push(if window.ids.last() == Some(&eos_token_id) {
-                "eos"
+                stop_reason::EOS
             } else if prefix_length + window.ids.len() == max_length {
-                "max_length"
+                stop_reason::MAX_LENGTH
             } else {
-                "other"
+                stop_reason::OTHER
             });
             segments.extend(window.segments.iter().cloned());
         }
@@ -1445,17 +1580,27 @@ impl LongFormSample {
             .iter()
             .map(|segment| {
                 format!(
-                    "{{\"start\":{:?},\"end\":{:?},\"text\":{}}}",
+                    "{{\"{START}\":{:?},\"{END}\":{:?},\"{TEXT}\":{}}}",
                     segment.start,
                     segment.end,
-                    json_string(&segment.text)
+                    json_string(&segment.text),
+                    START = result_keys::START,
+                    TEXT = result_keys::TEXT,
+                    END = result_keys::END,
                 )
             })
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "{{\"event\":\"sample\",\"elapsed_seconds\":{:?},\"windows\":{},\"generated\":{},\"stop\":[{stops}],\"segments\":[{segments}]}}",
+            "{{\"{EVENT}\":\"{SAMPLE}\",\"{ELAPSED_SECONDS}\":{:?},\"{WINDOWS}\":{},\"{GENERATED}\":{},\"{STOP}\":[{stops}],\"{SEGMENTS}\":[{segments}]}}",
             self.elapsed_seconds, self.windows, self.generated,
+            ELAPSED_SECONDS = result_keys::ELAPSED_SECONDS,
+            GENERATED = result_keys::GENERATED,
+            SEGMENTS = result_keys::SEGMENTS,
+            WINDOWS = result_keys::WINDOWS,
+            SAMPLE = result_keys::SAMPLE,
+            EVENT = result_keys::EVENT,
+            STOP = result_keys::STOP,
         )
     }
 }
@@ -1506,10 +1651,17 @@ impl LongFormBreakdown {
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "{{\"event\":\"breakdown\",\"data\":{{\"instrumented\":{},\"windows\":{},\"instrumented_total\":{},\"stages\":{{{stages}}}}}}}",
+            "{{\"{EVENT}\":\"{BREAKDOWN}\",\"{DATA}\":{{\"{INSTRUMENTED}\":{},\"{WINDOWS}\":{},\"{INSTRUMENTED_TOTAL}\":{},\"{STAGES}\":{{{stages}}}}}}}",
             self.instrumented,
             self.windows,
             self.instrumented_total.json(),
+            INSTRUMENTED_TOTAL = result_keys::INSTRUMENTED_TOTAL,
+            INSTRUMENTED = result_keys::INSTRUMENTED,
+            BREAKDOWN = result_keys::BREAKDOWN,
+            WINDOWS = result_keys::WINDOWS,
+            STAGES = result_keys::STAGES,
+            EVENT = result_keys::EVENT,
+            DATA = result_keys::DATA,
         )
     }
 }
@@ -1536,7 +1688,7 @@ impl LongFormReady {
             .decode_length
             .map_or_else(|| "null".to_owned(), |value| value.to_string());
         format!(
-            "{{\"event\":\"ready\",\"device\":{},\"userspace\":{},\"detector_weights_sha256\":{},\"waveform_sha256\":{},\"options\":{{\"max_window_seconds\":{:?},\"decode_length\":{decode_length},\"boundary\":{{\"threshold\":{:?},\"neg_threshold\":{neg_threshold},\"min_speech_duration_ms\":{},\"max_speech_duration_s\":{:?},\"min_silence_duration_ms\":{},\"speech_pad_ms\":{}}}}}}}",
+            "{{\"{EVENT}\":\"{READY}\",\"{DEVICE}\":{},\"{USERSPACE}\":{},\"{DETECTOR_WEIGHTS_SHA256}\":{},\"{WAVEFORM_SHA256}\":{},\"{OPTIONS}\":{{\"{MAX_WINDOW_SECONDS}\":{:?},\"{DECODE_LENGTH}\":{decode_length},\"{BOUNDARY}\":{{\"{THRESHOLD}\":{:?},\"{NEG_THRESHOLD}\":{neg_threshold},\"{MIN_SPEECH_DURATION_MS}\":{},\"{MAX_SPEECH_DURATION_S}\":{:?},\"{MIN_SILENCE_DURATION_MS}\":{},\"{SPEECH_PAD_MS}\":{}}}}}}}",
             json_string(&self.device),
             json_string(&self.userspace),
             json_string(&self.detector_weights_sha256),
@@ -1547,6 +1699,22 @@ impl LongFormReady {
             self.options.boundary.max_speech_duration_s,
             self.options.boundary.min_silence_duration_ms,
             self.options.boundary.speech_pad_ms,
+            DETECTOR_WEIGHTS_SHA256 = result_keys::DETECTOR_WEIGHTS_SHA256,
+            MIN_SILENCE_DURATION_MS = result_keys::MIN_SILENCE_DURATION_MS,
+            MIN_SPEECH_DURATION_MS = result_keys::MIN_SPEECH_DURATION_MS,
+            MAX_SPEECH_DURATION_S = result_keys::MAX_SPEECH_DURATION_S,
+            MAX_WINDOW_SECONDS = result_keys::MAX_WINDOW_SECONDS,
+            WAVEFORM_SHA256 = result_keys::WAVEFORM_SHA256,
+            DECODE_LENGTH = result_keys::DECODE_LENGTH,
+            NEG_THRESHOLD = result_keys::NEG_THRESHOLD,
+            SPEECH_PAD_MS = result_keys::SPEECH_PAD_MS,
+            USERSPACE = result_keys::USERSPACE,
+            THRESHOLD = result_keys::THRESHOLD,
+            BOUNDARY = result_keys::BOUNDARY,
+            OPTIONS = result_keys::OPTIONS,
+            DEVICE = result_keys::DEVICE,
+            EVENT = result_keys::EVENT,
+            READY = result_keys::READY,
         )
     }
 }
@@ -1588,29 +1756,29 @@ where
         let command: serde_json::Value =
             serde_json::from_str(&line).map_err(|error| format!("parse command: {error}"))?;
         let operation = command
-            .get("operation")
+            .get(result_keys::OPERATION)
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| "command missing operation".to_owned())?;
         match operation {
-            "stop" => {
+            operations::STOP => {
                 writeln!(out, "{{\"event\":\"stopped\"}}")
                     .map_err(|error| format!("write reply: {error}"))?;
                 out.flush()
                     .map_err(|error| format!("flush stdout: {error}"))?;
                 return Ok(());
             }
-            "warmup" => {
+            operations::WARMUP => {
                 for _ in 0..WARMUPS {
                     let _ = composition.measure()?;
                 }
                 writeln!(out, "{{\"event\":\"warmed\",\"calls\":{WARMUPS}}}")
                     .map_err(|error| format!("write reply: {error}"))?;
             }
-            "measure" => {
+            operations::MEASURE => {
                 writeln!(out, "{}", composition.measure()?.json())
                     .map_err(|error| format!("write reply: {error}"))?;
             }
-            "breakdown" => {
+            operations::BREAKDOWN => {
                 writeln!(out, "{}", composition.breakdown()?.json())
                     .map_err(|error| format!("write reply: {error}"))?;
             }
@@ -1642,21 +1810,29 @@ impl LongFormRunner {
     /// Every input is read and every file hashed before the device opens, so
     /// a missing variable or an unreadable file refuses by name first.
     fn load() -> Result<(Self, LongFormReady), String> {
-        let checkpoint = env::var_os("WHISPER_CHECKPOINT")
-            .map(PathBuf::from)
-            .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
-        let waveform_path =
-            env::var_os(LONG_FORM_WAVEFORM_VARIABLE)
-                .map(PathBuf::from)
-                .ok_or_else(|| {
-                    format!(
-                        "set {LONG_FORM_WAVEFORM_VARIABLE} to the fixture's (1, N) little-endian f32 .npy waveform"
-                    )
-                })?;
-        let weights_path = env::var_os(DETECTOR_WEIGHTS_VARIABLE)
+        let checkpoint = env::var_os(environment::CHECKPOINT)
             .map(PathBuf::from)
             .ok_or_else(|| {
-                format!("set {DETECTOR_WEIGHTS_VARIABLE} to the detector's weights file")
+                format!(
+                    "set {} to the checkpoint directory",
+                    environment::CHECKPOINT
+                )
+            })?;
+        let waveform_path = env::var_os(environment::LONG_FORM_WAVEFORM)
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                format!(
+                    "set {} to the fixture's (1, N) little-endian f32 .npy waveform",
+                    environment::LONG_FORM_WAVEFORM
+                )
+            })?;
+        let weights_path = env::var_os(environment::VOICE_ACTIVITY_BASELINE_WEIGHTS)
+            .map(PathBuf::from)
+            .ok_or_else(|| {
+                format!(
+                    "set {} to the detector's weights file",
+                    environment::VOICE_ACTIVITY_BASELINE_WEIGHTS
+                )
             })?;
         let record = WhisperCheckpointConfig::from_checkpoint_dir(&checkpoint)
             .map_err(|error| error.to_string())?;
@@ -2086,7 +2262,7 @@ fn sha256_file(path: &Path) -> Result<String, String> {
 /// points into — the first `LD_LIBRARY_PATH` entry whose toolkit carries
 /// `bin/hipconfig`, the same read the runner makes inside the same container.
 fn engine_userspace() -> Result<String, String> {
-    let loader = env::var_os("LD_LIBRARY_PATH")
+    let loader = env::var_os(environment::LIBRARY_PATH)
         .ok_or("set LD_LIBRARY_PATH to the engine's ROCm userspace library directory")?;
     let loader = loader.to_string_lossy();
     let hipconfig = loader
@@ -2100,7 +2276,7 @@ fn engine_userspace() -> Result<String, String> {
             format!("no toolkit hipconfig is reachable through LD_LIBRARY_PATH {loader}")
         })?;
     let output = std::process::Command::new(&hipconfig)
-        .arg("--version")
+        .arg(flags::VERSION)
         .output()
         .map_err(|error| format!("run {}: {error}", hipconfig.display()))?;
     if !output.status.success() {

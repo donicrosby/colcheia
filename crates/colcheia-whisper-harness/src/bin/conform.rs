@@ -22,6 +22,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use colcheia_whisper_harness::{
+    environment, fixtures, flags, result_keys, stop_reason, subcommands,
+};
+
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
 use colcheia_speech_windowing::{speech_chunks, BoundaryOptions, SpeechChunk, WindowingError};
 use colcheia_voice_activity::{DetectorConfig, VoiceActivityDetector, WeightsFile};
@@ -84,7 +88,35 @@ const DETECTOR_DEVICE_RULE: f32 = 1e-4;
 /// The speech-windowing machine's rate, shared by the detector and the machine.
 const SPEECH_SAMPLING_RATE: usize = 16_000;
 /// The usage line every argument error prints before exiting with code 2.
-const USAGE: &str = "usage: whisper-conform <golden|frontend|property|loader --check-all-keys|decoder-golden [--layers DIR]|decoder-golden-incremental|decoder-cache-identity [--beams <width>]|decoder-greedy|decoder-beam <width>|decoder-batch-invariance|decoder-timestamped|frontend-short|long-form|detector>";
+fn usage_line() -> String {
+    format!(
+        "usage: whisper-conform <{golden}|{frontend}|{property}|{loader} {check_all_keys}|{decoder_golden} [{layers} DIR]|{decoder_golden_incremental}|{decoder_cache_identity} [{beams} <width>]|{decoder_greedy}|{decoder_beam} <width>|{decoder_batch_invariance}|{decoder_timestamped}|{frontend_short}|{long_form}|{detector}>",
+        golden = subcommands::GOLDEN,
+        frontend = subcommands::FRONTEND,
+        property = subcommands::PROPERTY,
+        loader = subcommands::LOADER,
+        check_all_keys = flags::CHECK_ALL_KEYS,
+        decoder_golden = subcommands::DECODER_GOLDEN,
+        layers = flags::LAYERS,
+        decoder_golden_incremental = subcommands::DECODER_GOLDEN_INCREMENTAL,
+        decoder_cache_identity = subcommands::DECODER_CACHE_IDENTITY,
+        beams = flags::BEAMS,
+        decoder_greedy = subcommands::DECODER_GREEDY,
+        decoder_beam = subcommands::DECODER_BEAM,
+        decoder_batch_invariance = subcommands::DECODER_BATCH_INVARIANCE,
+        decoder_timestamped = subcommands::DECODER_TIMESTAMPED,
+        frontend_short = subcommands::FRONTEND_SHORT,
+        long_form = subcommands::LONG_FORM,
+        detector = subcommands::DETECTOR,
+    )
+}
+
+fn layers_usage(subcommand: &str) -> String {
+    format!(
+        "usage: whisper-conform {subcommand} [{layers} DIR]",
+        layers = flags::LAYERS,
+    )
+}
 
 /// The expected encoder and frontend shapes, read from the configuration record.
 #[derive(Clone, Copy)]
@@ -114,43 +146,58 @@ impl Shapes {
 
 /// The checkpoint's model configuration, built from the `WHISPER_CHECKPOINT` directory.
 fn checkpoint_config() -> Result<WhisperModelConfig, String> {
-    let directory = env::var_os("WHISPER_CHECKPOINT")
+    let directory = env::var_os(environment::CHECKPOINT)
         .map(PathBuf::from)
-        .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
+        .ok_or_else(|| {
+            format!(
+                "set {} to the checkpoint directory",
+                environment::CHECKPOINT
+            )
+        })?;
     WhisperModelConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
 /// The checkpoint's preprocessor configuration, built from the `WHISPER_CHECKPOINT` directory.
 fn checkpoint_preprocessor() -> Result<WhisperPreprocessorConfig, String> {
-    let directory = env::var_os("WHISPER_CHECKPOINT")
+    let directory = env::var_os(environment::CHECKPOINT)
         .map(PathBuf::from)
-        .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
+        .ok_or_else(|| {
+            format!(
+                "set {} to the checkpoint directory",
+                environment::CHECKPOINT
+            )
+        })?;
     WhisperPreprocessorConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
 /// The checkpoint's model and generation records, built from the `WHISPER_CHECKPOINT` directory.
 fn checkpoint_record() -> Result<WhisperCheckpointConfig, String> {
-    let directory = env::var_os("WHISPER_CHECKPOINT")
+    let directory = env::var_os(environment::CHECKPOINT)
         .map(PathBuf::from)
-        .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
+        .ok_or_else(|| {
+            format!(
+                "set {} to the checkpoint directory",
+                environment::CHECKPOINT
+            )
+        })?;
     WhisperCheckpointConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
 /// Resolve the golden root from its environment override or the default directory.
 fn golden_root() -> PathBuf {
-    env::var_os("CONFORM_GOLDEN_ROOT")
+    env::var_os(environment::CONFORM_GOLDEN_ROOT)
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("golden"))
+        .unwrap_or_else(|| PathBuf::from(fixtures::GOLDEN_DIR))
 }
 
 /// Select fixture provenance first, then root provenance, preserving the fixture path on absence.
 fn provenance_path(golden_directory: &Path, golden_root: &Path) -> PathBuf {
-    let fixture_provenance = golden_directory.join("PROVENANCE.json");
+    let fixture_provenance = golden_directory.join(fixtures::PROVENANCE);
     if fixture_provenance.is_file() {
         return fixture_provenance;
     }
 
-    let root_provenance = golden_root.join("PROVENANCE.json");
+    let root_provenance = golden_root.join(fixtures::PROVENANCE);
     if root_provenance.is_file() {
         root_provenance
     } else {
@@ -165,11 +212,11 @@ fn provenance_path(golden_directory: &Path, golden_root: &Path) -> PathBuf {
 /// before any sub-test runs a forward. Without `WHISPER_CHECKPOINT` there is nothing
 /// to guard; the sub-test's own argument check reports the missing variable.
 fn enforce_config_provenance() -> Result<(), String> {
-    let Some(directory) = env::var_os("WHISPER_CHECKPOINT").map(PathBuf::from) else {
+    let Some(directory) = env::var_os(environment::CHECKPOINT).map(PathBuf::from) else {
         return Ok(());
     };
     let provenance = provenance_path(&golden_dir(), &golden_root());
-    guard_config_provenance(directory.join("config.json"), &provenance)
+    guard_config_provenance(directory.join(fixtures::CHECKPOINT_CONFIG), &provenance)
         .map_err(|error| error.to_string())
 }
 
@@ -193,7 +240,7 @@ enum ConformMode {
 /// What the argument list says to run, or the usage line to print.
 enum ParsedArguments {
     Mode(ConformMode),
-    Usage(&'static str),
+    Usage(String),
 }
 
 /// The sub-test's arguments after its own word must be exactly `rest`.
@@ -204,55 +251,57 @@ fn no_arguments(rest: &[String]) -> Option<()> {
 /// Parse the whole argument list (the binary's name excluded) into a mode.
 fn parse_arguments(arguments: &[String]) -> ParsedArguments {
     let Some((subcommand, rest)) = arguments.split_first() else {
-        return ParsedArguments::Usage(USAGE);
+        return ParsedArguments::Usage(usage_line());
     };
     let mode = match subcommand.as_str() {
-        "golden" => match rest {
+        subcommands::GOLDEN => match rest {
             [] => Some(ConformMode::Golden(None)),
-            [flag, path] if flag == "--layers" => {
+            [flag, path] if flag == flags::LAYERS => {
                 Some(ConformMode::Golden(Some(PathBuf::from(path))))
             }
-            _ => return ParsedArguments::Usage("usage: whisper-conform golden [--layers DIR]"),
+            _ => return ParsedArguments::Usage(layers_usage(subcommands::GOLDEN)),
         },
-        "frontend" if no_arguments(rest).is_some() => Some(ConformMode::Frontend),
-        "property" if no_arguments(rest).is_some() => Some(ConformMode::Property),
-        "loader" if rest.len() == 1 && rest[0] == "--check-all-keys" => Some(ConformMode::Loader),
-        "decoder-golden" => match rest {
+        subcommands::FRONTEND if no_arguments(rest).is_some() => Some(ConformMode::Frontend),
+        subcommands::PROPERTY if no_arguments(rest).is_some() => Some(ConformMode::Property),
+        subcommands::LOADER if rest.len() == 1 && rest[0] == flags::CHECK_ALL_KEYS => {
+            Some(ConformMode::Loader)
+        }
+        subcommands::DECODER_GOLDEN => match rest {
             [] => Some(ConformMode::DecoderGolden(None)),
-            [flag, path] if flag == "--layers" => {
+            [flag, path] if flag == flags::LAYERS => {
                 Some(ConformMode::DecoderGolden(Some(PathBuf::from(path))))
             }
-            _ => {
-                return ParsedArguments::Usage(
-                    "usage: whisper-conform decoder-golden [--layers DIR]",
-                )
-            }
+            _ => return ParsedArguments::Usage(layers_usage(subcommands::DECODER_GOLDEN)),
         },
-        "decoder-golden-incremental" if no_arguments(rest).is_some() => {
+        subcommands::DECODER_GOLDEN_INCREMENTAL if no_arguments(rest).is_some() => {
             Some(ConformMode::DecoderGoldenIncremental)
         }
-        "decoder-cache-identity" => {
+        subcommands::DECODER_CACHE_IDENTITY => {
             parse_cache_identity_args(rest).map(ConformMode::DecoderCacheIdentity)
         }
-        "decoder-greedy" if no_arguments(rest).is_some() => Some(ConformMode::DecoderGreedy),
-        "decoder-beam" => match rest {
+        subcommands::DECODER_GREEDY if no_arguments(rest).is_some() => {
+            Some(ConformMode::DecoderGreedy)
+        }
+        subcommands::DECODER_BEAM => match rest {
             [width] => parse_beam_width(Some(width)).map(ConformMode::DecoderBeam),
             _ => None,
         },
-        "decoder-batch-invariance" if no_arguments(rest).is_some() => {
+        subcommands::DECODER_BATCH_INVARIANCE if no_arguments(rest).is_some() => {
             Some(ConformMode::DecoderBatchInvariance)
         }
-        "decoder-timestamped" if no_arguments(rest).is_some() => {
+        subcommands::DECODER_TIMESTAMPED if no_arguments(rest).is_some() => {
             Some(ConformMode::DecoderTimestamped)
         }
-        "frontend-short" if no_arguments(rest).is_some() => Some(ConformMode::FrontendShort),
-        "long-form" if no_arguments(rest).is_some() => Some(ConformMode::LongForm),
-        "detector" if no_arguments(rest).is_some() => Some(ConformMode::Detector),
+        subcommands::FRONTEND_SHORT if no_arguments(rest).is_some() => {
+            Some(ConformMode::FrontendShort)
+        }
+        subcommands::LONG_FORM if no_arguments(rest).is_some() => Some(ConformMode::LongForm),
+        subcommands::DETECTOR if no_arguments(rest).is_some() => Some(ConformMode::Detector),
         _ => None,
     };
     match mode {
         Some(mode) => ParsedArguments::Mode(mode),
-        None => ParsedArguments::Usage(USAGE),
+        None => ParsedArguments::Usage(usage_line()),
     }
 }
 
@@ -266,7 +315,7 @@ fn parse_beam_width(argument: Option<&str>) -> Option<usize> {
 fn parse_cache_identity_args(arguments: &[String]) -> Option<Option<usize>> {
     match arguments {
         [] => Some(None),
-        [flag, width] if flag == "--beams" => parse_beam_width(Some(width)).map(Some),
+        [flag, width] if flag == flags::BEAMS => parse_beam_width(Some(width)).map(Some),
         _ => None,
     }
 }
@@ -328,7 +377,7 @@ fn golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
         load_encoder(checkpoint_file()?, &device, &config).map_err(|error| error.to_string())?;
 
     let golden_dir = golden_dir();
-    let mel = Npy::load(&golden_dir.join("mel_input_f16.npy"))?;
+    let mel = Npy::load(&golden_dir.join(fixtures::MEL_INPUT))?;
     let reference = Npy::load(&golden_dir.join("encoder_out_fp32.npy"))?;
     let baseline = Npy::load(&golden_dir.join("encoder_out_f16.npy"))?;
     mel.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
@@ -391,24 +440,24 @@ fn golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, String> {
     let baseline_p = percentiles(&baseline_rfe);
     let pass = candidate_p[0] <= 2.0 * baseline_p[0] && nan == 0 && inf == 0;
 
-    let dir = results_dir("golden", run_id)?;
+    let dir = results_dir(subcommands::GOLDEN, run_id)?;
     write_npy_f32(
-        &dir.join("candidate.npy"),
+        &dir.join(fixtures::CANDIDATE),
         &candidate,
         &[1, shapes.encoder_rows, shapes.encoder_cols],
     )?;
 
     let summary = summary_json()
-        .string("subcommand", "golden")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .string("checkpoint", "model.safetensors")
-        .nested("candidate", &percentile_json(&candidate_p))
-        .nested("baseline", &percentile_json(&baseline_p))
-        .num("ratio", candidate_p[0] / baseline_p[0])
-        .int("nan", nan)
-        .int("inf", inf)
-        .flag("pass", pass);
+        .string(result_keys::SUBCOMMAND, subcommands::GOLDEN)
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
+        .string(result_keys::CHECKPOINT, fixtures::CHECKPOINT_WEIGHTS)
+        .nested(result_keys::CANDIDATE, &percentile_json(&candidate_p))
+        .nested(result_keys::BASELINE, &percentile_json(&baseline_p))
+        .num(result_keys::RATIO, candidate_p[0] / baseline_p[0])
+        .int(result_keys::NAN, nan)
+        .int(result_keys::INF, inf)
+        .flag(result_keys::PASS, pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     if let Some(directory) = layers_dir {
@@ -481,11 +530,11 @@ fn loader_check() -> Result<bool, String> {
         .ok_or_else(|| "loader missing count overflow".to_owned())?;
     let check_all_keys = unused == 0 && missing == 0;
     let summary = summary_json()
-        .string("subcommand", "loader")
-        .int("applied", applied)
-        .int("unused", unused)
-        .int("missing", missing)
-        .flag("check_all_keys", check_all_keys);
+        .string(result_keys::SUBCOMMAND, subcommands::LOADER)
+        .int(result_keys::APPLIED, applied)
+        .int(result_keys::UNUSED, unused)
+        .int(result_keys::MISSING, missing)
+        .flag(result_keys::CHECK_ALL_KEYS, check_all_keys);
     println!("{}", summary.render());
     Ok(check_all_keys)
 }
@@ -513,9 +562,9 @@ fn frontend(run_id: &str) -> Result<bool, String> {
     let preprocessor = checkpoint_preprocessor()?;
     let shapes = Shapes::from_config(&config);
     let golden_dir = golden_dir();
-    let waveform = Npy::load(&golden_dir.join("waveform_f32.npy"))?;
-    let reference = Npy::load(&golden_dir.join("frontend_logmel_fp64.npy"))?;
-    let baseline = Npy::load(&golden_dir.join("frontend_logmel_fp32.npy"))?;
+    let waveform = Npy::load(&golden_dir.join(fixtures::WAVEFORM_F32))?;
+    let reference = Npy::load(&golden_dir.join(fixtures::FRONTEND_LOGMEL_FP64))?;
+    let baseline = Npy::load(&golden_dir.join(fixtures::FRONTEND_LOGMEL_FP32))?;
     waveform.expect_shape(&[1, 480_000])?;
     reference.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
     baseline.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
@@ -555,25 +604,25 @@ fn frontend(run_id: &str) -> Result<bool, String> {
     let baseline_p = percentiles(&baseline_rfe);
     let pass = frontend_rule(candidate_p[0], baseline_p[0]) && nan == 0 && inf == 0;
 
-    let dir = results_dir("frontend", run_id)?;
+    let dir = results_dir(subcommands::FRONTEND, run_id)?;
     write_npy_f32(
-        &dir.join("candidate.npy"),
+        &dir.join(fixtures::CANDIDATE),
         &candidate,
         &[1, shapes.frontend_rows, shapes.frontend_cols],
     )?;
 
     let summary = summary_json()
-        .string("subcommand", "frontend")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .nested("candidate", &percentile_json(&candidate_p))
-        .nested("baseline", &percentile_json(&baseline_p))
-        .num("ratio", candidate_p[0] / baseline_p[0])
-        .num("ratio_limit", FRONTEND_RATIO_LIMIT)
-        .num("candidate_p50_limit", FRONTEND_CANDIDATE_LIMIT)
-        .int("nan", nan)
-        .int("inf", inf)
-        .flag("pass", pass);
+        .string(result_keys::SUBCOMMAND, subcommands::FRONTEND)
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
+        .nested(result_keys::CANDIDATE, &percentile_json(&candidate_p))
+        .nested(result_keys::BASELINE, &percentile_json(&baseline_p))
+        .num(result_keys::RATIO, candidate_p[0] / baseline_p[0])
+        .num(result_keys::RATIO_LIMIT, FRONTEND_RATIO_LIMIT)
+        .num(result_keys::CANDIDATE_P50_LIMIT, FRONTEND_CANDIDATE_LIMIT)
+        .int(result_keys::NAN, nan)
+        .int(result_keys::INF, inf)
+        .flag(result_keys::PASS, pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     Ok(pass)
@@ -638,7 +687,7 @@ fn property(run_id: &str) -> Result<bool, String> {
 
     let pass = deterministic && nan == 0 && inf == 0 && batch_nan == 0 && batch_inf == 0;
 
-    let dir = results_dir("property", run_id)?;
+    let dir = results_dir(subcommands::PROPERTY, run_id)?;
     write_npy_f32(
         &dir.join("batch.npy"),
         &batch_values,
@@ -646,17 +695,20 @@ fn property(run_id: &str) -> Result<bool, String> {
     )?;
 
     let summary = summary_json()
-        .string("subcommand", "property")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .flag("determinism_bytes_equal", deterministic)
-        .int("nan", nan)
-        .int("inf", inf)
-        .int("batch_nan", batch_nan)
-        .int("batch_inf", batch_inf)
-        .num("batch_max_rfe", batch_max)
-        .nested("batch_per_window_rfe", &number_array(&per_window))
-        .flag("pass", pass);
+        .string(result_keys::SUBCOMMAND, subcommands::PROPERTY)
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
+        .flag(result_keys::DETERMINISM_BYTES_EQUAL, deterministic)
+        .int(result_keys::NAN, nan)
+        .int(result_keys::INF, inf)
+        .int(result_keys::BATCH_NAN, batch_nan)
+        .int(result_keys::BATCH_INF, batch_inf)
+        .num(result_keys::BATCH_MAX_RFE, batch_max)
+        .nested(
+            result_keys::BATCH_PER_WINDOW_RFE,
+            &number_array(&per_window),
+        )
+        .flag(result_keys::PASS, pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     Ok(pass)
@@ -667,7 +719,7 @@ fn encoder_output(device: &Device, config: &WhisperModelConfig) -> Result<Tensor
     let shapes = Shapes::from_config(config);
     let encoder =
         load_encoder(checkpoint_file()?, device, config).map_err(|error| error.to_string())?;
-    let mel = Npy::load(&golden_dir().join("mel_input_f16.npy"))?;
+    let mel = Npy::load(&golden_dir().join(fixtures::MEL_INPUT))?;
     mel.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
     let mel_tensor = Tensor::<3>::from_data(
         TensorData::from_bytes_vec(
@@ -861,8 +913,8 @@ fn decoder_golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, Strin
     let (ids, _) = decoder_input_ids(&device)?;
 
     let golden_dir = golden_dir();
-    let reference = Npy::load(&golden_dir.join("decoder_logits_fp32.npy"))?;
-    let baseline = Npy::load(&golden_dir.join("decoder_logits_f16.npy"))?;
+    let reference = Npy::load(&golden_dir.join(fixtures::DECODER_LOGITS_FP32))?;
+    let baseline = Npy::load(&golden_dir.join(fixtures::DECODER_LOGITS_F16))?;
     if reference.shape.len() != 3 {
         return Err(format!(
             "decoder_logits_fp32.npy must be 3-D, found {:?}",
@@ -929,25 +981,25 @@ fn decoder_golden(run_id: &str, layers_dir: Option<&Path>) -> Result<bool, Strin
     let baseline_p = percentiles(&baseline_rfe);
     let pass = candidate_p[0] <= 2.0 * baseline_p[0] && nan == 0 && inf == 0;
 
-    let dir = results_dir("decoder-golden", run_id)?;
+    let dir = results_dir(subcommands::DECODER_GOLDEN, run_id)?;
     write_npy_f32(
-        &dir.join("candidate.npy"),
+        &dir.join(fixtures::CANDIDATE),
         &candidate,
         &[batch, positions, vocab],
     )?;
 
     let summary = summary_json()
-        .string("subcommand", "decoder-golden")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .nested("candidate", &percentile_json(&candidate_p))
-        .nested("baseline", &percentile_json(&baseline_p))
-        .num("ratio", candidate_p[0] / baseline_p[0])
-        .int("nan", nan)
-        .int("inf", inf)
-        .int("positions", positions)
-        .num("wall_seconds", elapsed_seconds(started))
-        .flag("pass", pass);
+        .string(result_keys::SUBCOMMAND, subcommands::DECODER_GOLDEN)
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
+        .nested(result_keys::CANDIDATE, &percentile_json(&candidate_p))
+        .nested(result_keys::BASELINE, &percentile_json(&baseline_p))
+        .num(result_keys::RATIO, candidate_p[0] / baseline_p[0])
+        .int(result_keys::NAN, nan)
+        .int(result_keys::INF, inf)
+        .int(result_keys::POSITIONS, positions)
+        .num(result_keys::WALL_SECONDS, elapsed_seconds(started))
+        .flag(result_keys::PASS, pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     if let Some(directory) = layers_dir {
@@ -1055,7 +1107,7 @@ fn decoder_cache_identity(run_id: &str, num_beams: Option<usize>) -> Result<bool
         )
         .map_err(|error| error.to_string())?;
 
-    let dir = results_dir("decoder-cache-identity", run_id)?;
+    let dir = results_dir(subcommands::DECODER_CACHE_IDENTITY, run_id)?;
     let mut teacher_arm = CacheIdentityArm {
         layers: Vec::with_capacity(teacher_layers.len()),
         final_hidden: Vec::new(),
@@ -1105,59 +1157,68 @@ fn decoder_cache_identity(run_id: &str, num_beams: Option<usize>) -> Result<bool
     );
 
     let mut summary = summary_json()
-        .string("subcommand", "decoder-cache-identity")
-        .string("run_id", run_id)
-        .string("device", "rocm:0");
+        .string(result_keys::SUBCOMMAND, subcommands::DECODER_CACHE_IDENTITY)
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE);
     if let Some(num_beams) = num_beams {
-        summary = summary.int("num_beams", num_beams);
+        summary = summary.int(result_keys::NUM_BEAMS, num_beams);
     }
     let summary = summary
         .flag(
-            "batched_incremental_bitwise_equal",
+            result_keys::BATCHED_INCREMENTAL_BITWISE_EQUAL,
             verdict.batched_incremental_bitwise_equal,
         )
         .flag(
-            "poisoned_vs_batched_bitwise_equal",
+            result_keys::POISONED_VS_BATCHED_BITWISE_EQUAL,
             verdict.poisoned_vs_batched_bitwise_equal,
         )
         .flag(
-            "cache_length_invariant_bitwise",
+            result_keys::CACHE_LENGTH_INVARIANT_BITWISE,
             verdict.cache_length_invariant_bitwise,
         )
         .flag(
-            "one_position_query_bitwise_equal",
+            result_keys::ONE_POSITION_QUERY_BITWISE_EQUAL,
             verdict.one_position_query_bitwise_equal,
         )
         .num(
-            "one_position_query_max_difference",
+            result_keys::ONE_POSITION_QUERY_MAX_DIFFERENCE,
             verdict.one_position_query_max_difference,
         )
         .raw_value(
-            "layer_bitwise_equal",
+            result_keys::LAYER_BITWISE_EQUAL,
             bool_array(&verdict.layer_bitwise_equal),
         )
         .raw_value(
-            "layer_within_bound",
+            result_keys::LAYER_WITHIN_BOUND,
             bool_array(&verdict.layer_within_bound),
         )
         .nested(
-            "layer_max_ulp_ratio",
+            result_keys::LAYER_MAX_ULP_RATIO,
             &number_array(&verdict.layer_max_ulp_ratio),
         )
-        .num("max_ulp_ratio", verdict.max_ulp_ratio)
-        .opt_int("first_diverging_layer", verdict.first_diverging_layer)
-        .opt_int("first_diverging_position", verdict.first_diverging_position)
-        .num("max_layer_abs_difference", verdict.max_layer_abs_difference)
-        .num("max_abs_difference", verdict.max_abs_difference)
+        .num(result_keys::MAX_ULP_RATIO, verdict.max_ulp_ratio)
+        .opt_int(
+            result_keys::FIRST_DIVERGING_LAYER,
+            verdict.first_diverging_layer,
+        )
+        .opt_int(
+            result_keys::FIRST_DIVERGING_POSITION,
+            verdict.first_diverging_position,
+        )
         .num(
-            "max_abs_difference_poisoned",
+            result_keys::MAX_LAYER_ABS_DIFFERENCE,
+            verdict.max_layer_abs_difference,
+        )
+        .num(result_keys::MAX_ABS_DIFFERENCE, verdict.max_abs_difference)
+        .num(
+            result_keys::MAX_ABS_DIFFERENCE_POISONED,
             verdict.max_abs_difference_poisoned,
         )
-        .int("nan", verdict.nan)
-        .int("inf", verdict.inf)
-        .int("positions", positions)
-        .num("wall_seconds", elapsed_seconds(started))
-        .flag("pass", verdict.pass);
+        .int(result_keys::NAN, verdict.nan)
+        .int(result_keys::INF, verdict.inf)
+        .int(result_keys::POSITIONS, positions)
+        .num(result_keys::WALL_SECONDS, elapsed_seconds(started))
+        .flag(result_keys::PASS, verdict.pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     Ok(verdict.pass)
@@ -1358,8 +1419,8 @@ fn decoder_golden_incremental(run_id: &str) -> Result<bool, String> {
         .map_err(readback_error)?;
 
     let golden_dir = golden_dir();
-    let reference = Npy::load(&golden_dir.join("decoder_logits_fp32.npy"))?;
-    let baseline = Npy::load(&golden_dir.join("decoder_logits_f16.npy"))?;
+    let reference = Npy::load(&golden_dir.join(fixtures::DECODER_LOGITS_FP32))?;
+    let baseline = Npy::load(&golden_dir.join(fixtures::DECODER_LOGITS_F16))?;
     reference.expect_shape(&[1, positions, vocab_size])?;
     baseline.expect_shape(&[1, positions, vocab_size])?;
     let reference_values = reference.f64_values();
@@ -1381,19 +1442,22 @@ fn decoder_golden_incremental(run_id: &str) -> Result<bool, String> {
     let ratio = std::array::from_fn::<_, 4, _>(|index| candidate_p[index] / baseline_p[index]);
     let pass = ratio.iter().all(|ratio| *ratio <= 2.0) && nan == 0 && inf == 0;
 
-    let dir = results_dir("decoder-golden-incremental", run_id)?;
+    let dir = results_dir(subcommands::DECODER_GOLDEN_INCREMENTAL, run_id)?;
     let summary = summary_json()
-        .string("subcommand", "decoder-golden-incremental")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .int("positions", positions)
-        .nested("candidate", &percentile_json(&candidate_p))
-        .nested("baseline", &percentile_json(&baseline_p))
-        .nested("ratio", &percentile_json(&ratio))
-        .int("nan", nan)
-        .int("inf", inf)
-        .num("wall_seconds", elapsed_seconds(started))
-        .flag("pass", pass);
+        .string(
+            result_keys::SUBCOMMAND,
+            subcommands::DECODER_GOLDEN_INCREMENTAL,
+        )
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
+        .int(result_keys::POSITIONS, positions)
+        .nested(result_keys::CANDIDATE, &percentile_json(&candidate_p))
+        .nested(result_keys::BASELINE, &percentile_json(&baseline_p))
+        .nested(result_keys::RATIO, &percentile_json(&ratio))
+        .int(result_keys::NAN, nan)
+        .int(result_keys::INF, inf)
+        .num(result_keys::WALL_SECONDS, elapsed_seconds(started))
+        .flag(result_keys::PASS, pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     Ok(pass)
@@ -1432,13 +1496,13 @@ mod tests {
         detector_verdict, first_difference, first_value_difference, frontend_rule, load_reference,
         padding_max_abs_difference, parse_arguments, parse_beam_width, parse_cache_identity_args,
         provenance_path, repeat_encoder_rows, repeat_token_rows, restored_first_difference,
-        segment_first_difference, summary_json, two_decimals, waveform_samples, window_comparison,
-        within_cache_identity_bound, write_npy_f32, CacheIdentityArm, ConformMode, DetectorGolden,
-        DetectorVerdict, Npy, ParsedArguments, RestoredSegmentReference, RestoredWindowsReference,
-        SegmentRecord, SpeechChunk, TimestampedSegmentsReference, TimestampedWindowsReference,
-        TranscribedSegment, WindowSummary, DETECTOR_DEVICE_RULE, FRONTEND_CANDIDATE_LIMIT,
-        FRONTEND_RATIO_LIMIT, LONG_FORM_BOUNDARY_TOLERANCE_SECONDS, PADDING_FIRST_FRAME,
-        SHORT_WAVEFORM_SAMPLES, USAGE,
+        segment_first_difference, summary_json, two_decimals, usage_line, waveform_samples,
+        window_comparison, within_cache_identity_bound, write_npy_f32, CacheIdentityArm,
+        ConformMode, DetectorGolden, DetectorVerdict, Npy, ParsedArguments,
+        RestoredSegmentReference, RestoredWindowsReference, SegmentRecord, SpeechChunk,
+        TimestampedSegmentsReference, TimestampedWindowsReference, TranscribedSegment,
+        WindowSummary, DETECTOR_DEVICE_RULE, FRONTEND_CANDIDATE_LIMIT, FRONTEND_RATIO_LIMIT,
+        LONG_FORM_BOUNDARY_TOLERANCE_SECONDS, PADDING_FIRST_FRAME, SHORT_WAVEFORM_SAMPLES,
     };
     use burn::tensor::{Device, FloatDType, Int, Tensor, TensorData};
     use colcheia_speech_windowing::WindowingError;
@@ -1792,7 +1856,7 @@ mod tests {
         assert_eq!(parse(&["5"]), None);
         assert_eq!(parse(&["--unknown", "5"]), None);
         assert_eq!(parse(&["--beams", "5", "2"]), None);
-        assert!(USAGE.contains("decoder-cache-identity [--beams <width>]"));
+        assert!(usage_line().contains("decoder-cache-identity [--beams <width>]"));
     }
 
     #[test]
@@ -2006,7 +2070,7 @@ mod tests {
             "long-form",
             "detector",
         ] {
-            assert!(USAGE.contains(name), "the usage line names {name}");
+            assert!(usage_line().contains(name), "the usage line names {name}");
         }
         assert!(matches!(
             parse(&["decoder-timestamped", "extra"]),
@@ -2731,7 +2795,7 @@ fn decoder_greedy(run_id: &str) -> Result<bool, String> {
     let encoder_hidden = encoder_output(&device, &record.model)?;
     let decoder = load_decoder(checkpoint_file()?, &device, &record.model)
         .map_err(|error| error.to_string())?;
-    let expected = Npy::load(&golden_dir().join("decoder_greedy_fp32.npy"))?.i64_values()?;
+    let expected = Npy::load(&golden_dir().join(fixtures::DECODER_GREEDY_FP32))?.i64_values()?;
     let prefix = record
         .generation
         .forced_prefix()
@@ -2748,36 +2812,36 @@ fn decoder_greedy(run_id: &str) -> Result<bool, String> {
     let transcript = decode_transcript(&record.model, generated)?;
     let per_step_seconds = decode_wall / generated.len().max(1) as f64;
     let stop = if generated.last() == Some(&record.generation.eos_token_id) {
-        "eos"
+        stop_reason::EOS
     } else if tokens.len() == max_length {
-        "max_length"
+        stop_reason::MAX_LENGTH
     } else {
-        "other"
+        stop_reason::OTHER
     };
 
-    let dir = results_dir("decoder-greedy", run_id)?;
+    let dir = results_dir(subcommands::DECODER_GREEDY, run_id)?;
     write_npy_i64(
-        &dir.join("tokens.npy"),
+        &dir.join(fixtures::TOKENS),
         &generated_ids,
         &[generated_ids.len()],
     )?;
-    fs::write(dir.join("transcript.txt"), &transcript)
+    fs::write(dir.join(fixtures::TRANSCRIPT), &transcript)
         .map_err(|error| format!("write transcript: {error}"))?;
     let summary = summary_json()
-        .string("subcommand", "decoder-greedy")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .int("generated_len", generated_ids.len())
-        .int("reference_len", expected.len())
-        .int("first_difference", first_difference)
-        .string("stop", stop)
-        .num("decode_wall_seconds", decode_wall)
-        .num("per_step_seconds", per_step_seconds)
+        .string(result_keys::SUBCOMMAND, subcommands::DECODER_GREEDY)
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
+        .int(result_keys::GENERATED_LEN, generated_ids.len())
+        .int(result_keys::REFERENCE_LEN, expected.len())
+        .int(result_keys::FIRST_DIFFERENCE, first_difference)
+        .string(result_keys::STOP, stop)
+        .num(result_keys::DECODE_WALL_SECONDS, decode_wall)
+        .num(result_keys::PER_STEP_SECONDS, per_step_seconds)
         .raw_value(
-            "transcript",
+            result_keys::TRANSCRIPT,
             serde_json::to_string(&transcript).map_err(|error| error.to_string())?,
         )
-        .flag("pass", pass);
+        .flag(result_keys::PASS, pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     Ok(pass)
@@ -2788,7 +2852,7 @@ fn decoder_greedy(run_id: &str) -> Result<bool, String> {
 fn decoder_beam(run_id: &str, num_beams: usize) -> Result<bool, String> {
     let golden_dir = golden_dir();
     let (reference_ids_file, reference_score_file) = match num_beams {
-        1 => (golden_dir.join("decoder_greedy_fp32.npy"), None),
+        1 => (golden_dir.join(fixtures::DECODER_GREEDY_FP32), None),
         2 | 5 => (
             golden_dir.join(format!("decoder_beam_w{num_beams}_fp32.npy")),
             Some(golden_dir.join(format!("decoder_beam_w{num_beams}_score_fp32.npy"))),
@@ -2856,48 +2920,51 @@ fn decoder_beam(run_id: &str, num_beams: usize) -> Result<bool, String> {
     let transcript = decode_transcript(&record.model, generated)?;
     let per_step_seconds = decode_wall / generated_ids.len().max(1) as f64;
     let stop = if generated.last() == Some(&record.generation.eos_token_id) {
-        "eos"
+        stop_reason::EOS
     } else if prefix.len() + generated.len() == max_length {
-        "max_length"
+        stop_reason::MAX_LENGTH
     } else {
-        "other"
+        stop_reason::OTHER
     };
 
-    let dir = results_dir("decoder-beam", run_id)?;
+    let dir = results_dir(subcommands::DECODER_BEAM, run_id)?;
     write_npy_i64(
-        &dir.join("tokens.npy"),
+        &dir.join(fixtures::TOKENS),
         &generated_ids,
         &[generated_ids.len()],
     )?;
-    fs::write(dir.join("transcript.txt"), &transcript)
+    fs::write(dir.join(fixtures::TRANSCRIPT), &transcript)
         .map_err(|error| format!("write transcript: {error}"))?;
     let mut summary = summary_json()
-        .string("subcommand", "decoder-beam")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .int("num_beams", num_beams)
-        .int("generated_len", verdict.generated_len)
-        .int("reference_len", verdict.reference_len)
-        .int("first_difference", verdict.first_difference)
-        .string("stop", stop)
-        .int("finished_set_size", outcome.finished_set_size)
-        .num("normalized_score", verdict.normalized_score)
+        .string(result_keys::SUBCOMMAND, subcommands::DECODER_BEAM)
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
+        .int(result_keys::NUM_BEAMS, num_beams)
+        .int(result_keys::GENERATED_LEN, verdict.generated_len)
+        .int(result_keys::REFERENCE_LEN, verdict.reference_len)
+        .int(result_keys::FIRST_DIFFERENCE, verdict.first_difference)
+        .string(result_keys::STOP, stop)
+        .int(result_keys::FINISHED_SET_SIZE, outcome.finished_set_size)
+        .num(result_keys::NORMALIZED_SCORE, verdict.normalized_score)
         .opt_num(
-            "reference_normalized_score",
+            result_keys::REFERENCE_NORMALIZED_SCORE,
             verdict.reference_normalized_score,
         )
-        .opt_num("beam_score_difference", verdict.beam_score_difference);
+        .opt_num(
+            result_keys::BEAM_SCORE_DIFFERENCE,
+            verdict.beam_score_difference,
+        );
     if let Some(matches_greedy) = verdict.matches_greedy {
-        summary = summary.flag("matches_greedy", matches_greedy);
+        summary = summary.flag(result_keys::MATCHES_GREEDY, matches_greedy);
     }
     let summary = summary
-        .num("decode_wall_seconds", decode_wall)
-        .num("per_step_seconds", per_step_seconds)
+        .num(result_keys::DECODE_WALL_SECONDS, decode_wall)
+        .num(result_keys::PER_STEP_SECONDS, per_step_seconds)
         .raw_value(
-            "transcript",
+            result_keys::TRANSCRIPT,
             serde_json::to_string(&transcript).map_err(|error| error.to_string())?,
         )
-        .flag("pass", verdict.pass);
+        .flag(result_keys::PASS, verdict.pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     Ok(verdict.pass)
@@ -2946,19 +3013,22 @@ fn decoder_batch_invariance(run_id: &str) -> Result<bool, String> {
     let max_rfe = per_sequence.iter().copied().fold(0.0_f64, f64::max);
     let pass = nan == 0 && inf == 0 && batch_nan == 0 && batch_inf == 0;
 
-    let dir = results_dir("decoder-batch-invariance", run_id)?;
+    let dir = results_dir(subcommands::DECODER_BATCH_INVARIANCE, run_id)?;
     let summary = summary_json()
-        .string("subcommand", "decoder-batch-invariance")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .int("nan", nan)
-        .int("inf", inf)
-        .int("batch_nan", batch_nan)
-        .int("batch_inf", batch_inf)
-        .num("max_per_row_rfe", max_rfe)
-        .nested("per_sequence_rfe", &number_array(&per_sequence))
-        .num("wall_seconds", elapsed_seconds(started))
-        .flag("pass", pass);
+        .string(
+            result_keys::SUBCOMMAND,
+            subcommands::DECODER_BATCH_INVARIANCE,
+        )
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
+        .int(result_keys::NAN, nan)
+        .int(result_keys::INF, inf)
+        .int(result_keys::BATCH_NAN, batch_nan)
+        .int(result_keys::BATCH_INF, batch_inf)
+        .num(result_keys::MAX_PER_ROW_RFE, max_rfe)
+        .nested(result_keys::PER_SEQUENCE_RFE, &number_array(&per_sequence))
+        .num(result_keys::WALL_SECONDS, elapsed_seconds(started))
+        .flag(result_keys::PASS, pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     Ok(pass)
@@ -2972,11 +3042,11 @@ fn stop_reason(
     prefix_length: usize,
 ) -> &'static str {
     if generated.last() == Some(&generation.eos_token_id) {
-        "eos"
+        stop_reason::EOS
     } else if prefix_length + generated.len() == generation.max_length as usize {
-        "max_length"
+        stop_reason::MAX_LENGTH
     } else {
-        "other"
+        stop_reason::OTHER
     }
 }
 
@@ -3060,45 +3130,45 @@ fn decoder_timestamped(run_id: &str) -> Result<bool, String> {
     let segment_difference = segment_first_difference(&engine_segments, &reference.segments);
     let pass = identical && segment_difference.is_none();
 
-    let dir = results_dir("decoder-timestamped", run_id)?;
+    let dir = results_dir(subcommands::DECODER_TIMESTAMPED, run_id)?;
     write_npy_i64(
-        &dir.join("tokens.npy"),
+        &dir.join(fixtures::TOKENS),
         &generated_ids,
         &[generated_ids.len()],
     )?;
     let summary = summary_json()
-        .string("subcommand", "decoder-timestamped")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .string("fixture", &reference.fixture)
-        .int("generated_len", generated_ids.len())
-        .int("reference_len", expected.len())
+        .string(result_keys::SUBCOMMAND, subcommands::DECODER_TIMESTAMPED)
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
+        .string(result_keys::FIXTURE, &reference.fixture)
+        .int(result_keys::GENERATED_LEN, generated_ids.len())
+        .int(result_keys::REFERENCE_LEN, expected.len())
         .int(
-            "first_difference",
+            result_keys::FIRST_DIFFERENCE,
             difference
                 .as_ref()
                 .map_or(generated_ids.len(), |difference| difference.index),
         )
         .raw_value(
-            "first_difference_candidate",
+            result_keys::FIRST_DIFFERENCE_CANDIDATE,
             option_i64_json(difference.as_ref().and_then(|value| value.candidate)),
         )
         .raw_value(
-            "first_difference_reference",
+            result_keys::FIRST_DIFFERENCE_REFERENCE,
             option_i64_json(difference.as_ref().and_then(|value| value.reference)),
         )
-        .string("stop", stop)
-        .string("reference_stop", &reference.stop_reason)
-        .int("segments_generated", engine_segments.len())
-        .int("segments_reference", reference.segments.len())
+        .string(result_keys::STOP, stop)
+        .string(result_keys::REFERENCE_STOP, &reference.stop_reason)
+        .int(result_keys::SEGMENTS_GENERATED, engine_segments.len())
+        .int(result_keys::SEGMENTS_REFERENCE, reference.segments.len())
         .raw_value(
-            "segment_difference",
+            result_keys::SEGMENT_DIFFERENCE,
             segment_difference
                 .as_ref()
                 .map_or_else(|| "null".to_owned(), SegmentDifference::render),
         )
-        .num("decode_wall_seconds", decode_wall)
-        .flag("pass", pass);
+        .num(result_keys::DECODE_WALL_SECONDS, decode_wall)
+        .flag(result_keys::PASS, pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     Ok(pass)
@@ -3114,9 +3184,9 @@ fn frontend_short(run_id: &str) -> Result<bool, String> {
     let preprocessor = checkpoint_preprocessor()?;
     let shapes = Shapes::from_config(&config);
     let golden = golden_dir();
-    let waveform = Npy::load(&golden.join("waveform_f32.npy"))?;
-    let reference = Npy::load(&golden.join("frontend_logmel_fp64.npy"))?;
-    let baseline = Npy::load(&golden.join("frontend_logmel_fp32.npy"))?;
+    let waveform = Npy::load(&golden.join(fixtures::WAVEFORM_F32))?;
+    let reference = Npy::load(&golden.join(fixtures::FRONTEND_LOGMEL_FP64))?;
+    let baseline = Npy::load(&golden.join(fixtures::FRONTEND_LOGMEL_FP32))?;
     waveform.expect_shape(&[1, SHORT_WAVEFORM_SAMPLES])?;
     reference.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
     baseline.expect_shape(&[1, shapes.frontend_rows, shapes.frontend_cols])?;
@@ -3163,27 +3233,27 @@ fn frontend_short(run_id: &str) -> Result<bool, String> {
     );
     let pass = frontend_rule(candidate_p[0], baseline_p[0]) && nan == 0 && inf == 0;
 
-    let dir = results_dir("frontend-short", run_id)?;
+    let dir = results_dir(subcommands::FRONTEND_SHORT, run_id)?;
     write_npy_f32(
-        &dir.join("candidate.npy"),
+        &dir.join(fixtures::CANDIDATE),
         &candidate,
         &[1, shapes.frontend_rows, shapes.frontend_cols],
     )?;
     let summary = summary_json()
-        .string("subcommand", "frontend-short")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .nested("candidate", &percentile_json(&candidate_p))
-        .nested("baseline", &percentile_json(&baseline_p))
-        .num("ratio", candidate_p[0] / baseline_p[0])
-        .num("ratio_limit", FRONTEND_RATIO_LIMIT)
-        .num("candidate_p50_limit", FRONTEND_CANDIDATE_LIMIT)
-        .num("padding_max_abs_diff", padding_max)
-        .int("padding_first_frame", PADDING_FIRST_FRAME)
-        .int("frames", shapes.frontend_cols)
-        .int("nan", nan)
-        .int("inf", inf)
-        .flag("pass", pass);
+        .string(result_keys::SUBCOMMAND, subcommands::FRONTEND_SHORT)
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
+        .nested(result_keys::CANDIDATE, &percentile_json(&candidate_p))
+        .nested(result_keys::BASELINE, &percentile_json(&baseline_p))
+        .num(result_keys::RATIO, candidate_p[0] / baseline_p[0])
+        .num(result_keys::RATIO_LIMIT, FRONTEND_RATIO_LIMIT)
+        .num(result_keys::CANDIDATE_P50_LIMIT, FRONTEND_CANDIDATE_LIMIT)
+        .num(result_keys::PADDING_MAX_ABS_DIFF, padding_max)
+        .int(result_keys::PADDING_FIRST_FRAME, PADDING_FIRST_FRAME)
+        .int(result_keys::FRAMES, shapes.frontend_cols)
+        .int(result_keys::NAN, nan)
+        .int(result_keys::INF, inf)
+        .flag(result_keys::PASS, pass);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     Ok(pass)
@@ -3354,7 +3424,7 @@ fn long_form(run_id: &str) -> Result<bool, String> {
         ));
     }
 
-    let waveform_path = env::var_os("CONFORM_WAVEFORM")
+    let waveform_path = env::var_os(environment::CONFORM_WAVEFORM)
         .map(PathBuf::from)
         .ok_or("set CONFORM_WAVEFORM to the fixture's (1, N) little-endian f32 .npy waveform")?;
     let waveform = Npy::load(&waveform_path)?;
@@ -3368,7 +3438,7 @@ fn long_form(run_id: &str) -> Result<bool, String> {
         ));
     }
 
-    let weights_variable = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
+    let weights_variable = environment::VOICE_ACTIVITY_BASELINE_WEIGHTS;
     let weights = env::var_os(weights_variable)
         .map(PathBuf::from)
         .ok_or_else(|| {
@@ -3419,7 +3489,7 @@ fn long_form(run_id: &str) -> Result<bool, String> {
     )
     .map_err(|error| error.to_string())?;
 
-    let dir = results_dir("long-form", run_id)?;
+    let dir = results_dir(subcommands::LONG_FORM, run_id)?;
     let mut per_window = Vec::with_capacity(windows.len());
     let mut concatenated = Vec::new();
     let mut all_match =
@@ -3434,8 +3504,8 @@ fn long_form(run_id: &str) -> Result<bool, String> {
                 all_match = false;
                 per_window.push(
                     Json::new()
-                        .int("window", position)
-                        .flag("missing_reference", true),
+                        .int(result_keys::WINDOW, position)
+                        .flag(result_keys::MISSING_REFERENCE, true),
                 );
                 continue;
             }
@@ -3495,9 +3565,9 @@ fn long_form(run_id: &str) -> Result<bool, String> {
         for segment in &window.segments {
             concatenated.push(
                 Json::new()
-                    .num("start", segment.start)
-                    .num("end", segment.end)
-                    .string("text", &segment.text),
+                    .num(result_keys::START, segment.start)
+                    .num(result_keys::END, segment.end)
+                    .string(result_keys::TEXT, &segment.text),
             );
         }
         per_window.push(
@@ -3533,21 +3603,21 @@ fn long_form(run_id: &str) -> Result<bool, String> {
     all_match &= chunk_list_equal;
 
     let summary = summary_json()
-        .string("subcommand", "long-form")
-        .string("run_id", run_id)
-        .string("device", "rocm:0")
-        .string("fixture", &reference.fixture)
-        .string("waveform_sha256", &waveform_sha256)
-        .string("reference_input_sha256", &reference.input.sha256)
-        .string("chunk_list_sha256", &reference.chunk_list.sha256)
-        .string("chunk_list_path", &reference.chunk_list.path)
-        .string("input_path", &reference.input.path)
-        .int("input_samples", reference.input.samples)
-        .flag("chunk_list_equal", chunk_list_equal)
-        .int("windows", windows.len())
-        .int("reference_windows", reference.windows.len())
+        .string(result_keys::SUBCOMMAND, subcommands::LONG_FORM)
+        .string(result_keys::RUN_ID, run_id)
+        .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
+        .string(result_keys::FIXTURE, &reference.fixture)
+        .string(result_keys::WAVEFORM_SHA256, &waveform_sha256)
+        .string(result_keys::REFERENCE_INPUT_SHA256, &reference.input.sha256)
+        .string(result_keys::CHUNK_LIST_SHA256, &reference.chunk_list.sha256)
+        .string(result_keys::CHUNK_LIST_PATH, &reference.chunk_list.path)
+        .string(result_keys::INPUT_PATH, &reference.input.path)
+        .int(result_keys::INPUT_SAMPLES, reference.input.samples)
+        .flag(result_keys::CHUNK_LIST_EQUAL, chunk_list_equal)
+        .int(result_keys::WINDOWS, windows.len())
+        .int(result_keys::REFERENCE_WINDOWS, reference.windows.len())
         .raw_value(
-            "window",
+            result_keys::WINDOW,
             format!(
                 "[{}]",
                 per_window
@@ -3558,7 +3628,7 @@ fn long_form(run_id: &str) -> Result<bool, String> {
             ),
         )
         .raw_value(
-            "segments",
+            result_keys::SEGMENTS,
             format!(
                 "[{}]",
                 concatenated
@@ -3568,12 +3638,12 @@ fn long_form(run_id: &str) -> Result<bool, String> {
                     .join(",")
             ),
         )
-        .string("restored_rounding", &restored.rounding)
+        .string(result_keys::RESTORED_ROUNDING, &restored.rounding)
         .raw_value(
-            "restored_library",
+            result_keys::RESTORED_LIBRARY,
             serde_json::to_string(&restored.library).map_err(|error| error.to_string())?,
         )
-        .flag("pass", all_match);
+        .flag(result_keys::PASS, all_match);
     write_summary(&dir, &summary)?;
     println!("{}", summary.render());
     Ok(all_match)
@@ -3617,16 +3687,16 @@ impl From<&str> for DetectorRunError {
 /// The detector's device proof: each requested weights file against its own
 /// committed oracle dumps, with the chunk lists derived on both sides.
 fn detector(run_id: &str) -> Result<bool, DetectorRunError> {
-    let golden_directory = env::var_os("VOICE_ACTIVITY_GOLDEN_DIR")
+    let golden_directory = env::var_os(environment::VOICE_ACTIVITY_GOLDEN_DIR)
         .map(PathBuf::from)
         .ok_or("set VOICE_ACTIVITY_GOLDEN_DIR to the detector crate's golden directory")?;
-    let golden = DetectorGolden::load(&golden_directory.join("PROVENANCE.json"))?;
+    let golden = DetectorGolden::load(&golden_directory.join(fixtures::PROVENANCE))?;
 
     let mut requested: Vec<(PathBuf, WeightsFile)> = Vec::new();
-    if let Some(path) = env::var_os("VOICE_ACTIVITY_RELEASE_WEIGHTS") {
+    if let Some(path) = env::var_os(environment::VOICE_ACTIVITY_RELEASE_WEIGHTS) {
         requested.push((PathBuf::from(path), WeightsFile::ReleaseSafetensors));
     }
-    if let Some(path) = env::var_os("VOICE_ACTIVITY_BASELINE_WEIGHTS") {
+    if let Some(path) = env::var_os(environment::VOICE_ACTIVITY_BASELINE_WEIGHTS) {
         requested.push((PathBuf::from(path), WeightsFile::BaselineOnnx));
     }
     if requested.is_empty() {
@@ -3656,7 +3726,7 @@ fn detector(run_id: &str) -> Result<bool, DetectorRunError> {
         let config = DetectorConfig::for_file(file);
         let mut detector = VoiceActivityDetector::from_file(&weights_path, &device, &config)
             .map_err(|error| error.to_string())?;
-        let dir = results_dir("detector", &format!("{run_id}-{label}"))?;
+        let dir = results_dir(subcommands::DETECTOR, &format!("{run_id}-{label}"))?;
 
         let mut per_input = Vec::new();
         let mut file_pass = true;
@@ -3690,15 +3760,15 @@ fn detector(run_id: &str) -> Result<bool, DetectorRunError> {
         }
 
         let summary = summary_json()
-            .string("subcommand", "detector")
-            .string("run_id", run_id)
-            .string("device", "rocm:0")
+            .string(result_keys::SUBCOMMAND, subcommands::DETECTOR)
+            .string(result_keys::RUN_ID, run_id)
+            .string(result_keys::DEVICE, fixtures::GOLDEN_DEVICE)
             .merge(detector_device_summary(device_default_float_dtype))
-            .string("weights_file", label)
-            .string("weights_sha256", &weights_sha256)
-            .num("rule", f64::from(DETECTOR_DEVICE_RULE))
+            .string(result_keys::WEIGHTS_FILE, label)
+            .string(result_keys::WEIGHTS_SHA256, &weights_sha256)
+            .num(result_keys::RULE, f64::from(DETECTOR_DEVICE_RULE))
             .raw_value(
-                "input",
+                result_keys::INPUT,
                 format!(
                     "[{}]",
                     per_input
@@ -3708,7 +3778,7 @@ fn detector(run_id: &str) -> Result<bool, DetectorRunError> {
                         .join(",")
                 ),
             )
-            .flag("pass", file_pass);
+            .flag(result_keys::PASS, file_pass);
         write_summary(&dir, &summary)?;
         println!("{}", summary.render());
         all_pass &= file_pass;
@@ -3793,16 +3863,21 @@ fn readback_error(error: impl std::fmt::Display) -> String {
 }
 
 fn checkpoint_file() -> Result<PathBuf, String> {
-    let directory = env::var_os("WHISPER_CHECKPOINT")
+    let directory = env::var_os(environment::CHECKPOINT)
         .map(PathBuf::from)
-        .ok_or("set WHISPER_CHECKPOINT to the checkpoint directory")?;
-    Ok(directory.join("model.safetensors"))
+        .ok_or_else(|| {
+            format!(
+                "set {} to the checkpoint directory",
+                environment::CHECKPOINT
+            )
+        })?;
+    Ok(directory.join(fixtures::CHECKPOINT_WEIGHTS))
 }
 
 fn golden_dir() -> PathBuf {
-    env::var_os("CONFORM_GOLDEN_DIR")
+    env::var_os(environment::CONFORM_GOLDEN_DIR)
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("golden"))
+        .unwrap_or_else(|| PathBuf::from(fixtures::GOLDEN_DIR))
 }
 
 fn run_id() -> String {
@@ -3814,7 +3889,7 @@ fn run_id() -> String {
 }
 
 fn results_dir(subcommand: &str, run_id: &str) -> Result<PathBuf, String> {
-    let base = env::var_os("CONFORM_RESULTS_DIR")
+    let base = env::var_os(environment::CONFORM_RESULTS_DIR)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("results/raw"));
     let directory = base.join(subcommand).join(run_id);
@@ -3824,7 +3899,7 @@ fn results_dir(subcommand: &str, run_id: &str) -> Result<PathBuf, String> {
 }
 
 fn write_summary(directory: &Path, summary: &Json) -> Result<(), String> {
-    let path = directory.join("summary.json");
+    let path = directory.join(fixtures::SUMMARY);
     fs::write(&path, summary.render()).map_err(|error| format!("write {}: {error}", path.display()))
 }
 
@@ -3834,31 +3909,31 @@ fn write_summary(directory: &Path, summary: &Json) -> Result<(), String> {
 /// (`openspec/specs/rtf-measurement/spec.md`, the summary requirement).
 fn summary_json() -> Json {
     Json::new()
-        .string("build", "Burn autotune-off")
+        .string(result_keys::BUILD, "Burn autotune-off")
         .string(
-            "attention_path",
+            result_keys::ATTENTION_PATH,
             colcheia_whisper::attention_direct::ATTENTION_PATH,
         )
         .uint(
-            "decline_count",
+            result_keys::DECLINE_COUNT,
             colcheia_whisper::attention_direct::decline_count(),
         )
         .string(
-            "layernorm_path",
+            result_keys::LAYERNORM_PATH,
             colcheia_whisper::layernorm_direct::LAYERNORM_PATH,
         )
         .uint(
-            "layernorm_decline_count",
+            result_keys::LAYERNORM_DECLINE_COUNT,
             colcheia_whisper::layernorm_direct::decline_count(),
         )
 }
 
 fn percentile_json(values: &[f64; 4]) -> Json {
     Json::new()
-        .num("p50", values[0])
-        .num("p95", values[1])
-        .num("p99", values[2])
-        .num("p100", values[3])
+        .num(result_keys::P50, values[0])
+        .num(result_keys::P95, values[1])
+        .num(result_keys::P99, values[2])
+        .num(result_keys::P100, values[3])
 }
 
 fn number_array(values: &[f64]) -> Json {
@@ -3893,9 +3968,9 @@ struct ValueDifference {
 impl ValueDifference {
     fn render(&self) -> String {
         Json::new()
-            .int("index", self.index)
-            .raw_value("candidate", option_i64_json(self.candidate))
-            .raw_value("reference", option_i64_json(self.reference))
+            .int(result_keys::INDEX, self.index)
+            .raw_value(result_keys::CANDIDATE, option_i64_json(self.candidate))
+            .raw_value(result_keys::REFERENCE, option_i64_json(self.reference))
             .render()
     }
 }
@@ -3954,10 +4029,10 @@ struct SegmentDifference {
 impl SegmentDifference {
     fn render(&self) -> String {
         Json::new()
-            .int("index", self.index)
-            .string("field", self.field)
-            .string("candidate", &self.candidate)
-            .string("reference", &self.reference)
+            .int(result_keys::INDEX, self.index)
+            .string(result_keys::FIELD, self.field)
+            .string(result_keys::CANDIDATE, &self.candidate)
+            .string(result_keys::REFERENCE, &self.reference)
             .render()
     }
 }
@@ -3971,7 +4046,7 @@ fn segment_first_difference(
     if candidate.len() != reference.len() {
         return Some(SegmentDifference {
             index: candidate.len().min(reference.len()),
-            field: "count",
+            field: result_keys::COUNT,
             candidate: candidate.len().to_string(),
             reference: reference.len().to_string(),
         });
@@ -3992,28 +4067,28 @@ fn segment_first_difference(
         // Rust's shortest round-trip formatting prints equal strings exactly
         // when the two f64 values are equal, so this compares the times exactly.
         if let Some(difference) = compare(
-            "start",
+            result_keys::START,
             format!("{}", candidate.start),
             format!("{}", reference.start),
         ) {
             return Some(difference);
         }
         if let Some(difference) = compare(
-            "end",
+            result_keys::END,
             format!("{}", candidate.end),
             format!("{}", reference.end),
         ) {
             return Some(difference);
         }
         if let Some(difference) = compare(
-            "tokens",
+            result_keys::TOKENS,
             format!("{:?}", candidate.tokens),
             format!("{:?}", reference.tokens),
         ) {
             return Some(difference);
         }
         if let Some(difference) = compare(
-            "text",
+            result_keys::TEXT,
             format!("{:?}", candidate.text),
             format!("{:?}", reference.text),
         ) {
@@ -4045,10 +4120,10 @@ struct RestoredDifference {
 impl RestoredDifference {
     fn render(&self) -> String {
         Json::new()
-            .int("index", self.index)
-            .string("field", self.field)
-            .num("candidate", self.candidate)
-            .num("reference", self.reference)
+            .int(result_keys::INDEX, self.index)
+            .string(result_keys::FIELD, self.field)
+            .num(result_keys::CANDIDATE, self.candidate)
+            .num(result_keys::REFERENCE, self.reference)
             .render()
     }
 }
@@ -4069,7 +4144,7 @@ fn restored_first_difference(
     if candidate.len() != reference.len() {
         return Some(RestoredDifference {
             index: candidate.len().min(reference.len()),
-            field: "count",
+            field: result_keys::COUNT,
             candidate: candidate.len() as f64,
             reference: reference.len() as f64,
         });
@@ -4079,7 +4154,7 @@ fn restored_first_difference(
         if two_decimals(candidate.start) != two_decimals(reference.start) {
             return Some(RestoredDifference {
                 index,
-                field: "start",
+                field: result_keys::START,
                 candidate: candidate.start,
                 reference: reference.start,
             });
@@ -4087,7 +4162,7 @@ fn restored_first_difference(
         if two_decimals(candidate.end) != two_decimals(reference.end) {
             return Some(RestoredDifference {
                 index,
-                field: "end",
+                field: result_keys::END,
                 candidate: candidate.end,
                 reference: reference.end,
             });
@@ -4156,7 +4231,7 @@ fn detector_device_summary(dtype: Option<FloatDType>) -> Json {
         Some(dtype) => format!("{dtype:?}"),
         None => "not set".to_owned(),
     };
-    Json::new().string("device_default_float_dtype", &name)
+    Json::new().string(result_keys::DEVICE_DEFAULT_FLOAT_DTYPE, &name)
 }
 
 /// The detector sub-test's per-input summary document.
@@ -4167,23 +4242,26 @@ fn detector_input_summary(
     verdict: &DetectorVerdict,
 ) -> Json {
     Json::new()
-        .string("input", name)
-        .string("oracle", oracle)
-        .string("oracle_file", oracle_file)
-        .int("frames", verdict.frames)
-        .int("oracle_frames", verdict.oracle_frames)
+        .string(result_keys::INPUT, name)
+        .string(result_keys::ORACLE, oracle)
+        .string(result_keys::ORACLE_FILE, oracle_file)
+        .int(result_keys::FRAMES, verdict.frames)
+        .int(result_keys::ORACLE_FRAMES, verdict.oracle_frames)
         .raw_value(
-            "candidate_chunks",
+            result_keys::CANDIDATE_CHUNKS,
             chunk_list_json(&verdict.candidate_chunks),
         )
-        .raw_value("oracle_chunks", chunk_list_json(&verdict.oracle_chunks))
-        .flag("chunks_equal", verdict.chunks_equal)
-        .num("max_abs_diff", verdict.max_abs_diff)
-        .int("at_frame", verdict.at_frame)
-        .int("nan", verdict.nan)
-        .int("inf", verdict.inf)
         .raw_value(
-            "failures",
+            result_keys::ORACLE_CHUNKS,
+            chunk_list_json(&verdict.oracle_chunks),
+        )
+        .flag(result_keys::CHUNKS_EQUAL, verdict.chunks_equal)
+        .num(result_keys::MAX_ABS_DIFF, verdict.max_abs_diff)
+        .int(result_keys::AT_FRAME, verdict.at_frame)
+        .int(result_keys::NAN, verdict.nan)
+        .int(result_keys::INF, verdict.inf)
+        .raw_value(
+            result_keys::FAILURES,
             format!(
                 "[{}]",
                 verdict
@@ -4194,7 +4272,7 @@ fn detector_input_summary(
                     .join(",")
             ),
         )
-        .flag("pass", verdict.pass)
+        .flag(result_keys::PASS, verdict.pass)
 }
 
 /// One window's summary document: the long-form sub-test's per-window entry.
@@ -4222,39 +4300,39 @@ struct WindowSummary<'a> {
 impl WindowSummary<'_> {
     fn json(&self) -> Json {
         Json::new()
-            .int("window", self.position)
-            .int("reference_index", self.reference_index)
-            .flag("chunk_cut_equal", self.chunk_cut_equal)
-            .raw_value("chunk_cut", chunk_list_json(self.chunk_cut))
-            .flag("audio_length_equal", self.audio_length_equal)
+            .int(result_keys::WINDOW, self.position)
+            .int(result_keys::REFERENCE_INDEX, self.reference_index)
+            .flag(result_keys::CHUNK_CUT_EQUAL, self.chunk_cut_equal)
+            .raw_value(result_keys::CHUNK_CUT, chunk_list_json(self.chunk_cut))
+            .flag(result_keys::AUDIO_LENGTH_EQUAL, self.audio_length_equal)
             .flag(
-                "reference_generated_length_equal",
+                result_keys::REFERENCE_GENERATED_LENGTH_EQUAL,
                 self.generated_length_equal,
             )
-            .int("generated_len", self.generated_len)
-            .int("reference_len", self.reference_len)
-            .flag("ids_equal", self.ids_equal)
+            .int(result_keys::GENERATED_LEN, self.generated_len)
+            .int(result_keys::REFERENCE_LEN, self.reference_len)
+            .flag(result_keys::IDS_EQUAL, self.ids_equal)
             .raw_value(
-                "first_difference",
+                result_keys::FIRST_DIFFERENCE,
                 self.first_difference
                     .map_or_else(|| "null".to_owned(), ValueDifference::render),
             )
-            .string("stop", self.stop)
-            .string("reference_stop", self.reference_stop)
-            .flag("texts_equal", self.texts_equal)
-            .flag("words_equal", self.words_equal)
-            .flag("segment_count_equal", self.segment_count_equal)
+            .string(result_keys::STOP, self.stop)
+            .string(result_keys::REFERENCE_STOP, self.reference_stop)
+            .flag(result_keys::TEXTS_EQUAL, self.texts_equal)
+            .flag(result_keys::WORDS_EQUAL, self.words_equal)
+            .flag(result_keys::SEGMENT_COUNT_EQUAL, self.segment_count_equal)
             .raw_value(
-                "max_boundary_difference_seconds",
+                result_keys::MAX_BOUNDARY_DIFFERENCE_SECONDS,
                 self.max_boundary_difference
                     .map_or_else(|| "null".to_owned(), |difference| difference.to_string()),
             )
             .raw_value(
-                "restored_difference",
+                result_keys::RESTORED_DIFFERENCE,
                 self.restored_difference
                     .map_or_else(|| "null".to_owned(), RestoredDifference::render),
             )
-            .flag("pass", self.pass)
+            .flag(result_keys::PASS, self.pass)
     }
 }
 
