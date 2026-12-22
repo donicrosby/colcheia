@@ -9,6 +9,7 @@ pub mod attention_direct;
 pub mod config;
 pub mod decoder;
 mod encoder;
+mod error;
 pub mod layernorm_direct;
 mod loader;
 mod long_form;
@@ -24,11 +25,14 @@ pub use provenance::{
     PINNED_CONFIG_SHA256,
 };
 
+pub use error::DecodeError;
+
 pub use decoder::{
     beam_decode, build_timestamped_segments, decode_transcript, greedy_decode,
     greedy_decode_observed, greedy_decode_timestamped, greedy_decode_timestamped_with_length,
-    greedy_decode_with_length, whisper_tokenizer, CacheError, DecoderPositions, KVCache,
-    MultiHeadAttention, TimestampedSegment, WhisperDecoder, WhisperDecoderBlock, WhisperTokenizer,
+    greedy_decode_with_length, whisper_tokenizer, CacheError, DecodeWithSlot, DecoderPositions,
+    KVCache, MultiHeadAttention, TimestampedSegment, WhisperDecoder, WhisperDecoderBlock,
+    WhisperTokenizer,
 };
 
 pub use colcheia_audio_frontend::{FrontendError, WhisperFrontend};

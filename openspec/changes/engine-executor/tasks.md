@@ -15,7 +15,7 @@ the executor's trait.
 
 ## Stage 1 — runs now
 
-- [ ] 1. Scaffold the `colcheia-executor` crate and move the startup device
+- [x] 1. Scaffold the `colcheia-executor` crate and move the startup device
       factory in verbatim: the probe order across the compiled-in
       accelerator runtimes in the framework's declared order, the typed
       absence naming every probed runtime, never a CPU fallback, never a
@@ -28,7 +28,7 @@ the executor's trait.
       change.
   Gate: `cargo build --workspace && cargo test -p colcheia-executor && cargo test -p colcheia-audio-server && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings` green on the host.
 
-- [ ] 2. Put loading behind the executor: define the architecture trait —
+- [x] 2. Put loading behind the executor: define the architecture trait —
       the five responsibilities the design's trait surface fixes, its
       methods answering with the executor's typed errors (the design's
       error decision) — and the registry keyed on the architecture id;
@@ -124,7 +124,7 @@ the executor's trait.
       `specs/model-configuration/spec.md` in this commit.
   Gate: `cargo test -p colcheia-executor && cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the fake-loader suite — the byte-identical fetch and the cold-home fetch-then-load, the cache hit, the interrupted-download replacement, the concurrent fetches, the unsafe-home refusals, the offline refusal in both arms (a refused connection and a transfer that never completes within the deadline) naming the source, the revision and the home, the second registered loader serving a remote source and the first-registered default, a configuration naming an unregistered loader refusing before any fetch, and the unresolved head with a snapshot present served with one log line naming the revision — with no test reaching a network endpoint at all except the one trait-contract integration test, on the loopback endpoint it starts itself, and no test asserting a dependency's feature set, version, dependency tree, cache layout, internal paths or request headers; `cargo build --workspace && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/checkpoint-resolution/spec.md openspec/changes/engine-executor/specs/whisper-checkpoint-loader/spec.md` prints nothing.
 
-- [ ] 4. Allocate one cache slot at startup and add the decode trait's
+- [x] 4. Allocate one cache slot at startup and add the decode trait's cache-taking method.
       cache-taking method: the Whisper crate gains a decode trait whose
       method takes an externally allocated cache slot as a parameter, its
       setup — the forced prefix, the request validation and the cache
@@ -145,8 +145,9 @@ the executor's trait.
 
 ## Stage 2 — gated on the transcription endpoint change's landing
 
-- [ ] 5. Wire the server's startup and warm-up: `main` runs configuration,
-      and the engine startup resolves the checkpoint, selects the device,
+- [ ] 5. Wire the server's startup and warm-up: `main` runs configuration —
+      its flags mirror the environment variables (clap derive) — and the
+      engine startup resolves the checkpoint, selects the device,
       loads through the registry, allocates one cache slot and warms
       every served shape — the encoder at each served window length, one
       decoder step, the front-end — with one structured log line per shape
