@@ -12,18 +12,20 @@
 //! * [`map`] restores a window-relative segment time to recording time by
 //!   adding back the silence the collector dropped (`vad.py:246-285`).
 //!
-//! The crate takes probabilities and sample indices. It has no dependency at
-//! all, deliberately: no tensor library and no model's crate can enter its
-//! tree, and no model is named anywhere in it.
+//! The crate takes probabilities and sample indices. It depends on no tensor
+//! library and no model's crate — `thiserror`, for its own typed error, is its
+//! only dependency — and no model is named anywhere in it.
 
 #![forbid(unsafe_code)]
 
 pub mod boundary;
 pub mod collector;
+pub mod error;
 pub mod map;
 
 pub use boundary::{frame_count, padded_length, speech_chunks, BoundaryOptions, FRAME_SAMPLES};
 pub use collector::{collect_window_cuts, collect_windows, Window, DEFAULT_MAX_WINDOW_SECONDS};
+pub use error::WindowingError;
 pub use map::SilenceMap;
 
 /// One speech chunk: half-open sample bounds in the recording.

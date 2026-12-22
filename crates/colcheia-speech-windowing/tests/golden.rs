@@ -232,7 +232,8 @@ fn chunks_match_installed_library() {
             input.samples,
             input.sampling_rate,
             &input.options,
-        );
+        )
+        .expect("committed golden inputs are valid");
         assert_eq!(
             computed, expected,
             "{}: the machine reproduces the installed library's chunks",
@@ -250,7 +251,8 @@ fn windows_match_installed_library() {
         let chunks = load_chunks(&format!("chunks/{}.txt", input.name));
         for (maximum, suffix) in [(30.0, "max30"), (10.0, "max10")] {
             let expected = load_windows(&format!("windows/{}__{}.txt", input.name, suffix));
-            let computed = collect_windows(&chunks, input.sampling_rate, maximum);
+            let computed = collect_windows(&chunks, input.sampling_rate, maximum)
+                .expect("committed golden inputs are valid");
             assert_eq!(
                 computed, expected,
                 "{}: the collector reproduces the installed library's windows at the {} s maximum",
@@ -296,7 +298,8 @@ fn window_cuts_match_committed_records() {
             .unwrap_or_else(|| panic!("{name}: the record names a committed input"));
         let chunks = load_chunks(&format!("chunks/{}.txt", input.name));
         let records = load_windows(&format!("windows/{name}"));
-        let cuts = collect_window_cuts(&chunks, input.sampling_rate, maximum);
+        let cuts = collect_window_cuts(&chunks, input.sampling_rate, maximum)
+            .expect("committed golden inputs are valid");
 
         assert_eq!(
             cuts.len(),
@@ -354,7 +357,8 @@ fn restored_times_match_installed_library() {
             continue;
         }
         let chunks = load_chunks(&format!("chunks/{}.txt", input.name));
-        let map = SilenceMap::new(&chunks, input.sampling_rate);
+        let map = SilenceMap::new(&chunks, input.sampling_rate)
+            .expect("committed golden inputs are valid");
         for line in read_text(&relative).lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -464,7 +468,8 @@ fn rule_sequences_match_installed_library() {
                 end: parse_usize(tokens[2]),
             });
         }
-        let computed = speech_chunks(&probabilities, samples, sampling_rate, &options);
+        let computed = speech_chunks(&probabilities, samples, sampling_rate, &options)
+            .expect("committed golden inputs are valid");
         assert_eq!(
             computed, expected,
             "{name}: the machine reproduces the installed machine's chunks",
@@ -472,7 +477,7 @@ fn rule_sequences_match_installed_library() {
     }
 }
 
-/// The crate names no model and declares no dependency.
+/// The crate names no model and depends on no `colcheia-` crate.
 #[test]
 fn source_names_no_model() {
     // The needles are assembled from parts so that this scan's own source
@@ -494,10 +499,45 @@ fn source_names_no_model() {
             "Cargo.toml names no model ({needle:?} absent)",
         );
     }
-    assert!(
-        !manifest.contains("[dependencies]"),
-        "the crate declares no dependency at all",
-    );
+
+    let dependency_tables = ["dependencies", "dev-dependencies", "build-dependencies"];
+    let mut in_dependency_table = false;
+    for line in manifest.lines().map(str::trim) {
+        if let Some(table) = line
+            .strip_prefix('[')
+            .and_then(|line| line.strip_suffix(']'))
+        {
+            in_dependency_table = dependency_tables
+                .iter()
+                .any(|name| table == *name || table.ends_with(&format!(".{name}")));
+
+            let subtable_dependency = dependency_tables.iter().find_map(|name| {
+                table.strip_prefix(&format!("{name}.")).or_else(|| {
+                    table
+                        .rsplit_once(&format!(".{name}."))
+                        .map(|(_, dependency)| dependency)
+                })
+            });
+            if let Some(dependency) = subtable_dependency {
+                let dependency = dependency.trim_matches('"').trim_matches('\'');
+                assert!(
+                    !dependency.starts_with("colcheia-"),
+                    "the crate depends on no colcheia crate ({dependency:?} absent)",
+                );
+            }
+            continue;
+        }
+
+        if in_dependency_table {
+            if let Some((dependency, _)) = line.split_once('=') {
+                let dependency = dependency.trim().trim_matches('"').trim_matches('\'');
+                assert!(
+                    !dependency.starts_with("colcheia-"),
+                    "the crate depends on no colcheia crate ({dependency:?} absent)",
+                );
+            }
+        }
+    }
     assert!(scanned >= 6, "the scan read the crate's files");
 }
 

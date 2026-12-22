@@ -121,6 +121,38 @@ fn tensor_proto(tensor: &SyntheticTensor) -> Vec<u8> {
     proto
 }
 
+/// Encode synthetic initializers as an ONNX model whose named initializer
+/// carries a packed `float_data` payload instead of `raw_data`.
+pub(crate) fn onnx_bytes_with_packed_float_data(
+    initializers: &[SyntheticTensor],
+    name: &str,
+    packed: &[u8],
+) -> Vec<u8> {
+    let mut graph = Vec::new();
+    for tensor in initializers {
+        let proto = if tensor.name == name {
+            packed_float_proto(tensor, packed)
+        } else {
+            tensor_proto(tensor)
+        };
+        write_len_delimited(&mut graph, 5, &proto);
+    }
+    let mut model = Vec::new();
+    write_len_delimited(&mut model, 7, &graph);
+    model
+}
+
+fn packed_float_proto(tensor: &SyntheticTensor, packed: &[u8]) -> Vec<u8> {
+    let mut proto = Vec::new();
+    for dimension in &tensor.shape {
+        write_varint_field(&mut proto, 1, *dimension as u64);
+    }
+    write_varint_field(&mut proto, 2, tensor.dtype.onnx_code());
+    write_len_delimited(&mut proto, 8, tensor.name.as_bytes());
+    write_len_delimited(&mut proto, 4, packed);
+    proto
+}
+
 fn write_varint(output: &mut Vec<u8>, mut value: u64) {
     loop {
         let byte = (value & 0x7f) as u8;
