@@ -15,6 +15,7 @@ colcheia-audio-frontend = { path = "../colcheia-audio-frontend" }
 colcheia-executor = { path = "../colcheia-executor" }
 colcheia-layers = { path = "../colcheia-layers" }
 colcheia-whisper = { path = "../colcheia-whisper" }
+colcheia = { path = "../colcheia" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

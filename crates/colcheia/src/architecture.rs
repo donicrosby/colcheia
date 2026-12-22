@@ -50,7 +50,7 @@ impl WhisperArchitecture {
 
     /// The identifier the registry keys the Whisper architecture on.
     pub fn architecture_id() -> ArchitectureId {
-        ArchitectureId::new("whisper")
+        ArchitectureId::new(colcheia_whisper::ARCHITECTURE_ID)
     }
 
     /// Allocate the decoder cache slot for `checkpoint` on this
@@ -350,7 +350,10 @@ mod tests {
 
     #[test]
     fn the_architecture_id_is_the_whisper_name() {
-        assert_eq!(WhisperArchitecture::architecture_id().as_str(), "whisper");
+        assert_eq!(
+            WhisperArchitecture::architecture_id().as_str(),
+            colcheia_whisper::ARCHITECTURE_ID
+        );
     }
 
     #[test]
