@@ -19,56 +19,66 @@ binary still starts and binds, but serves an empty router — no transcription
 route, no engine.
 
 At startup the binary settles a compute device and configures it for the
-checkpoint, then loads the transcriber from the model home. The served line
-has been measured on the ROCm runtime only; the CUDA runtime and the CPU
-runtime are not measured for this server.
-
-The checkpoint resolves from the engine's shared model home (see
-Configuration); a cold home fetches, a warm home loads.
+checkpoint, then loads the transcriber from the configured checkpoint
+directory. The served line has been measured on the ROCm runtime only; the
+CUDA runtime and the CPU runtime are not measured for this server.
 
 ## Run
 
 The binary is `colcheia-audio-server`. It reads its entire configuration
 from the environment at startup — there is no config file — prints
-`colcheia-audio-server listening on <addr>`, and serves until killed.
-Startup fails fast: a malformed `COLCHEIA_BIND` or an absent device is a
-startup error, not a runtime one.
+`colcheia-audio-server listening on <addr> on <device>`, and serves until
+killed. Startup fails fast: a missing required variable, a malformed
+`COLCHEIA_BIND`, or an absent device is a startup error, not a runtime one.
+The full configuration, including both required variables, is demanded in
+every build mode, also without `real-engine`.
 
 ## Configuration
 
-| Variable            | Default                    | Meaning |
-|---------------------|----------------------------|---------|
-| `COLCHEIA_BIND`     | `127.0.0.1:8398`           | Address and port the listener binds. |
-| `COLCHEIA_MODEL_HOME` | `~/.cache/colcheia/models` | Root of the shared model home the checkpoint resolves from. |
-| `COLCHEIA_API_TOKEN`  | unset                      | Optional bearer token (see the token rule below). |
+| Variable | Default | Meaning |
+|---|---|---|
+| `WHISPER_CHECKPOINT` | **required** | Directory holding the checkpoint: the engine reads its configuration, tokenizer and `model.safetensors` from it. A missing variable is a startup error: `WHISPER_CHECKPOINT is not set: name the directory holding the checkpoint`. |
+| `VOICE_ACTIVITY_BASELINE_WEIGHTS` | **required** | File holding the voice-activity detector's weights. A missing variable is a startup error: `VOICE_ACTIVITY_BASELINE_WEIGHTS is not set: name the detector weights file`. |
+| `COLCHEIA_BIND` | `127.0.0.1:8000` | Address and port the listener binds. A value that is not an `address:port` pair is a startup error. |
+| `COLCHEIA_API_TOKEN` | unset | Optional bearer token (see the exposure rule below). |
 
 Unknown environment variables are not refused; configuration is exactly the
-three variables above.
+four variables above.
 
-### The token rule
+### The exposure rule
 
-- `COLCHEIA_API_TOKEN` **unset**: no request carries authentication; every
-  route answers without it.
-- `COLCHEIA_API_TOKEN` **set**: every `/v1/*` route requires the header
-  `Authorization: Bearer <token>`; anything else answers
-  `401 invalid_api_key`. `GET /health` stays unauthenticated in both modes.
+The token is settled at startup, not compared per request: there is no
+request authentication today, and requests are answered with or without an
+`Authorization` header. What the token governs is whether the server starts
+at all — a bind address that leaves loopback with `COLCHEIA_API_TOKEN`
+unset or empty is refused at startup:
+
+```
+refusing to bind <addr> without COLCHEIA_API_TOKEN: a non-loopback bind requires a bearer token
+```
+
+The default bind is loopback, where no token is needed; exposing the server
+is an explicit configuration choice that requires one.
 
 ## Limits and deadlines
 
-Refusals carry `Retry-After` where a retry can succeed.
+Refusals carry `Retry-After` only where a retry can succeed: a full intake
+slot answers `429` with `Retry-After: 1`, and nothing else sets the header.
 
 | Limit | Value | Over it |
 |---|---|---|
 | Request body | 25 MiB | `413` |
-| Content type | `multipart/form-data` only | `415` for anything else |
-| Intake concurrency | 2 requests | `429 rate_limit_exceeded`, `Retry-After: 1` |
-| Decode concurrency | 2 decodes | `429 rate_limit_exceeded`, `Retry-After: 1` |
-| Decode memory | 2 × 180 MiB in flight | `429 quota_exceeded`, `Retry-After: 10` |
-| Decoded audio, per file | 15 MiB | `400` naming the file field |
+| Content type | `multipart/form-data` only | `400` naming the file field for anything else |
+| Intake concurrency | 2 requests, each holding its slot through decode | `429 rate_limit_exceeded`, `Retry-After: 1` |
+| Non-file fields | at most 32, each at most 8 KiB | `400` naming the field |
 | Decoded audio, per request | 30 minutes | `400` naming the file field |
 | Intake deadline | 60 s, checked between files | `408` |
 | Engine admission | ≤ 30 minutes decoded audio | `400` |
-| Undecodable container or codec | — | `415 unsupported_media`, `Retry-After: 3` |
+| Undecodable container or codec | — | `415 unsupported_audio_format` |
+
+The caps on the body, the fields and the decoded duration bound what one
+request can hold, and the two intake slots bound the decode work and memory
+in flight; there is no other memory budget.
 
 Inference itself is serialized: one transcription runs at a time, with no
 per-request inference deadline. The endpoint's change also specifies a
@@ -79,16 +89,16 @@ one-inference-at-a-time lock, and there is no latch to trip.
 
 ## Routes
 
-- `GET /health` — liveness: `200 {"status":"ok"}`, unauthenticated, no
-  engine.
 - `GET /v1/models` — `200` with the served-model list, one entry.
 - `POST /v1/audio/transcriptions` — the transcription endpoint.
+
+Any other path answers the fallback's `404` envelope; there is no health
+route in this build.
 
 ## Calling the endpoint
 
 ```sh
-curl -s http://127.0.0.1:8398/v1/audio/transcriptions \
-  -H "Authorization: Bearer $COLCHEIA_API_TOKEN" \
+curl -s http://127.0.0.1:8000/v1/audio/transcriptions \
   -F model=whisper-1 \
   -F file=@clip.wav
 ```
@@ -100,7 +110,7 @@ A body without a `file` part, or with two, is a `400`.
 
 | Field | Rule |
 |---|---|
-| `model` | Required. `whisper-large-v3-turbo`, or its compatibility alias `whisper-1`; anything else answers `404 model_not_found`. |
+| `model` | Required. `whisper-1`, or `whisper-large-v3-turbo` accepted beside it; anything else answers `404 model_not_found`. |
 | `response_format` | `json` (default), `text`, `verbose_json`, `srt`, or `vtt`; anything else is a `400`. |
 | `language` | Only `en`; anything else is a `400`. |
 | `temperature` | Only `0` (or omitted) — the served line is greedy; anything else is a `400`. |
@@ -147,12 +157,11 @@ Every error body is the reference's envelope:
 | Status | Meaning |
 |---|---|
 | `400` | Invalid request — a named field, or engine admission. |
-| `401` | Bad or missing bearer token. |
-| `404` | Unknown model id. |
+| `404` | Unknown model id, or an unknown path. |
 | `408` | Intake deadline. |
 | `413` | Body over 25 MiB. |
-| `415` | Wrong content type, or an undecodable container or codec. |
-| `429` | A cap is full, with `Retry-After`. |
+| `415` | An undecodable container or codec. |
+| `429` | Every intake slot is in use, with `Retry-After: 1`. |
 | `500` | Engine failure. |
 
 ## Deviations from the reference
@@ -171,21 +180,23 @@ Every error body is the reference's envelope:
   none of logprobs, server VAD, diarization, or prompting is served.
 - **English only.** The served line transcribes English; any other
   `language` value is a `400`.
-- **The models list.** One model is served; `whisper-1` is a compatibility
-  alias for it, not a second model. Clients that enumerate models see the
-  served id.
+- **The models list.** One model is served, listed as `whisper-1`;
+  `whisper-large-v3-turbo` is accepted for the same model beside the listed
+  id. Clients that enumerate models see the listed id.
 
 ## Security posture
 
 - The default bind is loopback; exposing the server is an explicit
-  configuration choice.
-- Authentication is the token rule above; the token is compared per request.
-- The caps, queue, and deadlines bound memory, decode work, and wait time
-  per request and in aggregate.
-- Log discipline: request and response bodies are never logged. Four
-  categories never enter a log line — audio bytes, transcript text, prompt
-  text, and the bearer token. A request is logged by its id, model, response
-  format, and stream flag; a completion by its duration and segment count.
+  configuration choice that requires the token (see the exposure rule).
+- The token is settled at startup; requests carry no authentication, so
+  bind accordingly.
+- The caps, intake slots, and deadlines bound what one request can hold,
+  the decode work in flight, and the wait per request.
+- Log discipline: nothing is logged today — the crate emits no request or
+  response log lines at all, so no request id, model, response format, or
+  duration is recorded. Trivially, then, no audio bytes, transcript text,
+  prompt text, or bearer token can enter a log line; per-request logging
+  lands with the queue and latch work.
 
 ## Measurement
 
