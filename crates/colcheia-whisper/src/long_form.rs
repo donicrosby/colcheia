@@ -166,8 +166,6 @@ impl std::fmt::Display for LongFormLoadError {
 
 impl std::error::Error for LongFormLoadError {}
 
-/// Reasons the long-form path cannot finish.
-
 /// Resolve the composition's decode setup from the checkpoint record: the
 /// timestamped prefix, the timestamp range's start and the shared tokenizer.
 fn resolve_decode_setup(

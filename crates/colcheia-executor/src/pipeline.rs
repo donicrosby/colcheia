@@ -33,8 +33,6 @@ const TIME_PRECISION: f64 = 0.02;
 const WINDOW_TIMESTAMP_UNITS: f64 = 1500.0;
 
 /// One transcribed segment in recording time.
-
-/// One transcribed segment in recording time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TranscribedSegment {
     /// Segment start in seconds from the recording's start.
@@ -52,8 +50,6 @@ pub struct TranscribedSegment {
 /// it to thirty seconds so an unbroken speech run is cut at the machine's
 /// tracked silence (or at the current frame when no silence is tracked) before
 /// it can become a window the frontend refuses. Every other default is the
-/// library's.
-
 /// library's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LongFormOptions {
@@ -99,8 +95,6 @@ impl Default for LongFormOptions {
 ///
 /// A stage whose work returns an error ends the composition: no measurement
 /// is taken from a failed pass, and the breakdown's expected boundary count
-/// refuses a short sequence.
-
 /// refuses a short sequence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LongFormTimingEvent {
@@ -209,12 +203,6 @@ where
     (observer.borrow_mut())(event);
 }
 
-/// The four pieces the long-form path composes, constructed on one device.
-///
-/// The device is configured for the checkpoint's F16 default before any tensor
-/// is created on it; the detector loads its own F32 weights on that device, and
-/// the encoder, the decoder and the frontend follow on the same one.
-
 /// Reasons the long-form path cannot finish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LongFormError {
@@ -256,6 +244,10 @@ impl std::fmt::Display for LongFormError {
 
 impl std::error::Error for LongFormError {}
 
+/// One transcribed window, with the decode detail the conformance comparison
+/// reads beside the segments.
+///
+/// The windows are the collector's non-empty windows in order; an empty window
 /// is never decoded and never reported. `ids` is the window's decode after the
 /// forced prefix, the end token included when the decode emitted one.
 #[derive(Debug, Clone, PartialEq)]
@@ -275,32 +267,6 @@ pub struct TranscribedWindow {
     /// The window's segments with their times restored to recording time.
     pub segments: Vec<TranscribedSegment>,
 }
-
-/// Transcribe a recording of any length into segments in recording time.
-///
-/// The flow and the options are [`transcribe_long_form_windows`]'s; this entry
-/// point supplies the real pieces — the detector scores the recording, the
-/// frontend and the encoder turn each window into encoder hidden states, and
-/// the timestamped greedy loop decodes them with
-/// [`greedy_decode_timestamped_with_timing_observer`](crate::decoder::greedy_decode_timestamped_with_timing_observer)
-/// at the given length bound — and
-/// returns the segments flattened in recording order.
-///
-/// The options default to the library's except the maximum-speech cut: it is
-/// thirty seconds, where [`BoundaryOptions::default`] carries none, because
-/// the engine builds no seek loop and the frontend refuses a window over
-/// thirty seconds. An unbroken speech run is therefore cut at the machine's
-/// tracked silence, or at the current frame when no silence is tracked, and
-/// its pieces stay under the window bound (the constructed-long-run tests
-/// measure both arms and the residual pauses). A window longer than the
-/// configured sample window remains possible from an explicitly overridden
-/// machine, and the frontend's refusal names the bound.
-///
-/// # Errors
-///
-/// Returns [`LongFormError::Detector`] when the detector fails,
-/// [`LongFormError::Frontend`] when a window is refused, and
-/// [`LongFormError::Decode`] when the encoder, the decode or the segment
 
 /// The windows' segments flattened in recording order.
 pub fn flatten_windows(windows: Vec<TranscribedWindow>) -> Vec<TranscribedSegment> {
@@ -413,7 +379,7 @@ where
         // that boundary cast, whatever the device's default float dtype is.
         let mel = run_frontend(window)?;
         observe_long_form_event(observer, LongFormTimingEvent::FrontendComplete);
-        let ids = decode_window(&mel, &prefix, max_length)?;
+        let ids = decode_window(&mel, prefix, max_length)?;
         let decoded = ids.strip_prefix(prefix).ok_or_else(|| {
             LongFormError::Decode(
                 "the window's decode does not start from its timestamped prefix".to_owned(),
