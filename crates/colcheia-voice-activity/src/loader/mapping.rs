@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use burn::tensor::DType;
 use burn_store::burn_pack::{Bytes, DType as PackDType, Tensor as PackTensor};
 
+use crate::error::ParseFailure;
 use crate::framing::{CellTransform, FramingConfig, WeightsFile};
 use crate::network::ParameterCensusEntry;
 
@@ -61,7 +62,7 @@ impl SourceDType {
     }
 
     /// Map a safetensors dtype string.
-    pub(crate) fn from_safetensors(name: &str) -> Result<Self, String> {
+    pub(crate) fn from_safetensors(name: &str) -> Result<Self, ParseFailure> {
         match name {
             "F32" => Ok(Self::F32),
             "F64" => Ok(Self::F64),
@@ -70,12 +71,12 @@ impl SourceDType {
             "I32" => Ok(Self::I32),
             "U8" => Ok(Self::U8),
             "BOOL" | "Bool" => Ok(Self::Bool),
-            other => Err(format!("the safetensors dtype {other} is not supported")),
+            _ => Err(ParseFailure::TensorInfo),
         }
     }
 
     /// Map an ONNX `TensorProto.data_type` code.
-    pub(crate) fn from_onnx(code: i64) -> Result<Self, String> {
+    pub(crate) fn from_onnx(code: i64) -> Result<Self, ParseFailure> {
         match code {
             1 => Ok(Self::F32),
             11 => Ok(Self::F64),
@@ -84,7 +85,7 @@ impl SourceDType {
             6 => Ok(Self::I32),
             2 => Ok(Self::U8),
             9 => Ok(Self::Bool),
-            other => Err(format!("the ONNX data_type {other} is not supported")),
+            _ => Err(ParseFailure::TensorInfo),
         }
     }
 

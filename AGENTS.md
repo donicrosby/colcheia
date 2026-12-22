@@ -41,6 +41,22 @@
   model's crate keeps only what is specific to that model.
 - A shared crate or utility names no model and depends on no model's crate.
 
+## Error handling
+
+- A library crate's failure is a typed error: an enum in the crate's own
+  error module, every variant named for the failure it carries, derived
+  with thiserror. A public signature never carries `Result<_, String>`.
+- Panicking is only for a fault that means the whole program must stop. An
+  assert in the middle of a function that can return an error is a bug: the
+  function returns the error. A caller-contract violation is a typed error
+  or a documented `debug_assert!`, decided per site with the reason
+  recorded.
+- `#[must_use]` marks a result that is expensive or unsafe to drop, and
+  nothing else.
+- Names are typed: error codes, kinds and categories are constants or enums
+  that serialization derives from, never inline string literals repeated at
+  their uses.
+
 ## Scripts
 
 - A script is committed only when a person would run it on their own system to

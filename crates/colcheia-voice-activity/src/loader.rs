@@ -18,6 +18,8 @@ use std::path::Path;
 use burn::tensor::Device;
 use burn_store::{ModuleSnapshot, PyTorchToBurnAdapter};
 
+pub use crate::error::LoadError;
+use crate::error::{LoadParseError, ParseFailure};
 use crate::framing::{DetectorConfig, WeightsFile};
 use crate::network::VoiceActivityNetwork;
 
@@ -39,202 +41,6 @@ pub struct KeyProof {
     pub destinations: usize,
 }
 
-/// A weights-file load error.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LoadError {
-    /// The weights file could not be read.
-    Io {
-        /// The failure the file system reported.
-        message: String,
-    },
-    /// The file's header is not the layout the file choice expects.
-    Header {
-        /// The file whose header was read.
-        weights_file: WeightsFile,
-        /// The failure the header reader reported.
-        message: String,
-    },
-    /// A source tensor the file's layout requires is absent.
-    MissingSourceTensor {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-    },
-    /// A source tensor the file's layout does not name.
-    UnknownSourceTensor {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-    },
-    /// A source tensor appears more than once.
-    DuplicateSourceTensor {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-    },
-    /// A source tensor's dtype is not the layout's.
-    SourceDType {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-        /// The dtype the layout declares.
-        expected: &'static str,
-        /// The dtype the file declares.
-        found: String,
-    },
-    /// A source tensor's shape is not the layout's.
-    SourceShape {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-        /// The shape the layout declares.
-        expected: Vec<usize>,
-        /// The shape the file declares.
-        found: Vec<usize>,
-    },
-    /// Two source tensors land on one module parameter.
-    DuplicateParameter {
-        /// The module parameter's path.
-        path: String,
-        /// The first source tensor that lands there.
-        first: String,
-        /// The second source tensor that lands there.
-        second: String,
-    },
-    /// A source tensor lands on a module parameter the network does not have.
-    UnfilledSourceTensor {
-        /// The file's layout.
-        weights_file: WeightsFile,
-        /// The source tensor's name.
-        name: String,
-        /// The module parameter the layout expects.
-        parameter: String,
-    },
-    /// A module parameter has no source tensor.
-    MissingParameter {
-        /// The module parameter's path.
-        path: String,
-        /// The parameter's shape.
-        shape: Vec<usize>,
-    },
-    /// A module parameter's shape differs from its source tensor's image.
-    ParameterShape {
-        /// The module parameter's path.
-        path: String,
-        /// The shape the module declares.
-        expected: Vec<usize>,
-        /// The shape the source tensor's image would carry.
-        found: Vec<usize>,
-    },
-    /// A module parameter's dtype is not F32.
-    ParameterDType {
-        /// The module parameter's path.
-        path: String,
-        /// The dtype the loader writes.
-        expected: &'static str,
-        /// The dtype the module carries.
-        found: String,
-    },
-    /// A tensor payload could not be read after the key proof.
-    Payload {
-        /// The file whose payload failed.
-        weights_file: WeightsFile,
-        /// The failure the payload reader reported.
-        message: String,
-    },
-    /// The framework refused to apply the proven tensor set.
-    Apply {
-        /// The application result's failure summary.
-        message: String,
-    },
-}
-
-impl std::fmt::Display for LoadError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Io { message } => write!(formatter, "the weights file could not be read: {message}"),
-            Self::Header {
-                weights_file,
-                message,
-            } => write!(formatter, "{weights_file}'s header is unusable: {message}"),
-            Self::MissingSourceTensor { weights_file, name } => {
-                write!(formatter, "{weights_file} holds no tensor named {name}")
-            }
-            Self::UnknownSourceTensor { weights_file, name } => write!(
-                formatter,
-                "{weights_file} names the tensor {name}, which its layout does not know"
-            ),
-            Self::DuplicateSourceTensor { weights_file, name } => {
-                write!(formatter, "{weights_file} names the tensor {name} twice")
-            }
-            Self::SourceDType {
-                weights_file,
-                name,
-                expected,
-                found,
-            } => write!(
-                formatter,
-                "{weights_file}'s tensor {name} is {found}, but the layout declares {expected}"
-            ),
-            Self::SourceShape {
-                weights_file,
-                name,
-                expected,
-                found,
-            } => write!(
-                formatter,
-                "{weights_file}'s tensor {name} has shape {found:?}, but the layout declares {expected:?}"
-            ),
-            Self::DuplicateParameter { path, first, second } => write!(
-                formatter,
-                "the tensors {first} and {second} both land on the parameter {path}"
-            ),
-            Self::UnfilledSourceTensor {
-                weights_file,
-                name,
-                parameter,
-            } => write!(
-                formatter,
-                "{weights_file}'s tensor {name} lands on the parameter {parameter}, which the network does not have"
-            ),
-            Self::MissingParameter { path, shape } => write!(
-                formatter,
-                "the network parameter {path} with shape {shape:?} has no source tensor"
-            ),
-            Self::ParameterShape {
-                path,
-                expected,
-                found,
-            } => write!(
-                formatter,
-                "the network parameter {path} has shape {expected:?}, but its source tensor's image has {found:?}"
-            ),
-            Self::ParameterDType {
-                path,
-                expected,
-                found,
-            } => write!(
-                formatter,
-                "the network parameter {path} is {found}, but the loader writes {expected}"
-            ),
-            Self::Payload {
-                weights_file,
-                message,
-            } => write!(formatter, "{weights_file}'s payload could not be read: {message}"),
-            Self::Apply { message } => {
-                write!(formatter, "the framework refused the proven tensor set: {message}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for LoadError {}
-
 /// A file's parsed header, in the format its layout uses.
 enum Header {
     /// The release safetensors header.
@@ -244,7 +50,7 @@ enum Header {
 }
 
 impl Header {
-    fn inventory(&self) -> Result<mapping::SourceInventory, String> {
+    fn inventory(&self) -> Result<mapping::SourceInventory, ParseFailure> {
         let tensors = match self {
             Self::Safetensors(header) => header
                 .entries()
@@ -256,7 +62,7 @@ impl Header {
                         shape: entry.shape().to_vec(),
                     })
                 })
-                .collect::<Result<Vec<_>, String>>()?,
+                .collect::<Result<Vec<_>, ParseFailure>>()?,
             Self::Onnx(header) => header
                 .initializers
                 .iter()
@@ -267,7 +73,7 @@ impl Header {
                         shape: initializer.dims.clone(),
                     })
                 })
-                .collect::<Result<Vec<_>, String>>()?,
+                .collect::<Result<Vec<_>, ParseFailure>>()?,
         };
         Ok(mapping::SourceInventory { tensors })
     }
@@ -276,14 +82,15 @@ impl Header {
         &self,
         reader: &mut R,
         names: &std::collections::BTreeSet<String>,
-    ) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    ) -> Result<BTreeMap<String, Vec<u8>>, LoadParseError> {
         match self {
             Self::Safetensors(header) => {
                 let mut payloads = BTreeMap::new();
                 for name in names {
                     payloads.insert(
                         name.clone(),
-                        safetensors::read_payload(reader, header, name)?,
+                        safetensors::read_payload(reader, header, name)
+                            .map_err(LoadParseError::from)?,
                     );
                 }
                 Ok(payloads)
@@ -300,18 +107,25 @@ impl Header {
 ///
 /// # Errors
 ///
-/// Returns [`LoadError`] when the file cannot be read, its header does not
-/// prove the key equality, a payload cannot be read, or the framework refuses
-/// the tensor application.
+/// Returns [`LoadError::Io`] when the file cannot be read;
+/// [`LoadError::Header`] with its `failure` when the header is malformed; a
+/// key-proof variant ([`LoadError::MissingSourceTensor`],
+/// [`LoadError::UnknownSourceTensor`], [`LoadError::DuplicateSourceTensor`],
+/// [`LoadError::SourceDType`], [`LoadError::SourceShape`],
+/// [`LoadError::DuplicateParameter`], [`LoadError::UnfilledSourceTensor`],
+/// [`LoadError::MissingParameter`], [`LoadError::ParameterShape`],
+/// [`LoadError::ParameterDType`]) when the header does not prove the key
+/// equality; [`LoadError::Payload`], [`LoadError::MalformedPayload`] with its
+/// `failure`, or [`LoadError::PackedFloatWidth`] with its `bytes` when a
+/// payload cannot be read or parsed; and [`LoadError::Apply`] when the
+/// framework refuses the tensor application.
 pub fn load_network(
     path: impl AsRef<Path>,
     device: &Device,
     config: &DetectorConfig,
 ) -> Result<(VoiceActivityNetwork, KeyProof), LoadError> {
     let path = path.as_ref();
-    let file = std::fs::File::open(path).map_err(|error| LoadError::Io {
-        message: format!("open {}: {error}", path.display()),
-    })?;
+    let file = std::fs::File::open(path).map_err(|source| LoadError::Io { source })?;
     let mut reader = std::io::BufReader::new(file);
     load_network_from_reader(&mut reader, device, config)
 }
@@ -338,24 +152,21 @@ fn load_network_from_reader<R: Read + Seek>(
     let file = config.weights_file();
     let header = match file {
         WeightsFile::ReleaseSafetensors => {
-            Header::Safetensors(safetensors::read_header(reader).map_err(|message| {
+            Header::Safetensors(safetensors::read_header(reader).map_err(|failure| {
                 LoadError::Header {
                     weights_file: file,
-                    message,
+                    failure,
                 }
             })?)
         }
-        WeightsFile::BaselineOnnx => Header::Onnx(onnx::read_header(reader).map_err(
-            |message| LoadError::Header {
-                weights_file: file,
-                message,
-            },
-        )?),
+        WeightsFile::BaselineOnnx => {
+            Header::Onnx(onnx::read_header(reader).map_err(|error| header_load_error(file, error))?)
+        }
     };
 
-    let inventory = header.inventory().map_err(|message| LoadError::Header {
+    let inventory = header.inventory().map_err(|failure| LoadError::Header {
         weights_file: file,
-        message,
+        failure,
     })?;
 
     let mut network = VoiceActivityNetwork::new(device, config.framing());
@@ -368,10 +179,7 @@ fn load_network_from_reader<R: Read + Seek>(
         .collect();
     let payloads = header
         .read_payloads(reader, &names)
-        .map_err(|message| LoadError::Payload {
-            weights_file: file,
-            message,
-        })?;
+        .map_err(|error| payload_load_error(file, error))?;
     let tensors = mapping::parameter_tensors(&payloads, file, config.framing())?;
 
     let result = network.apply(tensors, None, Some(Box::new(PyTorchToBurnAdapter)), true);
@@ -394,6 +202,35 @@ fn load_network_from_reader<R: Read + Seek>(
 
     Ok((network, proof))
 }
+
+/// Attach the logical file to a header parse error.
+fn header_load_error(weights_file: WeightsFile, error: LoadParseError) -> LoadError {
+    match error {
+        LoadParseError::Malformed(failure) => LoadError::Header {
+            weights_file,
+            failure,
+        },
+        LoadParseError::PackedFloatWidth { bytes } => LoadError::PackedFloatWidth {
+            weights_file,
+            bytes,
+        },
+    }
+}
+
+/// Attach the logical file to a payload parse error.
+fn payload_load_error(weights_file: WeightsFile, error: LoadParseError) -> LoadError {
+    match error {
+        LoadParseError::Malformed(failure) => LoadError::MalformedPayload {
+            weights_file,
+            failure,
+        },
+        LoadParseError::PackedFloatWidth { bytes } => LoadError::PackedFloatWidth {
+            weights_file,
+            bytes,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -569,7 +406,7 @@ mod tests {
         let error = load_network_from_bytes(&bytes, &Device::flex(), &release_config())
             .expect_err("a truncated payload is refused after the key proof");
         assert!(
-            matches!(error, LoadError::Payload { .. }),
+            matches!(error, LoadError::MalformedPayload { .. }),
             "expected a payload error, got {error:?}"
         );
 
@@ -615,6 +452,239 @@ mod tests {
         let error = load_network_from_bytes(&release_bytes(), &Device::flex(), &baseline_config())
             .expect_err("the safetensors file is not an ONNX model");
         assert!(matches!(error, LoadError::Header { .. }), "got {error:?}");
+    }
+
+    /// A temporary directory that removes itself when the test ends.
+    struct TemporaryDirectory {
+        path: std::path::PathBuf,
+    }
+
+    impl TemporaryDirectory {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "colcheia-voice-activity-{name}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("the temporary directory is created");
+            Self { path }
+        }
+
+        fn write(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
+            let path = self.path.join(name);
+            std::fs::write(&path, bytes).expect("the weights fixture is written");
+            path
+        }
+    }
+
+    impl Drop for TemporaryDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn assert_path_free_refusal(error: &LoadError, temporary: &std::path::Path, violation: &str) {
+        let message = error.to_string();
+        let temporary = temporary.display().to_string();
+        assert!(
+            !message.contains(&temporary),
+            "the message names the temporary directory: {message}"
+        );
+        assert!(
+            message.contains(violation),
+            "the message does not name the {violation:?} violation: {message}"
+        );
+    }
+
+    fn safetensors_with_json_header(header: &str) -> Vec<u8> {
+        let mut file = Vec::new();
+        file.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        file.extend_from_slice(header.as_bytes());
+        file
+    }
+
+    #[test]
+    fn malformed_weights_are_typed_load_errors() {
+        let temporary = TemporaryDirectory::new("malformed-weights");
+        let device = Device::flex();
+
+        let missing = temporary.path.join("absent.safetensors");
+        let error = load_network(&missing, &device, &release_config())
+            .expect_err("an absent weights file is refused");
+        assert!(matches!(error, LoadError::Io { .. }), "got {error:?}");
+        assert_path_free_refusal(&error, &temporary.path, "could not be read");
+
+        let header = temporary.write(
+            "bad-header.safetensors",
+            &safetensors_with_json_header("not a tensor header"),
+        );
+        let error = load_network(&header, &device, &release_config())
+            .expect_err("a non-JSON safetensors header is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::Header {
+                    weights_file: WeightsFile::ReleaseSafetensors,
+                    failure: ParseFailure::Header,
+                }
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "header");
+
+        let tensor_info = temporary.write(
+            "bad-tensor-info.safetensors",
+            &safetensors_with_json_header(
+                r#"{"conv1.bias":{"dtype":"F32","shape":7,"data_offsets":[0,4]}}"#,
+            ),
+        );
+        let error = load_network(&tensor_info, &device, &release_config())
+            .expect_err("a safetensors entry of the wrong form is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::Header {
+                    failure: ParseFailure::TensorInfo,
+                    ..
+                }
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "tensor info");
+
+        let offset = temporary.write(
+            "bad-offset.safetensors",
+            &safetensors_with_json_header(
+                r#"{"conv1.bias":{"dtype":"F32","shape":[128],"data_offsets":[4,0]}}"#,
+            ),
+        );
+        let error = load_network(&offset, &device, &release_config())
+            .expect_err("a safetensors entry whose range runs backwards is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::Header {
+                    failure: ParseFailure::Offset,
+                    ..
+                }
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "offset");
+
+        let mut truncated = release_bytes();
+        truncated.truncate(truncated.len() - 7);
+        let payload = temporary.write("truncated-payload.safetensors", &truncated);
+        let error = load_network(&payload, &device, &release_config())
+            .expect_err("a truncated payload is refused after the key proof");
+        assert!(
+            matches!(
+                error,
+                LoadError::MalformedPayload {
+                    weights_file: WeightsFile::ReleaseSafetensors,
+                    failure: ParseFailure::Io(std::io::ErrorKind::UnexpectedEof),
+                }
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "payload could not be read");
+
+        let mut tensors = test_support::release_tensors();
+        tensors.retain(|tensor| tensor.name != "conv1.bias");
+        let bytes = test_support::safetensors_bytes(&tensors);
+        let partial = temporary.write("partial-keys.safetensors", &bytes);
+        let error = load_network(&partial, &device, &release_config())
+            .expect_err("a missing source key is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::MissingSourceTensor { ref name, .. } if name == "conv1.bias"
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "holds no tensor named");
+
+        let mut tensors = test_support::release_tensors();
+        tensors
+            .iter_mut()
+            .find(|tensor| tensor.name == "conv1.bias")
+            .expect("the fixture holds the first convolution bias")
+            .name = "conv1.bias_renamed".to_owned();
+        let bytes = test_support::safetensors_bytes(&tensors);
+        let renamed = temporary.write("renamed-keys.safetensors", &bytes);
+        let error = load_network(&renamed, &device, &release_config())
+            .expect_err("a renamed source key is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::UnknownSourceTensor { ref name, .. } if name == "conv1.bias_renamed"
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "does not know");
+
+        let mut tensors = test_support::release_tensors();
+        tensors
+            .iter_mut()
+            .find(|tensor| tensor.name == "conv1.bias")
+            .expect("the fixture holds the first convolution bias")
+            .shape = vec![127];
+        let bytes = test_support::safetensors_bytes(&tensors);
+        let dimension = temporary.write("bad-dimension.safetensors", &bytes);
+        let error = load_network(&dimension, &device, &release_config())
+            .expect_err("a dimension that does not fit the layout is refused");
+        assert!(
+            matches!(error, LoadError::SourceShape { ref name, .. } if name == "conv1.bias"),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "has shape");
+
+        let initializers = test_support::baseline_initializers();
+        let packed = test_support::onnx_bytes_with_packed_float_data(
+            &initializers,
+            "encoder.conv_layers.0.weight",
+            &[0x01, 0x02, 0x03],
+        );
+        let packed = temporary.write("packed-width.onnx", &packed);
+        let error = load_network(&packed, &device, &baseline_config())
+            .expect_err("a packed ONNX payload of three bytes is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::PackedFloatWidth {
+                    weights_file: WeightsFile::BaselineOnnx,
+                    bytes: 3,
+                }
+            ),
+            "got {error:?}"
+        );
+        assert_path_free_refusal(&error, &temporary.path, "multiple of four");
+    }
+
+    #[test]
+    fn packed_float_width_is_a_typed_error() {
+        let initializers = test_support::baseline_initializers();
+        let bytes = test_support::onnx_bytes_with_packed_float_data(
+            &initializers,
+            "encoder.conv_layers.0.weight",
+            &[0x01, 0x02, 0x03],
+        );
+        let error = load_network_from_bytes(&bytes, &Device::flex(), &baseline_config())
+            .expect_err("a packed float payload whose width is not a multiple of four is refused");
+        assert!(
+            matches!(
+                error,
+                LoadError::PackedFloatWidth {
+                    weights_file: WeightsFile::BaselineOnnx,
+                    bytes: 3,
+                }
+            ),
+            "got {error:?}"
+        );
+        assert!(
+            error.to_string().contains("not a multiple of four"),
+            "the message does not name the packed-width violation: {error}"
+        );
     }
 
     #[derive(Default)]

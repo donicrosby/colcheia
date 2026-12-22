@@ -1239,10 +1239,16 @@ dependencies = [
 [[package]]
 name = "colcheia-beam-search"
 version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "colcheia-speech-windowing"
 version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "colcheia-test-backends"
@@ -1263,6 +1269,7 @@ dependencies = [
  "colcheia-test-backends",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
