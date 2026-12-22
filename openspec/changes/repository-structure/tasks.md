@@ -132,7 +132,7 @@ needs are applied with tooling kept outside the repository.
   path, in a spec or a staying document, prints and fails the gate);
   whole suite;
   validate; scan.
-- [ ] 2. Create the audio frontend crate. Move container decode and
+- [x] 2. Create the audio frontend crate. Move container decode and
   resample out of the server's intake and the log-mel frontend out of the
   whisper crate into `colcheia-audio-frontend`, its feature parameters
   plain values; the module's two committed arrays
@@ -166,14 +166,14 @@ needs are applied with tooling kept outside the repository.
   full path and cannot match; a line citing a retired form prints and
   fails the gate whether or not it also carries the new path); whole
   suite; validate; scan.
-- [ ] 3. Create the shared layers crate. Move the key-value cache with its
+- [x] 3. Create the shared layers crate. Move the key-value cache with its
   in-place aliasing guard, the direct attention and layernorm kernels into
   `colcheia-layers`; the engine-executor trait's cache association now
   names the layers type. Sweep: whisper-decoder blocks citing the cache's
   old home. Gate: the decoder-cache identity mode bitwise-identical on the
   device run; whole suite; the workspace-edge read shows layers naming no
   model; validate; scan.
-- [ ] 4. Move the decode loop and the long-form stages into the engine.
+- [x] 4. Move the decode loop and the long-form stages into the engine.
   The loop machinery and the generic pipeline stages (windows, encode,
   decode, segments, timing instrumentation) become modules of the executor
   crate over the transcriber and speech-activity seams, the search machinery

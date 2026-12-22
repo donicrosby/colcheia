@@ -1221,17 +1221,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "colcheia-audio-frontend"
+version = "0.1.0"
+dependencies = [
+ "burn",
+ "rubato",
+ "symphonia",
+]
+
+[[package]]
 name = "colcheia-audio-server"
 version = "0.1.0"
 dependencies = [
  "axum",
  "burn",
+ "colcheia-audio-frontend",
+ "colcheia-executor",
+ "colcheia-layers",
  "colcheia-test-backends",
  "colcheia-whisper",
- "rubato",
  "serde",
  "serde_json",
- "symphonia",
  "tokio",
  "tower",
 ]
@@ -1241,6 +1251,27 @@ name = "colcheia-beam-search"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "colcheia-executor"
+version = "0.1.0"
+dependencies = [
+ "burn",
+ "colcheia-beam-search",
+ "colcheia-layers",
+ "colcheia-speech-windowing",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "colcheia-layers"
+version = "0.1.0"
+dependencies = [
+ "burn",
+ "burn-cubecl",
+ "cubek",
 ]
 
 [[package]]
@@ -1280,12 +1311,16 @@ dependencies = [
  "burn-cubecl",
  "burn-signal",
  "burn-store",
+ "colcheia-audio-frontend",
  "colcheia-beam-search",
+ "colcheia-executor",
+ "colcheia-layers",
  "colcheia-speech-windowing",
  "colcheia-voice-activity",
  "cubek",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1293,6 +1328,8 @@ name = "colcheia-whisper-harness"
 version = "0.1.0"
 dependencies = [
  "burn",
+ "colcheia-executor",
+ "colcheia-layers",
  "colcheia-speech-windowing",
  "colcheia-voice-activity",
  "colcheia-whisper",

@@ -1,4 +1,4 @@
-//! Incremental key/value state for the Whisper decoder.
+//! Incremental key/value state for autoregressive decoding.
 //!
 //! On the HIP backend at Burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
 //! `slice_assign` writes into and returns the destination tensor
@@ -9,8 +9,6 @@
 //! conformance test compares cached and uncached logits.
 
 use burn::tensor::{DType, Device, Int, Tensor, TensorData};
-
-use crate::config::WhisperModelConfig;
 
 /// Pre-allocated self- and cross-attention state for incremental decoding.
 ///
@@ -30,22 +28,29 @@ pub struct KVCache {
 }
 
 impl KVCache {
-    /// Allocate zero-filled self-attention buffers for `config.max_target_positions`
+    /// Allocate zero-filled self-attention buffers for `capacity`
     /// decoder positions, in the device's configured float dtype (F16 once the
     /// decoder is built or loaded).
-    pub fn new(batch: usize, device: &Device, config: &WhisperModelConfig) -> Self {
+    pub fn new(
+        batch: usize,
+        layers: usize,
+        heads: usize,
+        capacity: usize,
+        head_dim: usize,
+        device: &Device,
+    ) -> Self {
         Self::allocate(
             batch,
-            config.decoder_layers as usize,
-            config.decoder_attention_heads as usize,
-            config.max_target_positions as usize,
-            config.decoder_head_dim(),
+            layers,
+            heads,
+            capacity,
+            head_dim,
             device,
             device.settings().float_dtype.into(),
         )
     }
 
-    pub(super) fn allocate(
+    pub fn allocate(
         batch: usize,
         layers: usize,
         heads: usize,
@@ -123,7 +128,17 @@ impl KVCache {
         Ok(())
     }
 
-    pub(super) fn write_self(
+    /// Return the slot to its fresh state: the committed length is zero and
+    /// every unfilled self-attention position is re-filled with zero.
+    ///
+    /// The cross-attention cache needs no clearing: the next decode's first
+    /// forward stores every layer's cross keys and values anew.
+    pub fn reset(&mut self) -> Result<(), CacheError> {
+        self.len = 0;
+        self.fill_unfilled_self_slots(0.0)
+    }
+
+    pub fn write_self(
         &mut self,
         layer: usize,
         key: Tensor<4>,
@@ -170,7 +185,7 @@ impl KVCache {
     /// cache's batch when they were stored from a single shared encoder output.
     ///
     /// The broadcast is a stride-0 metadata view (`Tensor::expand`), not a copy.
-    pub(super) fn cross(&self, layer: usize) -> Result<Option<(Tensor<4>, Tensor<4>)>, CacheError> {
+    pub fn cross(&self, layer: usize) -> Result<Option<(Tensor<4>, Tensor<4>)>, CacheError> {
         let Some(key) = self.cross_keys.get(layer) else {
             return Err(CacheError::InvalidLayer { layer });
         };
@@ -190,7 +205,7 @@ impl KVCache {
         }))
     }
 
-    pub(super) fn store_cross(
+    pub fn store_cross(
         &mut self,
         layer: usize,
         key: Tensor<4>,
@@ -384,6 +399,41 @@ mod tests {
             "advance beyond capacity must fail"
         );
         assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn reset_zeroes_the_committed_length_and_refills_every_unfilled_position() {
+        let device = Device::flex();
+        let mut cache = KVCache::allocate(1, 1, 1, 3, 2, &device, DType::F32);
+
+        let key = Tensor::from_data(TensorData::new(vec![1.0_f32, 2.0], [1, 1, 1, 2]), &device);
+        let value = Tensor::from_data(TensorData::new(vec![3.0_f32, 4.0], [1, 1, 1, 2]), &device);
+        cache.write_self(0, key, value).expect("prime the slot");
+        cache.advance().expect("advance the slot");
+        assert_eq!(cache.len(), 1);
+
+        cache.reset().expect("reset the slot");
+
+        assert_eq!(cache.len(), 0, "the committed length returns to zero");
+        assert_eq!(cache.batch(), 1);
+        let keys: Vec<f32> = cache.self_keys[0]
+            .to_data()
+            .try_to_vec()
+            .expect("read the key buffer back");
+        let values: Vec<f32> = cache.self_values[0]
+            .to_data()
+            .try_to_vec()
+            .expect("read the value buffer back");
+        assert_eq!(
+            keys,
+            vec![0.0; 6],
+            "every unfilled key position is re-filled with zero"
+        );
+        assert_eq!(
+            values,
+            vec![0.0; 6],
+            "every unfilled value position is re-filled with zero"
+        );
     }
 
     #[test]

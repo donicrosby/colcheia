@@ -863,6 +863,49 @@ mod tests {
     /// `cce11bfe3aaa6ae9e072ea2637caaec8795e68d9b67e655a5af16ee509681a4c`).
     const COMMITTED_GENERATION_JSON: &str =
         include_str!("../tests/fixtures/whisper-large-v3-turbo/generation_config.json");
+    /// The committed checkpoint's `preprocessor_config.json`, verbatim (sha256
+    /// `7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711`).
+    const COMMITTED_PREPROCESSOR_JSON: &str =
+        include_str!("../tests/fixtures/whisper-large-v3-turbo/preprocessor_config.json");
+
+    #[test]
+    fn committed_records_build_the_frontend() {
+        let model = WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
+            .expect("the committed config parses");
+        let preprocessor = WhisperPreprocessorConfig::from_json_str(COMMITTED_PREPROCESSOR_JSON)
+            .expect("the committed preprocessor record parses");
+        let frontend = crate::WhisperFrontend::new(
+            &burn::tensor::Device::flex(),
+            model.num_mel_bins,
+            preprocessor.n_fft,
+            preprocessor.n_samples,
+        )
+        .expect("the committed record builds the frontend");
+        assert_eq!(frontend.n_samples, 480_000);
+    }
+
+    /// The preprocessor record's sample window is part of the record, not a
+    /// built-in: the committed record carries it and a record without the key
+    /// is refused naming the field.
+    #[test]
+    fn preprocessor_record_carries_the_sample_window() {
+        let preprocessor = WhisperPreprocessorConfig::from_json_str(COMMITTED_PREPROCESSOR_JSON)
+            .expect("the committed preprocessor record parses");
+        assert_eq!(preprocessor.n_samples, 480_000);
+
+        let mut value: serde_json::Value =
+            serde_json::from_str(COMMITTED_PREPROCESSOR_JSON).expect("the record parses");
+        value
+            .as_object_mut()
+            .expect("the preprocessor record is an object")
+            .remove("n_samples");
+        let error = WhisperPreprocessorConfig::from_json_str(&value.to_string())
+            .expect_err("a record without n_samples is refused");
+        assert!(
+            error.to_string().contains("n_samples"),
+            "the refusal names the missing field: {error}"
+        );
+    }
 
     fn mutated_config(
         mutate: impl FnOnce(&mut serde_json::Value),

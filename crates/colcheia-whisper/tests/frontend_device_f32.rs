@@ -33,8 +33,13 @@ fn the_frontend_tensors_are_built_in_f32_on_an_f16_configured_device() {
         .expect("the committed model record parses");
     let preprocessor = WhisperPreprocessorConfig::from_json_str(COMMITTED_PREPROCESSOR_JSON)
         .expect("the committed preprocessor record parses");
-    let frontend = WhisperFrontend::new(&device, &model, &preprocessor)
-        .expect("the committed records build the frontend");
+    let frontend = WhisperFrontend::new(
+        &device,
+        model.num_mel_bins,
+        preprocessor.n_fft,
+        preprocessor.n_samples,
+    )
+    .expect("the committed records build the frontend");
 
     assert_eq!(
         frontend.mel_filters.dtype(),

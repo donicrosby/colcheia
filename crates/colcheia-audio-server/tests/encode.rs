@@ -1,4 +1,4 @@
-use colcheia_whisper::TranscribedSegment;
+use colcheia_executor::TranscribedSegment;
 
 #[path = "../src/encode.rs"]
 mod encode;
