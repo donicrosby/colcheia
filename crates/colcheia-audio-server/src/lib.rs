@@ -118,6 +118,7 @@ async fn serve(
     let (audio, fields, uploaded_bytes, permit) =
         intake::intake(multipart, &state.admission, &state.limits).await?;
     drop(permit);
+    let wait_started = Instant::now();
     line.record_intake(
         uploaded_bytes,
         audio.samples.len() as f64 / f64::from(audio.rate),
@@ -130,7 +131,7 @@ async fn serve(
     let segments = tokio::task::spawn_blocking(move || engine.transcribe(&audio, &engine_options))
         .await
         .map_err(|_| ApiError::internal())??;
-    line.record_queue_wait(engine_started.elapsed());
+    line.record_queue_wait(engine_started.duration_since(wait_started));
     let (content_type, body) = encode_response(options.response_format, &segments)?;
     let compose_done = Instant::now();
     let mut response = (StatusCode::OK, body).into_response();
