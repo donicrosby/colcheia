@@ -38,7 +38,7 @@ The loop MUST stop after `config.eos_token_id` or at `max_length` (default
 #### Scenario: Cap reached on the committed fixture
 - **WHEN** the production loop decodes the golden mel with `max_length` 448
 - **THEN** it stops at the cap with 444 generated tokens and no end-of-sequence token
-- Proved by: `whisper-conform decoder-greedy` (record: `crates/colcheia-whisper/results/conformance.md`)
+- Proved by: `whisper-conform decoder-greedy` (record: `crates/colcheia-whisper-harness/results/conformance.md`)
 
 ### Requirement: Greedy decoding applies the token suppression lists before argmax
 
@@ -53,7 +53,7 @@ The loop MUST suppress `config.suppress_tokens` every step and
 #### Scenario: Config-derived lists match the reference's generate
 - **WHEN** the reference's own `generate` is run for 32 new tokens on the golden mel and compared with the manual loop
 - **THEN** the prefix and first 28 tokens agree (`generate_matches_manual_prefix: true`)
-- Proved by: `scripts/make_golden.py` (`decoder_golden`) and `golden/PROVENANCE.json`
+- Proved by: `crates/colcheia-whisper-harness/scripts/make_golden.py` (`decoder_golden`) and `crates/colcheia-whisper-harness/golden/PROVENANCE.json`
 
 ### Requirement: Greedy argmax breaks ties by the lowest token ID
 
@@ -107,7 +107,7 @@ no_timestamps_token_id]` from the generation config.
 #### Scenario: Prefix reproduces the reference output
 - **WHEN** `whisper-conform decoder-greedy` runs with the resolved prefix on the committed checkpoint
 - **THEN** the generated tokens equal the reference's 444 post-prefix tokens, and the prefix reads `[50258, 50259, 50360, 50364]`
-- Proved by: `whisper-conform decoder-greedy` (record: `results/conformance.md`); `golden/PROVENANCE.json` `forced_prefix`
+- Proved by: `whisper-conform decoder-greedy` (record: `crates/colcheia-whisper-harness/results/conformance.md`); `crates/colcheia-whisper-harness/golden/PROVENANCE.json` `forced_prefix`
 
 ### Requirement: Token IDs decode to text through the committed byte-level tokenizer
 
@@ -143,7 +143,7 @@ sha256 `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377`.
 #### Scenario: Transcript identity on the golden mel
 - **WHEN** `whisper-conform decoder-greedy` decodes the 444 generated tokens
 - **THEN** `transcript.txt` is byte-identical to the reference decode of the same IDs (1776 chars, the sha256 above)
-- Proved by: `whisper-conform decoder-greedy` (record: `results/conformance.md`, "End-to-end greedy transcription through the production loop"; VERIFIED at transformers 4.57.3)
+- Proved by: `whisper-conform decoder-greedy` (record: `crates/colcheia-whisper-harness/results/conformance.md`, "End-to-end greedy transcription through the production loop"; VERIFIED at transformers 4.57.3)
 
 ### Requirement: Timestamped greedy decoding forces the three-token prefix without the no-timestamps token
 
@@ -233,4 +233,4 @@ spanning the window.
 #### Scenario: The reference's paired segments on the goldens
 - **WHEN** the engine's segment builder runs on each voice fixture's timestamped reference ids
 - **THEN** its segments' starts, ends and texts equal the reference's recorded paired segments
-- Proved by: the decoder-timestamped conformance sub-test against each voice fixture set (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run")
+- Proved by: the decoder-timestamped conformance sub-test against each voice fixture set (record: crates/colcheia-whisper-harness/results/conformance.md, "Timestamped decode conformance, second run")

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the performance gate that decides whether the speech engine is built on the CubeCL HIP kernels: the GEMM shapes, sides and arithmetic it compares, what a closed gate stops, the measurement protocol every performance comparison follows (one timing method, fixed warm-up and repetition counts, records that name their conditions and co-tenant state, a baseline-relative numerics rule, raw records before any verdict), the kernel comparisons that run without a threshold, and the encoder line whose real-time factor decides whether the backend is worth building further. The measurements, their conditions and what each of them decided are recorded in the design of the change that added this capability and in the records under `crates/colcheia-whisper/results/`.
+Defines the performance gate that decides whether the speech engine is built on the CubeCL HIP kernels: the GEMM shapes, sides and arithmetic it compares, what a closed gate stops, the measurement protocol every performance comparison follows (one timing method, fixed warm-up and repetition counts, records that name their conditions and co-tenant state, a baseline-relative numerics rule, raw records before any verdict), the kernel comparisons that run without a threshold, and the encoder line whose real-time factor decides whether the backend is worth building further. The measurements, their conditions and what each of them decided are recorded in the design of the change that added this capability and in the records under `crates/colcheia-whisper-harness/results/`.
 
 ## Requirements
 
@@ -72,7 +72,7 @@ Baseline and candidate SHALL be timed by the same method: the wall clock around 
 #### Scenario: One method on the encoder line
 - **WHEN** the encoder line ran
 - **THEN** the baseline bracketed `encode()` with `torch.cuda.synchronize()` and the candidate bracketed the forward with `client.sync()`
-- Proved by: the CTranslate2 baseline service script (the measurement host's own tooling) and `crates/colcheia-whisper/src/bin/rtf.rs`
+- Proved by: the CTranslate2 baseline service script (the measurement host's own tooling) and `crates/colcheia-whisper-harness/src/bin/rtf.rs`
 
 ### Requirement: Every measurement takes five timed repetitions after ten untimed warm-up calls
 Each shape × batch cell SHALL run ten untimed warm-up calls, which settle autotuning and compilation, before five timed repetitions. The warm-up MUST NOT be counted. Autotune state SHALL persist between repetitions, with no parameter reset. Min and median SHALL be reported, never a single run.
@@ -80,7 +80,7 @@ Each shape × batch cell SHALL run ten untimed warm-up calls, which settle autot
 #### Scenario: Five repetitions after ten warm-ups in every record
 - **WHEN** a record lists an arm's times
 - **THEN** it lists five repetitions taken after ten warm-up calls, with their min and median
-- Proved by: `crates/colcheia-whisper/results/rtf.md` (the repetition column of every table), `crates/colcheia-whisper/src/bin/rtf.rs` (`WARMUPS: usize = 10`), the interleaved measurement runner (the measurement host's own tooling; `warmups: 10`, `timed_repetitions: 5`), and the GEMM parity spike's baseline script (`WARMUP = 10`, `REPS = 5`)
+- Proved by: `crates/colcheia-whisper-harness/results/rtf.md` (the repetition column of every table), `crates/colcheia-whisper-harness/src/bin/rtf.rs` (`WARMUPS: usize = 10`), the interleaved measurement runner (the measurement host's own tooling; `warmups: 10`, `timed_repetitions: 5`), and the GEMM parity spike's baseline script (`WARMUP = 10`, `REPS = 5`)
 
 #### Scenario: The tuned configuration serves the timed repetitions
 - **WHEN** the candidate was tuned and warmed at the original pins
@@ -93,7 +93,7 @@ Every measured figure SHALL name what produced it: the device, the driver and ru
 #### Scenario: Conditions beside the encoder-line figures
 - **WHEN** the encoder-line record states a figure
 - **THEN** the device, both images' versions, the release build, the autotune-off state and the interleaved session are stated beside it
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Protocol"
+- Proved by: `crates/colcheia-whisper-harness/results/rtf.md`, "Protocol"
 
 #### Scenario: Kernel configuration recorded per cell
 - **WHEN** the gate ran at the bumped pins
@@ -111,7 +111,7 @@ Before and after each shape × batch measurement the record SHALL capture a co-t
 #### Scenario: Snapshot per repetition on the encoder line
 - **WHEN** the encoder line was measured
 - **THEN** every timed repetition carried its own snapshot, and the ranges across the repetitions were tabulated
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Co-tenant snapshots per rep"; the interleaved measurement runner (the measurement host's own tooling; `snapshot()` before every timed call)
+- Proved by: `crates/colcheia-whisper-harness/results/rtf.md`, "Co-tenant snapshots per rep"; the interleaved measurement runner (the measurement host's own tooling; `snapshot()` before every timed call)
 
 ### Requirement: Numerics reference is fp32 torch shared by both sides under a content hash
 Every performance measurement SHALL record numerics against an fp32 torch reference: the same operation in fp32 for GEMM, attention, conv1d, STFT or the encoder forward. The baseline script SHALL write the reference into the mounted results directory, the candidate SHALL load it from there, and the file SHALL record shape, dtype and a content hash so the two sides cannot drift.
@@ -201,7 +201,7 @@ unbatched mel of shape determined by the configuration record.
 #### Scenario: Encoder-only window
 - **WHEN** the baseline was timed
 - **THEN** the window was the `encode()` call and its return on an already prepared mel
-- Proved by: the CTranslate2 baseline service script (the measurement host's own tooling; the `measure` operation); `crates/colcheia-whisper/results/rtf.md`, "Protocol"
+- Proved by: the CTranslate2 baseline service script (the measurement host's own tooling; the `measure` operation); `crates/colcheia-whisper-harness/results/rtf.md`, "Protocol"
 
 ### Requirement: Encoder-line candidate is the checkpoint-built Burn encoder timed by a synchronised forward
 
@@ -217,7 +217,7 @@ embedding loaded from the checkpoint and never recomputed.
 #### Scenario: Forward timed between syncs
 - **WHEN** the candidate measured one forward
 - **THEN** it synced, read the clock around the forward, synced again, and reported min and median over five repetitions
-- Proved by: `crates/colcheia-whisper/src/bin/rtf.rs` (the `measure` operation); `crates/colcheia-whisper/results/rtf.md`, "Protocol"
+- Proved by: `crates/colcheia-whisper-harness/src/bin/rtf.rs` (the `measure` operation); `crates/colcheia-whisper-harness/results/rtf.md`, "Protocol"
 
 ### Requirement: Encoder-line decision is worth building below twice the baseline
 The real-time factor SHALL be the elapsed seconds over the 30-second window. The encoder line has no hard gate: its real-time factor is recorded against the baseline measured in the same session. Below 1.0 is the aspirational floor; below 2 × the baseline is worth building; at or above 2 × the decision SHALL be ASSESS, with the bottlenecks surfaced and the plan re-planned before the backend is committed further.
@@ -225,12 +225,12 @@ The real-time factor SHALL be the elapsed seconds over the 30-second window. The
 #### Scenario: Above twice the baseline
 - **WHEN** the encoder line measured 0.020740 against the baseline's 0.007304, 2.840× by medians
 - **THEN** the decision was ASSESS and a performance lane preceded the decoder
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "RTF, batch 1"; the interleaved measurement runner (the measurement host's own tooling; `decision_rule`)
+- Proved by: `crates/colcheia-whisper-harness/results/rtf.md`, "RTF, batch 1"; the interleaved measurement runner (the measurement host's own tooling; `decision_rule`)
 
 #### Scenario: Below twice the baseline
 - **WHEN** the encoder line measured 0.010894 against the baseline's 0.007489, 1.455× by medians
 - **THEN** the decision was worth building
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Stem as unfold + GEMM (autotune off)"
+- Proved by: `crates/colcheia-whisper-harness/results/rtf.md`, "Stem as unfold + GEMM (autotune off)"
 
 ### Requirement: A consolidated verdict is written only after the raw records it cites exist
 A performance programme SHALL end in one markdown verdict carrying one row per measurement — its status and key finding — and one decision: BUILD, RE-PLAN or ASSESS. The verdict SHALL be written only after every raw result object exists, and each row SHALL cite the raw files it summarises.
@@ -246,7 +246,7 @@ Every baseline and candidate SHALL run in a throwaway container started through 
 #### Scenario: Throwaway containers per arm
 - **WHEN** the encoder line ran
 - **THEN** each arm started its own throwaway container, named for the run, and closed it afterwards
-- Proved by: the interleaved measurement runner (the measurement host's own tooling; `CANDIDATE_NAME`, `BASELINE_NAME`, `Service`); `crates/colcheia-whisper/results/rtf.md`, "Protocol"
+- Proved by: the interleaved measurement runner (the measurement host's own tooling; `CANDIDATE_NAME`, `BASELINE_NAME`, `Service`); `crates/colcheia-whisper-harness/results/rtf.md`, "Protocol"
 
 #### Scenario: Candidate built inside the measuring image
 - **WHEN** the candidate binary was built

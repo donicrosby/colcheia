@@ -20,13 +20,6 @@ cubek = { git = "https://github.com/tracel-ai/cubek", rev = "736edc96064e5a5e8ac
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
 
-[[bin]]
-name = "whisper-conform"
-path = "src/bin/conform.rs"
-
-[[bin]]
-name = "whisper-rtf"
-path = "src/bin/rtf.rs"
 
 # Dev-only: the module-tree test asserts the checkpoint key map without a GPU,
 # so it builds the encoder on the pure-Rust `flex` backend. Not part of the

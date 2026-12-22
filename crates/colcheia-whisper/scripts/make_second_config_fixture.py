@@ -22,7 +22,7 @@ Usage::
     python3 scripts/make_second_config_fixture.py [--config PATH] [--out DIR]
 
 `--config` defaults to `tests/fixtures/whisper-small/config.json`; `--out` defaults
-to `golden/second_config/`. The script asserts the committed config's sha256 and the
+to `tests/fixtures/second_config/`. The script asserts the committed config's sha256 and the
 reference revision, and on every run asserts every recorded sha256, so a drift in
 the environment or the fixture is caught here rather than in the test.
 """
@@ -50,7 +50,7 @@ COMMITTED_CONFIG_SHA256 = "e6a2b489da1b5aed65a8eb8d1e7466fa867ad5643a8bc138ba708
 
 CRATE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CONFIG = os.path.join(CRATE_ROOT, "tests", "fixtures", "whisper-small", "config.json")
-DEFAULT_OUT = os.path.join(CRATE_ROOT, "golden", "second_config")
+DEFAULT_OUT = os.path.join(CRATE_ROOT, "tests", "fixtures", "second_config")
 
 
 def sha256_bytes(data: bytes) -> str:

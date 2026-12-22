@@ -1289,6 +1289,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "colcheia-whisper-harness"
+version = "0.1.0"
+dependencies = [
+ "burn",
+ "colcheia-speech-windowing",
+ "colcheia-voice-activity",
+ "colcheia-whisper",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "color_quant"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

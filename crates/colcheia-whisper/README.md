@@ -22,10 +22,12 @@ repository's checkout and `WHISPER_TOOLING_HOST` the measurement tooling
 directory, and the measurement commands below read both.
 
 `whisper-conform` refuses a checkpoint whose `config.json` sha256 is not the one
-`golden/PROVENANCE.json` records: the expected shapes it reads from the record
-belong to the committed golden fixture, so the guard names both hashes and exits
-before any sub-test runs a forward. The field is the generator's `config_sha256`
-(`scripts/make_golden.py` records it beside `model_revision`).
+`crates/colcheia-whisper-harness/golden/PROVENANCE.json` records: the expected
+shapes it reads from the record belong to the committed golden fixture, so the
+guard names both hashes and exits before any sub-test runs a forward. The field
+is the generator's `config_sha256`
+(`crates/colcheia-whisper-harness/scripts/make_golden.py` records it beside
+`model_revision`).
 
 The smoke-test container has a 6 GiB memory limit and no swap allowance. The
 probe aborts the run when the host's memory in use exceeds 90 percent of the
@@ -78,7 +80,7 @@ That command also runs the second-configuration state-name proof
 (`second_checkpoint_state_names_match_reference`): it builds the encoder and
 decoder from the committed `openai/whisper-small` configuration and compares the
 module tree's state paths against the reference's own `state_dict()` keys
-(committed under `golden/second_config/`). It reads the fixture and needs no
+(committed under `tests/fixtures/second_config/`). It reads the fixture and needs no
 `WHISPER_CHECKPOINT`; run it alone with:
 
 ```sh
@@ -136,9 +138,9 @@ unfold + GEMM); the decoder sub-tests peak at 1.7 GB process-tree RSS and
 2.06 GiB (2.21 GB) GTT delta. The decoder line's decode run (encoder + greedy
 decode of the golden mel) peaks at 1.084 GiB (1.164 GB) process-tree RSS and
 1.930 GiB (2.072 GB) GTT delta. Build it with
-`cargo build --locked --no-default-features --bin whisper-conform` and mount
+`cargo build --locked -p colcheia-whisper-harness --no-default-features --bin whisper-conform` and mount
 the binary at `/conform`; the candidate tensors are written under
-`results/raw/` in the mounted repository.
+`crates/colcheia-whisper-harness/results/raw/` in the mounted repository.
 
 Token-ID-to-text decoding uses the checkpoint's `tokenizer/tokenizer.json`
 (committed under `crates/colcheia-whisper/tokenizer/`, sha256
@@ -151,7 +153,7 @@ docker run --rm \
   --device /dev/kfd --device /dev/dri \
   --group-add video --group-add "${WHISPER_GPU_GID}" \
   --memory=6g --memory-swap=6g \
-  --workdir /repo/crates/colcheia-whisper \
+  --workdir /repo/crates/colcheia-whisper-harness \
   -e XDG_CACHE_HOME=/cache \
   -e LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib \
   -e WHISPER_CHECKPOINT=/checkpoint \
@@ -160,7 +162,7 @@ docker run --rm \
   -v "${XDG_CACHE_HOME_HOST}:/cache" \
   -v "${WHISPER_REPO}:/repo:ro" \
   -v "${WHISPER_TARGET}/debug/whisper-conform:/conform:ro" \
-  -v "${WHISPER_REPO}/crates/colcheia-whisper/results/raw:/out" \
+  -v "${WHISPER_REPO}/crates/colcheia-whisper-harness/results/raw:/out" \
   "${WHISPER_IMAGE}" sh -c '
     mkdir -p /cache/cubecl
     /conform golden'
@@ -168,7 +170,7 @@ docker run --rm \
 
 The default (autotune-on) build of the same sub-test does not complete in
 45 minutes at a 12 GiB budget on this box, and aborts the 6 GiB budget at
-6.46 GB RSS; `results/conformance.md` carries the measured numbers.
+6.46 GB RSS; `crates/colcheia-whisper-harness/results/conformance.md` carries the measured numbers.
 
 Substitute any sub-test name for `golden` in the same invocation. Run each
 device sub-test alone on the GPU, with a co-tenant snapshot before and after
@@ -246,7 +248,7 @@ On this box the pre-tune does not complete for the batch-1 shapes within an
 hour and a half: the attention autotune compiles its candidate kernels at
 roughly two to sixteen minutes each in-process, and a 90-minute attempt
 compiled 37 of them without the tune reaching a decision. The measurement
-record carries the full cost table (`results/rtf.md`, "Pre-tune (autotune on)").
+record carries the full cost table (`crates/colcheia-whisper-harness/results/rtf.md`, "Pre-tune (autotune on)").
 
 `--line long-form` warms the long-form line instead: it starts the
 autotune-on build in `long-form-serve` once per committed voice fixture, with
@@ -289,7 +291,7 @@ python3 "<measurement tooling directory>/pretune.py" --line long-form
 `whisper-rtf` times a full encoder forward and produces the instrumented
 breakdown; the guarded runner in the measurement tooling drives it against the
 CTranslate2 baseline in a throwaway container and writes the raw per-rep
-evidence under `results/raw/rtf-host/`. The measured record is `results/rtf.md`;
+evidence under `crates/colcheia-whisper-harness/results/raw/rtf-host/`. The measured record is `crates/colcheia-whisper-harness/results/rtf.md`;
 the stem runs as an F32 unfold + GEMM (spec §4.2) and the record carries the
 batch-1 and batch-16 tables, the breakdown and the peaks. The record's older
 sections are the composed fallback's figures; the "Direct-launch attention" section is
@@ -301,7 +303,7 @@ runs burn's attention for that call and is counted
 `whisper-rtf decode` measures the decoder line: the same window's encoder
 forward plus the production greedy decode of the fixture's 444 tokens against
 CTranslate2 `Whisper.generate(beam_size=1)` on the same mel, one interleaved
-session. Its tables are in the same `results/rtf.md`: the "Decoder line with
+session. Its tables are in the same `crates/colcheia-whisper-harness/results/rtf.md`: the "Decoder line with
 the fused LayerNorm" section carries the current build's — the end-to-end
 ratio 1.438× (worth building, the line clearing twice the baseline), the
 encoder/decoder breakdown at 2.795 ms a step and the measured 132 kernel
@@ -345,7 +347,7 @@ Before running the candidate, build `whisper-rtf` in release mode with
 measurements):
 
 ```sh
-cargo build --locked --no-default-features --release --bin whisper-rtf
+cargo build --locked -p colcheia-whisper-harness --no-default-features --release --bin whisper-rtf
 ```
 
 Then run the guarded host runner from the measurement tooling with the same
@@ -354,7 +356,7 @@ it mounts the tooling directory read-only at `/tooling` and starts the baseline
 service script from there, starts the candidate and baseline containers in
 turn, interleaves the arms, applies the quiet-window predicate and memory
 watchdog to every repetition, and writes raw per-repetition evidence under
-`results/raw/rtf-host/` plus summary JSON files (`timing-summary.json` for the
+`crates/colcheia-whisper-harness/results/raw/rtf-host/` plus summary JSON files (`timing-summary.json` for the
 encoder line and `decode-timing-summary.json` for the decode line):
 
 ```sh

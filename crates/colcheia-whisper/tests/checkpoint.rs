@@ -318,7 +318,7 @@ fn assert_names_match(
 #[ignore = "host Flex backend; reads the committed whisper-small state-name fixture"]
 fn second_checkpoint_state_names_match_reference() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fixture = manifest.join("golden/second_config/state_names.json");
+    let fixture = manifest.join("tests/fixtures/second_config/state_names.json");
     let text = std::fs::read_to_string(&fixture).expect("read the second-config fixture");
     let value: serde_json::Value = serde_json::from_str(&text).expect("the fixture parses");
     let keys: Vec<String> = value["state_dict_keys"]
