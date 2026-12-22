@@ -14,8 +14,8 @@ by the cache-identity conformance proof.
 
 #### Scenario: The slot is allocated at startup from the checkpoint's configuration
 - **WHEN** the executor starts an engine for a checkpoint
-- **THEN** it allocates the decoder key/value cache slot before the engine is handed to any request path, with self-attention buffers spanning the checkpoint's decoder layer count at its maximum decode positions, in the device's configured float dtype
-- Proved by: host test `startup_allocates_the_slot_from_the_checkpoint_config` in `crates/colcheia-audio-server`
+- **THEN** it allocates the decoder key/value cache slot before the engine reaches a request path, for one window, with its capacity at the checkpoint's maximum decode positions and no committed positions
+- Proved by: host test `startup_allocates_the_slot_from_the_checkpoint_config` in `crates/colcheia-audio-server`, which asserts the slot's one window, its capacity at the checkpoint's maximum decode positions, and no committed positions; the device's configured float dtype is kept by the load-order host test `startup_loads_the_fixture_through_the_registry_and_configures_the_device_before_any_piece` in `crates/colcheia-audio-server`
 
 #### Scenario: A reset slot decodes identically to a fresh allocation
 - **WHEN** a decode runs on a slot that served a previous request and was reset before reuse
