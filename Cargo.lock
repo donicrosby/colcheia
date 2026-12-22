@@ -1221,6 +1221,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "colcheia"
+version = "0.1.0"
+dependencies = [
+ "burn",
+ "colcheia-executor",
+ "colcheia-layers",
+ "colcheia-whisper",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "colcheia-audio-frontend"
 version = "0.1.0"
 dependencies = [
@@ -1235,11 +1246,11 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "burn",
+ "colcheia",
  "colcheia-audio-frontend",
  "colcheia-executor",
  "colcheia-layers",
  "colcheia-test-backends",
- "colcheia-whisper",
  "serde",
  "serde_json",
  "tokio",
