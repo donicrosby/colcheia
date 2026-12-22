@@ -53,7 +53,7 @@ sha256 `4b669c25e6122bc7c3f2d03937a6a35f295999f7d49e4af8761ccbe19811b377`.
 #### Scenario: Transcript identity on the golden mel
 - **WHEN** `whisper-conform decoder-greedy` decodes the 444 generated tokens
 - **THEN** `transcript.txt` is byte-identical to the reference decode of the same IDs (1776 chars, the sha256 above)
-- Proved by: `whisper-conform decoder-greedy` (record: `crates/colcheia-whisper-harness/results/conformance.md`, "End-to-end greedy transcription through the production loop"; VERIFIED at transformers 4.57.3)
+- Proved by: `whisper-conform decoder-greedy` (record: `crates/colcheia-whisper-harness/results/conformance.md`, "Decoder greedy, per input"; VERIFIED at transformers 4.57.3)
 
 ### Requirement: Timestamp tokens pair into timed segments
 
@@ -82,7 +82,7 @@ spanning the window.
 #### Scenario: The reference's paired segments on the goldens
 - **WHEN** the engine's segment builder runs on each voice fixture's timestamped reference ids
 - **THEN** its segments' starts, ends and texts equal the reference's recorded paired segments
-- Proved by: the decoder-timestamped conformance sub-test against each voice fixture set (record: crates/colcheia-whisper-harness/results/conformance.md, "Timestamped decode conformance, second run")
+- Proved by: the decoder-timestamped conformance sub-test against each voice fixture set (record: crates/colcheia-whisper-harness/results/conformance.md, "Timestamped decoding")
 
 ## MODIFIED Requirements
 
