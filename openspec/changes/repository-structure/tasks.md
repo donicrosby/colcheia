@@ -173,7 +173,7 @@ needs are applied with tooling kept outside the repository.
   old home. Gate: the decoder-cache identity mode bitwise-identical on the
   device run; whole suite; the workspace-edge read shows layers naming no
   model; validate; scan.
-- [ ] 4. Move the decode loop and the long-form stages into the engine.
+- [x] 4. Move the decode loop and the long-form stages into the engine.
   The loop machinery and the generic pipeline stages (windows, encode,
   decode, segments, timing instrumentation) become modules of the executor
   crate over the transcriber and speech-activity seams, the search machinery
