@@ -10,7 +10,6 @@ pub mod config;
 pub mod decoder;
 mod encoder;
 mod error;
-mod frontend;
 pub mod layernorm_direct;
 mod loader;
 mod long_form;
@@ -36,11 +35,11 @@ pub use decoder::{
     WhisperTokenizer,
 };
 
+pub use colcheia_audio_frontend::{FrontendError, WhisperFrontend};
 pub use encoder::{
     ConvStem, EncoderBlockStage, EncoderStage, EncoderTimingEvent, SelfAttention, WhisperEncoder,
     WhisperEncoderBlock,
 };
-pub use frontend::{FrontendError, WhisperFrontend};
 pub use loader::{
     device_configured_for_checkpoint, load_decoder, load_decoder_report, load_encoder,
     load_encoder_report, LoadCounts,

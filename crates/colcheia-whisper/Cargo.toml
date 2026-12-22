@@ -9,6 +9,7 @@ default = ["autotune"]
 autotune = ["burn/autotune"]
 
 [dependencies]
+colcheia-audio-frontend = { path = "../colcheia-audio-frontend" }
 colcheia-beam-search = { path = "../colcheia-beam-search" }
 colcheia-speech-windowing = { path = "../colcheia-speech-windowing" }
 colcheia-voice-activity = { path = "../colcheia-voice-activity", features = ["accel"] }

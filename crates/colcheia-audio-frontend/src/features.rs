@@ -2,9 +2,9 @@
 //!
 //! The pipeline is f32 throughout — the sole exception to the engine's F16
 //! policy (spec §3) — and the result is cast to F16 at the output boundary.
-//! It mirrors the reference pipeline the pin-bump spike's harness ran as its
-//! Whisper STFT cell at the bumped pins (spec §4.1): measured 2026-12-01, the
-//! cell passed parity against the torch reference (RFE 3.830e-07).
+//! It mirrors the reference pipeline the engine's Whisper STFT cell runs at
+//! the pinned dependency versions (spec §4.1); the cell passed parity against
+//! the torch reference (RFE 3.830e-07).
 //!
 //! Audio shorter than the preprocessor record's `n_samples` is zero-padded on
 //! the right to that many samples before the STFT, as the reference pads the
@@ -25,14 +25,12 @@ use burn::signal::{stft, StftOptions};
 use burn::tensor::ops::PadMode;
 use burn::tensor::{DType, Device, Tensor, TensorData};
 
-use crate::config::{WhisperModelConfig, WhisperPreprocessorConfig};
-
 /// The 400-sample Hann window, committed for reproducibility by
-/// `scripts/make_frontend_constants.py`.
+/// `colcheia-audio-frontend/scripts/make_frontend_constants.py`.
 const HANN_WINDOW_NPY: &[u8] = include_bytes!("../frontend/hann_window_400.npy");
 
 /// The `(128, 201)` slaney mel filterbank, committed for reproducibility by
-/// `scripts/make_frontend_constants.py`. Whisper checkpoints do not ship the
+/// `colcheia-audio-frontend/scripts/make_frontend_constants.py`. Whisper checkpoints do not ship the
 /// filterbank; the Hugging Face `WhisperFeatureExtractor` computes it from the
 /// sampling rate (spec §4.1, §6.2, §11.11).
 const MEL_FILTERBANK_NPY: &[u8] = include_bytes!("../frontend/mel_filterbank_128x201.npy");
@@ -118,8 +116,9 @@ pub struct WhisperFrontend {
 }
 
 impl WhisperFrontend {
-    /// Build the frontend from the configuration record, embedding the
-    /// committed window and filterbank.
+    /// Build the frontend, embedding the committed window and filterbank and
+    /// cross-checking the caller's `num_mel_bins` and `n_fft` against the
+    /// embedded arrays.
     ///
     /// Both tensors are created in F32 explicitly, whatever the device's
     /// default float dtype is: the frontend computes in F32 (spec §3), and the
@@ -128,26 +127,27 @@ impl WhisperFrontend {
     ///
     /// # Errors
     ///
-    /// Returns [`FrontendError::MelBins`] when the record's `num_mel_bins` does
+    /// Returns [`FrontendError::MelBins`] when `num_mel_bins` does
     /// not match the embedded filterbank's first dimension, and
-    /// [`FrontendError::Nfft`] when the preprocessor record's `n_fft` does not
+    /// [`FrontendError::Nfft`] when `n_fft` does not
     /// match the embedded window length.
     pub fn new(
         device: &Device,
-        model: &WhisperModelConfig,
-        preprocessor: &WhisperPreprocessorConfig,
+        num_mel_bins: u32,
+        n_fft: u32,
+        n_samples: u32,
     ) -> Result<Self, FrontendError> {
-        if preprocessor.n_fft as usize != N_FFT {
+        if n_fft as usize != N_FFT {
             return Err(FrontendError::Nfft {
-                configured: preprocessor.n_fft,
+                configured: n_fft,
                 window: WIN_LENGTH,
             });
         }
         let (values, shape) = parse_npy_f32(MEL_FILTERBANK_NPY);
         let filterbank = [shape[0], shape[1]];
-        if model.num_mel_bins as usize != filterbank[0] {
+        if num_mel_bins as usize != filterbank[0] {
             return Err(FrontendError::MelBins {
-                configured: model.num_mel_bins,
+                configured: num_mel_bins,
                 filterbank,
             });
         }
@@ -165,7 +165,7 @@ impl WhisperFrontend {
         Ok(Self {
             mel_filters,
             hann_window,
-            n_samples: preprocessor.n_samples as usize,
+            n_samples: n_samples as usize,
         })
     }
 
@@ -316,32 +316,15 @@ fn parse_shape(header: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::WhisperModelConfig;
 
-    /// The committed checkpoint's `config.json`, verbatim.
-    const COMMITTED_CONFIG_JSON: &str =
-        include_str!("../tests/fixtures/whisper-large-v3-turbo/config.json");
-    /// The committed checkpoint's `preprocessor_config.json`, verbatim (sha256
-    /// `7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711`).
-    const COMMITTED_PREPROCESSOR_JSON: &str =
-        include_str!("../tests/fixtures/whisper-large-v3-turbo/preprocessor_config.json");
     /// The committed thirty-second waveform, `[1, 480000]` f32 (sha256
     /// `81f72d03ed280f4b0d04b0ce0ec2cf434847a7f61bfcf2d3e97fdc6cbd4bc61f`).
-    const COMMITTED_WAVEFORM_NPY: &[u8] = include_bytes!("../../colcheia-whisper-harness/golden/waveform_f32.npy");
-
-    fn model_config() -> WhisperModelConfig {
-        WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
-            .expect("the committed config parses")
-    }
-
-    fn preprocessor_config() -> WhisperPreprocessorConfig {
-        WhisperPreprocessorConfig::from_json_str(COMMITTED_PREPROCESSOR_JSON)
-            .expect("the committed preprocessor record parses")
-    }
+    const COMMITTED_WAVEFORM_NPY: &[u8] =
+        include_bytes!("../../colcheia-whisper-harness/golden/waveform_f32.npy");
 
     fn frontend() -> WhisperFrontend {
-        WhisperFrontend::new(&Device::flex(), &model_config(), &preprocessor_config())
-            .expect("the committed records build the frontend")
+        WhisperFrontend::new(&Device::flex(), 128, 400, 480_000)
+            .expect("the embedded arrays serve the standard window")
     }
 
     fn committed_waveform() -> Vec<f32> {
@@ -389,11 +372,8 @@ mod tests {
     #[test]
     fn num_mel_bins_not_128_is_refused() {
         let device = Device::flex();
-        let mut model = model_config();
-        model.num_mel_bins = 80;
-        let preprocessor = preprocessor_config();
-        let error = WhisperFrontend::new(&device, &model, &preprocessor)
-            .expect_err("a config with 80 mel bins is refused");
+        let error =
+            WhisperFrontend::new(&device, 80, 400, 480_000).expect_err("80 mel bins is refused");
         assert_eq!(
             error,
             FrontendError::MelBins {
@@ -410,11 +390,8 @@ mod tests {
     #[test]
     fn n_fft_not_400_is_refused() {
         let device = Device::flex();
-        let model = model_config();
-        let mut preprocessor = preprocessor_config();
-        preprocessor.n_fft = 512;
-        let error = WhisperFrontend::new(&device, &model, &preprocessor)
-            .expect_err("a preprocessor n_fft of 512 is refused");
+        let error = WhisperFrontend::new(&device, 128, 512, 480_000)
+            .expect_err("an n_fft of 512 is refused");
         assert_eq!(
             error,
             FrontendError::Nfft {
@@ -426,38 +403,6 @@ mod tests {
         assert!(message.contains("n_fft"), "{message}");
         assert!(message.contains("400 samples"), "{message}");
         assert!(message.contains("512"), "{message}");
-    }
-
-    #[test]
-    fn committed_record_builds_the_frontend() {
-        let device = Device::flex();
-        let model = model_config();
-        let preprocessor = preprocessor_config();
-        let frontend = WhisperFrontend::new(&device, &model, &preprocessor)
-            .expect("the committed record builds the frontend");
-        assert_eq!(frontend.n_samples, 480_000);
-    }
-
-    /// The preprocessor record's sample window is part of the record, not a
-    /// built-in: the committed record carries it and a record without the key
-    /// is refused naming the field.
-    #[test]
-    fn preprocessor_record_carries_the_sample_window() {
-        let preprocessor = preprocessor_config();
-        assert_eq!(preprocessor.n_samples, 480_000);
-
-        let mut value: serde_json::Value =
-            serde_json::from_str(COMMITTED_PREPROCESSOR_JSON).expect("the record parses");
-        value
-            .as_object_mut()
-            .expect("the preprocessor record is an object")
-            .remove("n_samples");
-        let error = WhisperPreprocessorConfig::from_json_str(&value.to_string())
-            .expect_err("a record without n_samples is refused");
-        assert!(
-            error.to_string().contains("n_samples"),
-            "the refusal names the missing field: {error}"
-        );
     }
 
     /// A waveform shorter than the record's sample window is padded on the
