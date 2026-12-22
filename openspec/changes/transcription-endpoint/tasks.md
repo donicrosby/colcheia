@@ -295,7 +295,7 @@ measurement item.
 
 ## 12. The endpoint measurement — device, one session, cap 5400 s
 
-- [ ] Measure the served line under the `rtf-measurement` protocol and the
+- [x] Measure the served line under the `rtf-measurement` protocol and the
   archived long-form performance design's section 5 discipline: one session,
   the faster-whisper baseline arm and the endpoint arm interleaved on the same
   GPU, the committed 24.85 s LibriSpeech clip and the 21.54 s synthesized
