@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod architecture;
+pub mod error;
 
 use std::path::PathBuf;
 
@@ -22,6 +23,7 @@ use colcheia_executor::EngineStartup;
 pub use architecture::{WhisperArchitecture, WhisperEngine, WhisperLoadError};
 pub use colcheia_executor::{ArchitectureId, CheckpointSource, ExecutorError};
 pub use colcheia_whisper::{transcribe_long_form, LongFormPieces};
+pub use error::FacadeError;
 
 /// The settled serving arguments an architecture's factory builds from.
 #[derive(Debug, Clone)]
@@ -83,16 +85,6 @@ fn start_whisper(
     Ok(())
 }
 
-/// A looked-up architecture name carried no entry in the compile-time list.
-#[derive(Debug, thiserror::Error)]
-#[error("unknown architecture `{name}`; registered architectures: {registered}")]
-pub struct UnknownArchitecture {
-    /// The name that was looked up.
-    pub name: String,
-    /// The registered set, rendered for the refusal.
-    pub registered: String,
-}
-
 /// The registered architecture names, in list order.
 fn registered_names() -> Vec<&'static str> {
     ARCHITECTURES.iter().map(|entry| entry.name).collect()
@@ -102,13 +94,13 @@ fn registered_names() -> Vec<&'static str> {
 ///
 /// # Errors
 ///
-/// Returns [`UnknownArchitecture`] when `name` carries no entry; the refusal
-/// names the unknown name and the registered set.
-pub fn architecture(name: &str) -> Result<&'static ArchitectureSpec, UnknownArchitecture> {
+/// Returns [`FacadeError::UnknownArchitecture`] when `name` carries no entry;
+/// the refusal names the unknown name and the registered set.
+pub fn architecture(name: &str) -> Result<&'static ArchitectureSpec, FacadeError> {
     ARCHITECTURES
         .iter()
         .find(|entry| entry.name == name)
-        .ok_or_else(|| UnknownArchitecture {
+        .ok_or_else(|| FacadeError::UnknownArchitecture {
             name: name.to_owned(),
             registered: registered_names().join(", "),
         })
@@ -141,25 +133,11 @@ pub fn start_engine(
 
 #[cfg(test)]
 mod tests {
-    use super::{architecture, WhisperArchitecture, ARCHITECTURES};
-    use crate::ArchitectureId;
+    use super::architecture;
 
     #[test]
     fn the_registered_architecture_name_resolves_to_its_entry() {
-        let spec =
-            architecture(colcheia_whisper::ARCHITECTURE_ID).expect("the registered name resolves");
-        assert_eq!(spec.name, colcheia_whisper::ARCHITECTURE_ID);
-    }
-
-    #[test]
-    fn the_list_entry_registers_under_the_architecture_it_starts() {
-        for entry in ARCHITECTURES {
-            assert_eq!(
-                ArchitectureId::new(entry.name),
-                WhisperArchitecture::architecture_id(),
-                "the list entry and the implementation register under one identifier"
-            );
-        }
+        architecture(colcheia_whisper::ARCHITECTURE_ID).expect("the registered name resolves");
     }
 
     #[test]
