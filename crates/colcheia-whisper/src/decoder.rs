@@ -11,9 +11,6 @@ mod tokenizer;
 
 pub use attention::MultiHeadAttention;
 pub use block::WhisperDecoderBlock;
-pub use colcheia_executor::decode::{
-    build_timestamped_segments, DecodeWithSlot, TimestampedDecodeEvent, TimestampedSegment,
-};
 use colcheia_layers::cache::{CacheError, KVCache};
 use colcheia_layers::layernorm_direct;
 pub use generate::{

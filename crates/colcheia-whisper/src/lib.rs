@@ -22,13 +22,11 @@ pub use provenance::{
     PINNED_CONFIG_SHA256,
 };
 
-pub use colcheia_executor::DecodeError;
-
 pub use decoder::{
-    beam_decode, build_timestamped_segments, decode_transcript, greedy_decode,
-    greedy_decode_observed, greedy_decode_timestamped, greedy_decode_timestamped_with_length,
-    greedy_decode_with_length, new_cache, whisper_tokenizer, DecodeWithSlot, DecoderPositions,
-    MultiHeadAttention, TimestampedSegment, WhisperDecoder, WhisperDecoderBlock, WhisperTokenizer,
+    beam_decode, decode_transcript, greedy_decode, greedy_decode_observed,
+    greedy_decode_timestamped, greedy_decode_timestamped_with_length, greedy_decode_with_length,
+    new_cache, whisper_tokenizer, DecoderPositions, MultiHeadAttention, WhisperDecoder,
+    WhisperDecoderBlock, WhisperTokenizer,
 };
 
 pub use colcheia_audio_frontend::{FrontendError, WhisperFrontend};
@@ -43,6 +41,5 @@ pub use loader::{
 pub use long_form::{
     transcribe_long_form, transcribe_long_form_observed, transcribe_long_form_reporting,
     transcribe_long_form_windows, transcribe_long_form_windows_observed, transcribe_long_form_with,
-    LongFormError, LongFormLoadError, LongFormOptions, LongFormPieces, LongFormTimingEvent,
-    TranscribedSegment, TranscribedWindow,
+    LongFormLoadError, LongFormPieces,
 };

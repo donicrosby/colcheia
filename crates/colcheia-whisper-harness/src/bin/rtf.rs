@@ -15,17 +15,19 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, ExecutionObserver};
 use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
+use colcheia_executor::decode::{DecodeWithSlot, TimestampedDecodeEvent};
+use colcheia_executor::{
+    LongFormOptions, LongFormTimingEvent, TranscribedSegment, TranscribedWindow,
+};
 use colcheia_layers::attention_direct::{decline_count, ATTENTION_PATH};
 use colcheia_layers::layernorm_direct::{decline_count as layernorm_decline_count, LAYERNORM_PATH};
 use colcheia_voice_activity::VoiceActivityDetector;
-use colcheia_whisper::decoder::{DecodeWithSlot, TimestampedDecodeEvent};
 use colcheia_whisper::{
     beam_decode, decode_transcript, greedy_decode_observed, greedy_decode_with_length,
     load_decoder, load_encoder, new_cache, sha256_hex, transcribe_long_form_windows,
     transcribe_long_form_windows_observed, EncoderBlockStage, EncoderStage, EncoderTimingEvent,
-    LongFormOptions, LongFormPieces, LongFormTimingEvent, TranscribedSegment, TranscribedWindow,
-    WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperFrontend, WhisperModelConfig,
-    WhisperPreprocessorConfig,
+    LongFormPieces, WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperFrontend,
+    WhisperModelConfig, WhisperPreprocessorConfig,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
