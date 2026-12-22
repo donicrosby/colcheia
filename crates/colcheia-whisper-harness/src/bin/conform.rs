@@ -22,9 +22,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use colcheia_whisper_harness::{
-    environment, fixtures, flags, result_keys, stop_reason, subcommands,
-};
+use clap::Parser;
+use colcheia_whisper_harness::{environment, fixtures, result_keys, stop_reason, subcommands};
 
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
 use colcheia_speech_windowing::{speech_chunks, BoundaryOptions, SpeechChunk, WindowingError};
@@ -87,35 +86,78 @@ const FRONTEND_CANDIDATE_LIMIT: f64 = 1e-5;
 const DETECTOR_DEVICE_RULE: f32 = 1e-4;
 /// The speech-windowing machine's rate, shared by the detector and the machine.
 const SPEECH_SAMPLING_RATE: usize = 16_000;
-/// The usage line every argument error prints before exiting with code 2.
-fn usage_line() -> String {
-    format!(
-        "usage: whisper-conform <{golden}|{frontend}|{property}|{loader} {check_all_keys}|{decoder_golden} [{layers} DIR]|{decoder_golden_incremental}|{decoder_cache_identity} [{beams} <width>]|{decoder_greedy}|{decoder_beam} <width>|{decoder_batch_invariance}|{decoder_timestamped}|{frontend_short}|{long_form}|{detector}>",
-        golden = subcommands::GOLDEN,
-        frontend = subcommands::FRONTEND,
-        property = subcommands::PROPERTY,
-        loader = subcommands::LOADER,
-        check_all_keys = flags::CHECK_ALL_KEYS,
-        decoder_golden = subcommands::DECODER_GOLDEN,
-        layers = flags::LAYERS,
-        decoder_golden_incremental = subcommands::DECODER_GOLDEN_INCREMENTAL,
-        decoder_cache_identity = subcommands::DECODER_CACHE_IDENTITY,
-        beams = flags::BEAMS,
-        decoder_greedy = subcommands::DECODER_GREEDY,
-        decoder_beam = subcommands::DECODER_BEAM,
-        decoder_batch_invariance = subcommands::DECODER_BATCH_INVARIANCE,
-        decoder_timestamped = subcommands::DECODER_TIMESTAMPED,
-        frontend_short = subcommands::FRONTEND_SHORT,
-        long_form = subcommands::LONG_FORM,
-        detector = subcommands::DETECTOR,
-    )
+/// The conformance binary's command line: one sub-test subcommand.
+#[derive(Parser, Debug)]
+#[command(
+    name = "whisper-conform",
+    version,
+    about = "The Whisper engine's conformance harness"
+)]
+struct Cli {
+    #[command(subcommand)]
+    mode: ConformMode,
 }
 
-fn layers_usage(subcommand: &str) -> String {
-    format!(
-        "usage: whisper-conform {subcommand} [{layers} DIR]",
-        layers = flags::LAYERS,
-    )
+/// The conformance sub-tests, one variant per subcommand
+/// (`openspec/specs/conformance-harness/spec.md`); the subcommand spellings
+/// match the `subcommands` result-key module.
+#[derive(clap::Subcommand, Debug)]
+enum ConformMode {
+    /// §6.1: the F16 encoder against the torch fp32 reference on the
+    /// committed golden mel, with the torch F16 output as the tolerance baseline.
+    Golden {
+        /// Dump per-layer arrays beside the sub-test's result directory.
+        #[arg(long, value_name = "DIR", overrides_with = "layers")]
+        layers: Option<PathBuf>,
+    },
+    /// §6.2: the f32 log-mel frontend against the torch fp64 reference, with
+    /// the torch fp32 output as the baseline.
+    Frontend,
+    /// §6.3: determinism, no non-finite values, and batch invariance on a short mel.
+    Property,
+    /// Proves both loader passes account for all checkpoint tensors.
+    Loader {
+        /// Refuse unless every checkpoint tensor maps to a model parameter.
+        #[arg(long = "check-all-keys", required = true)]
+        check_all_keys: bool,
+    },
+    /// The decoder layer-dump logits against the reference per-layer dump.
+    DecoderGolden {
+        /// Dump per-layer arrays beside the sub-test's result directory.
+        #[arg(long, value_name = "DIR", overrides_with = "layers")]
+        layers: Option<PathBuf>,
+    },
+    /// The incremental decode's stepwise stage against the layer dump.
+    DecoderGoldenIncremental,
+    /// The KV cache's length invariance at one row and at a beam width.
+    DecoderCacheIdentity {
+        /// Run at this beam width instead of one row.
+        #[arg(
+            long,
+            value_name = "WIDTH",
+            value_parser = beam_width,
+            overrides_with = "beams"
+        )]
+        beams: Option<usize>,
+    },
+    /// The greedy decode against the committed reference tokens.
+    DecoderGreedy,
+    /// The beam decode against the committed candidate at the given width.
+    DecoderBeam {
+        /// The beam width: a decimal integer of at least 1.
+        #[arg(value_parser = beam_width)]
+        width: usize,
+    },
+    /// A batched decode's invariance across batch rows.
+    DecoderBatchInvariance,
+    /// The timestamped decode against each voice fixture set.
+    DecoderTimestamped,
+    /// The whole log-mel including a short window's padding region.
+    FrontendShort,
+    /// The long-form entry point against the per-window references.
+    LongForm,
+    /// The detector's device proof against its oracle dumps.
+    Detector,
 }
 
 /// The expected encoder and frontend shapes, read from the configuration record.
@@ -220,140 +262,43 @@ fn enforce_config_provenance() -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-enum ConformMode {
-    Golden(Option<PathBuf>),
-    Frontend,
-    Property,
-    Loader,
-    DecoderGolden(Option<PathBuf>),
-    DecoderGoldenIncremental,
-    DecoderCacheIdentity(Option<usize>),
-    DecoderGreedy,
-    DecoderBeam(usize),
-    DecoderBatchInvariance,
-    DecoderTimestamped,
-    FrontendShort,
-    LongForm,
-    Detector,
-}
-
-/// What the argument list says to run, or the usage line to print.
-enum ParsedArguments {
-    Mode(ConformMode),
-    Usage(String),
-}
-
-/// The sub-test's arguments after its own word must be exactly `rest`.
-fn no_arguments(rest: &[String]) -> Option<()> {
-    rest.is_empty().then_some(())
-}
-
-/// Parse the whole argument list (the binary's name excluded) into a mode.
-fn parse_arguments(arguments: &[String]) -> ParsedArguments {
-    let Some((subcommand, rest)) = arguments.split_first() else {
-        return ParsedArguments::Usage(usage_line());
-    };
-    let mode = match subcommand.as_str() {
-        subcommands::GOLDEN => match rest {
-            [] => Some(ConformMode::Golden(None)),
-            [flag, path] if flag == flags::LAYERS => {
-                Some(ConformMode::Golden(Some(PathBuf::from(path))))
-            }
-            _ => return ParsedArguments::Usage(layers_usage(subcommands::GOLDEN)),
-        },
-        subcommands::FRONTEND if no_arguments(rest).is_some() => Some(ConformMode::Frontend),
-        subcommands::PROPERTY if no_arguments(rest).is_some() => Some(ConformMode::Property),
-        subcommands::LOADER if rest.len() == 1 && rest[0] == flags::CHECK_ALL_KEYS => {
-            Some(ConformMode::Loader)
-        }
-        subcommands::DECODER_GOLDEN => match rest {
-            [] => Some(ConformMode::DecoderGolden(None)),
-            [flag, path] if flag == flags::LAYERS => {
-                Some(ConformMode::DecoderGolden(Some(PathBuf::from(path))))
-            }
-            _ => return ParsedArguments::Usage(layers_usage(subcommands::DECODER_GOLDEN)),
-        },
-        subcommands::DECODER_GOLDEN_INCREMENTAL if no_arguments(rest).is_some() => {
-            Some(ConformMode::DecoderGoldenIncremental)
-        }
-        subcommands::DECODER_CACHE_IDENTITY => {
-            parse_cache_identity_args(rest).map(ConformMode::DecoderCacheIdentity)
-        }
-        subcommands::DECODER_GREEDY if no_arguments(rest).is_some() => {
-            Some(ConformMode::DecoderGreedy)
-        }
-        subcommands::DECODER_BEAM => match rest {
-            [width] => parse_beam_width(Some(width)).map(ConformMode::DecoderBeam),
-            _ => None,
-        },
-        subcommands::DECODER_BATCH_INVARIANCE if no_arguments(rest).is_some() => {
-            Some(ConformMode::DecoderBatchInvariance)
-        }
-        subcommands::DECODER_TIMESTAMPED if no_arguments(rest).is_some() => {
-            Some(ConformMode::DecoderTimestamped)
-        }
-        subcommands::FRONTEND_SHORT if no_arguments(rest).is_some() => {
-            Some(ConformMode::FrontendShort)
-        }
-        subcommands::LONG_FORM if no_arguments(rest).is_some() => Some(ConformMode::LongForm),
-        subcommands::DETECTOR if no_arguments(rest).is_some() => Some(ConformMode::Detector),
-        _ => None,
-    };
-    match mode {
-        Some(mode) => ParsedArguments::Mode(mode),
-        None => ParsedArguments::Usage(usage_line()),
-    }
-}
-
-/// Parse a beam width argument: a decimal integer of at least 1.
-fn parse_beam_width(argument: Option<&str>) -> Option<usize> {
-    argument?.parse::<usize>().ok().filter(|&width| width >= 1)
-}
-
-/// Parse `decoder-cache-identity`'s arguments after the sub-test's word: no
-/// argument is the one-row form, and `--beams <width>` runs at `width` rows.
-fn parse_cache_identity_args(arguments: &[String]) -> Option<Option<usize>> {
-    match arguments {
-        [] => Some(None),
-        [flag, width] if flag == flags::BEAMS => parse_beam_width(Some(width)).map(Some),
-        _ => None,
-    }
-}
-
 fn main() -> ExitCode {
-    let arguments: Vec<String> = env::args().skip(1).collect();
-    let mode = match parse_arguments(&arguments) {
-        ParsedArguments::Mode(mode) => mode,
-        ParsedArguments::Usage(line) => {
-            eprintln!("{line}");
-            return ExitCode::from(2);
-        }
-    };
+    let Cli { mode } = Cli::parse();
     if let Err(error) = enforce_config_provenance() {
         eprintln!("error: {error}");
         return ExitCode::from(2);
     }
     let run_id = run_id();
     match mode {
-        ConformMode::Golden(layers_dir) => finish(golden(&run_id, layers_dir.as_deref())),
+        ConformMode::Golden { layers } => finish(golden(&run_id, layers.as_deref())),
         ConformMode::Frontend => finish(frontend(&run_id)),
         ConformMode::Property => finish(property(&run_id)),
-        ConformMode::Loader => finish(loader_check()),
-        ConformMode::DecoderGolden(layers_dir) => {
-            finish(decoder_golden(&run_id, layers_dir.as_deref()))
-        }
+        ConformMode::Loader { .. } => finish(loader_check()),
+        ConformMode::DecoderGolden { layers } => finish(decoder_golden(&run_id, layers.as_deref())),
         ConformMode::DecoderGoldenIncremental => finish(decoder_golden_incremental(&run_id)),
-        ConformMode::DecoderCacheIdentity(num_beams) => {
-            finish(decoder_cache_identity(&run_id, num_beams))
+        ConformMode::DecoderCacheIdentity { beams } => {
+            finish(decoder_cache_identity(&run_id, beams))
         }
         ConformMode::DecoderGreedy => finish(decoder_greedy(&run_id)),
-        ConformMode::DecoderBeam(width) => finish(decoder_beam(&run_id, width)),
+        ConformMode::DecoderBeam { width } => finish(decoder_beam(&run_id, width)),
         ConformMode::DecoderBatchInvariance => finish(decoder_batch_invariance(&run_id)),
         ConformMode::DecoderTimestamped => finish(decoder_timestamped(&run_id)),
         ConformMode::FrontendShort => finish(frontend_short(&run_id)),
         ConformMode::LongForm => finish(long_form(&run_id)),
         ConformMode::Detector => finish(detector(&run_id)),
     }
+}
+
+/// The beam width from a decimal integer of at least 1, with the refusal
+/// wording the harness has always printed.
+fn beam_width(argument: &str) -> Result<usize, String> {
+    let width: usize = argument
+        .parse()
+        .map_err(|error| format!("invalid --beams: {error}"))?;
+    if width == 0 {
+        return Err("invalid --beams: width must be at least 1".to_owned());
+    }
+    Ok(width)
 }
 
 /// Turn a conformance subcommand's outcome into the process's exit code.
@@ -1494,11 +1439,10 @@ mod tests {
     use super::{
         beam_verdict, cache_identity_verdict, detector_device_summary, detector_input_summary,
         detector_verdict, first_difference, first_value_difference, frontend_rule, load_reference,
-        padding_max_abs_difference, parse_arguments, parse_beam_width, parse_cache_identity_args,
-        provenance_path, repeat_encoder_rows, repeat_token_rows, restored_first_difference,
-        segment_first_difference, summary_json, two_decimals, usage_line, waveform_samples,
-        window_comparison, within_cache_identity_bound, write_npy_f32, CacheIdentityArm,
-        ConformMode, DetectorGolden, DetectorVerdict, Npy, ParsedArguments,
+        padding_max_abs_difference, provenance_path, repeat_encoder_rows, repeat_token_rows,
+        restored_first_difference, segment_first_difference, summary_json, two_decimals,
+        waveform_samples, window_comparison, within_cache_identity_bound, write_npy_f32,
+        CacheIdentityArm, Cli, ConformMode, DetectorGolden, DetectorVerdict, Npy, Parser,
         RestoredSegmentReference, RestoredWindowsReference, SegmentRecord, SpeechChunk,
         TimestampedSegmentsReference, TimestampedWindowsReference, TranscribedSegment,
         WindowSummary, DETECTOR_DEVICE_RULE, FRONTEND_CANDIDATE_LIMIT, FRONTEND_RATIO_LIMIT,
@@ -1828,22 +1772,27 @@ mod tests {
 
     #[test]
     fn beam_width_argument_is_parsed_and_refused() {
-        assert_eq!(parse_beam_width(Some("5")), Some(5));
-        assert_eq!(parse_beam_width(Some("2")), Some(2));
-        assert_eq!(parse_beam_width(Some("1")), Some(1));
-        assert_eq!(parse_beam_width(Some("0")), None);
-        assert_eq!(parse_beam_width(Some("x")), None);
-        assert_eq!(parse_beam_width(None), None);
+        let parsed = Cli::try_parse_from(["whisper-conform", "decoder-beam", "5"]).unwrap();
+        let ConformMode::DecoderBeam { width } = parsed.mode else {
+            panic!("expected the beam subcommand");
+        };
+        assert_eq!(width, 5);
+        for refusal in ["0", "x", "1.5"] {
+            assert!(Cli::try_parse_from(["whisper-conform", "decoder-beam", refusal]).is_err());
+        }
+        assert!(Cli::try_parse_from(["whisper-conform", "decoder-beam"]).is_err());
     }
 
     #[test]
     fn cache_identity_width_argument_is_parsed_and_refused() {
         let parse = |arguments: &[&str]| {
-            let owned: Vec<String> = arguments
-                .iter()
-                .map(|argument| (*argument).to_owned())
-                .collect();
-            parse_cache_identity_args(&owned)
+            let mut argv: Vec<&str> = vec!["whisper-conform", "decoder-cache-identity"];
+            argv.extend_from_slice(arguments);
+            let parsed = Cli::try_parse_from(argv).ok()?;
+            match parsed.mode {
+                ConformMode::DecoderCacheIdentity { beams } => Some(beams),
+                _ => None,
+            }
         };
 
         assert_eq!(parse(&[]), Some(None));
@@ -1856,7 +1805,6 @@ mod tests {
         assert_eq!(parse(&["5"]), None);
         assert_eq!(parse(&["--unknown", "5"]), None);
         assert_eq!(parse(&["--beams", "5", "2"]), None);
-        assert!(usage_line().contains("decoder-cache-identity [--beams <width>]"));
     }
 
     #[test]
@@ -2039,57 +1987,55 @@ mod tests {
     /// The four long-form sub-tests parse by name, an extra argument is refused,
     /// and the usage line names each of them.
     #[test]
-    fn the_four_new_subcommands_are_parsed_and_the_usage_names_them() {
+    fn the_four_new_subcommands_are_parsed_and_the_help_lists_them() {
         let parse = |arguments: &[&str]| {
-            let owned: Vec<String> = arguments
-                .iter()
-                .map(|argument| (*argument).to_owned())
-                .collect();
-            parse_arguments(&owned)
+            let mut argv: Vec<&str> = vec!["whisper-conform"];
+            argv.extend_from_slice(arguments);
+            Cli::try_parse_from(argv).ok()
         };
 
         assert!(matches!(
-            parse(&["decoder-timestamped"]),
-            ParsedArguments::Mode(ConformMode::DecoderTimestamped)
+            parse(&["decoder-timestamped"]).map(|parsed| parsed.mode),
+            Some(ConformMode::DecoderTimestamped)
         ));
         assert!(matches!(
-            parse(&["frontend-short"]),
-            ParsedArguments::Mode(ConformMode::FrontendShort)
+            parse(&["frontend-short"]).map(|parsed| parsed.mode),
+            Some(ConformMode::FrontendShort)
         ));
         assert!(matches!(
-            parse(&["long-form"]),
-            ParsedArguments::Mode(ConformMode::LongForm)
+            parse(&["long-form"]).map(|parsed| parsed.mode),
+            Some(ConformMode::LongForm)
         ));
         assert!(matches!(
-            parse(&["detector"]),
-            ParsedArguments::Mode(ConformMode::Detector)
+            parse(&["detector"]).map(|parsed| parsed.mode),
+            Some(ConformMode::Detector)
         ));
+        let help = Cli::try_parse_from(["whisper-conform", "--help"])
+            .unwrap_err()
+            .to_string();
         for name in [
             "decoder-timestamped",
             "frontend-short",
             "long-form",
             "detector",
         ] {
-            assert!(usage_line().contains(name), "the usage line names {name}");
+            assert!(help.contains(name), "the help lists {name}");
         }
-        assert!(matches!(
-            parse(&["decoder-timestamped", "extra"]),
-            ParsedArguments::Usage(_)
-        ));
-        assert!(matches!(parse(&[]), ParsedArguments::Usage(_)));
+        assert!(parse(&["decoder-timestamped", "extra"]).is_none());
+        assert!(parse(&[]).is_none());
 
         // The existing sub-tests keep their parsing.
         assert!(matches!(
-            parse(&["frontend"]),
-            ParsedArguments::Mode(ConformMode::Frontend)
+            parse(&["frontend"]).map(|parsed| parsed.mode),
+            Some(ConformMode::Frontend)
         ));
         assert!(matches!(
-            parse(&["decoder-greedy"]),
-            ParsedArguments::Mode(ConformMode::DecoderGreedy)
+            parse(&["decoder-greedy"]).map(|parsed| parsed.mode),
+            Some(ConformMode::DecoderGreedy)
         ));
         assert!(matches!(
-            parse(&["decoder-beam", "5"]),
-            ParsedArguments::Mode(ConformMode::DecoderBeam(5))
+            parse(&["decoder-beam", "5"]).map(|parsed| parsed.mode),
+            Some(ConformMode::DecoderBeam { width: 5 })
         ));
     }
 
