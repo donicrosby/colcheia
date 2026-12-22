@@ -11,4 +11,4 @@ rule MUST run on the host, and the loop MUST NOT synchronize per beam.
 #### Scenario: One readback per beam step
 - **WHEN** a beam step runs
 - **THEN** exactly one readback of the compact candidate lists follows the forward and the cache advance, the vocabulary-wide log-softmax, suppression and per-beam top-k having run on the device
-- Proved by: code reading of `crates/colcheia-executor/src/decode.rs` (`beam_decode_with` and `beam_candidates`, driven from the whisper crate's `beam_decode` entry point) and the beam step's launch accounting in the conformance record (record: crates/colcheia-whisper-harness/results/conformance.md, "Beam conformance")
+- Proved by: code reading of `crates/colcheia-executor/src/decode.rs` (`beam_decode_with` and `beam_candidates`, driven from the whisper crate's `beam_decode` entry point) and the beam step's launch accounting in the conformance record (record: crates/colcheia-whisper-harness/results/conformance.md, "Beam")

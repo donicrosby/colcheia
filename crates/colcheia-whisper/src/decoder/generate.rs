@@ -668,6 +668,9 @@ mod tests {
         assert_eq!(generation.max_length, 448);
     }
 
+    /// The tiny one-block decoder on the host `flex` backend shared by the
+    /// end-to-end beam tests: committed configuration tables, reduced model
+    /// dimensions, an eight-token vocabulary and a six-position cap.
     fn tiny_flex_fixture() -> (WhisperDecoder, WhisperCheckpointConfig, Tensor<3>, Vec<u32>) {
         let device = Device::flex();
         let mut model = crate::config::WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
