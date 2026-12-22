@@ -1251,7 +1251,6 @@ dependencies = [
  "colcheia-executor",
  "colcheia-layers",
  "colcheia-test-backends",
- "colcheia-whisper",
  "serde",
  "serde_json",
  "tokio",

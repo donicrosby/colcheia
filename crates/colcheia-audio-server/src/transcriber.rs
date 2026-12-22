@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
+use colcheia::{transcribe_long_form, LongFormPieces};
 use colcheia_executor::{ArchitectureId, EngineStartup};
 use colcheia_executor::{LongFormOptions, TranscribedSegment};
-use colcheia_whisper::{transcribe_long_form, LongFormPieces};
 
 use crate::error::ApiError;
 use crate::intake::DecodedAudio;
