@@ -126,7 +126,7 @@ pub fn start_engine(
     let spec = ARCHITECTURES
         .first()
         .expect("the compile-time architecture list registers at least one architecture");
-    let mut startup = EngineStartup::new();
+    let mut startup = EngineStartup::new()?;
     spec.start(&mut startup, arguments, source)?;
     Ok((startup, ArchitectureId::new(spec.name)))
 }
