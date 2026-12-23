@@ -5,7 +5,7 @@
 
 use std::fmt::Write as FmtWrite;
 
-use colcheia_whisper::TranscribedSegment;
+use colcheia_executor::TranscribedSegment;
 use serde::Serialize;
 
 /// Return the transcript formed by concatenating the engine's segment text.

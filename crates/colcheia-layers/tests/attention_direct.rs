@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use burn::tensor::ops::AttentionModuleOptions;
 use burn::tensor::{Device, Tensor, TensorData};
-use colcheia_whisper::attention_direct::{attention, attention_with_attempt, decline_count};
+use colcheia_layers::attention_direct::{attention, attention_with_attempt, decline_count};
 
 /// Serializes the decline tests: the count is process-wide, so a parallel
 /// test's increment would race another test's before/after difference.
