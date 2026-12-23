@@ -60,12 +60,13 @@ panic.
 #### Scenario: The counts are the filled window
 - **WHEN** a one-position incremental step runs at cache length `len`
 - **THEN** the counts tensor holds `len + 1`, read from the narrowed key and value tensors' own sequence dimension, and the routine attends exactly the filled window
-- Proved by: code reading of `crates/colcheia-whisper/src/attention_direct.rs` and `src/decoder/cache.rs` (`write_self` narrows to `[0, len + 1)`); the poison protocol under the routine (`whisper-conform decoder-cache-identity`, planned re-run)
+- Proved by: code reading of `crates/colcheia-layers/src/attention_direct.rs` and
+  `crates/colcheia-layers/src/cache.rs` (`write_self` narrows to `[0, len + 1)`); the poison protocol under the routine (`whisper-conform decoder-cache-identity`, planned re-run)
 
 #### Scenario: A decline runs the fallback for that call
 - **WHEN** the attempt declines, forced by construction in the host test
 - **THEN** burn's attention produces the call's output, the process-wide count increments by one, and the forward returns without panicking
-- Proved by: the host tests in `crates/colcheia-whisper/tests/attention_direct.rs` (planned)
+- Proved by: the host tests in `crates/colcheia-layers/tests/attention_direct.rs` (planned)
 
 #### Scenario: The cache controls hold under the routine
 - **WHEN** `whisper-conform decoder-cache-identity` runs on the direct-launch build
@@ -90,6 +91,29 @@ SHALL NOT widen any tolerance, and a restatement SHALL ride a later change.
 - **THEN** the record carries its per-layer trace, the bound stands as written, and no tolerance is widened; a restatement rides a later change
 - Proved by: the record's deviations section (planned); nothing pins the failure branch until a run exercises it
 
+### Requirement: Each decoder LayerNorm runs as one engine kernel launch with a counted decline
+
+Each of the decoder's LayerNorm call sites SHALL run the engine's fused LayerNorm
+kernel as one launch, reading F16 input, gamma and beta, widening to F32 inside the
+kernel and writing F16, with no host-to-device copy on a steady-state generated step.
+A declined backend, shape or launch SHALL run burn's composed LayerNorm for that call
+and count the decline; a decline SHALL NOT panic.
+
+#### Scenario: One launch and zero steady-state copies
+- **WHEN** a generated step runs on the fused-kernel build
+- **THEN** each of the thirteen LayerNorms is one kernel launch and the step's LayerNorm host-to-device copies are zero, the launches counted through the runtime's execution observer and the uploads through a trace
+- Proved by: the trace's per-item sequence and the execution observer (planned)
+
+#### Scenario: A decline runs the composed LayerNorm
+- **WHEN** the attempt declines, forced by construction in the host test
+- **THEN** burn's composed LayerNorm produces the call's output, the process-wide count increments by one, and the call returns without panicking
+- Proved by: the host tests in `crates/colcheia-layers/tests/layernorm_direct.rs` (planned)
+
+#### Scenario: One code path for every shape
+- **WHEN** the prefix-prefill, batched and one-row incremental forwards run
+- **THEN** one kernel source serves each, the extent (the module's gamma dimension) and the epsilon (the engine's constant, every served module built through the engine's constructor with it — the module's own epsilon is not readable at the pinned revision) comptime and the row count read from the input metadata, with no shape, vendor or runtime literal
+- Proved by: code reading of `crates/colcheia-layers/src/layernorm_direct.rs`, the host tests, and `git grep -n 'LayerNormConfig' -- crates/colcheia-whisper/src/decoder.rs crates/colcheia-whisper/src/decoder/` printing nothing (planned)
+
 ### Requirement: The fused LayerNorm keeps the landed decoder numerics and widens no tolerance
 
 Under the fused LayerNorm the transcript identity (444 generated tokens, the record's
@@ -113,3 +137,26 @@ a later change.
 - **WHEN** a landed bound fails under the kernel
 - **THEN** the record carries its per-layer trace, the bound stands as written, and no tolerance is widened; a restatement rides a later change
 - Proved by: the record's deviations section (planned); nothing pins the failure branch until a run exercises it
+
+### Requirement: The attention counts tensors are hoisted out of the per-step loop
+
+The direct attention's counts tensor SHALL be built once and reused: the
+cross-attention counts once per decode, the self-attention counts once per cache length
+and shared across the block loop. The reused tensor SHALL carry byte-identical lengths
+to the per-call upload it replaces, and the routine SHALL read the same filled window;
+a memo miss SHALL rebuild byte-identically.
+
+#### Scenario: Cross counts built once per decode
+- **WHEN** a decode runs many generated steps
+- **THEN** the cross-attention counts tensor is uploaded once and reused, the routine given the same encoder extent at every step
+- Proved by: the trace's upload count and code reading of `crates/colcheia-layers/src/attention_direct.rs` (planned)
+
+#### Scenario: Self counts once per cache length
+- **WHEN** a generated step runs its four self-attention calls
+- **THEN** one counts upload serves all four at the value `len + 1`, the filled window
+- Proved by: the trace's upload count and code reading (planned)
+
+#### Scenario: Byte-identical to the per-call upload
+- **WHEN** the reused counts are compared with `PlainTensor::of_u32s`'s output for the same batch and extent
+- **THEN** the bytes are identical
+- Proved by: the ignored device test `hoisted_counts_are_byte_identical`, run by the numerics guard (planned); the memo's logic is proven host-side by the injected-builder tests

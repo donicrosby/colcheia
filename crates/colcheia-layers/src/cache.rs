@@ -1,4 +1,4 @@
-//! Incremental key/value state for the Whisper decoder.
+//! Incremental key/value state for autoregressive decoding.
 //!
 //! On the HIP backend at Burn `b4c723732f2819c5952df1a54b9f587b6a3e477a`,
 //! `slice_assign` writes into and returns the destination tensor
@@ -9,8 +9,6 @@
 //! conformance test compares cached and uncached logits.
 
 use burn::tensor::{DType, Device, Int, Tensor, TensorData};
-
-use crate::config::WhisperModelConfig;
 
 /// Pre-allocated self- and cross-attention state for incremental decoding.
 ///
@@ -30,22 +28,29 @@ pub struct KVCache {
 }
 
 impl KVCache {
-    /// Allocate zero-filled self-attention buffers for `config.max_target_positions`
+    /// Allocate zero-filled self-attention buffers for `capacity`
     /// decoder positions, in the device's configured float dtype (F16 once the
     /// decoder is built or loaded).
-    pub fn new(batch: usize, device: &Device, config: &WhisperModelConfig) -> Self {
+    pub fn new(
+        batch: usize,
+        layers: usize,
+        heads: usize,
+        capacity: usize,
+        head_dim: usize,
+        device: &Device,
+    ) -> Self {
         Self::allocate(
             batch,
-            config.decoder_layers as usize,
-            config.decoder_attention_heads as usize,
-            config.max_target_positions as usize,
-            config.decoder_head_dim(),
+            layers,
+            heads,
+            capacity,
+            head_dim,
             device,
             device.settings().float_dtype.into(),
         )
     }
 
-    pub(super) fn allocate(
+    pub fn allocate(
         batch: usize,
         layers: usize,
         heads: usize,
@@ -133,7 +138,7 @@ impl KVCache {
         self.fill_unfilled_self_slots(0.0)
     }
 
-    pub(super) fn write_self(
+    pub fn write_self(
         &mut self,
         layer: usize,
         key: Tensor<4>,
@@ -180,7 +185,7 @@ impl KVCache {
     /// cache's batch when they were stored from a single shared encoder output.
     ///
     /// The broadcast is a stride-0 metadata view (`Tensor::expand`), not a copy.
-    pub(super) fn cross(&self, layer: usize) -> Result<Option<(Tensor<4>, Tensor<4>)>, CacheError> {
+    pub fn cross(&self, layer: usize) -> Result<Option<(Tensor<4>, Tensor<4>)>, CacheError> {
         let Some(key) = self.cross_keys.get(layer) else {
             return Err(CacheError::InvalidLayer { layer });
         };
@@ -200,7 +205,7 @@ impl KVCache {
         }))
     }
 
-    pub(super) fn store_cross(
+    pub fn store_cross(
         &mut self,
         layer: usize,
         key: Tensor<4>,
