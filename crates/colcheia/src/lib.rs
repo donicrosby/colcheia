@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use burn::tensor::Device;
 use colcheia_executor::EngineStartup;
 
-pub use architecture::{WhisperArchitecture, WhisperEngine, WhisperLoadError};
+pub use architecture::whisper::{WhisperArchitecture, WhisperEngine, WhisperLoadError};
 pub use colcheia_executor::{ArchitectureId, CheckpointSource, ExecutorError};
 pub use colcheia_whisper::{transcribe_long_form, LongFormPieces};
 pub use error::FacadeError;

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use burn::tensor::Device;
-use colcheia::architecture::{WhisperArchitecture, WhisperLoadError};
+use colcheia::architecture::whisper::{WhisperArchitecture, WhisperLoadError};
 use colcheia_executor::{
     Architecture, ArchitectureId, ArchitectureRegistry, CheckpointSource, EngineStartup,
     ExecutorError, Revision, WarmupShape,

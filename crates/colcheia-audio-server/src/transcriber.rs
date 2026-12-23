@@ -8,7 +8,7 @@ use crate::error::ApiError;
 use crate::intake::DecodedAudio;
 use crate::validate::TranscriptionOptions;
 use crate::Transcriber;
-use colcheia::architecture::{WhisperArchitecture, WhisperEngine};
+use colcheia::architecture::whisper::{WhisperArchitecture, WhisperEngine};
 
 /// Long-form transcription over an engine the executor started.
 pub struct LongFormTranscriber {

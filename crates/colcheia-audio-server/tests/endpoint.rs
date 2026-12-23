@@ -407,9 +407,9 @@ async fn end_to_end_librispeech_fixture_json() {
     let device = backend.device();
     let mut startup =
         colcheia_executor::EngineStartup::new().expect("the environment resolves a model home");
-    let id = colcheia::architecture::WhisperArchitecture::architecture_id();
+    let id = colcheia::architecture::whisper::WhisperArchitecture::architecture_id();
     startup
-        .register(colcheia::architecture::WhisperArchitecture::new(
+        .register(colcheia::architecture::whisper::WhisperArchitecture::new(
             device.clone(),
             config.detector_weights.clone(),
         ))
@@ -418,7 +418,7 @@ async fn end_to_end_librispeech_fixture_json() {
         path: config.checkpoint.clone(),
     };
     startup
-        .start::<colcheia::architecture::WhisperArchitecture>(&id, &source)
+        .start::<colcheia::architecture::whisper::WhisperArchitecture>(&id, &source)
         .expect("load the committed checkpoint and detector weights");
     let real = LongFormTranscriber::new(startup, id);
 
