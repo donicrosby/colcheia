@@ -4,3 +4,5 @@ members = ["crates/colcheia-audio-frontend", "crates/colcheia-audio-server", "cr
 
 [workspace.dependencies]
 clap = { version = "=4.6.10", features = ["derive", "env"] }
+hf-hub = { version = "=1.0.0", default-features = false, features = ["blocking", "rustls-tls"] }
+tiny_http = { version = "=0.12.0", default-features = false }
