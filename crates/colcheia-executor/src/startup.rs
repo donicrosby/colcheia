@@ -1,25 +1,41 @@
-//! The executor's engine startup: registers a served architecture, loads its
-//! engine from the checkpoint source and resolves the engine typed.
+//! The executor's engine startup: registers a served architecture, resolves
+//! the checkpoint source through the loader registry, loads its engine from
+//! the resolved directory and resolves the engine typed.
 
-use crate::{Architecture, ArchitectureId, ArchitectureRegistry, CheckpointSource, ExecutorError};
+use crate::checkpoints::{CheckpointLoader, LoaderRegistry};
+use crate::{Architecture, ArchitectureId, CheckpointSource, ExecutorError};
 
 /// Registers a served architecture and loads its engine from a checkpoint
 /// source in the one order startup takes.
 ///
-/// A load runs the architecture's own configure-before-load order, so a caller
-/// that starts through this type can never create a tensor before the device
+/// A start resolves the source before it loads: a remote source is settled
+/// through the selected checkpoint loader into the directory the resolution
+/// hands the architecture's own loader; a local path is read directly, with
+/// no remote contact — the load itself is the presence proof. The load then
+/// runs the architecture's own configure-before-load order, so a caller that
+/// starts through this type can never create a tensor before the device
 /// settings are settled. The start also allocates the architecture's one
 /// cache slot through the trait, and every slot borrow resets it for the
 /// request that follows.
-#[derive(Default)]
 pub struct EngineStartup {
-    registry: ArchitectureRegistry,
+    registry: crate::ArchitectureRegistry,
+    loaders: LoaderRegistry,
+}
+
+impl Default for EngineStartup {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl EngineStartup {
-    /// Create an engine startup with no architecture registered.
+    /// Create an engine startup with no architecture registered and the
+    /// hub-backed checkpoint loader registered first, serving by default.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            registry: crate::ArchitectureRegistry::new(),
+            loaders: LoaderRegistry::new(),
+        }
     }
 
     /// Register `architecture` under its identifier.
@@ -32,24 +48,88 @@ impl EngineStartup {
         self.registry.register(architecture)
     }
 
+    /// Register a checkpoint loader under its open name, after the hub
+    /// default.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecutorError::DuplicateLoader`] when the name is already
+    /// carried by a registered loader.
+    pub fn register_loader(
+        &mut self,
+        loader: impl CheckpointLoader + 'static,
+    ) -> Result<(), ExecutorError> {
+        self.loaders.register(loader)
+    }
+
+    /// The checkpoint loader registry: the hub-backed loader is first and
+    /// serves by default.
+    pub fn loaders(&self) -> &LoaderRegistry {
+        &self.loaders
+    }
+
     /// Load the architecture registered under `id` from `source`, allocate
     /// its one cache slot through the architecture trait and resolve its
-    /// engine typed by the architecture that loaded it.
+    /// engine typed by the architecture that loaded it. The source is
+    /// resolved through the default checkpoint loader before the load.
     ///
     /// # Errors
     ///
     /// Returns [`ExecutorError::UnknownArchitecture`] when `id` is not
-    /// registered, [`ExecutorError::ArchitectureLoad`] when the architecture
-    /// refuses the source — with the architecture's typed refusal as its
+    /// registered, [`ExecutorError::UnknownLoader`] when the default loader
+    /// is absent, [`ExecutorError::CheckpointResolve`] when the resolution
+    /// refuses the source — before any load runs —
+    /// [`ExecutorError::ArchitectureLoad`] when the architecture refuses the
+    /// resolved source — with the architecture's typed refusal as its
     /// source — [`ExecutorError::CacheAllocation`] when the slot allocation
-    /// is refused, and the registry's typed refusal when `A` did not load the
-    /// engine.
+    /// is refused, and the registry's typed refusal when `A` did not load
+    /// the engine.
     pub fn start<A: Architecture>(
         &mut self,
         id: &ArchitectureId,
         source: &CheckpointSource,
     ) -> Result<&mut A::Engine, ExecutorError> {
-        self.registry.load(id, source)?;
+        self.start_selected::<A>(None, id, source)
+    }
+
+    /// As [`EngineStartup::start`], resolving through the loader registered
+    /// under `loader`. An unregistered name is refused before any fetch or
+    /// load, naming the name.
+    ///
+    /// # Errors
+    ///
+    /// As [`EngineStartup::start`], with [`ExecutorError::UnknownLoader`]
+    /// naming the loader when no registered loader carries it.
+    pub fn start_with_loader<A: Architecture>(
+        &mut self,
+        loader: &str,
+        id: &ArchitectureId,
+        source: &CheckpointSource,
+    ) -> Result<&mut A::Engine, ExecutorError> {
+        self.start_selected::<A>(Some(loader), id, source)
+    }
+
+    fn start_selected<A: Architecture>(
+        &mut self,
+        loader: Option<&str>,
+        id: &ArchitectureId,
+        source: &CheckpointSource,
+    ) -> Result<&mut A::Engine, ExecutorError> {
+        // The loader selection is a configuration fact: an unregistered name
+        // is refused before any fetch or load.
+        let selected = self.loaders.select(loader)?;
+        let resolved = match source {
+            CheckpointSource::Local { .. } => source.clone(),
+            CheckpointSource::Remote { .. } => {
+                let directory = selected
+                    .settle(source, &[])
+                    .map_err(|source| ExecutorError::CheckpointResolve { source })?;
+                CheckpointSource::Local {
+                    path: directory.into(),
+                }
+            }
+        };
+        self.registry.load(id, &resolved)?;
         self.registry.allocate_cache::<A>(id)?;
         self.registry.engine::<A>(id)
     }
@@ -209,5 +289,142 @@ mod tests {
         assert!(matches!(error, ExecutorError::ArchitectureLoad { .. }));
         let source = std::error::Error::source(&error).expect("the typed refusal is the source");
         assert!(source.downcast_ref::<FakeError>().is_some());
+    }
+
+    /// A loader behind the trait the resolution tests use: a fake loader,
+    /// never a fake hub.
+    struct FakeLoader {
+        name: &'static str,
+        directory: PathBuf,
+    }
+
+    impl crate::CheckpointLoader for FakeLoader {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn settle(
+            &self,
+            _source: &CheckpointSource,
+            _files: &[&str],
+        ) -> Result<PathBuf, crate::CheckpointResolveError> {
+            Ok(self.directory.clone())
+        }
+    }
+
+    struct RecordingArchitecture {
+        id: ArchitectureId,
+        seen: std::sync::Arc<std::sync::Mutex<Option<CheckpointSource>>>,
+    }
+
+    impl Architecture for RecordingArchitecture {
+        type Engine = FakeEngine;
+        type Cache = ();
+        type Error = FakeError;
+
+        fn id(&self) -> ArchitectureId {
+            self.id.clone()
+        }
+
+        fn load(&self, source: &CheckpointSource) -> Result<Self::Engine, Self::Error> {
+            *self.seen.lock().expect("the recording is not poisoned") = Some(source.clone());
+            Ok(FakeEngine(73))
+        }
+
+        fn allocate_cache(&self, _engine: &Self::Engine) -> Result<Self::Cache, Self::Error> {
+            Ok(())
+        }
+
+        fn reset_cache(&self, _cache: &mut Self::Cache) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn warmup_shapes(
+            &self,
+            _engine: &Self::Engine,
+        ) -> Result<Vec<crate::WarmupShape>, Self::Error> {
+            Ok(Vec::new())
+        }
+
+        fn warmup(
+            &self,
+            _engine: &mut Self::Engine,
+            _cache: &mut Self::Cache,
+            _shape: &crate::WarmupShape,
+        ) -> Result<std::time::Duration, Self::Error> {
+            Ok(std::time::Duration::ZERO)
+        }
+    }
+
+    #[test]
+    fn startup_resolves_a_remote_source_through_the_named_loader_before_loading() {
+        let id = ArchitectureId::new("fake");
+        let settled = PathBuf::from("settled-checkpoint");
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut startup = EngineStartup::new();
+        startup
+            .register_loader(FakeLoader {
+                name: "fixture",
+                directory: settled.clone(),
+            })
+            .expect("the loader registration succeeds");
+        startup
+            .register(RecordingArchitecture {
+                id: id.clone(),
+                seen: std::sync::Arc::clone(&seen),
+            })
+            .expect("registration succeeds");
+
+        let engine = startup
+            .start_with_loader::<RecordingArchitecture>(
+                "fixture",
+                &id,
+                &CheckpointSource::Remote {
+                    reference: "org/model".to_string(),
+                    revision: crate::Revision::Latest,
+                },
+            )
+            .expect("the resolved source loads");
+        assert_eq!(engine.0, 73);
+
+        let source = seen
+            .lock()
+            .expect("the recording is not poisoned")
+            .clone()
+            .expect("the architecture loaded from the resolved directory");
+        assert_eq!(
+            source,
+            CheckpointSource::Local { path: settled },
+            "the resolution settles the remote source before the load"
+        );
+    }
+
+    #[test]
+    fn an_unregistered_loader_name_is_refused_before_any_load() {
+        let id = ArchitectureId::new("fake");
+        let mut startup = EngineStartup::new();
+        startup
+            .register(FakeArchitecture::new(id.clone(), false))
+            .expect("registration succeeds");
+
+        let error = startup
+            .start_with_loader::<FakeArchitecture>(
+                "s3",
+                &id,
+                &CheckpointSource::Remote {
+                    reference: "org/model".to_string(),
+                    revision: crate::Revision::Latest,
+                },
+            )
+            .expect_err("the unregistered name is refused");
+
+        assert!(
+            matches!(error, ExecutorError::UnknownLoader { name } if name == "s3"),
+            "the refusal names the name"
+        );
+        assert!(matches!(
+            startup.engine::<FakeArchitecture>(&id),
+            Err(ExecutorError::ArchitectureNotLoaded { id: not_loaded }) if not_loaded == id
+        ));
     }
 }

@@ -50,6 +50,79 @@ pub enum ExecutorError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+    /// The name is already carried by a registered checkpoint loader.
+    #[error("checkpoint loader `{name}` is already registered")]
+    DuplicateLoader { name: String },
+    /// No checkpoint loader is registered under this name.
+    #[error("unknown checkpoint loader `{name}`")]
+    UnknownLoader { name: String },
+    /// The checkpoint loader refused to resolve the source before any load.
+    #[error("checkpoint resolution refused")]
+    CheckpointResolve {
+        #[source]
+        source: CheckpointResolveError,
+    },
+}
+
+/// What refused a checkpoint resolution, named for the failure it carries.
+#[derive(Debug, Error)]
+pub enum CheckpointResolveError {
+    /// The local checkpoint path does not exist or is not a directory.
+    #[error("local checkpoint path `{path}` does not exist or is not a directory")]
+    LocalUnavailable { path: std::path::PathBuf },
+    /// A file the architecture names is absent from the local checkpoint.
+    #[error("local checkpoint path `{path}` lacks `{file}`")]
+    LocalFileMissing {
+        path: std::path::PathBuf,
+        file: String,
+    },
+    /// The remote reference is not a plain `owner/name` pair.
+    #[error("checkpoint reference `{reference}` is not an `owner/name` pair")]
+    InvalidReference { reference: String },
+    /// The remote reference carries path characters; refused, not sanitized.
+    #[error("checkpoint reference `{reference}` carries path characters")]
+    UnsafeReference { reference: String },
+    /// The pinned revision carries path characters; refused, not sanitized.
+    #[error("checkpoint revision `{revision}` carries path characters")]
+    UnsafeRevision { revision: String },
+    /// A declared checkpoint file name carries path characters.
+    #[error("checkpoint file `{file}` carries path characters")]
+    UnsafeFileName { file: String },
+    /// The revision could not be resolved to a commit the hub names.
+    #[error(
+        "revision `{revision}` of `{reference}` could not be resolved under the model home `{}`",
+        home.display()
+    )]
+    UnresolvedRevision {
+        reference: String,
+        revision: String,
+        home: std::path::PathBuf,
+    },
+    /// The fetch refused or failed; the client's error is the source.
+    #[error(
+        "fetching `{reference}` at revision `{revision}` into the model home `{}` failed",
+        home.display()
+    )]
+    FetchFailed {
+        reference: String,
+        revision: String,
+        home: std::path::PathBuf,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The hub client could not be constructed.
+    #[error("the checkpoint loader's hub client could not be constructed")]
+    ClientUnavailable {
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// An I/O operation on the model home refused.
+    #[error("an I/O operation on `{}` refused", path.display())]
+    HomeIo {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 /// What one probed runtime answered.
