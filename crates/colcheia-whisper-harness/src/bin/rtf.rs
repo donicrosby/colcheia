@@ -20,19 +20,19 @@ use colcheia_whisper_harness::{
 use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, ExecutionObserver};
 use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
-use colcheia_voice_activity::VoiceActivityDetector;
-use colcheia_whisper::attention_direct::{decline_count, ATTENTION_PATH};
-use colcheia_whisper::decoder::{DecodeWithSlot, TimestampedDecodeEvent};
-use colcheia_whisper::layernorm_direct::{
-    decline_count as layernorm_decline_count, LAYERNORM_PATH,
+use colcheia_executor::decode::{DecodeWithSlot, TimestampedDecodeEvent};
+use colcheia_executor::{
+    LongFormOptions, LongFormTimingEvent, TranscribedSegment, TranscribedWindow,
 };
+use colcheia_layers::attention_direct::{decline_count, ATTENTION_PATH};
+use colcheia_layers::layernorm_direct::{decline_count as layernorm_decline_count, LAYERNORM_PATH};
+use colcheia_voice_activity::VoiceActivityDetector;
 use colcheia_whisper::{
     beam_decode, decode_transcript, greedy_decode_observed, greedy_decode_with_length,
-    load_decoder, load_encoder, sha256_hex, transcribe_long_form_windows,
-    transcribe_long_form_windows_observed, EncoderBlockStage, EncoderStage, EncoderTimingEvent,
-    KVCache, LongFormOptions, LongFormPieces, LongFormTimingEvent, TranscribedSegment,
-    TranscribedWindow, WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperFrontend,
-    WhisperModelConfig, WhisperPreprocessorConfig,
+    load_decoder, load_encoder, long_form_setup, new_cache, sha256_hex,
+    transcribe_long_form_windows, transcribe_long_form_windows_observed, EncoderBlockStage,
+    EncoderStage, EncoderTimingEvent, LongFormPieces, LongFormSetup, WhisperCheckpointConfig,
+    WhisperDecoder, WhisperEncoder, WhisperFrontend, WhisperModelConfig, WhisperPreprocessorConfig,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
@@ -1561,7 +1561,7 @@ fn slot_decode(config: SlotDecodeConfig) -> Result<(), String> {
 
     // One warm-up pass over both arms so the timed decodes run on compiled
     // kernels.
-    let mut warm = KVCache::new(1, &runner.device, &record.model);
+    let mut warm = new_cache(1, &runner.device, &record.model);
     runner
         .decoder
         .decode_timestamped_with_slot(hidden.clone(), record, max_length, &mut warm, |_, _| {})
@@ -1575,14 +1575,14 @@ fn slot_decode(config: SlotDecodeConfig) -> Result<(), String> {
 
     let mut fresh_samples = Vec::with_capacity(REPETITIONS);
     let mut reset_samples = Vec::with_capacity(REPETITIONS);
-    let mut slot = KVCache::new(1, &runner.device, &record.model);
+    let mut slot = new_cache(1, &runner.device, &record.model);
     let mut token_ids = Vec::new();
     for _ in 0..REPETITIONS {
         let mut markers = Vec::new();
         sync(&runner.client)?;
         let started = Instant::now();
         markers.push((started, TimestampedDecodeEvent::CacheStart));
-        let mut fresh = KVCache::new(1, &runner.device, &record.model);
+        let mut fresh = new_cache(1, &runner.device, &record.model);
         sync(&runner.client)?;
         let ready = Instant::now();
         markers.push((ready, TimestampedDecodeEvent::CacheReady));
@@ -2289,15 +2289,24 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
     let options = LongFormOptions::default();
     let client = &runner.client;
     for _ in 0..WARMUPS {
-        let _ = transcribe_long_form_windows_observed(
+        let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
+        let LongFormSetup { parts, decode } = long_form_setup(
             &mut runner.detector,
             &runner.encoder,
             &runner.decoder,
             &runner.frontend,
             &runner.record,
+            &observer,
+        )
+        .map_err(|error| error.to_string())?;
+        let device = runner.frontend.mel_filters.device();
+        let _ = transcribe_long_form_windows_observed(
+            parts,
+            &decode,
+            &device,
             &runner.samples,
             options,
-            |_| {},
+            &observer,
         )
         .map_err(|error| error.to_string())?;
         sync(client)?;
@@ -2310,20 +2319,29 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
         sync(client)?;
         let mut events = Vec::new();
         let mut sync_error = None;
-        let transcribed = transcribe_long_form_windows_observed(
+        let observer = std::cell::RefCell::new(|event| {
+            if let Err(error) = sync(client) {
+                sync_error = Some(error);
+            }
+            events.push((Instant::now(), event));
+        });
+        let LongFormSetup { parts, decode } = long_form_setup(
             &mut runner.detector,
             &runner.encoder,
             &runner.decoder,
             &runner.frontend,
             &runner.record,
+            &observer,
+        )
+        .map_err(|error| error.to_string())?;
+        let device = runner.frontend.mel_filters.device();
+        let transcribed = transcribe_long_form_windows_observed(
+            parts,
+            &decode,
+            &device,
             &runner.samples,
             options,
-            |event| {
-                if let Err(error) = sync(client) {
-                    sync_error = Some(error);
-                }
-                events.push((Instant::now(), event));
-            },
+            &observer,
         )
         .map_err(|error| error.to_string())?;
         sync(client)?;

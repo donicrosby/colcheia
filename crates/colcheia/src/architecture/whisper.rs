@@ -1,18 +1,11 @@
-//! The Whisper architecture: the executor's [`Architecture`] over the model
-//! crate's loader, decoder cache and warm-up.
-//!
-//! The model crate stays the only place that reads the checkpoint's records,
-//! cross-checks the weight headers and loads the pieces; this module maps the
-//! executor's checkpoint source onto those calls and carries the model crate's
-//! own error whole.
-
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use burn::tensor::{DType, Device, Int, Tensor, TensorData};
 use colcheia_executor::{Architecture, ArchitectureId, CheckpointSource, WarmupShape};
+use colcheia_layers::cache::{CacheError, KVCache};
 use colcheia_whisper::{
-    CacheError, ConfigError, FrontendError, KVCache, LongFormLoadError, LongFormPieces,
+    new_cache, ConfigError, FrontendError, LongFormLoadError, LongFormPieces,
     WhisperCheckpointConfig, WhisperPreprocessorConfig,
 };
 
@@ -49,7 +42,7 @@ impl WhisperArchitecture {
 
     /// The identifier the registry keys the Whisper architecture on.
     pub fn architecture_id() -> ArchitectureId {
-        ArchitectureId::new("whisper")
+        ArchitectureId::new(colcheia_whisper::ARCHITECTURE_ID)
     }
 
     /// Allocate the decoder cache slot for `checkpoint` on this
@@ -62,7 +55,7 @@ impl WhisperArchitecture {
         &self,
         checkpoint: &WhisperCheckpointConfig,
     ) -> Result<KVCache, WhisperLoadError> {
-        Ok(KVCache::new(CACHE_BATCH, &self.device, &checkpoint.model))
+        Ok(new_cache(CACHE_BATCH, &self.device, &checkpoint.model))
     }
 
     /// The warm-up shapes the checkpoint's records declare.
@@ -89,52 +82,81 @@ impl WhisperArchitecture {
 ///
 /// Each configuration and loader failure rides as the error it was produced
 /// as; the messages name a file by its role, never by a path.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum WhisperLoadError {
     /// The checkpoint's configuration record is invalid.
-    #[error("the checkpoint configuration is invalid")]
     CheckpointConfig {
         /// The model crate's configuration error.
-        #[source]
         source: ConfigError,
     },
     /// The checkpoint's preprocessor record is invalid.
-    #[error("the preprocessor configuration is invalid")]
     PreprocessorConfig {
         /// The model crate's configuration error.
-        #[source]
         source: ConfigError,
     },
     /// The model pieces could not be loaded from the weights.
-    #[error("the model weights could not be loaded")]
     Pieces {
         /// The model crate's loader error.
-        #[source]
         source: LongFormLoadError,
     },
     /// A remote checkpoint source was given and no resolver fetches it.
-    #[error("a remote checkpoint source is not resolved by this build")]
     RemoteUnresolved,
     /// The front-end refused the warm-up window.
-    #[error("the front-end refused the warm-up window")]
     Frontend {
         /// The model crate's front-end error.
-        #[source]
         source: FrontendError,
     },
     /// The decoder cache refused the warm-up step.
-    #[error("the decoder cache refused the warm-up step")]
     Cache {
         /// The model crate's cache error.
-        #[source]
         source: CacheError,
     },
     /// The shape is not one the served checkpoint declares.
-    #[error("the warm-up shape `{}` is not served", .shape.as_str())]
     UnknownWarmupShape {
         /// The shape the caller asked to warm.
         shape: WarmupShape,
     },
+}
+
+impl std::fmt::Display for WhisperLoadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CheckpointConfig { .. } => {
+                formatter.write_str("the checkpoint configuration is invalid")
+            }
+            Self::PreprocessorConfig { .. } => {
+                formatter.write_str("the preprocessor configuration is invalid")
+            }
+            Self::Pieces { .. } => formatter.write_str("the model weights could not be loaded"),
+            Self::RemoteUnresolved => {
+                formatter.write_str("a remote checkpoint source is not resolved by this build")
+            }
+            Self::Frontend { .. } => {
+                formatter.write_str("the front-end refused the warm-up window")
+            }
+            Self::Cache { .. } => formatter.write_str("the decoder cache refused the warm-up step"),
+            Self::UnknownWarmupShape { shape } => {
+                write!(
+                    formatter,
+                    "the warm-up shape `{}` is not served",
+                    shape.as_str()
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for WhisperLoadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::CheckpointConfig { source } => Some(source),
+            Self::PreprocessorConfig { source } => Some(source),
+            Self::Pieces { source } => Some(source),
+            Self::Frontend { source } => Some(source),
+            Self::Cache { source } => Some(source),
+            Self::RemoteUnresolved | Self::UnknownWarmupShape { .. } => None,
+        }
+    }
 }
 
 impl Architecture for WhisperArchitecture {
@@ -254,7 +276,7 @@ impl Architecture for WhisperArchitecture {
                 let _ = logits.to_data();
                 // The step wrote the slot's first position: a fresh slot keeps
                 // warm-up state out of the first request.
-                *cache = KVCache::new(CACHE_BATCH, &self.device, model);
+                *cache = new_cache(CACHE_BATCH, &self.device, model);
             }
             _ => {
                 return Err(WhisperLoadError::UnknownWarmupShape {
@@ -270,6 +292,17 @@ impl Architecture for WhisperArchitecture {
 mod tests {
     use super::*;
     use colcheia_whisper::{WhisperGenerationConfig, WhisperModelConfig};
+
+    #[test]
+    fn architecture_id_pins_the_value_the_models_list_returns_and_the_registry_keys_on() {
+        // The literal, never the engine constant the adapter is built from: a
+        // comparison through the constant is a tautology and pins nothing a
+        // client sees.
+        assert_eq!(
+            WhisperArchitecture::architecture_id(),
+            ArchitectureId::new("whisper")
+        );
+    }
 
     fn checkpoint_config(
         max_source_positions: u32,
@@ -316,11 +349,6 @@ mod tests {
             n_fft: 400,
             n_samples,
         }
-    }
-
-    #[test]
-    fn the_architecture_id_is_the_whisper_name() {
-        assert_eq!(WhisperArchitecture::architecture_id().as_str(), "whisper");
     }
 
     #[test]

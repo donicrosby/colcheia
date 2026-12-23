@@ -12,12 +12,19 @@ mod error;
 mod registry;
 mod startup;
 
+pub mod decode;
+pub mod pipeline;
+
 pub use architecture::{Architecture, ArchitectureId, WarmupShape};
 pub use checkpoint::{CheckpointSource, Revision};
 pub use checkpoints::{
     model_home, CheckpointLoader, HubCheckpointLoader, LoaderRegistry, HUB_LOADER_NAME,
 };
 pub use device::first_present_device;
-pub use error::{CheckpointResolveError, DeviceAbsence, ExecutorError, RuntimeProbe};
+pub use error::{CheckpointResolveError, DecodeError, DeviceAbsence, ExecutorError, RuntimeProbe};
+pub use pipeline::{
+    transcribe_long_form_composed, LongFormError, LongFormOptions, LongFormTimingEvent,
+    TranscribedSegment, TranscribedWindow,
+};
 pub use registry::ArchitectureRegistry;
 pub use startup::EngineStartup;

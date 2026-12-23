@@ -6,18 +6,17 @@
 
 mod attention;
 mod block;
-mod cache;
 mod generate;
 mod tokenizer;
 
 pub use attention::MultiHeadAttention;
 pub use block::WhisperDecoderBlock;
-pub use cache::{CacheError, KVCache};
+use colcheia_layers::cache::{CacheError, KVCache};
+use colcheia_layers::layernorm_direct;
 pub use generate::{
-    beam_decode, build_timestamped_segments, greedy_decode, greedy_decode_observed,
-    greedy_decode_timestamped, greedy_decode_timestamped_with_length,
-    greedy_decode_timestamped_with_timing_observer, greedy_decode_with_length, DecodeWithSlot,
-    TimestampedDecodeEvent, TimestampedSegment,
+    beam_decode, greedy_decode, greedy_decode_observed, greedy_decode_timestamped,
+    greedy_decode_timestamped_with_length, greedy_decode_timestamped_with_timing_observer,
+    greedy_decode_with_length,
 };
 pub use tokenizer::{decode_transcript, whisper_tokenizer, WhisperTokenizer};
 
@@ -26,7 +25,21 @@ use burn::nn::{Embedding, EmbeddingConfig, LayerNorm};
 use burn::tensor::{DType, Device, DeviceError, Tensor};
 
 use crate::config::WhisperModelConfig;
-use crate::layernorm_direct;
+
+/// Allocate a decoder key/value cache sized from the model configuration.
+///
+/// The self-attention buffers span the configuration's decoder layer count at
+/// its maximum decode positions, in the device's configured float dtype.
+pub fn new_cache(batch: usize, device: &Device, config: &WhisperModelConfig) -> KVCache {
+    KVCache::new(
+        batch,
+        config.decoder_layers as usize,
+        config.decoder_attention_heads as usize,
+        config.max_target_positions as usize,
+        config.decoder_head_dim(),
+        device,
+    )
+}
 
 /// Whisper's token embedding, learned position table, blocks, and final normalization.
 #[derive(Module, Debug)]
@@ -169,7 +182,7 @@ pub(crate) mod tests {
     use burn::tensor::{DType, Device, Tensor};
 
     use crate::config::WhisperModelConfig;
-    use crate::layernorm_direct;
+    use colcheia_layers::layernorm_direct;
 
     use super::{DecoderPositions, WhisperDecoder, WhisperDecoderBlock};
 

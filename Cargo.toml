@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/colcheia-audio-frontend", "crates/colcheia-audio-server", "crates/colcheia-beam-search", "crates/colcheia-executor", "crates/colcheia-speech-windowing", "crates/colcheia-test-backends", "crates/colcheia-voice-activity", "crates/colcheia-whisper", "crates/colcheia-whisper-harness"]
+members = ["crates/colcheia", "crates/colcheia-audio-frontend", "crates/colcheia-audio-server", "crates/colcheia-beam-search", "crates/colcheia-executor", "crates/colcheia-layers", "crates/colcheia-speech-windowing", "crates/colcheia-test-backends", "crates/colcheia-voice-activity", "crates/colcheia-whisper", "crates/colcheia-whisper-harness"]
 
 [workspace.dependencies]
 clap = { version = "=4.6.10", features = ["derive", "env"] }
