@@ -1,0 +1,213 @@
+# colcheia-audio-server
+
+The OpenAI-compatible audio transcription server: it serves the engine's
+long-form transcription over HTTP, with the reference's request and response
+shapes so existing clients call it unmodified.
+
+The crate is a library (`lib.rs`: routes, intake, validation, encoders) plus
+one binary (`main.rs`) that settles the startup configuration and the device,
+then listens.
+
+## Build
+
+```sh
+cargo build --release -p colcheia-audio-server --features real-engine
+```
+
+The `real-engine` feature compiles the inference engine in. Without it the
+binary still starts and binds, but serves an empty router — no transcription
+route, no engine.
+
+At startup the binary settles a compute device and configures it for the
+checkpoint, then loads the transcriber from the configured checkpoint
+directory. The served line has been measured on the ROCm runtime only; the
+CUDA runtime and the CPU runtime are not measured for this server.
+
+## Run
+
+The binary is `colcheia-audio-server`. It reads its entire configuration
+from the environment at startup — there is no config file — prints
+`colcheia-audio-server listening on <addr> on <device>`, and serves until
+killed. Startup fails fast: a missing required variable, a malformed
+`COLCHEIA_BIND`, or an absent device is a startup error, not a runtime one.
+The full configuration, including both required variables, is demanded in
+every build mode, also without `real-engine`.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WHISPER_CHECKPOINT` | **required** | Directory holding the checkpoint: the engine reads its configuration, tokenizer and `model.safetensors` from it. A missing variable is a startup error: `WHISPER_CHECKPOINT is not set: name the directory holding the checkpoint`. |
+| `VOICE_ACTIVITY_BASELINE_WEIGHTS` | **required** | File holding the voice-activity detector's weights. A missing variable is a startup error: `VOICE_ACTIVITY_BASELINE_WEIGHTS is not set: name the detector weights file`. |
+| `COLCHEIA_BIND` | `127.0.0.1:8000` | Address and port the listener binds. A value that is not an `address:port` pair is a startup error. |
+| `COLCHEIA_API_TOKEN` | unset | Optional bearer token (see the exposure rule below). |
+
+Unknown environment variables are not refused; configuration is exactly the
+four variables above.
+
+### The exposure rule
+
+The token is settled at startup, not compared per request: there is no
+request authentication today, and requests are answered with or without an
+`Authorization` header. What the token governs is whether the server starts
+at all — a bind address that leaves loopback with `COLCHEIA_API_TOKEN`
+unset or empty is refused at startup:
+
+```
+refusing to bind <addr> without COLCHEIA_API_TOKEN: a non-loopback bind requires a bearer token
+```
+
+The default bind is loopback, where no token is needed; exposing the server
+is an explicit configuration choice that requires one.
+
+## Limits and deadlines
+
+Refusals carry `Retry-After` only where a retry can succeed: a full intake
+slot answers `429` with `Retry-After: 1`, and nothing else sets the header.
+
+| Limit | Value | Over it |
+|---|---|---|
+| Request body | 25 MiB | `413` |
+| Content type | `multipart/form-data` only | `400` naming the file field for anything else |
+| Intake concurrency | 2 requests, each holding its slot through decode | `429 rate_limit_exceeded`, `Retry-After: 1` |
+| Non-file fields | at most 32, each at most 8 KiB | `400` naming the field |
+| Decoded audio, per request | 30 minutes | `400` naming the file field |
+| Intake deadline | 60 s, checked between files | `408` |
+| Engine admission | ≤ 30 minutes decoded audio | `400` |
+| Undecodable container or codec | — | `415 unsupported_audio_format` |
+
+The caps on the body, the fields and the decoded duration bound what one
+request can hold, and the two intake slots bound the decode work and memory
+in flight; there is no other memory budget.
+
+Inference itself is serialized: one transcription runs at a time, with no
+per-request inference deadline. The endpoint's change also specifies a
+bounded admission queue, capped at 8, and a fault latch that turns a
+persistent device fault into fail-fast `503`s; neither is wired into this
+build. Until the queue lands, nothing bounds the post-intake wait beyond the
+one-inference-at-a-time lock, and there is no latch to trip.
+
+## Routes
+
+- `GET /v1/models` — `200` with the served-model list, one entry.
+- `POST /v1/audio/transcriptions` — the transcription endpoint.
+
+Any other path answers the fallback's `404` envelope; there is no health
+route in this build.
+
+## Calling the endpoint
+
+```sh
+curl -s http://127.0.0.1:8000/v1/audio/transcriptions \
+  -F model=whisper-1 \
+  -F file=@clip.wav
+```
+
+`file` is multipart form data, one part, with a filename and a content type.
+A body without a `file` part, or with two, is a `400`.
+
+### Request fields
+
+| Field | Rule |
+|---|---|
+| `model` | Required. `whisper-1`, or `whisper-large-v3-turbo` accepted beside it; anything else answers `404 model_not_found`. |
+| `response_format` | `json` (default), `text`, `verbose_json`, `srt`, or `vtt`; anything else is a `400`. |
+| `language` | Only `en`; anything else is a `400`. |
+| `temperature` | Only `0` (or omitted) — the served line is greedy; anything else is a `400`. |
+| `timestamp_granularities[]` | Only `segment` (word timestamps are not produced); present without `response_format=verbose_json` is a `400`. |
+| `stream` | Boolean, default `false`. The field is validated; server-sent-event streaming is not yet served, so `true` returns the completed response as if `false`. |
+| `prompt` | Only empty (or omitted); any non-empty value is a `400`. |
+| unknown fields | Ignored — additive fields the reference accepts pass through. |
+
+A scalar field sent more than once is a `400` naming the field.
+
+### Responses
+
+`json` (the default), the whisper-1 shape:
+
+```json
+{"text": "The transcript of the whole recording."}
+```
+
+`verbose_json`:
+
+```json
+{
+  "task": "transcribe",
+  "language": "english",
+  "duration": 24.85,
+  "text": "The transcript of the whole recording.",
+  "segments": [
+    {"id": 0, "start": 0.0, "end": 5.32, "text": "The transcript", "temperature": 0.0}
+  ]
+}
+```
+
+`text` is the transcript alone. `srt` and `vtt` are subtitle cues whose times
+are floored to whole milliseconds so a cue never starts after it ends.
+
+### Errors
+
+Every error body is the reference's envelope:
+
+```json
+{"error": {"message": "…", "type": "…", "param": "…", "code": "…"}}
+```
+
+| Status | Meaning |
+|---|---|
+| `400` | Invalid request — a named field, or engine admission. |
+| `404` | Unknown model id, or an unknown path. |
+| `408` | Intake deadline. |
+| `413` | Body over 25 MiB. |
+| `415` | An undecodable container or codec. |
+| `429` | Every intake slot is in use, with `Retry-After: 1`. |
+| `500` | Engine failure. |
+
+## Deviations from the reference
+
+- **The `verbose_json` subset.** Segments carry `id`, `start`, `end`,
+  `text`, `temperature` only. `seek`, `tokens`, `avg_logprob`,
+  `compression_ratio`, `no_speech_prob` are omitted: the engine's segments
+  carry times and text, and the greedy line produces no logprobs or speech
+  probabilities. There are no word timestamps.
+- **The codec gaps.** Decoding goes through the shared audio frontend:
+  WAV and raw PCM, MP3, FLAC, AAC in MP4/M4A, Vorbis in Ogg, and Matroska.
+  Opus and WebM are not decodable and answer `415`.
+- **The rejected fields.** `include[]`, `chunking_strategy`,
+  `known_speaker_names[]`, `known_speaker_references[]`, `diarization`,
+  `keywords`, `languages`, and a non-empty `prompt` are refused with `400` —
+  none of logprobs, server VAD, diarization, or prompting is served.
+- **English only.** The served line transcribes English; any other
+  `language` value is a `400`.
+- **The models list.** One model is served, listed as `whisper-1`;
+  `whisper-large-v3-turbo` is accepted for the same model beside the listed
+  id. Clients that enumerate models see the listed id.
+
+## Security posture
+
+- The default bind is loopback; exposing the server is an explicit
+  configuration choice that requires the token (see the exposure rule).
+- The token is settled at startup; requests carry no authentication, so
+  bind accordingly.
+- The caps, intake slots, and deadlines bound what one request can hold,
+  the decode work in flight, and the wait per request.
+- Log discipline: nothing is logged today — the crate emits no request or
+  response log lines at all, so no request id, model, response format, or
+  duration is recorded. Trivially, then, no audio bytes, transcript text,
+  prompt text, or bearer token can enter a log line; per-request logging
+  lands with the queue and latch work.
+
+## Measurement
+
+The engine's speed against the CTranslate2 baseline is the harness record
+`crates/colcheia-whisper-harness/results/rtf.md`; numeric conformance is
+`crates/colcheia-whisper-harness/results/conformance.md`. Server-side
+per-request overhead is not measured; the records carry the engine's figures
+with their conditions.
+
+## Test
+
+```sh
+cargo test -p colcheia-audio-server
+```

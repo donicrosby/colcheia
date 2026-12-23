@@ -313,7 +313,7 @@ measurement item.
 
 ## 13. The crate README — host
 
-- [ ] Write `crates/colcheia-audio-server/README.md`: the invocation
+- [x] Write `crates/colcheia-audio-server/README.md`: the invocation
   (environment, checkpoint, build), the served API surface with the design's
   deviations named (the verbose_json subset, the codec gaps, the rejected
   fields, the English-only line, the models list, the compatibility alias),
