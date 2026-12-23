@@ -337,7 +337,7 @@ async fn queue_wait_spans_permit_release_to_engine_call_inner() {
         }],
         &[FilePart {
             name: "file",
-            filename: "proof.wav",
+            filename: "proof.wav".to_string(),
             content_type: "audio/wav",
             bytes: &wav,
         }],
