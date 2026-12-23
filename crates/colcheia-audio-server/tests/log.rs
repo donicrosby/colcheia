@@ -11,7 +11,7 @@ use colcheia_audio_server::intake::DecodedAudio;
 use colcheia_audio_server::log::RequestLogger;
 use colcheia_audio_server::validate::TranscriptionOptions;
 use colcheia_audio_server::{router_with_logger, Transcriber};
-use colcheia_whisper::TranscribedSegment;
+use colcheia_executor::TranscribedSegment;
 use serde_json::Value;
 use tower::ServiceExt;
 
