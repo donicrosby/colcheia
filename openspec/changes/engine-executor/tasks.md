@@ -193,6 +193,21 @@ the executor's trait.
       change; add the host tests `bind_follows_warm_up`,
       `failed_warm_up_refuses_to_serve`, `warm_up_logs_one_line_per_shape`
       and `warm_up_flag_defaults_on_and_skips`.
+
+      Progress — the configuration clause of this task is built: the
+      serving binary's configuration parses with clap's derive API, its
+      long flags mirroring the environment variables (flag over variable
+      over default, the token environment-only); the model inputs — the
+      model (a remote reference or a local directory), the engine type
+      (required with a local directory) and the optional pin (a full sha
+      or a tag) — map to the executor's typed checkpoint source before any
+      device opens, every refused input naming the failing input only; and
+      the served architecture is the registry's resolution of the engine
+      input through the facade's compile-time list. Proved by the serving
+      crate's startup tests (`cargo test -p colcheia-audio-server`).
+      Remaining under this task: the cache-slot allocation, the warm-up
+      and its one-line-per-shape log, the warm-up skip field, and the
+      warm-up host tests.
   Entry gate: `git show main:crates/colcheia-audio-server/src/lib.rs | grep -q 'pub trait Transcriber'` — the engine seam has landed; the file's existence alone is not the condition, it is already on main without the trait.
   Gate: `cargo test -p colcheia-audio-server` green on the host, including the endpoint host tests; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; the free decode functions stay exactly as they are — this task's diff in `crates/colcheia-whisper/src/decoder/generate.rs` is empty.
 
