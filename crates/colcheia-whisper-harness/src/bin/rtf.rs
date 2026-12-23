@@ -2290,7 +2290,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
     let client = &runner.client;
     for _ in 0..WARMUPS {
         let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
-        let (parts, decode) = long_form_setup(
+        let setup = long_form_setup(
             &mut runner.detector,
             &runner.encoder,
             &runner.decoder,
@@ -2301,8 +2301,8 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
         .map_err(|error| error.to_string())?;
         let device = runner.frontend.mel_filters.device();
         let _ = transcribe_long_form_windows_observed(
-            parts,
-            &decode,
+            setup.parts,
+            &setup.decode,
             &device,
             &runner.samples,
             options,
@@ -2325,7 +2325,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
             }
             events.push((Instant::now(), event));
         });
-        let (parts, decode) = long_form_setup(
+        let setup = long_form_setup(
             &mut runner.detector,
             &runner.encoder,
             &runner.decoder,
@@ -2336,8 +2336,8 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
         .map_err(|error| error.to_string())?;
         let device = runner.frontend.mel_filters.device();
         let transcribed = transcribe_long_form_windows_observed(
-            parts,
-            &decode,
+            setup.parts,
+            &setup.decode,
             &device,
             &runner.samples,
             options,

@@ -185,10 +185,38 @@ fn resolve_decode_setup(
     Ok((prefix, timestamp_begin, tokenizer))
 }
 
+/// The stored speech-activity scoring seam: the recording's samples in, one
+/// probability per frame out.
+pub type ScoringSeam<'a> = Box<dyn FnMut(&[f32]) -> Result<Vec<f32>, LongFormError> + 'a>;
+/// The stored front-end seam: one window's audio on the device in, its
+/// log-mel out.
+pub type FrontendSeam<'a> = Box<dyn FnMut(Tensor<2>) -> Result<Tensor<3>, LongFormError> + 'a>;
+/// The stored encode-and-decode seam: the window's mel, its forced prefix and
+/// the length bound in, the generated ids out.
+pub type DecodeSeam<'a> =
+    Box<dyn FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError> + 'a>;
+
+/// The long-form setup one composition consumes: the pipeline's parts and
+/// the generation record's decoding constants.
+///
+/// [`long_form_setup`] composes this for one pass over the loaded pieces and
+/// the checkpoint record; a caller hands the parts and the constants to the
+/// composition ([`transcribe_long_form_windows_observed`]) and keeps them for
+/// no longer than the pieces and the record they borrow.
+pub struct LongFormSetup<'a> {
+    /// The composed parts: the scoring, front-end, encode-and-decode and
+    /// tokenization seams, bound to the loaded pieces.
+    pub parts: EngineParts<ScoringSeam<'a>, FrontendSeam<'a>, DecodeSeam<'a>, &'a WhisperTokenizer>,
+    /// The decoding constants the composition reads: the forced timestamped
+    /// prefix, the timestamp-begin token, the default length bound and the
+    /// end-of-stream token.
+    pub decode: DecodeConstants,
+}
+
 /// Compose the long-form pipeline's parts from the loaded pieces and the
 /// decoding constants from the checkpoint record.
 ///
-/// The parts' seams borrow the pieces for the returned parts' lifetime: the
+/// The parts' seams borrow the pieces for the returned setup's lifetime: the
 /// scoring seam borrows the detector mutably, the front-end seam borrows the
 /// front-end, and the encode-and-decode seam borrows the encoder, the decoder
 /// and the configuration record, reporting the encoder and decode boundaries
@@ -204,7 +232,6 @@ fn resolve_decode_setup(
 /// built or the tokenizer cannot be constructed, and
 /// [`LongFormError::TimestampRange`] when the generation record carries no
 /// `no_timestamps_token_id`.
-#[allow(clippy::type_complexity)]
 pub fn long_form_setup<'a, O>(
     detector: &'a mut VoiceActivityDetector,
     encoder: &'a WhisperEncoder,
@@ -212,34 +239,28 @@ pub fn long_form_setup<'a, O>(
     frontend: &'a WhisperFrontend,
     config: &'a WhisperCheckpointConfig,
     observer: &'a std::cell::RefCell<O>,
-) -> Result<
-    (
-        EngineParts<
-            impl FnMut(&[f32]) -> Result<Vec<f32>, LongFormError> + 'a,
-            impl FnMut(Tensor<2>) -> Result<Tensor<3>, LongFormError> + 'a,
-            impl FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError> + 'a,
-            &'a WhisperTokenizer,
-        >,
-        DecodeConstants,
-    ),
-    LongFormError,
->
+) -> Result<LongFormSetup<'a>, LongFormError>
 where
     O: FnMut(LongFormTimingEvent),
 {
     let (prefix, timestamp_begin, tokenizer) = resolve_decode_setup(config)?;
-    let parts = EngineParts {
-        score_recording: move |samples: &[f32]| {
+    let parts: EngineParts<
+        ScoringSeam<'a>,
+        FrontendSeam<'a>,
+        DecodeSeam<'a>,
+        &'a WhisperTokenizer,
+    > = EngineParts {
+        score_recording: Box::new(move |samples: &[f32]| {
             detector
                 .score_recording(samples)
                 .map_err(|error| LongFormError::Detector(error.to_string()))
-        },
-        run_frontend: move |window| {
+        }),
+        run_frontend: Box::new(move |window| {
             frontend
                 .forward(window)
                 .map_err(|error| LongFormError::Frontend(error.to_string()))
-        },
-        decode_window: move |mel: &Tensor<3>, _prefix: &[u32], max_length: usize| {
+        }),
+        decode_window: Box::new(move |mel: &Tensor<3>, _prefix: &[u32], max_length: usize| {
             observe_long_form_event(observer, LongFormTimingEvent::EncoderStart);
             let hidden = encoder.forward(mel.clone());
             observe_long_form_event(observer, LongFormTimingEvent::EncoderComplete);
@@ -254,7 +275,7 @@ where
             .map_err(LongFormError::Decode);
             observe_long_form_event(observer, LongFormTimingEvent::DecodeComplete);
             ids
-        },
+        }),
         tokenizer,
     };
     let decode = DecodeConstants {
@@ -263,7 +284,7 @@ where
         default_max_length: config.generation.max_length as usize,
         eos_token_id: config.generation.eos_token_id,
     };
-    Ok((parts, decode))
+    Ok(LongFormSetup { parts, decode })
 }
 
 pub fn transcribe_long_form(
@@ -339,8 +360,15 @@ pub fn transcribe_long_form_windows(
 ) -> Result<Vec<TranscribedWindow>, LongFormError> {
     let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
     let device = frontend.mel_filters.device();
-    let (parts, decode) = long_form_setup(detector, encoder, decoder, frontend, config, &observer)?;
-    transcribe_long_form_windows_observed(parts, &decode, &device, samples, options, &observer)
+    let setup = long_form_setup(detector, encoder, decoder, frontend, config, &observer)?;
+    transcribe_long_form_windows_observed(
+        setup.parts,
+        &setup.decode,
+        &device,
+        samples,
+        options,
+        &observer,
+    )
 }
 
 /// Transcribe a recording into its windows' detail, composing the pipeline
@@ -1618,7 +1646,7 @@ mod tests {
         let events = std::cell::RefCell::new(Vec::new());
         let observer = std::cell::RefCell::new(|event| events.borrow_mut().push(event));
         let device = frontend.mel_filters.device();
-        let (parts, decode) = long_form_setup(
+        let LongFormSetup { parts, decode } = long_form_setup(
             &mut detector,
             &encoder,
             &decoder,

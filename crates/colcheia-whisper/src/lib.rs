@@ -46,6 +46,6 @@ pub use loader::{
 pub use long_form::{
     long_form_setup, transcribe_long_form, transcribe_long_form_observed,
     transcribe_long_form_reporting, transcribe_long_form_windows,
-    transcribe_long_form_windows_observed, transcribe_long_form_with, LongFormLoadError,
-    LongFormPieces,
+    transcribe_long_form_windows_observed, transcribe_long_form_with, DecodeSeam, FrontendSeam,
+    LongFormLoadError, LongFormPieces, LongFormSetup, ScoringSeam,
 };
