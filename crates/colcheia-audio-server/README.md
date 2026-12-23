@@ -18,32 +18,53 @@ The `real-engine` feature compiles the inference engine in. Without it the
 binary still starts and binds, but serves an empty router — no transcription
 route, no engine.
 
-At startup the binary settles a compute device and configures it for the
-checkpoint, then loads the transcriber from the configured checkpoint
-directory. The served line has been measured on the ROCm runtime only; the
-CUDA runtime and the CPU runtime are not measured for this server.
+At startup the binary settles the model input through the executor's
+resolution — a remote reference fetched into the shared model home, a local
+directory read as it stands — settles a compute device, loads the served
+engine through the registry, and binds the listener last. The served line has
+been measured on the ROCm runtime only; the CUDA runtime and the CPU runtime
+are not measured for this server.
 
 ## Run
 
-The binary is `colcheia-audio-server`. It reads its entire configuration
-from the environment at startup — there is no config file — prints
-`colcheia-audio-server listening on <addr> on <device>`, and serves until
-killed. Startup fails fast: a missing required variable, a malformed
-`COLCHEIA_BIND`, or an absent device is a startup error, not a runtime one.
-The full configuration, including both required variables, is demanded in
-every build mode, also without `real-engine`.
+The binary is `colcheia-audio-server`. It reads its configuration from long
+flags and their mirrored environment variables — there is no config file —
+prints `colcheia-audio-server listening on <addr> on <device>`, and serves
+until killed. Startup fails fast: a missing required input, a malformed
+`--bind`/`COLCHEIA_BIND`, a refused model input, or an absent device is a
+startup error, not a runtime one. The full configuration, including the
+required inputs, is demanded in every build mode, also without `real-engine`.
 
 ## Configuration
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `WHISPER_CHECKPOINT` | **required** | Directory holding the checkpoint: the engine reads its configuration, tokenizer and `model.safetensors` from it. A missing variable is a startup error: `WHISPER_CHECKPOINT is not set: name the directory holding the checkpoint`. |
-| `VOICE_ACTIVITY_BASELINE_WEIGHTS` | **required** | File holding the voice-activity detector's weights. A missing variable is a startup error: `VOICE_ACTIVITY_BASELINE_WEIGHTS is not set: name the detector weights file`. |
-| `COLCHEIA_BIND` | `127.0.0.1:8000` | Address and port the listener binds. A value that is not an `address:port` pair is a startup error. |
-| `COLCHEIA_API_TOKEN` | unset | Optional bearer token (see the exposure rule below). |
+Every input arrives by long flag or by its mirrored environment variable; a
+flag wins over a variable, a variable over the default. One input — the
+bearer token — is environment-only, never a flag: a flag's value is visible
+in the process list. The flags parse with clap's derive API, pinned at
+4.6.10 in the crate's manifest.
+
+| Input | Flag | Variable | Default | Meaning |
+|---|---|---|---|---|
+| The model input | `--model` | `MODEL` | **required** | A remote reference (`org/name`) resolved through the shared model home, or an existing local directory read as it stands. A missing input is a startup error naming the model input. |
+| The engine type | `--engine` | `ENGINE` | required with a local directory | The engine that reads the model: a local directory carries no statement of it; with a remote reference the architecture resolves from the model's own configuration, unless an engine is named explicitly. An unknown name is a startup error naming the registered set. |
+| The revision pin | `--revision` | `REVISION` | unset — latest | A full commit sha or a tag name, taken exactly as given; a pin takes a remote reference only. Anything else is a startup error naming the revision input. |
+| The voice-activity detector's weights | `--detector-weights` | `VOICE_ACTIVITY_BASELINE_WEIGHTS` | **required** | File holding the detector's weights, resolved beside a local model directory or fetched with a remote reference. |
+| The bind address | `--bind` | `COLCHEIA_BIND` | `127.0.0.1:8000` | Address and port the listener binds. A value that is not an `address:port` pair is a startup error. |
+| The bearer token required by every request | *(environment-only)* | `COLCHEIA_API_TOKEN` | unset | Optional bearer token (see the exposure rule below). |
+
+The model home is not an input of this crate: the executor resolves it when
+it settles a remote source — from `HF_HUB_CACHE`, then
+`HUGGINGFACE_HUB_CACHE`, then the hub home's `hub` directory (`HF_HOME`, else
+`XDG_CACHE_HOME/huggingface`, else the platform's cache home) — fetching only
+the files the engine declares absent.
+
+Every refused input stops startup before any device opens and before any
+request, naming the failing input only. The served engine is whatever the
+registry resolved: the binary names no architecture outside the facade's
+registration, and the load is the proof of presence.
 
 Unknown environment variables are not refused; configuration is exactly the
-four variables above.
+inputs above.
 
 ### The exposure rule
 
