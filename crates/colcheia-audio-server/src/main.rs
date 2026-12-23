@@ -3,26 +3,29 @@
 //!
 //! The transcription routes arrive with the endpoint; the startup policy they
 //! depend on — the bind address, the optional token and the device — is
-//! settled in the library before the listener binds.
+//! settled in the library before the listener binds. The model input resolves
+//! through the executor: a remote reference fetched into the shared model
+//! home, or a local directory read as it stands.
 //!
 //! The served line has been measured on the ROCm runtime only; the CUDA
 //! runtime and the portable CPU runtime are not measured for this server.
 
-#[cfg(feature = "real-engine")]
-use std::net::SocketAddr;
+#[cfg(not(feature = "real-engine"))]
+use axum::Router;
 use std::process::ExitCode;
 
 #[cfg(not(feature = "real-engine"))]
-use axum::Router;
+use colcheia_audio_server::config::Config;
 #[cfg(feature = "real-engine")]
-use burn::tensor::Device;
-use colcheia_audio_server::config::{Config, ConfigError};
+use colcheia_audio_server::startup::Started;
+use colcheia_audio_server::startup::StartupError;
 #[cfg(feature = "real-engine")]
-use colcheia_audio_server::device::{first_present_device, DeviceAbsence};
+use colcheia_audio_server::startup::{start, FacadeRegistry};
 #[cfg(feature = "real-engine")]
 use colcheia_audio_server::transcriber::LongFormTranscriber;
 #[cfg(feature = "real-engine")]
-use colcheia_executor::{CheckpointSource, ExecutorError};
+use std::sync::Arc;
+#[cfg(not(feature = "real-engine"))]
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -37,40 +40,44 @@ async fn main() -> ExitCode {
 }
 
 /// Settle the startup configuration and the device, start the served
-/// architecture through the executor, then listen.
+/// architecture through the executor's registry, then listen.
 #[cfg(feature = "real-engine")]
 async fn run() -> Result<(), StartupError> {
-    let config = Config::from_env().map_err(StartupError::Config)?;
-    let device = first_present_device().map_err(StartupError::Device)?;
-    let transcriber = start_transcriber(&device, &config).map_err(StartupError::Engine)?;
-    serve(config.bind, device, std::sync::Arc::new(transcriber))
-        .await
-        .map_err(StartupError::Listener)
+    let mut open_device = colcheia_audio_server::device::first_present_device;
+    let started = start(
+        std::env::args().collect(),
+        &FacadeRegistry,
+        &mut open_device,
+    )?;
+    serve_started(started).await
 }
 
-/// Start the served architecture through the facade — register, load from
-/// the checkpoint source and resolve the engine typed — before any listener
-/// binds.
+/// Serve the started engine, holding its device for the life of the process.
 #[cfg(feature = "real-engine")]
-fn start_transcriber(
-    device: &Device,
-    config: &Config,
-) -> Result<LongFormTranscriber, ExecutorError> {
-    let arguments = colcheia::ServeArguments {
-        device: device.clone(),
-        detector_weights: config.detector_weights.clone(),
-    };
-    let source = CheckpointSource::Local {
-        path: config.checkpoint.clone(),
-    };
-    let (startup, id) = colcheia::start_engine(&arguments, &source)?;
-    Ok(LongFormTranscriber::new(startup, id))
+async fn serve_started(started: Started) -> Result<(), StartupError> {
+    let transcriber = LongFormTranscriber::new(started.startup, started.id);
+    let listener = tokio::net::TcpListener::bind(started.config.bind)
+        .await
+        .map_err(StartupError::Listener)?;
+    eprintln!(
+        "colcheia-audio-server listening on {} on {:?}",
+        started.config.bind, started.device
+    );
+    axum::serve(
+        listener,
+        colcheia_audio_server::router(Arc::new(transcriber)),
+    )
+    .await
+    .map_err(StartupError::Listener)
 }
 
 /// Keep the listener available without loading the inference engine.
 #[cfg(not(feature = "real-engine"))]
 async fn run() -> Result<(), StartupError> {
-    let config = Config::from_env().map_err(StartupError::Config)?;
+    let config = Config::parse_args(std::env::args().collect()).map_err(StartupError::Arguments)?;
+    config
+        .ensure_authenticated_if_exposed()
+        .map_err(StartupError::Config)?;
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(StartupError::Listener)?;
@@ -78,53 +85,4 @@ async fn run() -> Result<(), StartupError> {
     axum::serve(listener, Router::new())
         .await
         .map_err(StartupError::Listener)
-}
-
-/// Serve the router on `bind`, holding `device` for the life of the process.
-#[cfg(feature = "real-engine")]
-async fn serve(
-    bind: SocketAddr,
-    device: Device,
-    transcriber: std::sync::Arc<dyn colcheia_audio_server::Transcriber>,
-) -> std::io::Result<()> {
-    let listener = TcpListener::bind(bind).await?;
-    eprintln!("colcheia-audio-server listening on {bind} on {device:?}");
-    axum::serve(listener, colcheia_audio_server::router(transcriber)).await
-}
-
-/// Why startup was refused.
-#[derive(Debug)]
-enum StartupError {
-    Config(ConfigError),
-    #[cfg(feature = "real-engine")]
-    Device(DeviceAbsence),
-    #[cfg(feature = "real-engine")]
-    Engine(ExecutorError),
-    Listener(std::io::Error),
-}
-
-impl std::fmt::Display for StartupError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Config(error) => write!(f, "{error}"),
-            #[cfg(feature = "real-engine")]
-            Self::Device(error) => write!(f, "{error}"),
-            #[cfg(feature = "real-engine")]
-            Self::Engine(error) => write!(f, "the engine could not be loaded: {error}"),
-            Self::Listener(error) => write!(f, "the listener could not serve: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for StartupError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Config(error) => Some(error),
-            #[cfg(feature = "real-engine")]
-            Self::Device(error) => Some(error),
-            #[cfg(feature = "real-engine")]
-            Self::Engine(error) => Some(error),
-            Self::Listener(error) => Some(error),
-        }
-    }
 }

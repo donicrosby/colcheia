@@ -365,7 +365,6 @@ async fn models_route_lists_the_models() {
 #[tokio::test]
 async fn end_to_end_librispeech_fixture_json() {
     use axum::body::to_bytes;
-    use colcheia_audio_server::config::Config;
     use colcheia_audio_server::transcriber::LongFormTranscriber;
     use std::path::PathBuf;
 
@@ -379,9 +378,9 @@ async fn end_to_end_librispeech_fixture_json() {
         });
     let audio_path = golden_dir.join("1221-135767-0000.flac");
     let reference_path = golden_dir.join("transcript.txt");
-    let Some(checkpoint) = std::env::var_os("WHISPER_CHECKPOINT").map(PathBuf::from) else {
+    let Some(model_dir) = std::env::var_os("MODEL").map(PathBuf::from) else {
         eprintln!(
-            "skipping end_to_end_librispeech_fixture_json: set WHISPER_CHECKPOINT to the committed checkpoint"
+            "skipping end_to_end_librispeech_fixture_json: set MODEL to the committed checkpoint directory"
         );
         return;
     };
@@ -401,8 +400,6 @@ async fn end_to_end_librispeech_fixture_json() {
     }
     let audio = std::fs::read(&audio_path).expect("read the committed LibriSpeech fixture");
     let reference = std::fs::read_to_string(&reference_path).expect("read the fixture transcript");
-    let config = Config::from_values(Some(checkpoint), Some(detector_weights), None, None)
-        .expect("the real engine configuration is valid");
     let backend = colcheia_test_backends::report("end_to_end_librispeech_fixture_json");
     let device = backend.device();
     let mut startup =
@@ -411,11 +408,11 @@ async fn end_to_end_librispeech_fixture_json() {
     startup
         .register(colcheia::architecture::whisper::WhisperArchitecture::new(
             device.clone(),
-            config.detector_weights.clone(),
+            detector_weights.clone(),
         ))
         .expect("register the Whisper architecture");
     let source = colcheia_executor::CheckpointSource::Local {
-        path: config.checkpoint.clone(),
+        path: model_dir.clone(),
     };
     startup
         .start::<colcheia::architecture::whisper::WhisperArchitecture>(&id, &source)

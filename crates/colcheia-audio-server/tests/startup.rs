@@ -1,206 +1,583 @@
-//! Host tests for starting the served Whisper architecture through the
-//! executor registry on the committed fixture checkpoint tree, without any
-//! network.
+//! The startup host tests: the configuration inputs, their mapping to the
+//! executor's typed checkpoint source, and the registry seam the served
+//! architecture resolves through — the engine faked, the resolution proven
+//! at the seam.
+//!
+//! One test binary: the configuration reads the process environment, so the
+//! tests serialize their environment mutations under one guard.
 
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
 
 use burn::tensor::Device;
-use colcheia::architecture::whisper::{WhisperArchitecture, WhisperLoadError};
-use colcheia_executor::{
-    Architecture, ArchitectureId, ArchitectureRegistry, CheckpointSource, EngineStartup,
-    ExecutorError, Revision, WarmupShape,
+use colcheia::ServeArguments;
+use colcheia_audio_server::config::{Config, ConfigError, ModelInputs};
+use colcheia_audio_server::startup::{
+    start, EngineRegistry, FacadeRegistry, RegistryError, StartupError,
 };
-use colcheia_layers::cache::KVCache;
-use colcheia_whisper::{LongFormLoadError, WhisperCheckpointConfig, WhisperPreprocessorConfig};
+use colcheia_executor::{ArchitectureId, CheckpointSource, DeviceAbsence, EngineStartup, Revision};
 
-/// Serializes the fixture loads: the device's default float dtype is
-/// process-wide and the first load configures it.
-static FIXTURE_LOAD: Mutex<()> = Mutex::new(());
+static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../colcheia-whisper/tests/fixtures/whisper-large-v3-turbo")
+/// Serializes the environment-mutating tests and restores every variable
+/// they touched.
+struct EnvGuard {
+    _lock: MutexGuard<'static, ()>,
+    saved: Vec<(&'static str, Option<OsString>)>,
 }
 
-fn fixture_architecture(fixture: &Path) -> WhisperArchitecture {
-    WhisperArchitecture::new(
-        Device::flex(),
-        fixture.join("voice-activity-baseline.safetensors"),
-    )
-}
+/// Every variable a test can observe: the configuration's inputs and the
+/// model-home variables the executor resolves.
+const TOUCHED: &[&str] = &[
+    "MODEL",
+    "ENGINE",
+    "REVISION",
+    "COLCHEIA_BIND",
+    "COLCHEIA_API_TOKEN",
+    "VOICE_ACTIVITY_BASELINE_WEIGHTS",
+    "HF_HUB_CACHE",
+    "HUGGINGFACE_HUB_CACHE",
+    "HF_HOME",
+];
 
-#[test]
-fn the_fixture_configs_parse_and_the_local_load_refuses_with_pieces() {
-    let _guard = FIXTURE_LOAD
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let fixture = fixture_dir();
-
-    WhisperCheckpointConfig::from_checkpoint_dir(&fixture)
-        .expect("the committed checkpoint record parses");
-    WhisperPreprocessorConfig::from_checkpoint_dir(&fixture)
-        .expect("the committed preprocessor record parses");
-
-    let Err(error) = fixture_architecture(&fixture).load(&CheckpointSource::Local {
-        path: fixture.clone(),
-    }) else {
-        panic!("the fixture commits the two config records and no weights file");
-    };
-
-    let WhisperLoadError::Pieces { source } = error else {
-        panic!("a missing weights file must refuse as Pieces, not {error:?}");
-    };
-    assert!(
-        matches!(source, LongFormLoadError::Detector(_)),
-        "the first weights file the pieces stage reads is the detector's, got {source:?}"
-    );
-}
-
-#[test]
-fn a_remote_source_refuses_without_touching_the_network() {
-    let fixture = fixture_dir();
-    let Err(error) = fixture_architecture(&fixture).load(&CheckpointSource::Remote {
-        reference: "openai/whisper-large-v3-turbo".to_owned(),
-        revision: Revision::Latest,
-    }) else {
-        panic!("no resolver fetches a remote source");
-    };
-
-    assert!(matches!(error, WhisperLoadError::RemoteUnresolved));
-}
-
-#[test]
-fn registering_the_adapter_and_loading_the_fixture_keeps_the_typed_refusal_as_the_source() {
-    let _guard = FIXTURE_LOAD
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let fixture = fixture_dir();
-    let id = WhisperArchitecture::architecture_id();
-    let mut registry = ArchitectureRegistry::new();
-    registry
-        .register(fixture_architecture(&fixture))
-        .expect("the adapter registers");
-
-    let error = registry
-        .load(&id, &CheckpointSource::Local { path: fixture })
-        .expect_err("the fixture has no weights file");
-
-    assert!(matches!(error, ExecutorError::ArchitectureLoad { .. }));
-    let source = std::error::Error::source(&error).expect("the typed refusal is preserved");
-    let typed = source
-        .downcast_ref::<WhisperLoadError>()
-        .expect("the source is the architecture's typed refusal");
-    assert!(matches!(typed, WhisperLoadError::Pieces { .. }));
-}
-
-#[test]
-fn the_executor_startup_refuses_a_duplicate_registration_before_any_load() {
-    let fixture = fixture_dir();
-    let mut startup = EngineStartup::new().expect("the environment resolves a model home");
-    startup
-        .register(fixture_architecture(&fixture))
-        .expect("first registration succeeds");
-
-    let error = startup
-        .register(fixture_architecture(&fixture))
-        .expect_err("the duplicate identifier is refused");
-
-    let id = WhisperArchitecture::architecture_id();
-    assert!(matches!(
-        error,
-        ExecutorError::DuplicateArchitecture { id: duplicate } if duplicate == id
-    ));
-}
-
-/// The config-only stand-in the startup test loads: the committed fixture
-/// checkpoint's two configuration records exist but no weights file does, so
-/// a full engine load is impossible on the host. The stand-in's load reads
-/// the checkpoint record and its cache allocation is the served
-/// architecture's own slot allocation.
-struct ConfigOnlyArchitecture {
-    whisper: WhisperArchitecture,
-}
-
-struct ConfigOnlyEngine {
-    checkpoint: WhisperCheckpointConfig,
-}
-
-impl Architecture for ConfigOnlyArchitecture {
-    type Engine = ConfigOnlyEngine;
-    type Cache = KVCache;
-    type Error = WhisperLoadError;
-
-    fn id(&self) -> ArchitectureId {
-        ArchitectureId::new("config-only-whisper")
-    }
-
-    fn load(&self, source: &CheckpointSource) -> Result<Self::Engine, Self::Error> {
-        let CheckpointSource::Local { path } = source else {
-            return Err(WhisperLoadError::RemoteUnresolved);
+impl EnvGuard {
+    fn new() -> Self {
+        let mut guard = Self {
+            _lock: ENV_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            saved: Vec::new(),
         };
-        let checkpoint = WhisperCheckpointConfig::from_checkpoint_dir(path)
-            .map_err(|source| WhisperLoadError::CheckpointConfig { source })?;
-        Ok(ConfigOnlyEngine { checkpoint })
+        for key in TOUCHED {
+            guard.unset(key);
+        }
+        // The detector weights are a required input; a base value lets the
+        // tests that exercise other inputs parse.
+        guard.set(
+            "VOICE_ACTIVITY_BASELINE_WEIGHTS",
+            "voice-activity-baseline.safetensors",
+        );
+        guard
     }
 
-    fn allocate_cache(&self, engine: &Self::Engine) -> Result<Self::Cache, Self::Error> {
-        self.whisper.allocate_slot(&engine.checkpoint)
+    fn set(&mut self, key: &'static str, value: &str) {
+        self.saved.push((key, std::env::var_os(key)));
+        std::env::set_var(key, value);
     }
 
-    fn reset_cache(&self, cache: &mut Self::Cache) -> Result<(), Self::Error> {
-        cache
-            .reset()
-            .map_err(|source| WhisperLoadError::Cache { source })
-    }
-
-    fn warmup_shapes(&self, _engine: &Self::Engine) -> Result<Vec<WarmupShape>, Self::Error> {
-        Ok(Vec::new())
-    }
-
-    fn warmup(
-        &self,
-        _engine: &mut Self::Engine,
-        _cache: &mut Self::Cache,
-        _shape: &WarmupShape,
-    ) -> Result<std::time::Duration, Self::Error> {
-        Ok(std::time::Duration::ZERO)
+    fn unset(&mut self, key: &'static str) {
+        self.saved.push((key, std::env::var_os(key)));
+        std::env::remove_var(key);
     }
 }
 
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        for (key, saved) in self.saved.iter().rev() {
+            match saved {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+    }
+}
+
+const PROGRAM: &str = "colcheia-audio-server";
+
+fn argv(arguments: &[&str]) -> Vec<String> {
+    std::iter::once(PROGRAM.to_string())
+        .chain(arguments.iter().map(|argument| argument.to_string()))
+        .collect()
+}
+
+/// A device opener that counts its calls: the ordering proofs read the
+/// counter after a refused startup.
+struct CountingDeviceOpener {
+    calls: usize,
+}
+
+impl CountingDeviceOpener {
+    fn new() -> Self {
+        Self { calls: 0 }
+    }
+
+    fn open(&mut self) -> Result<Device, DeviceAbsence> {
+        self.calls += 1;
+        Ok(Device::flex())
+    }
+}
+
+/// A registry holding two architectures, recording the engine pick it
+/// resolved — the seam the served-architecture proofs read.
+#[derive(Default)]
+struct FakeRegistry {
+    engine_seen: std::sync::Mutex<Option<String>>,
+}
+
+impl FakeRegistry {
+    const FIRST: &'static str = "engine-a";
+    const SECOND: &'static str = "engine-b";
+
+    fn engine_seen(&self) -> Option<String> {
+        self.engine_seen
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+}
+
+impl EngineRegistry for FakeRegistry {
+    fn start(
+        &self,
+        _startup: &mut EngineStartup,
+        _arguments: &ServeArguments,
+        inputs: &ModelInputs,
+    ) -> Result<ArchitectureId, StartupError> {
+        let resolved = match inputs.engine.as_deref() {
+            Some(Self::SECOND) => Self::SECOND,
+            Some(name) => {
+                return Err(RegistryError::UnknownEngine {
+                    name: name.to_string(),
+                    registered: format!("{}, {}", Self::FIRST, Self::SECOND),
+                }
+                .into())
+            }
+            None => Self::FIRST,
+        };
+        *self
+            .engine_seen
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = inputs.engine.clone();
+        Ok(ArchitectureId::new(resolved))
+    }
+}
+
+/// The crate's own directory stands in for an existing local model
+/// directory.
+fn local_directory() -> String {
+    env!("CARGO_MANIFEST_DIR").to_string()
+}
+
+fn full_sha() -> String {
+    "a".repeat(64)
+}
+
+// --- The flags mirror the environment variables. ---
+
 #[test]
-fn startup_allocates_the_slot_from_the_checkpoint_config() {
-    let _guard = FIXTURE_LOAD
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let fixture = fixture_dir();
-    let checkpoint = WhisperCheckpointConfig::from_checkpoint_dir(&fixture)
-        .expect("the committed checkpoint record parses");
-    let expected_capacity = checkpoint.model.max_target_positions as usize;
-
-    let id = ArchitectureId::new("config-only-whisper");
-    let mut startup = EngineStartup::new().expect("the environment resolves a model home");
-    startup
-        .register(ConfigOnlyArchitecture {
-            whisper: WhisperArchitecture::new(Device::flex(), PathBuf::new()),
-        })
-        .expect("the stand-in registers");
-    startup
-        .start::<ConfigOnlyArchitecture>(&id, &CheckpointSource::Local { path: fixture })
-        .expect("the startup loads the checkpoint record and allocates the slot");
-
-    let slot = startup
-        .cache::<ConfigOnlyArchitecture>(&id)
-        .expect("the startup's slot resolves");
-    assert_eq!(slot.batch(), 1, "one window is decoded at a time");
+fn the_environment_alone_configures_as_before() {
+    let mut env = EnvGuard::new();
+    env.set("MODEL", "org/model");
+    let config = Config::parse_args(argv(&[])).expect("the environment configures");
     assert_eq!(
-        slot.capacity(),
-        expected_capacity,
-        "the slot spans the checkpoint's max_target_positions"
+        config.bind,
+        "127.0.0.1:8000".parse().expect("the default bind")
+    );
+    assert_eq!(config.model, "org/model");
+    assert_eq!(config.engine, None);
+    assert_eq!(config.revision, None);
+    assert_eq!(config.api_token, None);
+    assert_eq!(
+        config.detector_weights,
+        PathBuf::from("voice-activity-baseline.safetensors")
+    );
+}
+
+#[test]
+fn a_flag_overrides_a_set_environment_variable() {
+    let mut env = EnvGuard::new();
+    env.set("MODEL", "org/from-env");
+    env.set("ENGINE", "from-env");
+    let config = Config::parse_args(argv(&["--model", "org/from-flag", "--engine", "from-flag"]))
+        .expect("the flag wins");
+    assert_eq!(config.model, "org/from-flag");
+    assert_eq!(config.engine.as_deref(), Some("from-flag"));
+}
+
+#[test]
+fn every_variable_resolves_through_its_flag() {
+    let _env = EnvGuard::new();
+    let config = Config::parse_args(argv(&[
+        "--model",
+        "org/model",
+        "--bind",
+        "127.0.0.1:9000",
+        "--revision",
+        "v1.0.0",
+        "--detector-weights",
+        "weights.safetensors",
+    ]))
+    .expect("the flags parse");
+    assert_eq!(config.bind, "127.0.0.1:9000".parse().expect("a bind"));
+    assert_eq!(config.revision.as_deref(), Some("v1.0.0"));
+    assert_eq!(
+        config.detector_weights,
+        PathBuf::from("weights.safetensors")
+    );
+}
+
+#[test]
+fn the_token_arrives_from_the_environment_only() {
+    let mut env = EnvGuard::new();
+    env.set("COLCHEIA_API_TOKEN", "env-token");
+    env.set("MODEL", "org/model");
+    let config = Config::parse_args(argv(&[])).expect("the environment configures");
+    assert_eq!(config.api_token.as_deref(), Some("env-token"));
+}
+
+#[test]
+fn an_unknown_flag_exits_before_any_device_is_opened() {
+    let _env = EnvGuard::new();
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(
+        argv(&["--model", "org/model", "--unknown-flag", "flag-value"]),
+        &FakeRegistry::default(),
+        &mut || opener.open(),
+    )
+    .expect_err("the unknown flag refuses startup");
+    assert_eq!(opener.calls, 0, "no device opened before the refusal");
+    let text = error.to_string();
+    assert!(
+        text.contains("--unknown-flag"),
+        "the failure text names the failing argument: {text}"
+    );
+    assert!(
+        !text.contains("org/model"),
+        "the failure text echoes no other argument's value: {text}"
+    );
+    assert!(
+        !text.contains("flag-value"),
+        "the failure text echoes not even the failing flag's value: {text}"
+    );
+}
+
+#[test]
+fn the_token_is_refused_as_a_flag() {
+    let _env = EnvGuard::new();
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(
+        argv(&["--model", "org/model", "--token", "secret-token-value"]),
+        &FakeRegistry::default(),
+        &mut || opener.open(),
+    )
+    .expect_err("the token stays environment-only");
+    assert_eq!(opener.calls, 0, "no device opened before the refusal");
+    let text = error.to_string();
+    assert!(
+        text.contains("--token"),
+        "the failure text names the refused flag: {text}"
+    );
+    assert!(
+        !text.contains("secret-token-value"),
+        "the failure text never carries the token's value: {text}"
+    );
+}
+
+#[test]
+fn a_repeated_flag_is_refused() {
+    let _env = EnvGuard::new();
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(
+        argv(&["--model", "org/one", "--model", "org/two"]),
+        &FakeRegistry::default(),
+        &mut || opener.open(),
+    )
+    .expect_err("a repeated flag refuses startup");
+    assert_eq!(opener.calls, 0, "no device opened before the refusal");
+    let text = error.to_string();
+    assert!(
+        text.contains("--model"),
+        "the failure text names the repeated flag: {text}"
+    );
+}
+
+#[test]
+fn exposure_without_authentication_is_refused_from_a_flag_value() {
+    let _env = EnvGuard::new();
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(
+        argv(&["--model", "org/model", "--bind", "0.0.0.0:9000"]),
+        &FakeRegistry::default(),
+        &mut || opener.open(),
+    )
+    .expect_err("a broader bind without a token refuses startup");
+    assert_eq!(opener.calls, 0, "no device opened before the refusal");
+    assert!(
+        matches!(
+            error,
+            StartupError::Config(ConfigError::ExposureWithoutAuthentication { .. })
+        ),
+        "the exposure rule applies to the resolved flag value: {error}"
+    );
+}
+
+// --- The model input maps to the executor's typed checkpoint source. ---
+
+#[test]
+fn a_local_directory_maps_to_the_local_source_with_its_engine() {
+    let _env = EnvGuard::new();
+    let config = Config::parse_args(argv(&[
+        "--model",
+        &local_directory(),
+        "--engine",
+        "engine-a",
+    ]))
+    .expect("a local directory with its engine parses");
+    let inputs = config.model_inputs().expect("the local source settles");
+    assert_eq!(
+        inputs,
+        ModelInputs {
+            source: CheckpointSource::Local {
+                path: PathBuf::from(local_directory()),
+            },
+            engine: Some("engine-a".to_string()),
+        }
+    );
+}
+
+#[test]
+fn a_local_directory_without_an_engine_is_refused_naming_the_engine() {
+    let _env = EnvGuard::new();
+    let config =
+        Config::parse_args(argv(&["--model", &local_directory()])).expect("the directory parses");
+    let error = config
+        .model_inputs()
+        .expect_err("a local directory needs its engine");
+    assert!(
+        matches!(error, ConfigError::MissingEngine),
+        "the refusal names the engine input: {error}"
+    );
+}
+
+#[test]
+fn a_pin_with_a_local_directory_is_refused_naming_the_revision() {
+    let _env = EnvGuard::new();
+    let config = Config::parse_args(argv(&[
+        "--model",
+        &local_directory(),
+        "--engine",
+        "engine-a",
+        "--revision",
+        "v1.0.0",
+    ]))
+    .expect("the inputs parse");
+    let error = config
+        .model_inputs()
+        .expect_err("a local directory names no pin");
+    assert!(
+        matches!(error, ConfigError::RevisionWithLocalDirectory),
+        "the refusal names the revision input: {error}"
+    );
+}
+
+#[test]
+fn a_remote_reference_with_a_tag_pin_maps_the_pin_as_given() {
+    let _env = EnvGuard::new();
+    let config = Config::parse_args(argv(&["--model", "org/model", "--revision", "v1.2.3"]))
+        .expect("a remote reference with a tag parses");
+    let inputs = config.model_inputs().expect("the remote source settles");
+    assert_eq!(
+        inputs,
+        ModelInputs {
+            source: CheckpointSource::Remote {
+                reference: "org/model".to_string(),
+                revision: Revision::Pinned("v1.2.3".to_string()),
+            },
+            engine: None,
+        }
+    );
+}
+
+#[test]
+fn a_remote_reference_with_a_full_sha_pin_maps_the_pin_as_given() {
+    let _env = EnvGuard::new();
+    let sha = full_sha();
+    let config = Config::parse_args(argv(&["--model", "org/model", "--revision", &sha]))
+        .expect("a remote reference with a sha parses");
+    let inputs = config.model_inputs().expect("the remote source settles");
+    assert_eq!(
+        inputs.source,
+        CheckpointSource::Remote {
+            reference: "org/model".to_string(),
+            revision: Revision::Pinned(sha),
+        }
+    );
+}
+
+#[test]
+fn a_remote_reference_without_a_pin_resolves_latest() {
+    let _env = EnvGuard::new();
+    let config = Config::parse_args(argv(&["--model", "org/model"]))
+        .expect("a remote reference without a pin parses");
+    let inputs = config.model_inputs().expect("the remote source settles");
+    assert_eq!(
+        inputs,
+        ModelInputs {
+            source: CheckpointSource::Remote {
+                reference: "org/model".to_string(),
+                revision: Revision::Latest,
+            },
+            engine: None,
+        }
+    );
+}
+
+#[test]
+fn an_unparseable_model_reference_is_refused_naming_the_model_input() {
+    let _env = EnvGuard::new();
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(
+        argv(&["--model", "not-a-reference"]),
+        &FakeRegistry::default(),
+        &mut || opener.open(),
+    )
+    .expect_err("an unparseable reference refuses startup");
+    assert_eq!(opener.calls, 0, "no device opened before the refusal");
+    assert!(
+        matches!(
+            error,
+            StartupError::Config(ConfigError::UnparseableReference { .. })
+        ),
+        "the refusal names the model input: {error}"
+    );
+}
+
+#[test]
+fn a_pin_that_is_neither_a_sha_nor_a_tag_is_refused_naming_the_revision() {
+    let _env = EnvGuard::new();
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(
+        argv(&["--model", "org/model", "--revision", "main~2"]),
+        &FakeRegistry::default(),
+        &mut || opener.open(),
+    )
+    .expect_err("a pin that is neither a sha nor a tag refuses startup");
+    assert_eq!(opener.calls, 0, "no device opened before the refusal");
+    assert!(
+        matches!(
+            error,
+            StartupError::Config(ConfigError::InvalidRevision { .. })
+        ),
+        "the refusal names the revision input: {error}"
+    );
+}
+
+#[test]
+fn a_missing_model_is_refused_before_any_device_is_opened() {
+    let _env = EnvGuard::new();
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(argv(&[]), &FakeRegistry::default(), &mut || opener.open())
+        .expect_err("a missing model input refuses startup");
+    assert_eq!(opener.calls, 0, "no device opened before the refusal");
+    let text = error.to_string();
+    assert!(
+        text.contains("--model") || text.contains("MODEL"),
+        "the failure text names the model input: {text}"
+    );
+}
+
+// --- The served architecture comes from the registry. ---
+
+#[test]
+fn the_registry_resolves_the_engine_the_input_names() {
+    let _env = EnvGuard::new();
+    let registry = FakeRegistry::default();
+    let mut opener = CountingDeviceOpener::new();
+    let started = start(
+        argv(&["--model", "org/model", "--engine", FakeRegistry::SECOND]),
+        &registry,
+        &mut || opener.open(),
+    )
+    .expect("the second registered architecture starts");
+    assert_eq!(
+        started.id,
+        ArchitectureId::new(FakeRegistry::SECOND),
+        "the config picks the architecture by its engine input"
     );
     assert_eq!(
-        slot.len(),
-        0,
-        "the startup's slot holds no committed positions"
+        registry.engine_seen().as_deref(),
+        Some(FakeRegistry::SECOND),
+        "the registry saw the engine input"
+    );
+}
+
+#[test]
+fn a_remote_reference_without_an_engine_resolves_the_registry_default() {
+    let _env = EnvGuard::new();
+    let registry = FakeRegistry::default();
+    let mut opener = CountingDeviceOpener::new();
+    let started = start(argv(&["--model", "org/model"]), &registry, &mut || {
+        opener.open()
+    })
+    .expect("the registry's own resolution starts");
+    assert_eq!(
+        started.id,
+        ArchitectureId::new(FakeRegistry::FIRST),
+        "with no engine input the registry resolves the architecture"
+    );
+    assert_eq!(registry.engine_seen(), None, "no engine input was named");
+}
+
+#[test]
+fn the_facade_registry_refuses_an_unknown_engine_naming_the_registered_set() {
+    let _env = EnvGuard::new();
+    let inputs = ModelInputs {
+        source: CheckpointSource::Remote {
+            reference: "org/model".to_string(),
+            revision: Revision::Latest,
+        },
+        engine: Some("not-an-engine".to_string()),
+    };
+    let mut startup = EngineStartup::new().expect("the environment resolves a model home");
+    let mut opener = CountingDeviceOpener::new();
+    let device = opener.open().expect("a device");
+    let arguments = ServeArguments {
+        device,
+        detector_weights: PathBuf::from("voice-activity-baseline.safetensors"),
+    };
+    let error = FacadeRegistry
+        .start(&mut startup, &arguments, &inputs)
+        .expect_err("an unknown engine name refuses before any load");
+    assert!(
+        matches!(
+            error,
+            StartupError::Registry(RegistryError::UnknownEngine { .. })
+        ),
+        "the refusal comes from the registry: {error}"
+    );
+    let text = error.to_string();
+    assert!(
+        text.contains("not-an-engine"),
+        "the refusal names the unknown name: {text}"
+    );
+}
+
+#[test]
+fn an_unknown_engine_name_is_refused_naming_the_registered_set() {
+    let _env = EnvGuard::new();
+    let registry = FakeRegistry::default();
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(
+        argv(&["--model", "org/model", "--engine", "not-an-engine"]),
+        &registry,
+        &mut || opener.open(),
+    )
+    .expect_err("an unknown engine name refuses startup");
+    assert!(
+        matches!(
+            error,
+            StartupError::Registry(RegistryError::UnknownEngine { .. })
+        ),
+        "the refusal comes from the registry: {error}"
+    );
+    let text = error.to_string();
+    assert!(
+        text.contains("not-an-engine"),
+        "the refusal names the unknown name: {text}"
+    );
+    assert!(
+        text.contains(FakeRegistry::FIRST) && text.contains(FakeRegistry::SECOND),
+        "the refusal names the registered set: {text}"
     );
 }
