@@ -405,7 +405,8 @@ async fn end_to_end_librispeech_fixture_json() {
         .expect("the real engine configuration is valid");
     let backend = colcheia_test_backends::report("end_to_end_librispeech_fixture_json");
     let device = backend.device();
-    let mut startup = colcheia_executor::EngineStartup::new();
+    let mut startup =
+        colcheia_executor::EngineStartup::new().expect("the environment resolves a model home");
     let id = colcheia_audio_server::architecture::whisper::WhisperArchitecture::architecture_id();
     startup
         .register(

@@ -57,7 +57,7 @@ fn start_transcriber(
     device: &Device,
     config: &Config,
 ) -> Result<LongFormTranscriber, ExecutorError> {
-    let mut startup = EngineStartup::new();
+    let mut startup = EngineStartup::new()?;
     let id = WhisperArchitecture::architecture_id();
     startup.register(WhisperArchitecture::new(
         device.clone(),

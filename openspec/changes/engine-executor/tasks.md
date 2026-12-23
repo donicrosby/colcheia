@@ -122,7 +122,41 @@ the executor's trait.
       builds in `specs/checkpoint-resolution/spec.md`,
       `specs/whisper-checkpoint-loader/spec.md` and the MODIFIED block of
       `specs/model-configuration/spec.md` in this commit.
-  Gate: `cargo test -p colcheia-executor && cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the fake-loader suite — the byte-identical fetch and the cold-home fetch-then-load, the cache hit, the interrupted-download replacement, the concurrent fetches, the unsafe-home refusals, the offline refusal in both arms (a refused connection and a transfer that never completes within the deadline) naming the source, the revision and the home, the second registered loader serving a remote source and the first-registered default, a configuration naming an unregistered loader refusing before any fetch, and the unresolved head with a snapshot present served with one log line naming the revision — with no test reaching a network endpoint at all except the one trait-contract integration test, on the loopback endpoint it starts itself, and no test asserting a dependency's feature set, version, dependency tree, cache layout, internal paths or request headers; `cargo build --workspace && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; `git grep -n 'planned; not built' -- openspec/changes/engine-executor/specs/checkpoint-resolution/spec.md openspec/changes/engine-executor/specs/whisper-checkpoint-loader/spec.md` prints nothing.
+  Gate: `cargo test -p colcheia-executor && cargo test -p colcheia-whisper && cargo test -p colcheia-audio-server` green on the host, including the fake-loader suite — the byte-identical fetch and the cold-home fetch-then-load, the cache hit, the interrupted-download replacement, the concurrent fetches, the unsafe-home refusals, the offline refusal in both arms (a refused connection and a transfer that never completes within the deadline) naming the source, the revision and the home, the second registered loader serving a remote source and the
+      first-registered default, a configuration naming an unregistered
+      loader refusing before any fetch, and the unresolved head with a
+      snapshot present served with one log line naming the revision — with
+      no test reaching a network endpoint at all except the one
+      trait-contract integration test, on the loopback endpoint it starts
+      itself, and no test asserting a dependency's feature set, version,
+      dependency tree, cache layout, internal paths or request headers;
+      `cargo build --workspace && cargo fmt --check && cargo clippy
+      --workspace --all-targets -- -D warnings`; `git grep -n 'planned; not
+      built' -- openspec/changes/engine-executor/specs/checkpoint-resolution/spec.md
+      openspec/changes/engine-executor/specs/whisper-checkpoint-loader/spec.md`
+      prints nothing.
+
+      Progress — the executor crate's part of this task is built: the
+      `checkpoints` module (the model home as a pure function over an
+      injected variable map, the loader trait behind the crate's typed
+      errors, the name-keyed registry with the hub-backed loader
+      registered first, `hf-hub` at 1.0.0 with `blocking` and
+      `rustls-tls` through the workspace dependency table, the dependency
+      recorded in the crate README) and the startup resolve-before-load
+      order. Proof: `cargo test -p colcheia-executor` green, including the
+      resolution suite — the home precedence over injected variables, the
+      local missing-file refusal before any request, the absent-only fetch
+      against the loopback hub with the server's request count, the laid
+      home tree served with zero requests, the tag and the full sha
+      settling to the same tree the hub's tooling lays, the unknown-tag
+      typed refusal naming the source, the revision and the home, the
+      first-registered default, the unregistered-name refusal, and the
+      startup resolve-through-the-named-loader order against a fake
+      loader. Remaining under this task: the architecture's published
+      source constants and the whisper crate's resolve, the serving
+      configuration's model input and loader selection, the unsafe-home
+      refusals, the resolve deadline, the unresolved-head fallback, and
+      the `(planned; not built)` marker sweep.
 
 - [x] 4. Allocate one cache slot at startup and add the decode trait's cache-taking method.
       cache-taking method: the Whisper crate gains a decode trait whose

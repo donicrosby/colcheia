@@ -98,7 +98,7 @@ fn registering_the_adapter_and_loading_the_fixture_keeps_the_typed_refusal_as_th
 #[test]
 fn the_executor_startup_refuses_a_duplicate_registration_before_any_load() {
     let fixture = fixture_dir();
-    let mut startup = EngineStartup::new();
+    let mut startup = EngineStartup::new().expect("the environment resolves a model home");
     startup
         .register(fixture_architecture(&fixture))
         .expect("first registration succeeds");
@@ -180,7 +180,7 @@ fn startup_allocates_the_slot_from_the_checkpoint_config() {
     let expected_capacity = checkpoint.model.max_target_positions as usize;
 
     let id = ArchitectureId::new("config-only-whisper");
-    let mut startup = EngineStartup::new();
+    let mut startup = EngineStartup::new().expect("the environment resolves a model home");
     startup
         .register(ConfigOnlyArchitecture {
             whisper: WhisperArchitecture::new(Device::flex(), PathBuf::new()),

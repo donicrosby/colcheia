@@ -1,0 +1,18 @@
+//! Checkpoint resolution: the shared model home, the loader trait, the
+//! loader registry, and the hub-backed loader.
+//!
+//! The checkpoint resolution is model-independent and lives here, never in a
+//! model crate: a loader settles a source into the checkpoint directory the
+//! architecture's own loader consumes, fetching only the files the
+//! architecture names. Loaders register by open name; the hub-backed loader
+//! is the first registration and serves by default.
+
+mod home;
+mod hub;
+mod loader;
+mod registry;
+
+pub use home::model_home;
+pub use hub::{HubCheckpointLoader, HUB_LOADER_NAME};
+pub use loader::CheckpointLoader;
+pub use registry::LoaderRegistry;
