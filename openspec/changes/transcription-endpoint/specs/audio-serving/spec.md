@@ -213,7 +213,7 @@ text or the token.
 #### Scenario: A request's log line is metadata only
 - **WHEN** a request completes whose transcript and fields contain sentinel strings
 - **THEN** the log line carries the timestamp, request counter, status, duration, queue wait, uploaded bytes, decoded seconds, model id, response format, stream flag and composition wall, and contains no sentinel, audio byte or token
-- Proved by: host test `log_lines_carry_no_content` in `crates/colcheia-audio-server/tests/log.rs` (planned; not built)
+- Proved by: host test `log_lines_carry_no_content` in `crates/colcheia-audio-server/tests/log.rs`
 
 ### Requirement: Device absence and faults answer with status
 

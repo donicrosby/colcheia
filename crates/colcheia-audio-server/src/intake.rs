@@ -460,6 +460,9 @@ impl From<DecodeError> for IntakeError {
 /// slot is returned with the request-owned permit. The whole intake must
 /// finish within [`IntakeLimits::max_intake_seconds`].
 ///
+/// Returns the decoded audio, the request's text fields, the uploaded file's
+/// byte count and the intake permit, in that order.
+///
 /// # Errors
 ///
 /// Every [`IntakeError`] the intake steps produce.
@@ -467,7 +470,7 @@ pub async fn intake(
     multipart: Multipart,
     admission: &IntakeAdmission,
     limits: &IntakeLimits,
-) -> Result<(DecodedAudio, Vec<(String, String)>, IntakePermit), IntakeError> {
+) -> Result<(DecodedAudio, Vec<(String, String)>, usize, IntakePermit), IntakeError> {
     let permit = admission.try_acquire()?;
     let deadline =
         tokio::time::Instant::now() + std::time::Duration::from_secs_f64(limits.max_intake_seconds);
@@ -481,10 +484,11 @@ pub async fn intake(
         .await
         .map_err(|_| too_slow())??;
     let decode_limits = *limits;
+    let uploaded_bytes = bytes.len();
     let decoded = tokio::task::spawn_blocking(move || decode_and_resample(bytes, &decode_limits));
     let audio = match tokio::time::timeout_at(deadline, decoded).await {
         Ok(joined) => joined.map_err(|_| IntakeError::ResampleFailed)??.audio,
         Err(_) => return Err(too_slow()),
     };
-    Ok((audio, fields, permit))
+    Ok((audio, fields, uploaded_bytes, permit))
 }

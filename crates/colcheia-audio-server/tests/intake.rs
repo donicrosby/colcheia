@@ -888,7 +888,7 @@ async fn intake_concurrency_is_bounded() {
     let multipart = Multipart::from_request(request, &())
         .await
         .expect("a multipart body");
-    let (audio, _fields, _permit) = intake(multipart, &admission, &limits())
+    let (audio, _fields, _bytes, _permit) = intake(multipart, &admission, &limits())
         .await
         .expect("a released slot admits");
     assert_eq!(audio.rate, 16_000);
