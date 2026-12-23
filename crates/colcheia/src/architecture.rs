@@ -301,6 +301,17 @@ mod tests {
     use super::*;
     use colcheia_whisper::{WhisperGenerationConfig, WhisperModelConfig};
 
+    #[test]
+    fn architecture_id_pins_the_value_the_models_list_returns_and_the_registry_keys_on() {
+        // The literal, never the engine constant the adapter is built from: a
+        // comparison through the constant is a tautology and pins nothing a
+        // client sees.
+        assert_eq!(
+            WhisperArchitecture::architecture_id(),
+            ArchitectureId::new("whisper")
+        );
+    }
+
     fn checkpoint_config(
         max_source_positions: u32,
         max_target_positions: u32,
