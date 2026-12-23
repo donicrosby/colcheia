@@ -20,24 +20,34 @@ use crate::error::CheckpointResolveError;
 /// The precedence, read from the hub client at its tag: `HF_HUB_CACHE`, then
 /// `HUGGINGFACE_HUB_CACHE`, then the `hub` directory of the hub home, where
 /// the hub home is `HF_HOME`, then `$XDG_CACHE_HOME/huggingface`, then
-/// `~/.cache/huggingface`. An empty or unset map falls to the platform
-/// default under `user_home`.
-pub fn model_home(vars: &HashMap<String, String>, user_home: &Path) -> PathBuf {
+/// `~/.cache/huggingface`. No variable and no user home is a typed refusal:
+/// the loader never caches under a world-writable directory.
+///
+/// # Errors
+///
+/// Returns [`CheckpointResolveError::ModelHomeUnset`] when no variable and
+/// no `user_home` resolves a home.
+pub fn model_home(
+    vars: &HashMap<String, String>,
+    user_home: Option<&Path>,
+) -> Result<PathBuf, CheckpointResolveError> {
     if let Some(cache) = vars.get("HF_HUB_CACHE") {
-        return PathBuf::from(cache);
+        return Ok(PathBuf::from(cache));
     }
     if let Some(cache) = vars.get("HUGGINGFACE_HUB_CACHE") {
-        return PathBuf::from(cache);
+        return Ok(PathBuf::from(cache));
     }
-    let hub_home = vars
-        .get("HF_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            vars.get("XDG_CACHE_HOME")
-                .map(|xdg| PathBuf::from(xdg).join("huggingface"))
-        })
-        .unwrap_or_else(|| user_home.join(".cache").join("huggingface"));
-    hub_home.join("hub")
+    let hub_home = match vars.get("HF_HOME") {
+        Some(hf_home) => PathBuf::from(hf_home),
+        None => match vars.get("XDG_CACHE_HOME") {
+            Some(xdg) => PathBuf::from(xdg).join("huggingface"),
+            None => user_home
+                .ok_or(CheckpointResolveError::ModelHomeUnset)?
+                .join(".cache")
+                .join("huggingface"),
+        },
+    };
+    Ok(hub_home.join("hub"))
 }
 
 /// Split a remote reference into its owner and name, refusing — typed and
@@ -123,24 +133,68 @@ pub(crate) fn snapshot_dir(home: &Path, folder: &str, commit: &str) -> PathBuf {
 }
 
 /// Read the commit sha the `refs/<name>` file records; `None` when the home
-/// holds no record. An unreadable record is a typed refusal, not a miss.
+/// holds no record. The record is taken as the commit only when it is a full
+/// 40-hex sha: [`validated_commit`] refuses anything else, and the refusal
+/// names the ref — a corrupt or truncated record is deleted by an operator
+/// knowingly, never silently re-fetched over a tree another writer laid.
+///
+/// # Errors
+///
+/// Returns [`CheckpointResolveError::InvalidCommitRecord`] when a present
+/// record is not a full 40-hex sha. An unreadable record is a typed refusal,
+/// not a miss.
 pub(crate) fn read_ref(
     home: &Path,
     folder: &str,
     name: &str,
+    reference: &str,
 ) -> Result<Option<String>, CheckpointResolveError> {
-    match std::fs::read_to_string(ref_path(home, folder, name)) {
-        Ok(record) => Ok(Some(record.trim().to_string())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(CheckpointResolveError::HomeIo {
-            path: ref_path(home, folder, name),
-            source,
-        }),
+    let path = ref_path(home, folder, name);
+    let record = match std::fs::read_to_string(&path) {
+        Ok(record) => record,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(CheckpointResolveError::HomeIo { path, source });
+        }
+    };
+    validated_commit(&record, reference, name, home).map(Some)
+}
+
+/// The commit a `refs/<name>` record holds or the hub names, taken only when
+/// it is a full 40-hex sha: it is about to be joined into the snapshot path,
+/// so it is validated before the join, never sanitized after one.
+pub(crate) fn validated_commit(
+    recorded: &str,
+    reference: &str,
+    revision: &str,
+    home: &Path,
+) -> Result<String, CheckpointResolveError> {
+    let recorded = recorded.trim();
+    if is_full_sha(recorded) {
+        Ok(recorded.to_string())
+    } else {
+        Err(CheckpointResolveError::InvalidCommitRecord {
+            reference: reference.to_string(),
+            revision: revision.to_string(),
+            home: home.to_path_buf(),
+        })
     }
 }
 
 /// Record the commit sha a tag or branch resolved to in the home's
-/// `refs/<name>` file, the layout the hub's tooling lays.
+/// `refs/<name>` file, the layout the hub's tooling lays — atomically.
+///
+/// A ref path that is a symlink is refused: nothing is written through it.
+/// Otherwise the record goes to a temp file in the ref's own directory, is
+/// flushed, and is renamed over the ref. An interrupted write leaves the
+/// temp file behind and the ref absent, so the next resolve re-resolves
+/// instead of reading a partial record.
+///
+/// # Errors
+///
+/// Returns [`CheckpointResolveError::RefSymlink`] when the ref path is a
+/// symlink, and [`CheckpointResolveError::HomeIo`] when any step of the
+/// write refuses.
 pub(crate) fn write_ref(
     home: &Path,
     folder: &str,
@@ -150,11 +204,37 @@ pub(crate) fn write_ref(
     let path = ref_path(home, folder, name);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|source| CheckpointResolveError::HomeIo {
-            path: path.clone(),
+            path: parent.to_path_buf(),
             source,
         })?;
     }
-    std::fs::write(&path, commit).map_err(|source| CheckpointResolveError::HomeIo { path, source })
+    // The symlink check runs on the ref's own metadata, not the target's: a
+    // dangling symlink is still a symlink and is refused.
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(CheckpointResolveError::RefSymlink { path });
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(CheckpointResolveError::HomeIo { path, source });
+        }
+    }
+    let temp = path.with_file_name(format!("{name}.tmp"));
+    let mut file =
+        std::fs::File::create(&temp).map_err(|source| CheckpointResolveError::HomeIo {
+            path: temp.clone(),
+            source,
+        })?;
+    use std::io::Write as _;
+    file.write_all(commit.as_bytes())
+        .and_then(|()| file.flush())
+        .map_err(|source| CheckpointResolveError::HomeIo {
+            path: temp.clone(),
+            source,
+        })?;
+    drop(file);
+    std::fs::rename(&temp, &path).map_err(|source| CheckpointResolveError::HomeIo { path, source })
 }
 
 fn is_plain_component(component: &str) -> bool {
@@ -186,36 +266,55 @@ mod tests {
 
     #[test]
     fn model_home_precedence_follows_the_hub_client_at_its_tag() {
-        let home = Path::new("/home/user");
+        let home = Some(Path::new("/home/user"));
         let all = vars(&[
             ("HF_HUB_CACHE", "/first"),
             ("HUGGINGFACE_HUB_CACHE", "/second"),
             ("HF_HOME", "/hf-home"),
             ("XDG_CACHE_HOME", "/xdg"),
         ]);
-        assert_eq!(model_home(&all, home), PathBuf::from("/first"));
+        assert_eq!(
+            model_home(&all, home).expect("the first variable resolves"),
+            PathBuf::from("/first")
+        );
 
         let second = vars(&[
             ("HUGGINGFACE_HUB_CACHE", "/second"),
             ("HF_HOME", "/hf-home"),
             ("XDG_CACHE_HOME", "/xdg"),
         ]);
-        assert_eq!(model_home(&second, home), PathBuf::from("/second"));
+        assert_eq!(
+            model_home(&second, home).expect("the second variable resolves"),
+            PathBuf::from("/second")
+        );
 
         let hf_home = vars(&[("HF_HOME", "/hf-home"), ("XDG_CACHE_HOME", "/xdg")]);
-        assert_eq!(model_home(&hf_home, home), PathBuf::from("/hf-home/hub"));
+        assert_eq!(
+            model_home(&hf_home, home).expect("the hub home resolves"),
+            PathBuf::from("/hf-home/hub")
+        );
 
         let xdg = vars(&[("XDG_CACHE_HOME", "/xdg")]);
         assert_eq!(
-            model_home(&xdg, home),
+            model_home(&xdg, home).expect("the xdg cache resolves"),
             PathBuf::from("/xdg/huggingface/hub")
         );
 
         // An empty map falls to the platform default under the user home.
         let empty = vars(&[]);
         assert_eq!(
-            model_home(&empty, home),
+            model_home(&empty, home).expect("the user home resolves"),
             PathBuf::from("/home/user/.cache/huggingface/hub")
+        );
+    }
+
+    #[test]
+    fn model_home_without_a_variable_or_user_home_is_refused() {
+        let empty = vars(&[]);
+        let error = model_home(&empty, None).expect_err("no variable and no user home refuses");
+        assert!(
+            matches!(error, CheckpointResolveError::ModelHomeUnset),
+            "the refusal names the missing home: {error}"
         );
     }
 

@@ -17,25 +17,28 @@ use crate::{Architecture, ArchitectureId, CheckpointSource, ExecutorError};
 /// settings are settled. The start also allocates the architecture's one
 /// cache slot through the trait, and every slot borrow resets it for the
 /// request that follows.
+///
+/// Construction resolves the hub-backed checkpoint loader's model home from
+/// the process environment; when no home resolves the construction refuses.
 pub struct EngineStartup {
     registry: crate::ArchitectureRegistry,
     loaders: LoaderRegistry,
 }
 
-impl Default for EngineStartup {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl EngineStartup {
     /// Create an engine startup with no architecture registered and the
     /// hub-backed checkpoint loader registered first, serving by default.
-    pub fn new() -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecutorError::CheckpointResolve`] when the environment
+    /// resolves no model home for the hub-backed loader: the loader never
+    /// caches under a world-writable directory.
+    pub fn new() -> Result<Self, ExecutorError> {
+        Ok(Self {
             registry: crate::ArchitectureRegistry::new(),
-            loaders: LoaderRegistry::new(),
-        }
+            loaders: LoaderRegistry::new()?,
+        })
     }
 
     /// Register `architecture` under its identifier.
@@ -234,7 +237,7 @@ mod tests {
     #[test]
     fn startup_loads_through_the_registry_and_resolves_the_engine_typed() {
         let id = ArchitectureId::new("fake");
-        let mut startup = EngineStartup::new();
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
         startup
             .register(FakeArchitecture::new(id.clone(), false))
             .expect("registration succeeds");
@@ -253,7 +256,7 @@ mod tests {
     #[test]
     fn startup_refuses_a_duplicate_registration_before_any_load() {
         let id = ArchitectureId::new("fake");
-        let mut startup = EngineStartup::new();
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
         startup
             .register(FakeArchitecture::new(id.clone(), false))
             .expect("first registration succeeds");
@@ -275,7 +278,7 @@ mod tests {
     #[test]
     fn startup_load_refusal_carries_the_architecture_typed_error_as_its_source() {
         let id = ArchitectureId::new("fake");
-        let mut startup = EngineStartup::new();
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
         startup
             .register(FakeArchitecture::new(id.clone(), true))
             .expect("registration succeeds");
@@ -359,7 +362,7 @@ mod tests {
         let id = ArchitectureId::new("fake");
         let settled = PathBuf::from("settled-checkpoint");
         let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let mut startup = EngineStartup::new();
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
         startup
             .register_loader(FakeLoader {
                 name: "fixture",
@@ -400,7 +403,7 @@ mod tests {
     #[test]
     fn an_unregistered_loader_name_is_refused_before_any_load() {
         let id = ArchitectureId::new("fake");
-        let mut startup = EngineStartup::new();
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
         startup
             .register(FakeArchitecture::new(id.clone(), false))
             .expect("registration succeeds");

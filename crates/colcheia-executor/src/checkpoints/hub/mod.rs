@@ -11,7 +11,7 @@ use hf_hub::{HFClient, HFClientSync, HFError};
 use crate::checkpoint::{CheckpointSource, Revision};
 use crate::checkpoints::home::{
     is_full_sha, model_home, parse_reference, read_ref, repository_folder, snapshot_dir,
-    validate_file_name, validate_revision_pin, write_ref,
+    validate_file_name, validate_revision_pin, validated_commit, write_ref,
 };
 use crate::checkpoints::loader::{settle_local, CheckpointLoader};
 use crate::error::CheckpointResolveError;
@@ -33,7 +33,17 @@ pub struct HubCheckpointLoader {
 impl HubCheckpointLoader {
     /// The loader over the hub's production endpoint with the model home
     /// resolved from the process environment once.
-    pub fn from_env() -> Self {
+    ///
+    /// The home follows the hub client's precedence at its tag:
+    /// `HF_HOME`/`HF_HUB_CACHE`/`HUGGINGFACE_HUB_CACHE`/`XDG_CACHE_HOME` or
+    /// `HOME`/the user directory. No variable and no user home is a typed
+    /// refusal: the loader never caches under a world-writable directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CheckpointResolveError::ModelHomeUnset`] when the
+    /// environment resolves no model home.
+    pub fn from_env() -> Result<Self, CheckpointResolveError> {
         let vars: HashMap<String, String> = std::env::vars_os()
             .map(|(key, value)| {
                 (
@@ -42,8 +52,11 @@ impl HubCheckpointLoader {
                 )
             })
             .collect();
-        let user_home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-        Self::with_settings(HUB_ENDPOINT, model_home(&vars, Path::new(&user_home)))
+        let user_home = std::env::var_os("HOME").map(PathBuf::from);
+        Ok(Self::with_settings(
+            HUB_ENDPOINT,
+            model_home(&vars, user_home.as_deref())?,
+        ))
     }
 
     /// The loader over an explicit endpoint and model home. The endpoint
@@ -86,7 +99,7 @@ impl HubCheckpointLoader {
                 if is_full_sha(pin) {
                     pin.clone()
                 } else {
-                    match read_ref(&self.home, &folder, pin)? {
+                    match read_ref(&self.home, &folder, pin, reference)? {
                         Some(recorded) => recorded,
                         None => {
                             let resolved =
@@ -112,7 +125,9 @@ impl HubCheckpointLoader {
     /// Resolve a revision — `None` is the reference's head, the one request
     /// an unpinned source pays — to the commit sha the hub names. A revision
     /// the hub does not carry, like a reference the hub does not hold, is a
-    /// typed refusal naming the source, the revision and the home.
+    /// typed refusal naming the source, the revision and the home. The sha
+    /// the hub reports is validated as a full 40-hex sha before it reaches a
+    /// path join, by the same guard that reads the home's `refs` records.
     fn resolve_revision(
         &self,
         owner: &str,
@@ -126,12 +141,14 @@ impl HubCheckpointLoader {
             None => repo.info().send(),
         }
         .map_err(|error| self.resolve_refusal(reference, revision.unwrap_or("latest"), error))?;
-        info.sha
+        let sha = info
+            .sha
             .ok_or_else(|| CheckpointResolveError::UnresolvedRevision {
                 reference: reference.to_string(),
                 revision: revision.unwrap_or("latest").to_string(),
                 home: self.home.clone(),
-            })
+            })?;
+        validated_commit(&sha, reference, revision.unwrap_or("latest"), &self.home)
     }
 
     fn fetch(

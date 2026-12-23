@@ -7,6 +7,10 @@
 //! - CacheAllocation carries the slot allocation's typed refusal.
 //! - CacheReset carries the slot reset's typed refusal.
 //! - ArchitectureLoad carries the loader's typed refusal.
+//! - InvalidCommitRecord refuses a ref record or hub-reported commit that is
+//!   not a full 40-hex sha.
+//! - RefSymlink refuses a ref path that is a symlink.
+//! - ModelHomeUnset refuses a resolution with no resolvable model home.
 
 use burn::cubecl::RuntimeId;
 use thiserror::Error;
@@ -98,6 +102,30 @@ pub enum CheckpointResolveError {
         revision: String,
         home: std::path::PathBuf,
     },
+    /// The home's `refs` record or the hub's reported commit is not a full
+    /// 40-hex sha; the record is refused, never silently re-fetched over a
+    /// tree another writer laid.
+    #[error(
+        "the commit recorded for `{reference}` at revision `{revision}` under the model home `{}` is not a full 40-hex sha",
+        home.display()
+    )]
+    InvalidCommitRecord {
+        reference: String,
+        revision: String,
+        home: std::path::PathBuf,
+    },
+    /// The `refs` path is a symlink; the ref is refused, never written
+    /// through it.
+    #[error(
+        "the home's ref `{}` is a symlink; refusing to write through it",
+        path.display()
+    )]
+    RefSymlink { path: std::path::PathBuf },
+    /// No model home resolved: no hub cache variable and no user home.
+    #[error(
+        "no model home: no hub cache variable and no user home; the loader never caches under a world-writable directory"
+    )]
+    ModelHomeUnset,
     /// The fetch refused or failed; the client's error is the source.
     #[error(
         "fetching `{reference}` at revision `{revision}` into the model home `{}` failed",

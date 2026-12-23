@@ -25,7 +25,7 @@ fn startup_loads_the_fixture_through_the_registry_and_configures_the_device_befo
         "a fresh device starts at the backend's default dtype"
     );
 
-    let mut startup = EngineStartup::new();
+    let mut startup = EngineStartup::new().expect("the environment resolves a model home");
     let id = WhisperArchitecture::architecture_id();
     startup
         .register(WhisperArchitecture::new(

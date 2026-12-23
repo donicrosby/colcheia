@@ -7,6 +7,9 @@ use crate::checkpoints::loader::CheckpointLoader;
 use crate::error::ExecutorError;
 
 /// Checkpoint loaders registered by name, in registration order.
+///
+/// Constructed with [`LoaderRegistry::new`]: the construction resolves the
+/// hub-backed loader's model home from the environment, which can refuse.
 pub struct LoaderRegistry {
     loaders: Vec<Box<dyn CheckpointLoader>>,
 }
@@ -14,10 +17,18 @@ pub struct LoaderRegistry {
 impl LoaderRegistry {
     /// A registry with the hub-backed loader registered first, so it serves
     /// by default.
-    pub fn new() -> Self {
-        Self {
-            loaders: vec![Box::new(HubCheckpointLoader::from_env())],
-        }
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecutorError::CheckpointResolve`] when the environment
+    /// resolves no model home for the hub-backed loader: the loader never
+    /// caches under a world-writable directory.
+    pub fn new() -> Result<Self, ExecutorError> {
+        let loader = HubCheckpointLoader::from_env()
+            .map_err(|source| ExecutorError::CheckpointResolve { source })?;
+        Ok(Self {
+            loaders: vec![Box::new(loader)],
+        })
     }
 
     /// Register `loader` under its open name, after the existing entries.
@@ -71,12 +82,6 @@ impl LoaderRegistry {
     }
 }
 
-impl Default for LoaderRegistry {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -107,7 +112,7 @@ mod tests {
 
     #[test]
     fn the_default_loader_is_the_hub_backed_one() {
-        let registry = LoaderRegistry::new();
+        let registry = LoaderRegistry::new().expect("the environment resolves a model home");
         assert_eq!(
             registry.select(None).expect("a default loader").name(),
             HUB_LOADER_NAME
@@ -116,7 +121,7 @@ mod tests {
 
     #[test]
     fn an_unregistered_name_is_refused_by_name_before_any_fetch() {
-        let registry = LoaderRegistry::new();
+        let registry = LoaderRegistry::new().expect("the environment resolves a model home");
         match registry.select(Some("s3")) {
             Err(ExecutorError::UnknownLoader { name }) => {
                 assert_eq!(name, "s3", "the refusal names the name");
@@ -127,7 +132,7 @@ mod tests {
 
     #[test]
     fn a_second_loader_registers_under_its_name_and_refuses_a_duplicate() {
-        let mut registry = LoaderRegistry::new();
+        let mut registry = LoaderRegistry::new().expect("the environment resolves a model home");
         registry
             .register(FakeLoader { name: "fixture" })
             .expect("the first registration succeeds");
@@ -157,7 +162,7 @@ mod tests {
     fn registered_loaders_share_one_source_type() {
         // A second loader serves a remote source through the same trait
         // contract — the source type is not the loader's to change.
-        let mut registry = LoaderRegistry::new();
+        let mut registry = LoaderRegistry::new().expect("the environment resolves a model home");
         registry
             .register(FakeLoader { name: "fixture" })
             .expect("registration succeeds");

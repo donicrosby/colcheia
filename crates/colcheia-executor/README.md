@@ -13,7 +13,11 @@ crate's interface; the model crates consume the traits.
   remote reference's revision to the commit the hub names and downloads
   only the checkpoint files an architecture declares, through the client's
   own cache, so a model home the hub's tooling laid is served without a
-  request. The features: `blocking` for the synchronous client the startup
+  request. When no token is configured explicitly, the client attaches the
+  hub's implicit credential to every fetch — the `HF_TOKEN` variable, then
+  the `HF_TOKEN_PATH` file, then the `token` file under the hub home, read
+  at the tag — and the serving configuration will carry the explicit token
+  when it gains the knob. The features: `blocking` for the synchronous client the startup
   path calls, `rustls-tls` as the TLS backend (the client's default TLS
   stays off). The pin is declared in the workspace dependency table.
 

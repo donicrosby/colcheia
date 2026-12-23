@@ -403,3 +403,132 @@ fn the_loader_registers_under_the_hub_name() {
     let loader = loader("http://127.0.0.1:1", &home);
     assert_eq!(CheckpointLoader::name(&loader), HUB_LOADER_NAME);
 }
+
+#[test]
+fn a_ref_record_carrying_path_characters_is_refused_before_any_request() {
+    let hub = LoopbackHub::start(FILES);
+    let home = temp_home("ref-path-chars");
+    let refs = home.join("models--testorg--testmodel/refs");
+    std::fs::create_dir_all(&refs).expect("the refs directory is laid");
+    std::fs::write(refs.join("v1.0.0"), "../../elsewhere").expect("the corrupt record is laid");
+    let loader = loader(&hub.endpoint(), &home);
+
+    let error = loader
+        .settle(
+            &remote(Revision::Pinned("v1.0.0".to_string())),
+            &["config.json"],
+        )
+        .expect_err("the corrupt record is refused");
+
+    assert!(
+        matches!(
+            error,
+            CheckpointResolveError::InvalidCommitRecord { ref revision, .. } if revision == "v1.0.0"
+        ),
+        "the refusal names the ref: {error}"
+    );
+    assert!(
+        hub.seen().is_empty(),
+        "the refusal precedes any request: {:?}",
+        hub.seen()
+    );
+}
+
+#[test]
+fn a_ref_record_with_trailing_garbage_is_refused_before_any_request() {
+    let hub = LoopbackHub::start(FILES);
+    let home = temp_home("ref-trailing-garbage");
+    let refs = home.join("models--testorg--testmodel/refs");
+    std::fs::create_dir_all(&refs).expect("the refs directory is laid");
+    let garbage = format!("{COMMIT} trailing-garbage");
+    std::fs::write(refs.join("v1.0.0"), &garbage).expect("the corrupt record is laid");
+    let loader = loader(&hub.endpoint(), &home);
+
+    let error = loader
+        .settle(
+            &remote(Revision::Pinned("v1.0.0".to_string())),
+            &["config.json"],
+        )
+        .expect_err("the corrupt record is refused");
+
+    assert!(
+        matches!(error, CheckpointResolveError::InvalidCommitRecord { .. }),
+        "the refusal names the ref: {error}"
+    );
+    assert!(
+        hub.seen().is_empty(),
+        "the refusal precedes any request: {:?}",
+        hub.seen()
+    );
+}
+
+#[test]
+fn an_interrupted_ref_write_leaves_the_ref_absent_so_the_next_resolve_re_resolves() {
+    let hub = LoopbackHub::start(FILES);
+    let home = temp_home("interrupted-ref-write");
+    let refs = home.join("models--testorg--testmodel/refs");
+    std::fs::create_dir_all(&refs).expect("the refs directory is laid");
+    // The temp file an interrupted write leaves behind, carrying garbage.
+    std::fs::write(refs.join("v1.0.0.tmp"), "partial-garbage").expect("the leftover temp is laid");
+    let loader = loader(&hub.endpoint(), &home);
+
+    let directory = loader
+        .settle(&remote(Revision::Pinned("v1.0.0".to_string())), &[])
+        .expect("the next resolve re-resolves over the leftover temp");
+
+    assert_eq!(
+        directory,
+        home.join("models--testorg--testmodel/snapshots")
+            .join(COMMIT)
+    );
+    assert_eq!(
+        std::fs::read_to_string(refs.join("v1.0.0"))
+            .expect("the ref is written atomically on the re-resolve")
+            .trim(),
+        COMMIT
+    );
+    assert_eq!(
+        hub.seen(),
+        vec!["GET /api/models/testorg/testmodel/revision/v1.0.0"],
+        "one resolution request, no fetch: {:?}",
+        hub.seen()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_at_the_ref_path_is_refused_and_nothing_is_written_through_it() {
+    let hub = LoopbackHub::start(FILES);
+    let home = temp_home("ref-symlink");
+    let refs = home.join("models--testorg--testmodel/refs");
+    std::fs::create_dir_all(&refs).expect("the refs directory is laid");
+    let target = home.join("no-such-target");
+    std::os::unix::fs::symlink(&target, refs.join("v1.0.0"))
+        .expect("the dangling ref symlink is laid");
+    let loader = loader(&hub.endpoint(), &home);
+
+    let error = loader
+        .settle(&remote(Revision::Pinned("v1.0.0".to_string())), &[])
+        .expect_err("the symlinked ref is refused");
+
+    assert!(
+        matches!(error, CheckpointResolveError::RefSymlink { .. }),
+        "the refusal names the ref path: {error}"
+    );
+    assert!(
+        !target.exists(),
+        "nothing was written through the symlink: the target is still absent"
+    );
+    assert!(
+        std::fs::symlink_metadata(refs.join("v1.0.0"))
+            .map(|metadata| metadata.file_type().is_symlink())
+            .unwrap_or(false),
+        "the ref path is still the symlink"
+    );
+    assert_eq!(
+        hub.seen(),
+        vec!["GET /api/models/testorg/testmodel/revision/v1.0.0"],
+        "the resolve runs, the write refuses: {:?}",
+        hub.seen()
+    );
+}
