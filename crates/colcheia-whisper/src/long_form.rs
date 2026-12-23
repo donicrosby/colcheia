@@ -204,6 +204,7 @@ fn resolve_decode_setup(
 /// built or the tokenizer cannot be constructed, and
 /// [`LongFormError::TimestampRange`] when the generation record carries no
 /// `no_timestamps_token_id`.
+#[allow(clippy::type_complexity)]
 pub fn long_form_setup<'a, O>(
     detector: &'a mut VoiceActivityDetector,
     encoder: &'a WhisperEncoder,
