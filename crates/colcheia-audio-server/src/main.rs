@@ -17,12 +17,14 @@ use axum::Router;
 #[cfg(feature = "real-engine")]
 use burn::tensor::Device;
 #[cfg(feature = "real-engine")]
-use burn::tensor::DeviceError;
+use colcheia_audio_server::architecture::whisper::WhisperArchitecture;
 use colcheia_audio_server::config::{Config, ConfigError};
 #[cfg(feature = "real-engine")]
 use colcheia_audio_server::device::{first_present_device, DeviceAbsence};
 #[cfg(feature = "real-engine")]
-use colcheia_whisper::device_configured_for_checkpoint;
+use colcheia_audio_server::transcriber::LongFormTranscriber;
+#[cfg(feature = "real-engine")]
+use colcheia_executor::{CheckpointSource, EngineStartup, ExecutorError};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -36,18 +38,36 @@ async fn main() -> ExitCode {
     }
 }
 
-/// Settle the startup configuration and the device, then listen.
+/// Settle the startup configuration and the device, start the served
+/// architecture through the executor, then listen.
 #[cfg(feature = "real-engine")]
 async fn run() -> Result<(), StartupError> {
     let config = Config::from_env().map_err(StartupError::Config)?;
     let device = first_present_device().map_err(StartupError::Device)?;
-    let device = device_configured_for_checkpoint(&device).map_err(StartupError::DeviceSettings)?;
-    let transcriber =
-        colcheia_audio_server::transcriber::LongFormTranscriber::load(&device, &config)
-            .map_err(|error| StartupError::Engine(error.to_string()))?;
+    let transcriber = start_transcriber(&device, &config).map_err(StartupError::Engine)?;
     serve(config.bind, device, std::sync::Arc::new(transcriber))
         .await
         .map_err(StartupError::Listener)
+}
+
+/// Register the served architecture, load its engine from the checkpoint
+/// source and resolve the engine typed — before any listener binds.
+#[cfg(feature = "real-engine")]
+fn start_transcriber(
+    device: &Device,
+    config: &Config,
+) -> Result<LongFormTranscriber, ExecutorError> {
+    let mut startup = EngineStartup::new();
+    let id = WhisperArchitecture::architecture_id();
+    startup.register(WhisperArchitecture::new(
+        device.clone(),
+        config.detector_weights.clone(),
+    ))?;
+    let source = CheckpointSource::Local {
+        path: config.checkpoint.clone(),
+    };
+    startup.start::<WhisperArchitecture>(&id, &source)?;
+    Ok(LongFormTranscriber::new(startup, id))
 }
 
 /// Keep the listener available without loading the inference engine.
@@ -82,9 +102,7 @@ enum StartupError {
     #[cfg(feature = "real-engine")]
     Device(DeviceAbsence),
     #[cfg(feature = "real-engine")]
-    DeviceSettings(DeviceError),
-    #[cfg(feature = "real-engine")]
-    Engine(String),
+    Engine(ExecutorError),
     Listener(std::io::Error),
 }
 
@@ -94,11 +112,6 @@ impl std::fmt::Display for StartupError {
             Self::Config(error) => write!(f, "{error}"),
             #[cfg(feature = "real-engine")]
             Self::Device(error) => write!(f, "{error}"),
-            #[cfg(feature = "real-engine")]
-            Self::DeviceSettings(error) => write!(
-                f,
-                "the device could not be configured for the checkpoint: {error}"
-            ),
             #[cfg(feature = "real-engine")]
             Self::Engine(error) => write!(f, "the engine could not be loaded: {error}"),
             Self::Listener(error) => write!(f, "the listener could not serve: {error}"),
@@ -113,9 +126,7 @@ impl std::error::Error for StartupError {
             #[cfg(feature = "real-engine")]
             Self::Device(error) => Some(error),
             #[cfg(feature = "real-engine")]
-            Self::DeviceSettings(error) => Some(error),
-            #[cfg(feature = "real-engine")]
-            Self::Engine(_) => None,
+            Self::Engine(error) => Some(error),
             Self::Listener(error) => Some(error),
         }
     }

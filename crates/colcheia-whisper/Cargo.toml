@@ -20,6 +20,7 @@ burn-store = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c
 cubek = { git = "https://github.com/tracel-ai/cubek", rev = "736edc96064e5a5e8ac3cd19d47dd41dfef842dd", default-features = false, features = ["attention", "attention-tiled", "matmul", "std", "stdlib"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+thiserror = "=2.0.21"
 
 
 # Dev-only: the module-tree test asserts the checkpoint key map without a GPU,

@@ -22,7 +22,7 @@ use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
 use colcheia_voice_activity::VoiceActivityDetector;
 use colcheia_whisper::attention_direct::{decline_count, ATTENTION_PATH};
-use colcheia_whisper::decoder::TimestampedDecodeEvent;
+use colcheia_whisper::decoder::{DecodeWithSlot, TimestampedDecodeEvent};
 use colcheia_whisper::layernorm_direct::{
     decline_count as layernorm_decline_count, LAYERNORM_PATH,
 };
@@ -30,9 +30,9 @@ use colcheia_whisper::{
     beam_decode, decode_transcript, greedy_decode_observed, greedy_decode_with_length,
     load_decoder, load_encoder, sha256_hex, transcribe_long_form_windows,
     transcribe_long_form_windows_observed, EncoderBlockStage, EncoderStage, EncoderTimingEvent,
-    LongFormOptions, LongFormPieces, LongFormTimingEvent, TranscribedSegment, TranscribedWindow,
-    WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperFrontend, WhisperModelConfig,
-    WhisperPreprocessorConfig,
+    KVCache, LongFormOptions, LongFormPieces, LongFormTimingEvent, TranscribedSegment,
+    TranscribedWindow, WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperFrontend,
+    WhisperModelConfig, WhisperPreprocessorConfig,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
@@ -86,6 +86,9 @@ enum TimingMode {
     DecodeServe(DecodeConfig),
     /// The long-form serve protocol over stdin.
     LongFormServe(LongFormConfig),
+    /// The one-shot slot-decode line: decode once on a fresh cache and again
+    /// on the reset slot, timing the cache spans.
+    SlotDecode(SlotDecodeConfig),
 }
 
 fn run() -> Result<(), String> {
@@ -100,6 +103,7 @@ fn run() -> Result<(), String> {
             decode_serve(&config)
         }
         TimingMode::LongFormServe(config) => long_form_serve(&config),
+        TimingMode::SlotDecode(config) => slot_decode(config),
     }
 }
 
@@ -1479,6 +1483,152 @@ fn decode_serve(config: &DecodeConfig) -> Result<(), String> {
         io::stdout()
             .flush()
             .map_err(|error| format!("flush stdout: {error}"))?;
+    }
+}
+
+// --- Slot line ------------------------------------------------------------
+
+/// The flags the one-shot slot-decode line takes.
+#[derive(clap::Args, Debug)]
+struct SlotDecodeConfig {
+    /// Read the model, config and tokenizer from this directory instead of
+    /// the checkpoint named by the environment.
+    #[arg(long)]
+    checkpoint: Option<PathBuf>,
+
+    /// Read `mel_input_f16.npy` from this directory instead of the committed
+    /// golden fixture.
+    #[arg(long)]
+    clips: Option<PathBuf>,
+
+    /// Stop the decode after this many steps past the timestamped prefix
+    /// instead of running to the record's max length.
+    #[arg(long)]
+    steps: Option<usize>,
+}
+
+/// One `slot-decode` reply: the `CacheStart` → `CacheReady` gap of a fresh
+/// allocation against the same gap of a reset slot, each summarized over the
+/// timed repetitions, and the reset decode's token ids as the line's sample.
+struct SlotDecodeSample {
+    token_ids: Vec<u32>,
+    fresh: Statistic,
+    reset: Statistic,
+}
+
+impl SlotDecodeSample {
+    fn json(&self) -> String {
+        format!(
+            "{{\"event\":\"slot_decode\",\"token_ids\":[{}],\"fresh\":{},\"reset\":{}}}",
+            self.token_ids
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+            self.fresh.json(),
+            self.reset.json(),
+        )
+    }
+}
+
+/// One-shot `whisper-rtf slot-decode`: decode once on a fresh cache and then
+/// again on the reset slot, timing the `CacheStart` → `CacheReady` span of
+/// each preparation between `client.sync()` brackets. One warm-up pass runs
+/// first so the timed decodes run on compiled kernels; the clock is the
+/// harness's own, and no span is measured from the decode itself.
+fn slot_decode(config: SlotDecodeConfig) -> Result<(), String> {
+    let runner = DecodeRunner::load(&DecodeConfig {
+        checkpoint: config.checkpoint,
+        clips: config.clips,
+        steps: config.steps,
+        launch_count: false,
+        beams: None,
+    })?;
+    let record = &runner.record;
+    let prefix_len = record
+        .generation
+        .timestamped_prefix()
+        .map_err(|error| error.to_string())?
+        .len();
+    let max_length = match config.steps {
+        Some(count) => prefix_len + count,
+        None => record.generation.max_length as usize,
+    };
+
+    // The encoder runs once: the line times the cache spans, not the decode.
+    let hidden = runner.encoder.forward(runner.mel.clone());
+    sync(&runner.client)?;
+
+    // One warm-up pass over both arms so the timed decodes run on compiled
+    // kernels.
+    let mut warm = KVCache::new(1, &runner.device, &record.model);
+    runner
+        .decoder
+        .decode_timestamped_with_slot(hidden.clone(), record, max_length, &mut warm, |_, _| {})
+        .map_err(|error| error.to_string())?;
+    warm.reset().map_err(|error| error.to_string())?;
+    runner
+        .decoder
+        .decode_timestamped_with_slot(hidden.clone(), record, max_length, &mut warm, |_, _| {})
+        .map_err(|error| error.to_string())?;
+    sync(&runner.client)?;
+
+    let mut fresh_samples = Vec::with_capacity(REPETITIONS);
+    let mut reset_samples = Vec::with_capacity(REPETITIONS);
+    let mut slot = KVCache::new(1, &runner.device, &record.model);
+    let mut token_ids = Vec::new();
+    for _ in 0..REPETITIONS {
+        let mut markers = Vec::new();
+        sync(&runner.client)?;
+        let started = Instant::now();
+        markers.push((started, TimestampedDecodeEvent::CacheStart));
+        let mut fresh = KVCache::new(1, &runner.device, &record.model);
+        sync(&runner.client)?;
+        let ready = Instant::now();
+        markers.push((ready, TimestampedDecodeEvent::CacheReady));
+        fresh_samples.push(slot_cache_span(&markers)?);
+        let fresh_tokens = runner
+            .decoder
+            .decode_timestamped_with_slot(hidden.clone(), record, max_length, &mut fresh, |_, _| {})
+            .map_err(|error| error.to_string())?;
+
+        let mut markers = Vec::new();
+        sync(&runner.client)?;
+        let started = Instant::now();
+        markers.push((started, TimestampedDecodeEvent::CacheStart));
+        slot.reset().map_err(|error| error.to_string())?;
+        sync(&runner.client)?;
+        let ready = Instant::now();
+        markers.push((ready, TimestampedDecodeEvent::CacheReady));
+        reset_samples.push(slot_cache_span(&markers)?);
+        token_ids = runner
+            .decoder
+            .decode_timestamped_with_slot(hidden.clone(), record, max_length, &mut slot, |_, _| {})
+            .map_err(|error| error.to_string())?;
+        if token_ids != fresh_tokens {
+            return Err("the reset decode diverged from the fresh decode".to_owned());
+        }
+    }
+
+    println!(
+        "{}",
+        SlotDecodeSample {
+            token_ids,
+            fresh: Statistic::from_values(fresh_samples),
+            reset: Statistic::from_values(reset_samples),
+        }
+        .json()
+    );
+    Ok(())
+}
+
+/// The `CacheStart` → `CacheReady` gap one marker pair spans.
+fn slot_cache_span(markers: &[(Instant, TimestampedDecodeEvent)]) -> Result<f64, String> {
+    match markers {
+        [(started, TimestampedDecodeEvent::CacheStart), (ready, TimestampedDecodeEvent::CacheReady)] => {
+            Ok(ready.duration_since(*started).as_secs_f64())
+        }
+        _ => Err("the slot line must emit exactly one CacheStart → CacheReady pair".to_owned()),
     }
 }
 
@@ -3304,6 +3454,47 @@ mod tests {
             "checkpoint",
         ]);
         assert!(refused.is_err(), "extra arguments are refused");
+    }
+
+    #[test]
+    fn slot_decode_sample_pins_its_committed_wire_line() {
+        let sample = SlotDecodeSample {
+            token_ids: vec![50_258, 50_259, 50_360, 50_365, 1_000],
+            fresh: Statistic::from_values(vec![0.0005, 0.0006, 0.0004, 0.0007, 0.0005]),
+            reset: Statistic::from_values(vec![0.0002, 0.0001, 0.0002, 0.0003, 0.0002]),
+        };
+        let serialized = format!("{}\n", sample.json());
+        assert_eq!(
+            serialized,
+            std::str::from_utf8(include_bytes!(
+                "../../scripts/tests/candidate_slot_decode.json"
+            ))
+            .expect("the committed sample is UTF-8")
+        );
+    }
+
+    #[test]
+    fn slot_cache_span_reads_one_cache_start_ready_pair() {
+        let base = Instant::now();
+        let markers = vec![
+            (base, TimestampedDecodeEvent::CacheStart),
+            (
+                base + std::time::Duration::from_micros(250),
+                TimestampedDecodeEvent::CacheReady,
+            ),
+        ];
+        let span = slot_cache_span(&markers).expect("the pair parses");
+        assert!((span - 0.00025).abs() < 1e-9);
+
+        assert!(
+            slot_cache_span(&markers[..1]).is_err(),
+            "a lone marker is refused"
+        );
+        let wrong_order = vec![markers[1], markers[0]];
+        assert!(
+            slot_cache_span(&wrong_order).is_err(),
+            "the pair must start with CacheStart"
+        );
     }
 
     /// The userspace read addresses the toolkit the loader path points into;

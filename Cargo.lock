@@ -1326,10 +1326,12 @@ dependencies = [
  "axum",
  "burn",
  "colcheia-audio-frontend",
+ "colcheia-executor",
  "colcheia-test-backends",
  "colcheia-whisper",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
  "tokio",
  "tower",
 ]
@@ -1338,6 +1340,14 @@ dependencies = [
 name = "colcheia-beam-search"
 version = "0.1.0"
 dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "colcheia-executor"
+version = "0.1.0"
+dependencies = [
+ "burn",
  "thiserror 2.0.21",
 ]
 
@@ -1385,6 +1395,7 @@ dependencies = [
  "cubek",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
