@@ -2,7 +2,7 @@
 //! the configuration selects one by name and the first registered serves by
 //! default. The hub-backed loader is the first registration.
 
-use crate::checkpoints::hub::{HubCheckpointLoader, HUB_LOADER_NAME};
+use crate::checkpoints::hub::HubCheckpointLoader;
 use crate::checkpoints::loader::CheckpointLoader;
 use crate::error::ExecutorError;
 
@@ -81,7 +81,8 @@ impl Default for LoaderRegistry {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{LoaderRegistry, HUB_LOADER_NAME};
+    use super::LoaderRegistry;
+    use crate::checkpoints::hub::HUB_LOADER_NAME;
     use crate::checkpoints::loader::CheckpointLoader;
     use crate::error::{CheckpointResolveError, ExecutorError};
     use crate::{CheckpointSource, Revision};

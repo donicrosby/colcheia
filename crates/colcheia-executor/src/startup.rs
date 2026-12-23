@@ -124,9 +124,7 @@ impl EngineStartup {
                 let directory = selected
                     .settle(source, &[])
                     .map_err(|source| ExecutorError::CheckpointResolve { source })?;
-                CheckpointSource::Local {
-                    path: directory.into(),
-                }
+                CheckpointSource::Local { path: directory }
             }
         };
         self.registry.load(id, &resolved)?;

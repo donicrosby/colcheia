@@ -80,7 +80,7 @@ impl HubCheckpointLoader {
         let (owner, name) = parse_reference(reference)?;
         let folder = repository_folder(reference)?;
         let commit = match revision {
-            Revision::Latest => self.resolve_revision(&owner, &name, reference, None)?,
+            Revision::Latest => self.resolve_revision(owner, name, reference, None)?,
             Revision::Pinned(pin) => {
                 validate_revision_pin(pin)?;
                 if is_full_sha(pin) {
@@ -90,7 +90,7 @@ impl HubCheckpointLoader {
                         Some(recorded) => recorded,
                         None => {
                             let resolved =
-                                self.resolve_revision(&owner, &name, reference, Some(pin))?;
+                                self.resolve_revision(owner, name, reference, Some(pin))?;
                             write_ref(&self.home, &folder, pin, &resolved)?;
                             resolved
                         }
@@ -103,7 +103,7 @@ impl HubCheckpointLoader {
         for file in files {
             validate_file_name(file)?;
             if !snapshot.join(file).exists() {
-                self.fetch(&owner, &name, reference, &commit, file)?;
+                self.fetch(owner, name, reference, &commit, file)?;
             }
         }
         Ok(snapshot)
