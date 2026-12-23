@@ -31,8 +31,8 @@ use colcheia_whisper::{
     beam_decode, decode_transcript, greedy_decode_observed, greedy_decode_with_length,
     load_decoder, load_encoder, long_form_setup, new_cache, sha256_hex,
     transcribe_long_form_windows, transcribe_long_form_windows_observed, EncoderBlockStage,
-    EncoderStage, EncoderTimingEvent, LongFormPieces, WhisperCheckpointConfig, WhisperDecoder,
-    WhisperEncoder, WhisperFrontend, WhisperModelConfig, WhisperPreprocessorConfig,
+    EncoderStage, EncoderTimingEvent, LongFormPieces, LongFormSetup, WhisperCheckpointConfig,
+    WhisperDecoder, WhisperEncoder, WhisperFrontend, WhisperModelConfig, WhisperPreprocessorConfig,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
@@ -2290,7 +2290,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
     let client = &runner.client;
     for _ in 0..WARMUPS {
         let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
-        let setup = long_form_setup(
+        let LongFormSetup { parts, decode } = long_form_setup(
             &mut runner.detector,
             &runner.encoder,
             &runner.decoder,
@@ -2301,8 +2301,8 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
         .map_err(|error| error.to_string())?;
         let device = runner.frontend.mel_filters.device();
         let _ = transcribe_long_form_windows_observed(
-            setup.parts,
-            &setup.decode,
+            parts,
+            &decode,
             &device,
             &runner.samples,
             options,
@@ -2325,7 +2325,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
             }
             events.push((Instant::now(), event));
         });
-        let setup = long_form_setup(
+        let LongFormSetup { parts, decode } = long_form_setup(
             &mut runner.detector,
             &runner.encoder,
             &runner.decoder,
@@ -2336,8 +2336,8 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
         .map_err(|error| error.to_string())?;
         let device = runner.frontend.mel_filters.device();
         let transcribed = transcribe_long_form_windows_observed(
-            setup.parts,
-            &setup.decode,
+            parts,
+            &decode,
             &device,
             &runner.samples,
             options,
