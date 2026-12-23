@@ -166,14 +166,14 @@ needs are applied with tooling kept outside the repository.
   full path and cannot match; a line citing a retired form prints and
   fails the gate whether or not it also carries the new path); whole
   suite; validate; scan.
-- [ ] 3. Create the shared layers crate. Move the key-value cache with its
+- [x] 3. Create the shared layers crate. Move the key-value cache with its
   in-place aliasing guard, the direct attention and layernorm kernels into
   `colcheia-layers`; the engine-executor trait's cache association now
   names the layers type. Sweep: whisper-decoder blocks citing the cache's
   old home. Gate: the decoder-cache identity mode bitwise-identical on the
   device run; whole suite; the workspace-edge read shows layers naming no
   model; validate; scan.
-- [ ] 4. Move the decode loop and the long-form stages into the engine.
+- [x] 4. Move the decode loop and the long-form stages into the engine.
   The loop machinery and the generic pipeline stages (windows, encode,
   decode, segments, timing instrumentation) become modules of the executor
   crate over the transcriber and speech-activity seams, the search machinery
@@ -184,7 +184,7 @@ needs are applied with tooling kept outside the repository.
   bitwise-identical; the long-form host tests pass from their new home;
   whole suite; the edge read shows the engine naming no model; validate;
   scan.
-- [ ] 5. Create the facade crate with the registry. `colcheia` holds the
+- [x] 5. Create the facade crate with the registry. `colcheia` holds the
   explicit architecture-name → factory list, citing each model crate's
   name constant; the registration the engine-executor change wired in the
   server moves here; the server depends on the facade and drops its model

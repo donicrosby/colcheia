@@ -25,7 +25,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use colcheia_whisper::TranscribedSegment;
+use colcheia_executor::TranscribedSegment;
 use error::ApiError;
 use intake::{DecodedAudio, IntakeAdmission, IntakeLimits};
 use log::RequestLogger;

@@ -148,12 +148,12 @@ panic.
 #### Scenario: The rule plan launches without a tuner
 - **WHEN** either call site runs on the device on the autotune-off build
 - **THEN** the routine launches through `select` with the Tile heuristic and `Plan::launch`, no autotune feature on the resolved path and no tune key built
-- Proved by: code reading of `crates/colcheia-whisper/src/attention_direct.rs`, the `cargo tree` readback recorded at the landing, and `crates/colcheia-whisper-harness/results/conformance.md`, the direct-launch section (planned)
+- Proved by: code reading of `crates/colcheia-layers/src/attention_direct.rs`, the `cargo tree` readback recorded at the landing, and `crates/colcheia-whisper-harness/results/conformance.md`, the direct-launch section (planned)
 
 #### Scenario: A decline runs the fallback and is counted
 - **WHEN** the inputs, the selection or the launch decline
 - **THEN** burn's attention runs for that call with every argument unchanged, the process-wide decline count increments by one, and the call returns without panicking
-- Proved by: the host tests in `crates/colcheia-whisper/tests/attention_direct.rs` (planned)
+- Proved by: the host tests in `crates/colcheia-layers/tests/attention_direct.rs` (planned)
 
 #### Scenario: The autotune-off build compiles no fusion crate
 - **WHEN** the crate is built with `--no-default-features`

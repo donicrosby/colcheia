@@ -13,7 +13,7 @@ use burn::cubecl::client::Client;
 use burn::cubecl::server::CopyDescriptor;
 use burn::tensor::{DType, Device, Tensor};
 use burn_cubecl::CubeBackend;
-use colcheia_whisper::attention_direct::{counts, CountsMemo};
+use colcheia_layers::attention_direct::{counts, CountsMemo};
 use cubek::matmul::kernels::tensor::PlainTensor;
 
 /// A builder that counts its calls per key and hands out a fresh value each
