@@ -745,6 +745,12 @@ pub trait TranscriptText {
     fn decode_transcript(&self, tokens: &[u32]) -> Result<String, String>;
 }
 
+impl<T: TranscriptText + ?Sized> TranscriptText for &T {
+    fn decode_transcript(&self, tokens: &[u32]) -> Result<String, String> {
+        (**self).decode_transcript(tokens)
+    }
+}
+
 /// Pair a timestamped decode's generated ids into timed segments.
 ///
 /// `generated` is the ids generated after the forced prefix with a trailing

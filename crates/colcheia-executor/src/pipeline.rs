@@ -291,17 +291,57 @@ fn concatenate(samples: &[f32], chunks: &[SpeechChunk]) -> Vec<f32> {
     audio
 }
 
-/// Run the long-form pipeline over caller-supplied seams, reporting each
+/// The parts an architecture composes into the long-form pipeline: the
+/// speech-activity scoring, front-end run, per-window encode-and-decode and
+/// tokenization seams a loaded engine hands the pipeline.
+///
+/// A model crate's glue constructs the parts for its composition — the
+/// pipeline never builds them — and hands them over whole; each field keeps
+/// the closure the ungrouped composition took.
+pub struct EngineParts<Score, Frontend, Decode, Text> {
+    /// The speech-activity scoring seam: the recording's samples in, one
+    /// probability per frame out.
+    pub score_recording: Score,
+    /// The front-end run seam: one window's audio on the device in, its
+    /// log-mel out.
+    pub run_frontend: Frontend,
+    /// The per-window encode-and-decode seam: the window's mel, its forced
+    /// prefix and the length bound in, the generated ids out.
+    pub decode_window: Decode,
+    /// The tokenization seam the segment builder reads each window's ids
+    /// through.
+    pub tokenizer: Text,
+}
+
+/// The generation configuration's decoding constants: the forced
+/// timestamped prefix, the timestamp-begin token, the default decode length
+/// bound and the end-of-stream token.
+///
+/// A model crate's glue fills the constants from its own configuration
+/// record; the composition reads them but never resolves them.
+pub struct DecodeConstants {
+    /// The forced timestamped decode prefix.
+    pub prefix: Vec<u32>,
+    /// The first timestamp token's id: tokens at or past it are timestamps.
+    pub timestamp_begin: u32,
+    /// The decode's total length bound, the prefix included, when the
+    /// options name none.
+    pub default_max_length: usize,
+    /// The end-of-stream token's id.
+    pub eos_token_id: u32,
+}
+
+/// Run the long-form pipeline over the architecture's parts, reporting each
 /// stage boundary to `observer` and handing every finished window's segments
 /// to `segment_sink` before the next window starts.
 ///
 /// The speech-activity seam scores the recording, the boundary machine cuts
 /// the score track into windows, and each window then runs the audio cut, the
-/// caller's frontend run, the caller's encode-and-decode closure, the segment
-/// builder over the caller's tokenizer, and the silence map that restores
-/// recording time. The caller resolves `prefix`, `timestamp_begin`,
-/// `default_max_length` and `eos_token_id` from the model's configuration
-/// record.
+/// parts' front-end run, their encode-and-decode seam, the segment builder
+/// over their tokenizer, and the silence map that restores recording time.
+/// `decode` carries the generation configuration's constants — the forced
+/// prefix, the timestamp range's start, the default length bound and the end
+/// token — which the caller resolved from its configuration record.
 ///
 /// # Errors
 ///
@@ -314,19 +354,12 @@ fn concatenate(samples: &[f32], chunks: &[SpeechChunk]) -> Vec<f32> {
 ///
 /// Panics only when a window's sample range is not on the device after the
 /// upload, which a backend defect would indicate.
-#[allow(clippy::too_many_arguments)]
-pub fn transcribe_long_form_composed<Score, Decode, Frontend, Text, O>(
+pub fn transcribe_long_form_composed<Score, Frontend, Decode, Text, O>(
     samples: &[f32],
     device: &Device,
-    prefix: &[u32],
-    timestamp_begin: u32,
-    default_max_length: usize,
-    eos_token_id: u32,
     options: LongFormOptions,
-    mut score_recording: Score,
-    mut run_frontend: Frontend,
-    mut decode_window: Decode,
-    tokenizer: &Text,
+    parts: EngineParts<Score, Frontend, Decode, Text>,
+    decode: &DecodeConstants,
     segment_sink: &mut dyn FnMut(&[TranscribedSegment]),
     observer: &std::cell::RefCell<O>,
 ) -> Result<Vec<TranscribedWindow>, LongFormError>
@@ -334,15 +367,21 @@ where
     Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
     Frontend: FnMut(Tensor<2>) -> Result<Tensor<3>, LongFormError>,
     Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
-    Text: TranscriptText + ?Sized,
+    Text: TranscriptText,
     O: FnMut(LongFormTimingEvent),
 {
+    let EngineParts {
+        mut score_recording,
+        mut run_frontend,
+        mut decode_window,
+        tokenizer,
+    } = parts;
     observe_long_form_event(observer, LongFormTimingEvent::CallSetupStart);
-    let max_length = options.decode_length.unwrap_or(default_max_length);
-    if max_length < prefix.len() {
+    let max_length = options.decode_length.unwrap_or(decode.default_max_length);
+    if max_length < decode.prefix.len() {
         return Err(LongFormError::LengthBound {
             max_length,
-            prefix: prefix.len(),
+            prefix: decode.prefix.len(),
         });
     }
     observe_long_form_event(observer, LongFormTimingEvent::CallSetupComplete);
@@ -387,24 +426,24 @@ where
         // that boundary cast, whatever the device's default float dtype is.
         let mel = run_frontend(window)?;
         observe_long_form_event(observer, LongFormTimingEvent::FrontendComplete);
-        let ids = decode_window(&mel, prefix, max_length)?;
-        let decoded = ids.strip_prefix(prefix).ok_or_else(|| {
+        let ids = decode_window(&mel, &decode.prefix, max_length)?;
+        let decoded = ids.strip_prefix(&decode.prefix[..]).ok_or_else(|| {
             LongFormError::Decode(
                 "the window's decode does not start from its timestamped prefix".to_owned(),
             )
         })?;
         let ids = decoded.to_vec();
         let mut generated = ids.clone();
-        if generated.last() == Some(&eos_token_id) {
+        if generated.last() == Some(&decode.eos_token_id) {
             generated.pop();
         }
         observe_long_form_event(observer, LongFormTimingEvent::SegmentsStart);
         let window_segments: Vec<TranscribedSegment> = build_timestamped_segments(
             &generated,
-            timestamp_begin,
+            decode.timestamp_begin,
             TIME_PRECISION,
             WINDOW_TIMESTAMP_UNITS,
-            tokenizer,
+            &tokenizer,
         )
         .map_err(LongFormError::Decode)?
         .iter()

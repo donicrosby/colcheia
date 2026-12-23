@@ -29,10 +29,10 @@ use colcheia_layers::layernorm_direct::{decline_count as layernorm_decline_count
 use colcheia_voice_activity::VoiceActivityDetector;
 use colcheia_whisper::{
     beam_decode, decode_transcript, greedy_decode_observed, greedy_decode_with_length,
-    load_decoder, load_encoder, new_cache, sha256_hex, transcribe_long_form_windows,
-    transcribe_long_form_windows_observed, EncoderBlockStage, EncoderStage, EncoderTimingEvent,
-    LongFormPieces, WhisperCheckpointConfig, WhisperDecoder, WhisperEncoder, WhisperFrontend,
-    WhisperModelConfig, WhisperPreprocessorConfig,
+    load_decoder, load_encoder, long_form_setup, new_cache, sha256_hex,
+    transcribe_long_form_windows, transcribe_long_form_windows_observed, EncoderBlockStage,
+    EncoderStage, EncoderTimingEvent, LongFormPieces, WhisperCheckpointConfig, WhisperDecoder,
+    WhisperEncoder, WhisperFrontend, WhisperModelConfig, WhisperPreprocessorConfig,
 };
 
 const BATCHES: [usize; 2] = [1, 16];
@@ -2289,15 +2289,24 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
     let options = LongFormOptions::default();
     let client = &runner.client;
     for _ in 0..WARMUPS {
-        let _ = transcribe_long_form_windows_observed(
+        let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
+        let (parts, decode) = long_form_setup(
             &mut runner.detector,
             &runner.encoder,
             &runner.decoder,
             &runner.frontend,
             &runner.record,
+            &observer,
+        )
+        .map_err(|error| error.to_string())?;
+        let device = runner.frontend.mel_filters.device();
+        let _ = transcribe_long_form_windows_observed(
+            parts,
+            &decode,
+            &device,
             &runner.samples,
             options,
-            |_| {},
+            &observer,
         )
         .map_err(|error| error.to_string())?;
         sync(client)?;
@@ -2310,20 +2319,29 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
         sync(client)?;
         let mut events = Vec::new();
         let mut sync_error = None;
-        let transcribed = transcribe_long_form_windows_observed(
+        let observer = std::cell::RefCell::new(|event| {
+            if let Err(error) = sync(client) {
+                sync_error = Some(error);
+            }
+            events.push((Instant::now(), event));
+        });
+        let (parts, decode) = long_form_setup(
             &mut runner.detector,
             &runner.encoder,
             &runner.decoder,
             &runner.frontend,
             &runner.record,
+            &observer,
+        )
+        .map_err(|error| error.to_string())?;
+        let device = runner.frontend.mel_filters.device();
+        let transcribed = transcribe_long_form_windows_observed(
+            parts,
+            &decode,
+            &device,
             &runner.samples,
             options,
-            |event| {
-                if let Err(error) = sync(client) {
-                    sync_error = Some(error);
-                }
-                events.push((Instant::now(), event));
-            },
+            &observer,
         )
         .map_err(|error| error.to_string())?;
         sync(client)?;
