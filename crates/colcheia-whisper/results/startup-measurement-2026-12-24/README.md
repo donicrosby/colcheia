@@ -22,6 +22,10 @@ measured repetitions preceded by one warm-up run whose figures are discarded.
   (`WHISPER_CHECKPOINT`, `COLCHEIA_BIND`); there is no CLI.
 - Model: `whisper-large-v3-turbo` local checkpoint directory; detector weights
   `silero_vad_v6.onnx` (the baseline asset) resolved beside the checkpoint.
+- Compute precision: the candidate serves the model at F16 — the loader
+  configures the device for the checkpoint's default float dtype, which the
+  checkpoint's configuration declares as float16; the baseline loads no
+  engine, so no model compute precision applies to it.
 - `burn.toml` bounds kernel compile parallelism to one and keeps the
   persistent CubeCL kernel cache on; `XDG_CACHE_HOME` places it.
 - Server container limits: `--memory=12g --memory-swap=12g --cpus=4`,
