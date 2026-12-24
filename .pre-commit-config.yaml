@@ -1,4 +1,6 @@
-# Commit-time checks, all local: nothing is fetched when they run.
+# Commit-time checks, all local: the commit-message hook fetches one small
+# package the first time it runs in a fresh container; every other hook
+# fetches nothing.
 # Run everything:  uvx --from pre-commit pre-commit run --all-files
 # Run one hook:    uvx --from pre-commit pre-commit run <id> --all-files
 # Commit messages and history are checked before every push by a
@@ -25,3 +27,8 @@ repos:
         types: [text]
         # the tokenizer is a vendored artifact, not authored here
         exclude: (^|/)tokenizer\.json$
+      - id: conventional-pre-commit
+        name: conventional commit message
+        entry: uvx --from conventional-pre-commit==4.5.0 conventional-pre-commit
+        language: system
+        stages: [commit-msg]
