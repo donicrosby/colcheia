@@ -49,6 +49,8 @@ pub mod environment {
     pub const CONFORM_RESULTS_DIR: &str = "CONFORM_RESULTS_DIR";
     /// Waveform selection for the conformance binary.
     pub const CONFORM_WAVEFORM: &str = "CONFORM_WAVEFORM";
+    /// Logit-margin capture file for the decode diagnostics.
+    pub const CONFORM_LOGIT_MARGINS: &str = "CONFORM_LOGIT_MARGINS";
     /// Result directory override for the timing binary.
     pub const RTF_RESULTS_DIR: &str = "WHISPER_RTF_RESULTS_DIR";
     /// Input selection for the golden-timing mode.

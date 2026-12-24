@@ -51,7 +51,7 @@
 use burn::tensor::{Device, DeviceError, Tensor};
 
 use colcheia_audio_frontend::{FrontendError, WhisperFrontend};
-use colcheia_executor::decode::TranscriptText;
+use colcheia_executor::decode::{LogitMarginCapture, TranscriptText};
 use colcheia_executor::pipeline::{
     self, observe_long_form_event, DecodeConstants, EngineParts, LongFormError, LongFormOptions,
     LongFormTimingEvent, TranscribedSegment, TranscribedWindow,
@@ -238,6 +238,7 @@ pub fn long_form_setup<'a, O>(
     decoder: &'a WhisperDecoder,
     frontend: &'a WhisperFrontend,
     config: &'a WhisperCheckpointConfig,
+    logit_margins: Option<std::path::PathBuf>,
     observer: &'a std::cell::RefCell<O>,
 ) -> Result<LongFormSetup<'a>, LongFormError>
 where
@@ -265,11 +266,17 @@ where
             let hidden = encoder.forward(mel.clone());
             observe_long_form_event(observer, LongFormTimingEvent::EncoderComplete);
             observe_long_form_event(observer, LongFormTimingEvent::DecodeStart);
+            let mut capture = logit_margins
+                .as_deref()
+                .map(LogitMarginCapture::open)
+                .transpose()
+                .map_err(|error| LongFormError::Decode(error.to_string()))?;
             let ids = greedy_decode_timestamped_with_timing_observer(
                 decoder,
                 hidden,
                 config,
                 max_length,
+                capture.as_mut(),
                 |event| observe_long_form_event(observer, LongFormTimingEvent::Decode(event)),
             )
             .map_err(LongFormError::Decode);
@@ -311,7 +318,7 @@ pub fn transcribe_long_form(
 /// # Errors
 ///
 /// The errors of [`LongFormError`], as its variants name.
-pub fn transcribe_long_form_observed<Score, Frontend, Decode, Text, O>(
+pub fn transcribe_long_form_observed<Score, Frontend, Decode, Text, E, O>(
     parts: EngineParts<Score, Frontend, Decode, Text>,
     decode: &DecodeConstants,
     device: &Device,
@@ -323,7 +330,8 @@ where
     Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
     Frontend: FnMut(Tensor<2>) -> Result<Tensor<3>, LongFormError>,
     Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
-    Text: TranscriptText,
+    Text: TranscriptText<E>,
+    E: std::fmt::Display,
     O: FnMut(LongFormTimingEvent),
 {
     Ok(pipeline::flatten_windows(
@@ -356,11 +364,22 @@ pub fn transcribe_long_form_windows(
     frontend: &WhisperFrontend,
     config: &WhisperCheckpointConfig,
     samples: &[f32],
-    options: LongFormOptions,
+    mut options: LongFormOptions,
 ) -> Result<Vec<TranscribedWindow>, LongFormError> {
     let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
     let device = frontend.mel_filters.device();
-    let setup = long_form_setup(detector, encoder, decoder, frontend, config, &observer)?;
+    // The capture path moves into the boxed decode closure; the composed
+    // pipeline reads nothing else of it.
+    let logit_margins = options.logit_margins.take();
+    let setup = long_form_setup(
+        detector,
+        encoder,
+        decoder,
+        frontend,
+        config,
+        logit_margins,
+        &observer,
+    )?;
     transcribe_long_form_windows_observed(
         setup.parts,
         &setup.decode,
@@ -394,7 +413,7 @@ pub fn transcribe_long_form_windows(
 /// # Errors
 ///
 /// The errors of [`LongFormError`], as its variants name.
-pub fn transcribe_long_form_windows_observed<Score, Frontend, Decode, Text, O>(
+pub fn transcribe_long_form_windows_observed<Score, Frontend, Decode, Text, E, O>(
     parts: EngineParts<Score, Frontend, Decode, Text>,
     decode: &DecodeConstants,
     device: &Device,
@@ -406,7 +425,8 @@ where
     Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
     Frontend: FnMut(Tensor<2>) -> Result<Tensor<3>, LongFormError>,
     Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
-    Text: TranscriptText,
+    Text: TranscriptText<E>,
+    E: std::fmt::Display,
     O: FnMut(LongFormTimingEvent),
 {
     pipeline::transcribe_long_form_composed(
@@ -866,7 +886,7 @@ mod tests {
             &samples,
             &config,
             &frontend,
-            options,
+            options.clone(),
             |samples| Ok(two_chunk_probabilities(samples)),
             |_mel, prefix, _max_length| {
                 let mut ids = prefix.to_vec();
@@ -1122,7 +1142,7 @@ mod tests {
             },
             ..LongFormOptions::default()
         };
-        let (shortened, _) = run(overridden);
+        let (shortened, _) = run(overridden.clone());
         assert_eq!(shortened.len(), 1);
         let expected_audio: Vec<f32> = samples[0..7424]
             .iter()
@@ -1652,6 +1672,7 @@ mod tests {
             &decoder,
             &frontend,
             &record,
+            None,
             &observer,
         )
         .expect("the committed record composes the pipeline's parts");

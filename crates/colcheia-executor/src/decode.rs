@@ -16,7 +16,7 @@ use burn::tensor::{Bool, DType, Device, Int, Tensor, TensorData, Transaction};
 use colcheia_beam_search::{BeamSearch, Candidate, Hypothesis};
 use colcheia_layers::cache::KVCache;
 
-use crate::error::DecodeError;
+use crate::error::{CaptureError, DecodeError, RequestError};
 
 /// One step's observer: the step index, the read-back logits and the two
 /// top-logit lists the capture takes.
@@ -76,7 +76,7 @@ where
 /// the [`Config`](DecodeWithSlot::Config) associated type, so a model crate
 /// implements this trait for its decoder with its own record type and the
 /// call sites carry no model vocabulary.
-pub trait DecodeWithSlot {
+pub trait DecodeWithSlot<E> {
     /// The model's configuration record type; the implementation resolves
     /// the prefix, the timestamp range, the suppression lists and the end
     /// token from it.
@@ -88,24 +88,27 @@ pub trait DecodeWithSlot {
     /// The prefix and the timestamp range resolve from `config` once, the
     /// request is validated once, and `cache` is bound as the decode's
     /// incremental state instead of a cache being allocated inside the call.
-    /// `observe` receives each generated step's index and read-back logits,
-    /// before the suppression lists and the timestamp rules; the suppression
-    /// lists, the timestamp rules and the end token come from `config`.
+    /// `capture` receives one line per generated step when the caller passes
+    /// it; `observe` receives each generated step's index and read-back
+    /// logits, before the suppression lists and the timestamp rules; the
+    /// suppression lists, the timestamp rules and the end token come from
+    /// `config`.
     ///
     /// # Errors
     ///
     /// Returns [`DecodeError`] when the record cannot resolve the prefix or
     /// the timestamp range, the request is refused, a decoder forward, cache
     /// or read-back operation fails, no unsuppressed finite candidate
-    /// remains, or the optional margin capture cannot be opened or written.
+    /// remains, or the optional margin capture cannot be written.
     fn decode_timestamped_with_slot<F>(
         &self,
         encoder_hidden_states: Tensor<3>,
         config: &Self::Config,
         max_length: usize,
         cache: &mut KVCache,
+        capture: Option<&mut LogitMarginCapture>,
         observe: F,
-    ) -> Result<Vec<u32>, DecodeError>
+    ) -> Result<Vec<u32>, DecodeError<E>>
     where
         F: FnMut(usize, &[f32]);
 }
@@ -115,35 +118,49 @@ const LOGIT_MARGIN_DEPTH: usize = 8;
 
 /// An inert, opt-in capture of one step's logits for boundary diagnostics.
 ///
-/// When the environment variable `CONFORM_LOGIT_MARGINS` names a file, each
-/// timestamped decode appends one JSON line per generated step: the step index
-/// counted after the prefix, the chosen id, and the eight highest ids with
-/// their logits, both as argmax sees them (after the suppression lists and the
-/// timestamp rules) and as they were read back. Unset, no line is written and
-/// the loop's ids and allocations are unchanged.
+/// The caller opens the capture — a binary that owns configuration reads its
+/// environment and calls [`LogitMarginCapture::from_flag`], or opens a file
+/// directly with [`LogitMarginCapture::open`] — and passes it to the decode
+/// that writes it. While one is set, each timestamped decode appends one JSON
+/// line per generated step: the step index counted after the prefix, the
+/// chosen id, and the eight highest ids with their logits, both as argmax
+/// sees them (after the suppression lists and the timestamp rules) and as
+/// they were read back. Without a capture, no line is written and the loop's
+/// ids and allocations are unchanged.
+#[derive(Debug)]
 pub struct LogitMarginCapture {
     file: std::fs::File,
 }
 
 impl LogitMarginCapture {
     /// Open the capture at `path`, appending to whatever the file holds.
-    fn open(path: &std::path::Path) -> Result<Self, String> {
+    pub fn open(path: &std::path::Path) -> Result<Self, CaptureError> {
         let file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
-            .map_err(|error| {
-                format!("open the logit-margin capture {}: {error}", path.display())
+            .map_err(|source| CaptureError::Unreadable {
+                path: path.to_path_buf(),
+                source,
             })?;
         Ok(Self { file })
     }
 
-    /// Open the capture when `CONFORM_LOGIT_MARGINS` names a file.
-    pub fn from_env() -> Result<Option<Self>, String> {
-        let Some(path) = std::env::var_os("CONFORM_LOGIT_MARGINS") else {
+    /// Open the capture when `enabled` and a path are settled together: the
+    /// disabled flag yields no capture, the flag without a path (or with an
+    /// empty one) is refused as a malformed record before any decode.
+    pub fn from_flag(
+        enabled: bool,
+        path: Option<std::path::PathBuf>,
+    ) -> Result<Option<Self>, CaptureError> {
+        if !enabled {
             return Ok(None);
+        }
+        let path = match path {
+            Some(path) if !path.as_os_str().is_empty() => path,
+            _ => return Err(CaptureError::MissingPath),
         };
-        Self::open(std::path::Path::new(&path)).map(Some)
+        Self::open(&path).map(Some)
     }
 
     /// Append one step's line. Nothing is buffered: the line reaches the file
@@ -154,7 +171,7 @@ impl LogitMarginCapture {
         chosen: u32,
         processed: &[(u32, f32)],
         raw: &[(u32, f32)],
-    ) -> Result<(), String> {
+    ) -> Result<(), CaptureError> {
         use std::fmt::Write as _;
         use std::io::Write as _;
 
@@ -163,25 +180,28 @@ impl LogitMarginCapture {
             line,
             "{{\"step\":{step},\"chosen\":{chosen},\"processed\":["
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| CaptureError::Write {
+            source: std::io::Error::other(error),
+        })?;
         append_entries(&mut line, processed)?;
         line.push_str("],\"raw\":[");
         append_entries(&mut line, raw)?;
         line.push_str("]}");
-        writeln!(self.file, "{line}")
-            .map_err(|error| format!("write the logit-margin capture: {error}"))
+        writeln!(self.file, "{line}").map_err(|source| CaptureError::Write { source })
     }
 }
 
 /// Append `{"id":…,"logit":…}` entries, comma separated.
-fn append_entries(line: &mut String, entries: &[(u32, f32)]) -> Result<(), String> {
+fn append_entries(line: &mut String, entries: &[(u32, f32)]) -> Result<(), CaptureError> {
     use std::fmt::Write as _;
 
     for (position, (id, logit)) in entries.iter().enumerate() {
         if position > 0 {
             line.push(',');
         }
-        write!(line, "{{\"id\":{id},\"logit\":{logit}}}").map_err(|error| error.to_string())?;
+        write!(line, "{{\"id\":{id},\"logit\":{logit}}}").map_err(|error| CaptureError::Write {
+            source: std::io::Error::other(error),
+        })?;
     }
     Ok(())
 }
@@ -246,25 +266,23 @@ pub struct TimestampedDecodeConstants<'a> {
 /// suppression lists, the timestamp rules and the argmax). Both spans close on
 /// the error path too, so a failed step leaves the observer with a balanced
 /// sequence.
-pub fn greedy_decode_timestamped_captured_observed<F, O>(
+pub fn greedy_decode_timestamped_captured_observed<E, F, O>(
     constants: &TimestampedDecodeConstants<'_>,
     mut capture: Option<&mut LogitMarginCapture>,
     observer: &std::cell::RefCell<O>,
     mut score_next: F,
-) -> Result<Vec<u32>, String>
+) -> Result<Vec<u32>, DecodeError<E>>
 where
-    F: FnMut(usize, u32) -> Result<Vec<f32>, String>,
+    F: FnMut(usize, u32) -> Result<Vec<f32>, E>,
     O: FnMut(TimestampedDecodeEvent),
 {
     if constants.forced_prefix.is_empty() {
-        return Err("forced decoder prefix must not be empty".to_owned());
+        return Err(RequestError::EmptyPrefix.into());
     }
     let mut tokens = constants.forced_prefix.to_vec();
 
     while tokens.len() < constants.max_length {
-        let input_token = *tokens
-            .last()
-            .ok_or("forced decoder prefix must not be empty")?;
+        let input_token = *tokens.last().ok_or(RequestError::EmptyPrefix)?;
         let step = tokens.len() - constants.forced_prefix.len();
         observe_timestamped_event(observer, TimestampedDecodeEvent::StepDeviceStart { step });
         let scores = score_next(step, input_token);
@@ -272,13 +290,16 @@ where
             observer,
             TimestampedDecodeEvent::StepDeviceComplete { step },
         );
-        let mut logits = scores?;
+        let mut logits = scores.map_err(|source| DecodeError::Scorer {
+            position: step,
+            token: input_token,
+            source,
+        })?;
         if logits.len() <= constants.timestamp_begin as usize {
-            return Err(format!(
-                "the read-back logits hold {} entries, but the timestamp range starts at {timestamp_begin}",
-                logits.len(),
-                timestamp_begin = constants.timestamp_begin,
-            ));
+            return Err(DecodeError::LogitsBelowTimestampBegin {
+                len: logits.len(),
+                timestamp_begin: constants.timestamp_begin,
+            });
         }
         observe_timestamped_event(observer, TimestampedDecodeEvent::StepHostStart { step });
         let raw_top = capture
@@ -298,8 +319,8 @@ where
             constants.eos_token,
             constants.max_initial_timestamp_index,
         );
-        let selected: Result<u32, String> = (|| {
-            let next_token = argmax_suppressed(&logits, &[], &[])?;
+        let selected: Result<u32, DecodeError<E>> = (|| {
+            let next_token = argmax_suppressed(&logits, step, &[], &[])?;
             if let Some(capture) = capture.as_deref_mut() {
                 let processed = top_logits(&logits, LOGIT_MARGIN_DEPTH);
                 capture.append(
@@ -363,22 +384,27 @@ pub fn validate_request(
     max_length: usize,
     vocab_size: u32,
     max_target_positions: u32,
-) -> Result<(), String> {
+) -> Result<(), RequestError> {
     if forced_prefix.is_empty() {
-        return Err("forced decoder prefix must not be empty".to_owned());
+        return Err(RequestError::EmptyPrefix);
     }
-    if forced_prefix
+    if let Some((position, token)) = forced_prefix
         .iter()
-        .any(|token| *token as usize >= vocab_size as usize)
+        .enumerate()
+        .find(|(_, token)| **token as usize >= vocab_size as usize)
     {
-        return Err("forced decoder prefix contains an out-of-vocabulary token".to_owned());
+        return Err(RequestError::PrefixTokenOutOfVocabulary {
+            position,
+            token: *token,
+            vocab_size: vocab_size as usize,
+        });
     }
     if max_length < forced_prefix.len() || max_length > max_target_positions as usize {
-        return Err(format!(
-            "maximum decoder length must be between prefix length {} and {}",
-            forced_prefix.len(),
-            max_target_positions
-        ));
+        return Err(RequestError::LengthOutOfTable {
+            max_length,
+            prefix_length: forced_prefix.len(),
+            max_target_positions,
+        });
     }
     Ok(())
 }
@@ -403,21 +429,27 @@ pub struct BeamDecodeOutput {
 /// The loop owns continuation mapping, cache reorder and the next step's
 /// input tokens; `score_step` owns forward evaluation, cache advance,
 /// device-side reduction and the single readback.
-pub fn beam_decode_with<F>(
+pub fn beam_decode_with<E, F>(
     search: &mut BeamSearch,
     cache: &mut KVCache,
     initial_token: u32,
     mut score_step: F,
-) -> Result<BeamDecodeOutput, String>
+) -> Result<BeamDecodeOutput, DecodeError<E>>
 where
-    F: FnMut(&[u32], &mut KVCache) -> Result<Vec<Vec<Candidate>>, String>,
+    F: FnMut(&[u32], &mut KVCache) -> Result<Vec<Vec<Candidate>>, E>,
 {
     let mut input_tokens = vec![initial_token; cache.batch()];
+    let mut step = 0usize;
     loop {
-        let candidates = score_step(&input_tokens, cache)?;
+        let candidates =
+            score_step(&input_tokens, cache).map_err(|source| DecodeError::Scorer {
+                position: step,
+                token: input_tokens[0],
+                source,
+            })?;
         let outcome = search
             .step(&candidates)
-            .map_err(|error| error.to_string())?;
+            .map_err(|source| DecodeError::BeamSearchStep { source })?;
         let parents: Vec<usize> = outcome
             .mapping
             .iter()
@@ -425,7 +457,7 @@ where
             .collect();
         cache
             .reorder_beams(&parents)
-            .map_err(|error| error.to_string())?;
+            .map_err(|source| DecodeError::BeamCacheReorder { source })?;
         if outcome.stopped || outcome.active == 0 {
             break;
         }
@@ -434,6 +466,8 @@ where
             .into_iter()
             .map(|mapping| mapping.token)
             .collect();
+
+        step += 1;
     }
     let finished_set_size = search.finished().len();
     Ok(BeamDecodeOutput {
@@ -463,17 +497,15 @@ pub fn suppression_mask<'a>(
 /// Reduce `(num_beams, 1, vocabulary)` logits to each beam's best `keep`
 /// already-suppressed log-softmax candidates, reading scores and indices back
 /// in one transaction.
-pub fn beam_candidates(
+pub fn beam_candidates<E>(
     logits: Tensor<3>,
     num_beams: usize,
     keep: usize,
     mask: Option<&Tensor<2, Bool>>,
-) -> Result<Vec<Vec<Candidate>>, String> {
+) -> Result<Vec<Vec<Candidate>>, DecodeError<E>> {
     let vocab_size = logits.dims()[2];
     if keep > vocab_size {
-        return Err(format!(
-            "beam candidate count {keep} exceeds vocabulary size {vocab_size}"
-        ));
+        return Err(DecodeError::BeamCandidateCountOutOfVocabulary { keep, vocab_size });
     }
     let logits: Tensor<2> = logits.reshape([num_beams, vocab_size]).cast(DType::F32);
     let mut log_probs = log_softmax(logits, 1);
@@ -486,23 +518,33 @@ pub fn beam_candidates(
         .register(values)
         .register(indices)
         .try_execute()
-        .map_err(|error| format!("beam candidates readback: {error}"))?;
-    let tokens_data = read.pop().ok_or("missing beam candidate indices")?;
-    let scores_data = read.pop().ok_or("missing beam candidate scores")?;
-    let scores = scores_data
-        .try_into_vec_as::<f32>()
-        .map_err(|error| format!("beam candidate scores: {error}"))?;
-    let tokens = tokens_data
-        .try_into_vec_as::<i64>()
-        .map_err(|error| format!("beam candidate indices: {error}"))?;
+        .map_err(|source| DecodeError::BeamReadbackTransaction {
+            source: source.into(),
+        })?;
+    let tokens_data = read.pop().ok_or(DecodeError::BeamReadbackMissing)?;
+    let scores_data = read.pop().ok_or(DecodeError::BeamReadbackMissing)?;
+    let scores = scores_data.try_into_vec_as::<f32>().map_err(|source| {
+        DecodeError::BeamScoresUnreadable {
+            source: source.into(),
+        }
+    })?;
+    let tokens = tokens_data.try_into_vec_as::<i64>().map_err(|source| {
+        DecodeError::BeamIndicesUnreadable {
+            source: source.into(),
+        }
+    })?;
     if scores.len() != num_beams * keep || tokens.len() != num_beams * keep {
-        return Err("beam candidate readback has an unexpected shape".to_owned());
+        return Err(DecodeError::BeamReadbackShape {
+            entries: scores.len(),
+            expected: num_beams * keep,
+        });
     }
     let mut lists = Vec::with_capacity(num_beams);
     for (row_scores, row_tokens) in scores.chunks_exact(keep).zip(tokens.chunks_exact(keep)) {
         let mut list = Vec::with_capacity(keep);
         for (&token, &log_prob) in row_tokens.iter().zip(row_scores.iter()) {
-            let token = u32::try_from(token).map_err(|_| "beam candidate token is negative")?;
+            let token =
+                u32::try_from(token).map_err(|_| DecodeError::BeamTokenIdOutOfRange { token })?;
             list.push(Candidate { token, log_prob });
         }
         lists.push(list);
@@ -526,7 +568,7 @@ pub fn token_batch_tensor(tokens: &[u32], device: &Device) -> Tensor<2, Int> {
 /// # Errors
 ///
 /// As [`greedy_decode`].
-pub fn greedy_decode_with<F>(
+pub fn greedy_decode_with<E, F>(
     forced_prefix: &[u32],
     max_length: usize,
     eos_token: u32,
@@ -534,22 +576,24 @@ pub fn greedy_decode_with<F>(
     begin_suppress_tokens: &[u32],
     mut observe: Option<&mut StepObserver<'_>>,
     mut score_next: F,
-) -> Result<Vec<u32>, String>
+) -> Result<Vec<u32>, DecodeError<E>>
 where
-    F: FnMut(u32) -> Result<Vec<f32>, String>,
+    F: FnMut(u32) -> Result<Vec<f32>, E>,
 {
     if forced_prefix.is_empty() {
-        return Err("forced decoder prefix must not be empty".to_owned());
+        return Err(RequestError::EmptyPrefix.into());
     }
     let mut tokens = forced_prefix.to_vec();
 
     while tokens.len() < max_length {
-        let input_token = *tokens
-            .last()
-            .ok_or("forced decoder prefix must not be empty")?;
-        let logits = score_next(input_token)?;
+        let input_token = *tokens.last().ok_or(RequestError::EmptyPrefix)?;
+        let step = tokens.len() - forced_prefix.len();
+        let logits = score_next(input_token).map_err(|source| DecodeError::Scorer {
+            position: step,
+            token: input_token,
+            source,
+        })?;
         if let Some(observer) = observe.as_deref_mut() {
-            let step = tokens.len() - forced_prefix.len();
             let leading =
                 leading_candidates(&logits, suppress_tokens, begin_suppress_tokens, step == 0);
             observer(step, &logits, &leading);
@@ -557,6 +601,7 @@ where
         let suppress_begin = tokens.len() == forced_prefix.len();
         let next_token = argmax_suppressed(
             &logits,
+            step,
             suppress_tokens,
             if suppress_begin {
                 begin_suppress_tokens
@@ -573,15 +618,17 @@ where
     Ok(tokens)
 }
 
-fn argmax_suppressed(
+fn argmax_suppressed<E>(
     logits: &[f32],
+    position: usize,
     suppress_tokens: &[u32],
     begin_suppress_tokens: &[u32],
-) -> Result<u32, String> {
+) -> Result<u32, DecodeError<E>> {
     let mut best = None;
     let mut best_value = f32::NEG_INFINITY;
     for (index, &value) in logits.iter().enumerate() {
-        let token = u32::try_from(index).map_err(|_| "logit index is outside u32 range")?;
+        let token = u32::try_from(index)
+            .map_err(|_| DecodeError::LogitsExceedTokenId { len: logits.len() })?;
         if suppress_tokens.contains(&token) || begin_suppress_tokens.contains(&token) {
             continue;
         }
@@ -593,7 +640,7 @@ fn argmax_suppressed(
             best_value = value;
         }
     }
-    best.ok_or_else(|| "all decoder tokens are suppressed or have invalid logits".to_owned())
+    best.ok_or(DecodeError::NoUnsuppressedCandidate { position })
 }
 
 /// Apply the checkpoint's suppression lists to one step's logits, as the
@@ -750,21 +797,21 @@ pub struct TimestampedSegment {
 ///
 /// The builder pairs a decode's timestamp tokens into timed segments and
 /// needs each slice's text; a model's tokenizer implements this trait with
-/// its own decode, so the engine's segment machinery names no model. The
-/// error is the tokenizer's own message, surfaced verbatim by the builder's
-/// callers.
-pub trait TranscriptText {
+/// its own decode, so the engine's segment machinery names no model. `E` is
+/// the tokenizer's own error type; it rides whole as the transcript
+/// failure's source.
+pub trait TranscriptText<E> {
     /// Decode one segment's tokens — timestamp tokens included, as the
     /// builder passes the slice whole — to their text.
     ///
     /// # Errors
     ///
     /// Returns the tokenizer's error when the text cannot be decoded.
-    fn decode_transcript(&self, tokens: &[u32]) -> Result<String, String>;
+    fn decode_transcript(&self, tokens: &[u32]) -> Result<String, E>;
 }
 
-impl<T: TranscriptText + ?Sized> TranscriptText for &T {
-    fn decode_transcript(&self, tokens: &[u32]) -> Result<String, String> {
+impl<T: TranscriptText<E> + ?Sized, E> TranscriptText<E> for &T {
+    fn decode_transcript(&self, tokens: &[u32]) -> Result<String, E> {
         (**self).decode_transcript(tokens)
     }
 }
@@ -800,17 +847,21 @@ impl<T: TranscriptText + ?Sized> TranscriptText for &T {
 /// Returns the tokenizer's error when a segment's text cannot be decoded, and
 /// an error naming the id and `timestamp_begin` when a slice position lies
 /// below `timestamp_begin`.
-pub fn build_timestamped_segments<T: TranscriptText + ?Sized>(
+pub fn build_timestamped_segments<E, T: TranscriptText<E> + ?Sized>(
     generated: &[u32],
     timestamp_begin: u32,
     time_precision: f64,
     window_length_timestamp_units: f64,
     tokenizer: &T,
-) -> Result<Vec<TimestampedSegment>, String> {
-    let position = |id: u32| -> Result<f64, String> {
-        id.checked_sub(timestamp_begin)
-            .map(f64::from)
-            .ok_or_else(|| format!("timestamp id {id} is below timestamp_begin {timestamp_begin}"))
+) -> Result<Vec<TimestampedSegment>, DecodeError<E>> {
+    let position = |id: u32, at: usize| -> Result<f64, DecodeError<E>> {
+        id.checked_sub(timestamp_begin).map(f64::from).ok_or(
+            DecodeError::TimestampTokenBelowRange {
+                position: at,
+                token: id,
+                timestamp_begin,
+            },
+        )
     };
     let is_timestamp = |id: u32| id >= timestamp_begin;
     let single_timestamp_ending = generated.len() >= 2
@@ -822,11 +873,17 @@ pub fn build_timestamped_segments<T: TranscriptText + ?Sized>(
 
     if boundaries.is_empty() {
         let last_timestamp_position = match generated.iter().rev().find(|&&id| is_timestamp(id)) {
-            Some(&id) if id != timestamp_begin => position(id)?,
+            Some(&id) if id != timestamp_begin => position(id, generated.len() - 1)?,
             _ => window_length_timestamp_units,
         };
         let tokens = generated.to_vec();
-        let text = tokenizer.decode_transcript(&tokens)?;
+        let text =
+            tokenizer
+                .decode_transcript(&tokens)
+                .map_err(|source| DecodeError::Transcript {
+                    position: 0,
+                    source,
+                })?;
         return Ok(vec![TimestampedSegment {
             start: 0.0,
             end: last_timestamp_position * time_precision,
@@ -838,6 +895,7 @@ pub fn build_timestamped_segments<T: TranscriptText + ?Sized>(
     if single_timestamp_ending {
         boundaries.push(generated.len());
     } else {
+        // `boundaries` is non-empty: the empty case returned above.
         let last = boundaries
             .last_mut()
             .expect("a boundary list that is not empty has a last element");
@@ -852,15 +910,21 @@ pub fn build_timestamped_segments<T: TranscriptText + ?Sized>(
         // past the final timestamp token, so every slice is non-empty; the
         // last slice of a non-single ending holds at least the closing pair.
         let slice = &generated[slice_start..slice_end];
-        let start_position = position(slice[0])?;
+        let start_position = position(slice[0], slice_start)?;
         let end_index = if is_last_slice && !single_timestamp_ending {
             slice.len() - 2
         } else {
             slice.len() - 1
         };
-        let end_position = position(slice[end_index])?;
+        let end_position = position(slice[end_index], slice_start + end_index)?;
         let tokens = slice.to_vec();
-        let text = tokenizer.decode_transcript(&tokens)?;
+        let text =
+            tokenizer
+                .decode_transcript(&tokens)
+                .map_err(|source| DecodeError::Transcript {
+                    position: index,
+                    source,
+                })?;
         segments.push(TimestampedSegment {
             start: start_position * time_precision,
             end: end_position * time_precision,
@@ -879,6 +943,17 @@ mod tests {
     use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate};
     use colcheia_layers::cache::KVCache;
 
+    /// The scorer and tokenizer closures' error type in these tests: a named
+    /// stand-in proving the decode's error type parameter carries the caller's
+    /// own error whole, named for the failure it carries.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum StubError {
+        /// The scorer refused the step.
+        ScorerClosed,
+        /// The tokenizer refused the segment's tokens.
+        TranscriptFailed,
+    }
+
     /// The timestamped greedy loop's one body, over the unobserved step seam.
     ///
     /// [`greedy_decode_timestamped_with_timing_observer`] is this body with a
@@ -894,9 +969,9 @@ mod tests {
     fn greedy_decode_timestamped_with<F>(
         constants: &TimestampedDecodeConstants<'_>,
         score_next: F,
-    ) -> Result<Vec<u32>, String>
+    ) -> Result<Vec<u32>, DecodeError<StubError>>
     where
-        F: FnMut(u32) -> Result<Vec<f32>, String>,
+        F: FnMut(u32) -> Result<Vec<f32>, StubError>,
     {
         greedy_decode_timestamped_captured(constants, None, score_next)
     }
@@ -914,9 +989,9 @@ mod tests {
         constants: &TimestampedDecodeConstants<'_>,
         capture: Option<&mut LogitMarginCapture>,
         mut score_next: F,
-    ) -> Result<Vec<u32>, String>
+    ) -> Result<Vec<u32>, DecodeError<StubError>>
     where
-        F: FnMut(u32) -> Result<Vec<f32>, String>,
+        F: FnMut(u32) -> Result<Vec<f32>, StubError>,
     {
         let observer = std::cell::RefCell::new(|_: TimestampedDecodeEvent| {});
         greedy_decode_timestamped_captured_observed(
@@ -931,7 +1006,7 @@ mod tests {
     fn greedy_generation_breaks_ties_by_lowest_token_id_and_stops_on_eos() {
         let prefix = [100, 101];
         let mut scored = Vec::new();
-        let tokens = greedy_decode_with(&prefix, 8, 3, &[0], &[2], None, |input| {
+        let tokens = greedy_decode_with::<String, _>(&prefix, 8, 3, &[0], &[2], None, |input| {
             scored.push(input);
             match scored.len() {
                 1 => Ok(vec![10.0, 9.0, 9.0, 9.0]),
@@ -946,7 +1021,7 @@ mod tests {
 
     #[test]
     fn greedy_generation_stops_at_total_sequence_length() {
-        let tokens = greedy_decode_with(&[5, 6], 4, 99, &[], &[], None, |_| {
+        let tokens = greedy_decode_with::<String, _>(&[5, 6], 4, 99, &[], &[], None, |_| {
             Ok(vec![0.0, 0.0, 0.0, 1.0])
         })
         .expect("greedy generation");
@@ -956,9 +1031,22 @@ mod tests {
 
     #[test]
     fn greedy_generation_rejects_empty_prefix_and_unusable_logits() {
-        assert!(greedy_decode_with(&[], 4, 3, &[], &[], None, |_| Ok(vec![0.0])).is_err());
+        let empty = greedy_decode_with::<String, _>(&[], 4, 3, &[], &[], None, |_| Ok(vec![0.0]))
+            .expect_err("an empty prefix is refused");
         assert!(
-            greedy_decode_with(&[0], 2, 3, &[0, 1], &[], None, |_| Ok(vec![0.0, 1.0])).is_err()
+            matches!(empty, DecodeError::Request(RequestError::EmptyPrefix)),
+            "the empty prefix is refused as a request error: {empty:?}"
+        );
+
+        let unusable =
+            greedy_decode_with::<String, _>(&[0], 2, 3, &[0, 1], &[], None, |_| Ok(vec![0.0, 1.0]))
+                .expect_err("fully suppressed logits are refused");
+        assert!(
+            matches!(
+                unusable,
+                DecodeError::NoUnsuppressedCandidate { position: 0 }
+            ),
+            "no unsuppressed candidate is its own failure: {unusable:?}"
         );
     }
 
@@ -977,9 +1065,9 @@ mod tests {
                 })
             }
         };
-        let tokens = greedy_decode_with(&prefix, 4, 99, &[], &[], None, make_scores())
+        let tokens = greedy_decode_with::<String, _>(&prefix, 4, 99, &[], &[], None, make_scores())
             .expect("unobserved generation");
-        let observed_tokens = greedy_decode_with(
+        let observed_tokens = greedy_decode_with::<String, _>(
             &prefix,
             4,
             99,
@@ -1023,7 +1111,7 @@ mod tests {
         );
         let mask = suppression_mask(&[1_u32, 3], 8, &device).expect("non-empty mask");
 
-        let lists = beam_candidates(logits, 2, 4, Some(&mask)).expect("beam candidates");
+        let lists = beam_candidates::<String>(logits, 2, 4, Some(&mask)).expect("beam candidates");
 
         assert_eq!(lists.len(), 2);
         let beam0_tokens: Vec<u32> = lists[0].iter().map(|c| c.token).collect();
@@ -1061,8 +1149,8 @@ mod tests {
             ),
             &device,
         );
-        let first_lists =
-            beam_candidates(first_logits, 3, 2, Some(&first_step_mask)).expect("first step");
+        let first_lists = beam_candidates::<String>(first_logits, 3, 2, Some(&first_step_mask))
+            .expect("first step");
         let first_tokens: Vec<Vec<u32>> = first_lists
             .iter()
             .map(|list| list.iter().map(|c| c.token).collect())
@@ -1082,8 +1170,8 @@ mod tests {
             ),
             &device,
         );
-        let later_lists =
-            beam_candidates(later_logits, 3, 2, Some(&suppress_mask)).expect("later step");
+        let later_lists = beam_candidates::<String>(later_logits, 3, 2, Some(&suppress_mask))
+            .expect("later step");
         let later_tokens: Vec<Vec<u32>> = later_lists
             .iter()
             .map(|list| list.iter().map(|c| c.token).collect())
@@ -1241,28 +1329,29 @@ mod tests {
         ];
 
         let mut step = 0;
-        let result = beam_decode_with(&mut search, &mut cache, 11, |input_tokens, cache| {
-            assert_eq!(input_tokens, expected_inputs[step], "step {step} inputs");
-            assert_eq!(cache.len(), step + 1, "step {step} cache length");
-            let row: Vec<f32> = input_tokens.iter().map(|&t| t as f32).collect();
-            let key = Tensor::from_data(TensorData::new(row.clone(), [2, 1, 1, 1]), &device);
-            let value = Tensor::from_data(TensorData::new(row, [2, 1, 1, 1]), &device);
-            let (keys, _) = cache.write_self(0, key, value).expect("step cache write");
-            cache.advance().expect("step cache advance");
-            let committed = keys
-                .narrow(2, 0, cache.len())
-                .to_data()
-                .try_to_vec::<f32>()
-                .expect("committed rows");
-            assert_eq!(
-                committed, expected_histories[step],
-                "step {step} slots must hold their parent's rows after reorder"
-            );
-            let lists = crafted[step].clone();
-            step += 1;
-            Ok(lists)
-        })
-        .expect("beam decode");
+        let result =
+            beam_decode_with::<String, _>(&mut search, &mut cache, 11, |input_tokens, cache| {
+                assert_eq!(input_tokens, expected_inputs[step], "step {step} inputs");
+                assert_eq!(cache.len(), step + 1, "step {step} cache length");
+                let row: Vec<f32> = input_tokens.iter().map(|&t| t as f32).collect();
+                let key = Tensor::from_data(TensorData::new(row.clone(), [2, 1, 1, 1]), &device);
+                let value = Tensor::from_data(TensorData::new(row, [2, 1, 1, 1]), &device);
+                let (keys, _) = cache.write_self(0, key, value).expect("step cache write");
+                cache.advance().expect("step cache advance");
+                let committed = keys
+                    .narrow(2, 0, cache.len())
+                    .to_data()
+                    .try_to_vec::<f32>()
+                    .expect("committed rows");
+                assert_eq!(
+                    committed, expected_histories[step],
+                    "step {step} slots must hold their parent's rows after reorder"
+                );
+                let lists = crafted[step].clone();
+                step += 1;
+                Ok(lists)
+            })
+            .expect("beam decode");
 
         assert_eq!(step, 4);
         assert_eq!(result.hypothesis.tokens, vec![20, 33, 42, 99]);
@@ -1284,14 +1373,6 @@ mod tests {
     /// whole timestamp range and 1000 (-1.0) wins.
     #[test]
     fn the_logit_margin_capture_is_inert_unless_set() {
-        std::env::remove_var("CONFORM_LOGIT_MARGINS");
-        assert!(
-            LogitMarginCapture::from_env()
-                .expect("an unset capture reads no file")
-                .is_none(),
-            "no capture is opened while the variable is unset"
-        );
-
         // Three post-prefix steps on a twenty-token vocabulary whose timestamp
         // range starts at ten: 15 first; then the text id 4, enforced by the
         // pair rule; then 17, because rule 3 suppresses 10..=15 and 17 is the
@@ -1374,16 +1455,180 @@ mod tests {
         assert_eq!(third["step"], 2);
         assert_eq!(third["chosen"], 17);
         let _ = std::fs::remove_file(&path);
+    }
 
-        // The variable path opens the file it names.
-        std::env::set_var("CONFORM_LOGIT_MARGINS", &path);
-        let from_env = LogitMarginCapture::from_env()
+    #[test]
+    fn the_capture_record_resolves_from_the_values_the_caller_owns() {
+        assert!(
+            LogitMarginCapture::from_flag(false, None)
+                .expect("a disabled capture opens no file")
+                .is_none(),
+            "no capture is opened while the flag is unset"
+        );
+
+        let missing = LogitMarginCapture::from_flag(true, None).expect_err("no path is malformed");
+        assert!(
+            matches!(missing, CaptureError::MissingPath),
+            "the flag without a path is a malformed record: {missing:?}"
+        );
+
+        let empty_path = std::path::PathBuf::new();
+        let empty = LogitMarginCapture::from_flag(true, Some(empty_path.clone()))
+            .expect_err("an empty path is malformed");
+        assert!(
+            matches!(empty, CaptureError::MissingPath),
+            "the flag with an empty path is a malformed record: {empty:?}"
+        );
+
+        let temp_dir = std::env::temp_dir();
+        let unreadable = LogitMarginCapture::open(&temp_dir).expect_err("a directory is no file");
+        match unreadable {
+            CaptureError::Unreadable { path, .. } => assert_eq!(path, temp_dir),
+            other => panic!("the unreadable path is carried: {other:?}"),
+        }
+
+        // The named path opens the file it names, before any decode runs.
+        let path = temp_dir.join(format!(
+            "colcheia-logit-margins-{}-{}.jsonl",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("the clock reads")
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let named = LogitMarginCapture::from_flag(true, Some(path.clone()))
             .expect("the named capture opens")
-            .expect("the variable installs a capture");
-        drop(from_env);
-        std::env::remove_var("CONFORM_LOGIT_MARGINS");
+            .expect("the flag with a path installs a capture");
+        drop(named);
         assert!(path.exists(), "the named file is created");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_failed_capture_write_is_reported_as_the_capture_failure() {
+        let full = std::path::Path::new("/dev/full");
+        let mut capture = LogitMarginCapture::open(full).expect("the capture opens");
+
+        let error = greedy_decode_timestamped_captured(
+            &TimestampedDecodeConstants {
+                forced_prefix: &[5, 6],
+                max_length: 4,
+                eos_token: 99,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[2],
+                timestamp_begin: 10,
+                max_initial_timestamp_index: None,
+            },
+            Some(&mut capture),
+            |_| Ok(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        )
+        .expect_err("the failed write is refused");
+
+        assert!(
+            matches!(error, DecodeError::Capture(CaptureError::Write { .. })),
+            "the failed write rides whole as the capture failure: {error:?}"
+        );
+    }
+
+    #[test]
+    fn a_failing_scorer_is_reported_as_the_scorer_failure() {
+        // Rule 4 sends the first generated id into the timestamp range: the
+        // step's best timestamp id is 10, and the scorer refuses the step
+        // continuing from it.
+        let mut calls = 0;
+        let error = greedy_decode_timestamped_with(
+            &TimestampedDecodeConstants {
+                forced_prefix: &[5, 6],
+                max_length: 6,
+                eos_token: 99,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 10,
+                max_initial_timestamp_index: None,
+            },
+            move |_input| -> Result<Vec<f32>, StubError> {
+                calls += 1;
+                match calls {
+                    1 => {
+                        let mut logits = vec![0.0; 11];
+                        logits[10] = 1.0;
+                        Ok(logits)
+                    }
+                    _ => Err(StubError::ScorerClosed),
+                }
+            },
+        )
+        .expect_err("the failing scorer is refused");
+
+        match error {
+            DecodeError::Scorer {
+                position,
+                token,
+                source,
+            } => {
+                assert_eq!(position, 1);
+                assert_eq!(token, 10);
+                assert_eq!(source, StubError::ScorerClosed);
+            }
+            other => panic!("the scorer failure carries its error as source: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_timestamped_segments_carry_the_transcript_failure() {
+        struct FailingTokenizer;
+        impl TranscriptText<StubError> for FailingTokenizer {
+            fn decode_transcript(&self, _tokens: &[u32]) -> Result<String, StubError> {
+                Err(StubError::TranscriptFailed)
+            }
+        }
+
+        let error = build_timestamped_segments::<StubError, _>(
+            &[10, 11],
+            10,
+            0.02,
+            1500.0,
+            &FailingTokenizer,
+        )
+        .expect_err("the failing transcript decoder is refused");
+        match error {
+            DecodeError::Transcript { position, source } => {
+                assert_eq!(position, 0);
+                assert_eq!(source, StubError::TranscriptFailed);
+            }
+            other => panic!("the transcript failure carries its error as source: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_timestamp_below_the_range_is_refused_while_building_segments() {
+        struct EchoTokenizer;
+        impl TranscriptText<StubError> for EchoTokenizer {
+            fn decode_transcript(&self, tokens: &[u32]) -> Result<String, StubError> {
+                Ok(format!("{tokens:?}"))
+            }
+        }
+
+        let error = build_timestamped_segments::<StubError, _>(
+            &[5, 6, 9, 10, 11],
+            10,
+            0.02,
+            1500.0,
+            &EchoTokenizer,
+        )
+        .expect_err("a below-range timestamp is refused");
+        assert!(
+            matches!(
+                error,
+                DecodeError::TimestampTokenBelowRange {
+                    position: 0,
+                    token: 5,
+                    timestamp_begin: 10
+                }
+            ),
+            "the below-range timestamp is named with its position: {error:?}"
+        );
     }
 
     /// Rule 1: the no-timestamps token is suppressed at every step
@@ -1716,7 +1961,7 @@ mod tests {
         let events = RefCell::new(Vec::new());
         let observer = |event| events.borrow_mut().push(event);
 
-        let tokens = greedy_decode_timestamped_captured_observed(
+        let tokens = greedy_decode_timestamped_captured_observed::<String, _, _>(
             &TimestampedDecodeConstants {
                 forced_prefix: &[1, 2, 3],
                 max_length: 6,

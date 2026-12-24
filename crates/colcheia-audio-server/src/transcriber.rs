@@ -19,11 +19,14 @@ pub struct LongFormTranscriber {
 
 impl LongFormTranscriber {
     /// Build the transcriber over the engine `startup` resolves under `id`.
-    pub fn new(startup: EngineStartup, id: ArchitectureId) -> Self {
+    pub fn new(startup: EngineStartup, id: ArchitectureId, logit_margins: Option<PathBuf>) -> Self {
         Self {
             startup: Mutex::new(startup),
             id,
-            options: LongFormOptions::default(),
+            options: LongFormOptions {
+                logit_margins,
+                ..LongFormOptions::default()
+            },
         }
     }
 }
@@ -54,7 +57,7 @@ impl Transcriber for LongFormTranscriber {
             frontend,
             checkpoint,
             &audio.samples,
-            self.options,
+            self.options.clone(),
         )
         .map_err(|_| ApiError::internal())
     }

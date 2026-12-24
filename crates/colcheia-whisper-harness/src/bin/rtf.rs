@@ -20,7 +20,7 @@ use colcheia_whisper_harness::{
 use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, ExecutionObserver};
 use burn::cubecl::{self, Device as CubeDevice};
 use burn::tensor::{DType, Device, Tensor, TensorData};
-use colcheia_executor::decode::{DecodeWithSlot, TimestampedDecodeEvent};
+use colcheia_executor::decode::{DecodeWithSlot, LogitMarginCapture, TimestampedDecodeEvent};
 use colcheia_executor::{
     LongFormOptions, LongFormTimingEvent, TranscribedSegment, TranscribedWindow,
 };
@@ -1561,15 +1561,32 @@ fn slot_decode(config: SlotDecodeConfig) -> Result<(), String> {
 
     // One warm-up pass over both arms so the timed decodes run on compiled
     // kernels.
+    let margins = std::env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from);
+    let mut capture = LogitMarginCapture::from_flag(margins.is_some(), margins)
+        .map_err(|error| error.to_string())?;
     let mut warm = new_cache(1, &runner.device, &record.model);
     runner
         .decoder
-        .decode_timestamped_with_slot(hidden.clone(), record, max_length, &mut warm, |_, _| {})
+        .decode_timestamped_with_slot(
+            hidden.clone(),
+            record,
+            max_length,
+            &mut warm,
+            capture.as_mut(),
+            |_, _| {},
+        )
         .map_err(|error| error.to_string())?;
     warm.reset().map_err(|error| error.to_string())?;
     runner
         .decoder
-        .decode_timestamped_with_slot(hidden.clone(), record, max_length, &mut warm, |_, _| {})
+        .decode_timestamped_with_slot(
+            hidden.clone(),
+            record,
+            max_length,
+            &mut warm,
+            capture.as_mut(),
+            |_, _| {},
+        )
         .map_err(|error| error.to_string())?;
     sync(&runner.client)?;
 
@@ -1589,7 +1606,14 @@ fn slot_decode(config: SlotDecodeConfig) -> Result<(), String> {
         fresh_samples.push(slot_cache_span(&markers)?);
         let fresh_tokens = runner
             .decoder
-            .decode_timestamped_with_slot(hidden.clone(), record, max_length, &mut fresh, |_, _| {})
+            .decode_timestamped_with_slot(
+                hidden.clone(),
+                record,
+                max_length,
+                &mut fresh,
+                capture.as_mut(),
+                |_, _| {},
+            )
             .map_err(|error| error.to_string())?;
 
         let mut markers = Vec::new();
@@ -1603,7 +1627,14 @@ fn slot_decode(config: SlotDecodeConfig) -> Result<(), String> {
         reset_samples.push(slot_cache_span(&markers)?);
         token_ids = runner
             .decoder
-            .decode_timestamped_with_slot(hidden.clone(), record, max_length, &mut slot, |_, _| {})
+            .decode_timestamped_with_slot(
+                hidden.clone(),
+                record,
+                max_length,
+                &mut slot,
+                capture.as_mut(),
+                |_, _| {},
+            )
             .map_err(|error| error.to_string())?;
         if token_ids != fresh_tokens {
             return Err("the reset decode diverged from the fresh decode".to_owned());
@@ -2017,6 +2048,9 @@ impl LongFormComposition for LongFormRunner {
             .len();
         sync(&self.client)?;
         let started = Instant::now();
+        let mut options = options;
+        options.logit_margins =
+            std::env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from);
         let windows = transcribe_long_form_windows(
             &mut self.detector,
             &self.encoder,
@@ -2287,6 +2321,7 @@ fn long_form_stage_spans(
 /// marked `instrumented: true`.
 fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreakdown, String> {
     let options = LongFormOptions::default();
+    let margins = std::env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from);
     let client = &runner.client;
     for _ in 0..WARMUPS {
         let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
@@ -2296,6 +2331,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
             &runner.decoder,
             &runner.frontend,
             &runner.record,
+            margins.clone(),
             &observer,
         )
         .map_err(|error| error.to_string())?;
@@ -2305,7 +2341,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
             &decode,
             &device,
             &runner.samples,
-            options,
+            options.clone(),
             &observer,
         )
         .map_err(|error| error.to_string())?;
@@ -2331,6 +2367,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
             &runner.decoder,
             &runner.frontend,
             &runner.record,
+            margins.clone(),
             &observer,
         )
         .map_err(|error| error.to_string())?;
@@ -2340,7 +2377,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
             &decode,
             &device,
             &runner.samples,
-            options,
+            options.clone(),
             &observer,
         )
         .map_err(|error| error.to_string())?;

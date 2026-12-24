@@ -51,7 +51,7 @@ pub struct TranscribedSegment {
 /// tracked silence (or at the current frame when no silence is tracked) before
 /// it can become a window the frontend refuses. Every other default is the
 /// library's.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LongFormOptions {
     /// The boundary machine's options, with the maximum-speech cut at thirty
     /// seconds by default.
@@ -61,6 +61,9 @@ pub struct LongFormOptions {
     /// The decode's total length bound, the prefix included; `None` uses the
     /// generation record's `max_length`.
     pub decode_length: Option<usize>,
+    /// The logit-margin capture file the timestamped decode appends one line
+    /// per step to; `None` runs no capture.
+    pub logit_margins: Option<std::path::PathBuf>,
 }
 
 impl Default for LongFormOptions {
@@ -72,6 +75,7 @@ impl Default for LongFormOptions {
             },
             max_window_seconds: DEFAULT_MAX_WINDOW_SECONDS,
             decode_length: None,
+            logit_margins: None,
         }
     }
 }
@@ -354,7 +358,7 @@ pub struct DecodeConstants {
 ///
 /// Panics only when a window's sample range is not on the device after the
 /// upload, which a backend defect would indicate.
-pub fn transcribe_long_form_composed<Score, Frontend, Decode, Text, O>(
+pub fn transcribe_long_form_composed<Score, Frontend, Decode, Text, E, O>(
     samples: &[f32],
     device: &Device,
     options: LongFormOptions,
@@ -367,7 +371,8 @@ where
     Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
     Frontend: FnMut(Tensor<2>) -> Result<Tensor<3>, LongFormError>,
     Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
-    Text: TranscriptText,
+    Text: TranscriptText<E>,
+    E: std::fmt::Display,
     O: FnMut(LongFormTimingEvent),
 {
     let EngineParts {
@@ -445,7 +450,7 @@ where
             WINDOW_TIMESTAMP_UNITS,
             &tokenizer,
         )
-        .map_err(LongFormError::Decode)?
+        .map_err(|error| LongFormError::Decode(error.to_string()))?
         .iter()
         .map(|segment| TranscribedSegment {
             start: segment.start,
