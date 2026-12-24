@@ -181,7 +181,7 @@ impl LogitMarginCapture {
             "{{\"step\":{step},\"chosen\":{chosen},\"processed\":["
         )
         .map_err(|error| CaptureError::Write {
-            source: std::io::Error::new(std::io::ErrorKind::Other, error),
+            source: std::io::Error::other(error),
         })?;
         append_entries(&mut line, processed)?;
         line.push_str("],\"raw\":[");
@@ -200,7 +200,7 @@ fn append_entries(line: &mut String, entries: &[(u32, f32)]) -> Result<(), Captu
             line.push(',');
         }
         write!(line, "{{\"id\":{id},\"logit\":{logit}}}").map_err(|error| CaptureError::Write {
-            source: std::io::Error::new(std::io::ErrorKind::Other, error),
+            source: std::io::Error::other(error),
         })?;
     }
     Ok(())
