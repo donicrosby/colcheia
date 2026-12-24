@@ -80,17 +80,22 @@ after it, 7 after the second, 7 after the third (200, 188.8 s, then 0.53 s,
 0.53 s). Serving a request writes no cache entry in either state. The
 first-request cost above is startup-deferred work (kernel compilation and
 one-time device state that the warm-up shapes do not cover); none of it is
-written to the persistent cache while a request is served, and the cache the
-warm-up writes at startup is what shrinks it from about three minutes to
-about forty seconds.
+written to the persistent cache while a request is served. The mechanism of
+the first-request shrink is not established by this session.
+
+The warm arm's first run is a first-request outlier — 187.1 s against the
+warm arm's other four first requests at 38.4-40.7 s — and the warm median
+above is computed over all five runs; the outlier is surfaced here rather
+than silently absorbed into that median.
 
 ## What is not measured
 
 - Baseline first/second request latency: the pre-refactor server serves no
   transcription route (404), so there is no baseline latency to compare.
-- Composition of the first-request cost: no profiler was attached, so the split
-  between deferred kernel compilation and one-time device state is inferred
-  from the cold/warm cache difference, not attributed per kernel.
+- The mechanism of the first-request shrink: the session establishes that
+  none of the cost is written to the persistent cache during a served
+  request, not what makes the warm first request faster.
+- Composition of the first-request cost: no profiler was attached, so the split between deferred kernel compilation and one-time device state is inferred from the cold/warm cache difference, not attributed per kernel.
 - Cache-entry accounting above counts files only; it does not weigh them.
 - Steady-state throughput and concurrency: one request at a time, one fixture.
 - Any backend other than gfx1151 HIP, and any GPU other than this one.
