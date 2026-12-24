@@ -172,7 +172,7 @@ measurement item.
 
 ## 7. The non-streaming endpoint, end to end — host
 
-- [ ] Add `crates/colcheia-audio-server/src/lib.rs` (the router and the
+- [x] Add `crates/colcheia-audio-server/src/lib.rs` (the router and the
   request handler) and wire `POST /v1/audio/transcriptions` and
   `GET /v1/models` (the models module's handler): intake →
   validation → the engine call behind a trait seam (so host tests can stub
@@ -197,6 +197,12 @@ measurement item.
   prints at least one line at the tip;
   `cargo test -p colcheia-audio-server --test endpoint end_to_end_librispeech_fixture_json`
   prints `test result: ok. 1 passed` at the tip (fails on `main`).
+  Landed; the commits the task names, by
+  `git log --format='%h %s' main -- crates/colcheia-audio-server/src/lib.rs crates/colcheia-audio-server/src/transcriber.rs crates/colcheia-audio-server/tests/endpoint.rs`:
+  7df43ee feat(audio-server): wire transcription router
+  1226b3b test(audio-server): prove the refusal paths through the route
+  e35dfa1 feat(colcheia-audio-server): add long-form transcriber
+  e05f10f test(colcheia-audio-server): add LibriSpeech engine endpoint test
 
 ## 8. Streaming: segment deltas over SSE — host
 
