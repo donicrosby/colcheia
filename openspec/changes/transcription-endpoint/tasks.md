@@ -307,7 +307,7 @@ measurement item.
   runs in the same container over that loopback and lives in the measurement
   host's own tooling (nothing committed here). Extend the host tooling's
   runner with the endpoint client; commit the record section in
-  `crates/colcheia-whisper/results/rtf.md`: per fixture and mode the engine
+  `crates/colcheia-whisper-harness/results/rtf.md`: per fixture and mode the engine
   composition line, first-byte and last-byte min/median, the endpoint
   overhead (last byte minus composition wall), the endpoint RTF, the
   same-session baseline ratio, the streaming first-delta latency — on these
@@ -320,10 +320,10 @@ measurement item.
   and the fault rule; it is its own landing unit. Clears the unbuilt-proof
   markers of the measurement requirement's proofs.
   Gate (the record's text): the new dated section of
-  `crates/colcheia-whisper/results/rtf.md` names both fixtures, both stream
+  `crates/colcheia-whisper-harness/results/rtf.md` names both fixtures, both stream
   modes, the first-byte and last-byte min/median per cell, the overhead
   derivation, the same-session baseline ratio and what remains to parity;
-  `git grep -n -F 'endpoint overhead' main -- crates/colcheia-whisper/results/rtf.md`
+  `git grep -n -F 'endpoint overhead' main -- crates/colcheia-whisper-harness/results/rtf.md`
   prints nothing today (exit 1), at the tip at least one line.
 
 ## 13. The crate README — host

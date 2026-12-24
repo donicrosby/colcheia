@@ -241,10 +241,10 @@ remains to parity.
 
 #### Scenario: The record carries the endpoint's own overhead
 - **WHEN** the measurement session runs the committed 24.85 s LibriSpeech clip and the 21.54 s synthesized passage (both single-window) in both stream modes, interleaved with the faster-whisper baseline arm
-- **THEN** the dated section of `crates/colcheia-whisper/results/rtf.md` carries per fixture and mode the composition line, the first-byte and last-byte min/median after ten warm-ups and five repetitions, the overhead as last byte minus composition wall, the endpoint RTF as last byte over audio seconds, the same-session baseline ratio, the streaming first-delta latency (on these single-window fixtures the first delta is the only delta, so that figure is the whole composition's latency, and the record states that multi-window first-delta latency is not measured), the co-tenant snapshots and the watchdog peaks with their interval, and what remains to parity
-- Proved by: the endpoint section of `crates/colcheia-whisper/results/rtf.md` (the record lives in `crates/colcheia-whisper-harness/results/rtf.md` after the harness move).
+- **THEN** the dated section of `crates/colcheia-whisper/results/rtf.md` carries per fixture and mode the composition line, the first-byte and last-byte min/median after ten warm-ups and five repetitions, the overhead as last byte minus composition wall, the endpoint RTF as last byte over audio seconds, the same-session baseline ratio, the streaming first delta (on single-window fixtures the first delta is the whole composition, and multi-window first-delta latency is not measured), the co-tenant snapshots and the watchdog peaks with their interval, and what remains to parity
+- Proved by: the endpoint section of `crates/colcheia-whisper-harness/results/rtf.md`.
 
 #### Scenario: The session keeps the device discipline
 - **WHEN** the endpoint arm runs
 - **THEN** the server binds loopback inside its own container with the client in the same container, the container keeps its no-network flag, the image is digest-pinned, autotune is off, the quiet-window predicate and the co-tenant snapshots hold per repetition, the memory watchdog is the entrypoint, and the session's wall stays under the documented 5400 s cap
-- Proved by: the endpoint section's session conditions in `crates/colcheia-whisper/results/rtf.md` (the record lives in `crates/colcheia-whisper-harness/results/rtf.md` after the harness move).
+- Proved by: the endpoint section's session conditions in `crates/colcheia-whisper-harness/results/rtf.md`.
