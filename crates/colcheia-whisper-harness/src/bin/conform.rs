@@ -26,7 +26,9 @@ use clap::Parser;
 use colcheia_whisper_harness::{environment, fixtures, result_keys, stop_reason, subcommands};
 
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
-use colcheia_executor::decode::{build_timestamped_segments, TimestampedSegment};
+use colcheia_executor::decode::{
+    build_timestamped_segments, LogitMarginCapture, TimestampedSegment,
+};
 use colcheia_executor::{LongFormOptions, TranscribedSegment};
 use colcheia_speech_windowing::{speech_chunks, BoundaryOptions, SpeechChunk, WindowingError};
 use colcheia_voice_activity::{DetectorConfig, VoiceActivityDetector, WeightsFile};
@@ -3037,8 +3039,15 @@ fn decoder_timestamped(run_id: &str) -> Result<bool, String> {
         ));
     }
 
+    // The capture record is this binary's configuration: it resolves the
+    // diagnostic variable here, typed through this binary's own error,
+    // before any decode runs.
+    let margins_path = env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from);
+    let mut capture = LogitMarginCapture::from_flag(margins_path.is_some(), margins_path)
+        .map_err(|error| error.to_string())?;
+
     let started = SystemTime::now();
-    let tokens = greedy_decode_timestamped(&decoder, encoder_hidden, &record)?;
+    let tokens = greedy_decode_timestamped(&decoder, encoder_hidden, &record, capture.as_mut())?;
     let decode_wall = elapsed_seconds(started);
     if !tokens.starts_with(prefix.as_slice()) {
         return Err("the timestamped decode does not start from its prefix".to_owned());
@@ -3069,7 +3078,8 @@ fn decoder_timestamped(run_id: &str) -> Result<bool, String> {
         TIMESTAMP_PRECISION,
         WINDOW_TIMESTAMP_UNITS,
         &tokenizer,
-    )?
+    )
+    .map_err(|error| error.to_string())?
     .iter()
     .map(SegmentRecord::from)
     .collect();
@@ -3432,6 +3442,7 @@ fn long_form(run_id: &str) -> Result<bool, String> {
         &record,
         &samples,
         LongFormOptions::default(),
+        env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from),
     )
     .map_err(|error| error.to_string())?;
 
