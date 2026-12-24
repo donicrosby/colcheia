@@ -254,7 +254,11 @@ measurement item.
   per write (a single stalled write, never the stream's total life, which the
   inference deadline bounds; a mid-stream write deadline ends the stream),
   and the fault latch (an engine-call error answers 500 and latches; later
-  requests answer 503 with `Retry-After`; no recovery is attempted). Add host
+  requests answer 503 with `Retry-After`; no recovery is attempted). The 60 s
+  upload deadline already exists in
+  `crates/colcheia-audio-server/src/intake.rs` (`DEFAULT_MAX_INTAKE_SECONDS`),
+  so this module owns the queue-wait, inference and per-write deadlines and
+  the latch, and nothing is applied twice. Add host
   tests
   through the item-7 seam: `queue_overflow_is_429`,
   `queue_wait_timeout_is_429`, `inference_deadline_is_503`,
