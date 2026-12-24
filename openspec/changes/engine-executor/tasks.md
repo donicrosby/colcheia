@@ -27,6 +27,9 @@ the executor's trait.
       served line and which are not measured, excluding none. No behavior
       change.
   Gate: `cargo build --workspace && cargo test -p colcheia-executor && cargo test -p colcheia-audio-server && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings` green on the host.
+  Landed; the commit the task names, by
+  `git log --format='%h %s' --grep 'add shared engine executor crate'`:
+  117016a feat(executor): add shared engine executor crate
 
 - [x] 2. Put loading behind the executor: define the architecture trait —
       the five responsibilities the design's trait surface fixes, its
@@ -38,6 +41,11 @@ the executor's trait.
       the dtype lock; the engine binaries keep calling the model crate
       directly.
   Gate: `cargo test -p colcheia-whisper` green on the host with the header and checkpoint-count assertions unchanged — the real-checkpoint tests' unset case stops being a skip and becomes a resolve from the shared model home in task 3; this task's gate fetches nothing; a host test in `crates/colcheia-audio-server` loads the committed fixture checkpoint through the registry and asserts the configure-before-load order; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`.
+  Landed; the commits the task names, by
+  `git log --format='%h %s' --grep 'architecture registry with typed entries'`
+  and `git log --format='%h %s' --grep 'start the engine through the executor registry'`:
+  aa27e9f feat(executor): add architecture registry with typed entries and refusals
+  bb224e4 feat(server): start the engine through the executor registry
 
 - [ ] 3. Build checkpoint resolution into the executor: a `checkpoints`
       module owning the shared model home — the precedence the
@@ -193,23 +201,18 @@ the executor's trait.
       change; add the host tests `bind_follows_warm_up`,
       `failed_warm_up_refuses_to_serve`, `warm_up_logs_one_line_per_shape`
       and `warm_up_flag_defaults_on_and_skips`.
-
-      Progress — the configuration clause of this task is built: the
-      serving binary's configuration parses with clap's derive API, its
-      long flags mirroring the environment variables (flag over variable
-      over default, the token environment-only); the model inputs — the
-      model (a remote reference or a local directory), the engine type
-      (required with a local directory) and the optional pin (a full sha
-      or a tag) — map to the executor's typed checkpoint source before any
-      device opens, every refused input naming the failing input only; and
-      the served architecture is the registry's resolution of the engine
-      input through the facade's compile-time list. Proved by the serving
-      crate's startup tests (`cargo test -p colcheia-audio-server`).
-      Remaining under this task: the cache-slot allocation, the warm-up
-      and its one-line-per-shape log, the warm-up skip field, and the
-      warm-up host tests.
   Entry gate: `git show main:crates/colcheia-audio-server/src/lib.rs | grep -q 'pub trait Transcriber'` — the engine seam has landed; the file's existence alone is not the condition, it is already on main without the trait.
   Gate: `cargo test -p colcheia-audio-server` green on the host, including the endpoint host tests; `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings`; the free decode functions stay exactly as they are — this task's diff in `crates/colcheia-whisper/src/decoder/generate.rs` is empty.
+  Landed under this task so far; the cache-slot allocation and its host
+  tests, by `git log --format='%h %s' --grep 'allocate one cache slot'`:
+  3b4b5d3 feat(executor): allocate one cache slot per engine and reset it between requests
+  the reset-span host test, by `git log --format='%h %s' --grep 'cache slot' -- crates`:
+  cc67c2e test(executor): record the cache slot's reset span against a fresh allocation
+  and the startup slot test named in the scenario, by
+  `git log --format='%h %s' -S startup_allocates_the_slot_from_the_checkpoint_config -- crates`:
+  297c3e4 refactor(server): refuse the pin at the executor's resolve
+  The warm-up and its one-line-per-shape log, the warm-up skip field and the
+  warm-up host tests remain under this task.
 
 - [ ] 6. Add this change's `audio-serving` delta: write
       `openspec/changes/engine-executor/specs/audio-serving/spec.md` from

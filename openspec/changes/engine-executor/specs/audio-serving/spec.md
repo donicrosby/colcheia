@@ -6,10 +6,10 @@
 
 The serving binary SHALL take its model input — `--model`/`MODEL` (a remote
 reference or a local directory), `--engine`/`ENGINE` and the optional pin
-`--revision`/`REVISION` (a full commit sha or a tag name) — and SHALL map
-them to the executor's typed checkpoint source before any device opens. The
-model home is the executor's to resolve; the served engine is whatever the
-registry resolved.
+`--revision`/`REVISION` — and SHALL map them to the executor's typed
+checkpoint source before any device opens: the pin carried as given, its
+contract enforced by the executor's resolve. The model home is the
+executor's to resolve; the served engine is whatever the registry resolved.
 
 #### Scenario: A local directory serves with its engine type
 - **WHEN** the model input is an existing local directory and the engine input names the engine that reads it
@@ -22,9 +22,9 @@ registry resolved.
 - Proved by: host test `a_remote_reference_with_a_tag_pin_maps_the_pin_as_given` in `crates/colcheia-audio-server/tests/startup.rs`
 
 #### Scenario: A remote reference with a full sha pin resolves the pinned sha
-- **WHEN** the model input is a remote reference and the revision input is a full commit sha
-- **THEN** the configuration maps to `Remote { reference, revision: Pinned(sha) }` with the sha carried exactly as given
-- Proved by: host test `a_remote_reference_with_a_full_sha_pin_maps_the_pin_as_given` in `crates/colcheia-audio-server/tests/startup.rs`
+- **WHEN** the model input is a remote reference and the revision input is a full commit sha (forty hex)
+- **THEN** the configuration maps to `Remote { reference, revision: Pinned(sha) }` with the sha carried exactly as given, and the executor's resolve passes the pin
+- Proved by: host test `a_remote_reference_with_a_full_sha_pin_passes_the_configuration_and_resolves` in `crates/colcheia-audio-server/tests/startup.rs`
 
 #### Scenario: A remote reference without a pin resolves latest
 - **WHEN** the model input is a remote reference and no revision input is given
@@ -47,8 +47,8 @@ registry resolved.
 - Proved by: host test `a_local_directory_without_an_engine_is_refused_naming_the_engine` in `crates/colcheia-audio-server/tests/startup.rs`
 
 #### Scenario: A pin that is neither a sha nor a tag is refused
-- **WHEN** the revision input is neither a full commit sha nor a tag name
-- **THEN** the startup refusal names the revision input, before any device opens
+- **WHEN** the revision input is neither a full commit sha nor a tag name — a pin that is all hex reads as a commit sha, and only the full forty is one
+- **THEN** the executor's resolve refuses the pin with the typed refusal naming the revision input, before any device opens
 - Proved by: host test `a_pin_that_is_neither_a_sha_nor_a_tag_is_refused_naming_the_revision` in `crates/colcheia-audio-server/tests/startup.rs`
 
 #### Scenario: An unknown engine name is refused naming the registered set
