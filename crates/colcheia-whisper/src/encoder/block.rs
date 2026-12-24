@@ -78,12 +78,14 @@ impl SelfAttention {
         // Whisper encoder is unmasked: no mask, no attention bias, no KV
         // cache (spec §4.4).
         let out = colcheia_layers::attention_direct::attention(
-            q,
-            k,
-            v,
-            None,
-            None,
-            None,
+            colcheia_layers::attention_direct::AttentionInputs {
+                query: q,
+                key: k,
+                value: v,
+                mask: None,
+                attn_bias: None,
+                cache: None,
+            },
             AttentionModuleOptions {
                 is_causal: false,
                 ..Default::default()

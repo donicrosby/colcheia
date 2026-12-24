@@ -98,12 +98,14 @@ impl MultiHeadAttention {
         // attention received; the counts the routine reads are the filled
         // window the cache narrowed the key and value to.
         let output = colcheia_layers::attention_direct::attention(
-            q,
-            key,
-            value,
-            None,
-            None,
-            None,
+            colcheia_layers::attention_direct::AttentionInputs {
+                query: q,
+                key,
+                value,
+                mask: None,
+                attn_bias: None,
+                cache: None,
+            },
             AttentionModuleOptions {
                 scale: Some(1.0),
                 is_causal: causal,
