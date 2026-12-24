@@ -228,7 +228,12 @@ measurement item.
 - [ ] Add `crates/colcheia-audio-server/src/auth.rs`: when
   `COLCHEIA_API_TOKEN` is set, every request carries the matching bearer
   token or is answered 401 (constant-time comparison); the startup refusal of
-  a non-loopback bind without a token is enforced in the same module. Add
+  a non-loopback bind without a token is proven where it lives —
+  `ensure_authenticated_if_exposed` in
+  `crates/colcheia-audio-server/src/config.rs`, by
+  `exposure_without_authentication_is_refused_from_a_flag_value` in
+  `crates/colcheia-audio-server/tests/startup.rs` — and the token check lives
+  in this module. Add
   host tests `token_required_when_configured` (no token → 401, wrong token →
   401, right token → served) and `wrong_token_is_401`. Acceptance: both pass;
   the token never appears in a log line or an error body. Clears the
