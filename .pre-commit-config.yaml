@@ -8,18 +8,22 @@
 repos:
   - repo: local
     hooks:
+      # a hook without `stages` runs at every installed stage, so name the
+      # pre-commit stage on each hook that is not a commit-message check
       - id: openspec-validate
         name: openspec validate --all --strict
         entry: scripts/openspec-validate.sh
         language: system
         files: ^openspec/
         pass_filenames: false
+        stages: [pre-commit]
       - id: rustfmt
         name: cargo fmt --check
         entry: cargo fmt --check --all
         language: system
         files: \.rs$
         pass_filenames: false
+        stages: [pre-commit]
       - id: file-hygiene
         name: file hygiene (trailing whitespace, carriage returns, final newline)
         entry: tools/check-file-hygiene.sh
@@ -27,6 +31,7 @@ repos:
         types: [text]
         # the tokenizer is a vendored artifact, not authored here
         exclude: (^|/)tokenizer\.json$
+        stages: [pre-commit]
       - id: conventional-pre-commit
         name: conventional commit message
         entry: uvx --from conventional-pre-commit==4.5.0 conventional-pre-commit

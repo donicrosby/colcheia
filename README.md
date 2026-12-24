@@ -21,9 +21,9 @@ archived with the CLI when it lands. Commit-time checks run with
 `uvx --from pre-commit pre-commit run --all-files`. Commit subjects follow the
 conventional format, `type(scope): subject`, with a merge's subject beginning
 `Merge `; the commit-message hook refuses any other subject at commit time.
-The hooks are installed once per clone with
-`uvx --from pre-commit pre-commit install --hook-type pre-commit --hook-type
-commit-msg`.
+The hooks are installed once per clone: install pre-commit as a persistent
+tool (`uv tool install pre-commit`, or `pipx install pre-commit`), then run
+`pre-commit install --hook-type pre-commit --hook-type commit-msg`.
 
 Work that belongs to another repository is specified the same way, in a store
 kept beside that repository's clone rather than inside it. The CubeCL lowering
