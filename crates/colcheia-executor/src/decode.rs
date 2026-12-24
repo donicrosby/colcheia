@@ -943,6 +943,17 @@ mod tests {
     use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate};
     use colcheia_layers::cache::KVCache;
 
+    /// The scorer and tokenizer closures' error type in these tests: a named
+    /// stand-in proving the decode's error type parameter carries the caller's
+    /// own error whole, named for the failure it carries.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum StubError {
+        /// The scorer refused the step.
+        ScorerClosed,
+        /// The tokenizer refused the segment's tokens.
+        TranscriptFailed,
+    }
+
     /// The timestamped greedy loop's one body, over the unobserved step seam.
     ///
     /// [`greedy_decode_timestamped_with_timing_observer`] is this body with a
@@ -958,9 +969,9 @@ mod tests {
     fn greedy_decode_timestamped_with<F>(
         constants: &TimestampedDecodeConstants<'_>,
         score_next: F,
-    ) -> Result<Vec<u32>, DecodeError<String>>
+    ) -> Result<Vec<u32>, DecodeError<StubError>>
     where
-        F: FnMut(u32) -> Result<Vec<f32>, String>,
+        F: FnMut(u32) -> Result<Vec<f32>, StubError>,
     {
         greedy_decode_timestamped_captured(constants, None, score_next)
     }
@@ -978,9 +989,9 @@ mod tests {
         constants: &TimestampedDecodeConstants<'_>,
         capture: Option<&mut LogitMarginCapture>,
         mut score_next: F,
-    ) -> Result<Vec<u32>, DecodeError<String>>
+    ) -> Result<Vec<u32>, DecodeError<StubError>>
     where
-        F: FnMut(u32) -> Result<Vec<f32>, String>,
+        F: FnMut(u32) -> Result<Vec<f32>, StubError>,
     {
         let observer = std::cell::RefCell::new(|_: TimestampedDecodeEvent| {});
         greedy_decode_timestamped_captured_observed(
@@ -1508,7 +1519,7 @@ mod tests {
             10,
             None,
             Some(&mut capture),
-            |_| Ok(vec![0.0, 0.0, 0.0, 1.0]),
+            |_| Ok(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         )
         .expect_err("the failed write is refused");
 
@@ -1528,10 +1539,10 @@ mod tests {
             &[],
             10,
             None,
-            |input| -> Result<Vec<f32>, String> {
+            |input| -> Result<Vec<f32>, StubError> {
                 match input {
-                    6 => Ok(vec![0.0, 0.0, 0.0, 1.0]),
-                    _ => Err("scorer closed the beam".to_owned()),
+                    6 => Ok(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+                    _ => Err(StubError::ScorerClosed),
                 }
             },
         )
@@ -1545,7 +1556,7 @@ mod tests {
             } => {
                 assert_eq!(position, 1);
                 assert_eq!(token, 3);
-                assert_eq!(source, "scorer closed the beam");
+                assert_eq!(source, StubError::ScorerClosed);
             }
             other => panic!("the scorer failure carries its error as source: {other:?}"),
         }
@@ -1554,19 +1565,24 @@ mod tests {
     #[test]
     fn the_timestamped_segments_carry_the_transcript_failure() {
         struct FailingTokenizer;
-        impl TranscriptText<String> for FailingTokenizer {
-            fn decode_transcript(&self, _tokens: &[u32]) -> Result<String, String> {
-                Err("transcript decode failed".to_owned())
+        impl TranscriptText<StubError> for FailingTokenizer {
+            fn decode_transcript(&self, _tokens: &[u32]) -> Result<String, StubError> {
+                Err(StubError::TranscriptFailed)
             }
         }
 
-        let error =
-            build_timestamped_segments::<String, _>(&[10, 11], 10, 0.02, 1500.0, &FailingTokenizer)
-                .expect_err("the failing transcript decoder is refused");
+        let error = build_timestamped_segments::<StubError, _>(
+            &[10, 11],
+            10,
+            0.02,
+            1500.0,
+            &FailingTokenizer,
+        )
+        .expect_err("the failing transcript decoder is refused");
         match error {
             DecodeError::Transcript { position, source } => {
                 assert_eq!(position, 0);
-                assert_eq!(source, "transcript decode failed");
+                assert_eq!(source, StubError::TranscriptFailed);
             }
             other => panic!("the transcript failure carries its error as source: {other:?}"),
         }
@@ -1575,13 +1591,13 @@ mod tests {
     #[test]
     fn a_timestamp_below_the_range_is_refused_while_building_segments() {
         struct EchoTokenizer;
-        impl TranscriptText<String> for EchoTokenizer {
-            fn decode_transcript(&self, tokens: &[u32]) -> Result<String, String> {
+        impl TranscriptText<StubError> for EchoTokenizer {
+            fn decode_transcript(&self, tokens: &[u32]) -> Result<String, StubError> {
                 Ok(format!("{tokens:?}"))
             }
         }
 
-        let error = build_timestamped_segments::<String, _>(
+        let error = build_timestamped_segments::<StubError, _>(
             &[5, 6, 9, 10, 11],
             10,
             0.02,
