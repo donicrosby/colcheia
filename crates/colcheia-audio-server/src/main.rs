@@ -55,7 +55,8 @@ async fn run() -> Result<(), StartupError> {
 /// Serve the started engine, holding its device for the life of the process.
 #[cfg(feature = "real-engine")]
 async fn serve_started(started: Started) -> Result<(), StartupError> {
-    let transcriber = LongFormTranscriber::new(started.startup, started.id);
+    let transcriber =
+        LongFormTranscriber::new(started.startup, started.id, started.config.logit_margins);
     let listener = tokio::net::TcpListener::bind(started.config.bind)
         .await
         .map_err(StartupError::Listener)?;

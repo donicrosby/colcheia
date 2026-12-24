@@ -27,6 +27,8 @@ pub const BIND_VAR: &str = "COLCHEIA_BIND";
 pub const TOKEN_VAR: &str = "COLCHEIA_API_TOKEN";
 /// The variable carrying the voice-activity detector's weights.
 pub const DETECTOR_WEIGHTS_VAR: &str = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
+/// The variable carrying the logit-margins capture record's path.
+pub const LOGIT_MARGINS_VAR: &str = "CONFORM_LOGIT_MARGINS";
 
 /// The default bind address: loopback on an unprivileged port.
 pub const DEFAULT_BIND: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
@@ -73,6 +75,10 @@ pub struct Config {
     /// The authentication token; environment-only, never a flag.
     #[arg(skip)]
     pub api_token: Option<String>,
+
+    /// Path of the logit-margins capture record the decode writes per window.
+    #[arg(long, env = LOGIT_MARGINS_VAR, value_name = "PATH")]
+    pub logit_margins: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Config {
@@ -84,6 +90,7 @@ impl std::fmt::Debug for Config {
             .field("detector_weights", &self.detector_weights)
             .field("bind", &self.bind)
             .field("api_token", &self.api_token.as_ref().map(|_| "[redacted]"))
+            .field("logit_margins", &self.logit_margins)
             .finish()
     }
 }
@@ -321,6 +328,7 @@ mod tests {
             detector_weights: PathBuf::from("weights.safetensors"),
             bind: DEFAULT_BIND,
             api_token: Some(sentinel.to_string()),
+            logit_margins: None,
         };
 
         let debug = format!("{config:?}");
