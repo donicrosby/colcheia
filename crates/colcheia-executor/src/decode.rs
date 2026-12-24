@@ -1530,13 +1530,15 @@ mod tests {
         let prefix = [50_258_u32, 50_259, 50_360];
         let mut calls = 0usize;
         let tokens = greedy_decode_timestamped_with(
-            &prefix,
-            prefix.len() + 3,
-            50_257,
-            &[],
-            &[],
-            50_365,
-            None,
+            &TimestampedDecodeConstants {
+                forced_prefix: &prefix,
+                max_length: prefix.len() + 3,
+                eos_token: 50_257,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 50_365,
+                max_initial_timestamp_index: None,
+            },
             |_| {
                 calls += 1;
                 let mut scores = vec![-100.0_f32; 51_866];
@@ -1715,13 +1717,15 @@ mod tests {
         let observer = |event| events.borrow_mut().push(event);
 
         let tokens = greedy_decode_timestamped_captured_observed(
-            &[1, 2, 3],
-            6,
-            7,
-            &[],
-            &[],
-            4,
-            None,
+            &TimestampedDecodeConstants {
+                forced_prefix: &[1, 2, 3],
+                max_length: 6,
+                eos_token: 7,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 4,
+                max_initial_timestamp_index: None,
+            },
             None,
             &RefCell::new(observer),
             |_step, _token| Ok(logits.clone()),
