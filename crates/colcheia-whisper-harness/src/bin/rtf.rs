@@ -14,7 +14,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use colcheia_whisper_harness::{
-    environment, fixtures, operations, result_keys, stop_reason, subcommands,
+    checkpoint_directory, checkpoint_directory_for, environment, fixtures, operations, result_keys,
+    stop_reason, subcommands,
 };
 
 use burn::cubecl::logging::{Execution, ExecutionKind, ExecutionObservation, ExecutionObserver};
@@ -461,17 +462,10 @@ fn mel_for_batch(
     )
 }
 
-/// The checkpoint's model configuration, built from the `WHISPER_CHECKPOINT` directory.
+/// The checkpoint's model configuration, built from the resolved
+/// `MODEL` directory.
 fn checkpoint_config() -> Result<WhisperModelConfig, String> {
-    let directory = env::var_os(environment::CHECKPOINT)
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            format!(
-                "set {} to the directory containing {}",
-                environment::CHECKPOINT,
-                fixtures::CHECKPOINT_WEIGHTS
-            )
-        })?;
+    let directory = checkpoint_directory()?;
     WhisperModelConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
@@ -487,16 +481,7 @@ fn model_record_for(checkpoint: &Path) -> Result<WhisperCheckpointConfig, String
 }
 
 fn checkpoint_path() -> Result<PathBuf, String> {
-    env::var_os(environment::CHECKPOINT)
-        .map(PathBuf::from)
-        .map(|path| path.join(DEFAULT_CHECKPOINT))
-        .ok_or_else(|| {
-            format!(
-                "set {} to the directory containing {}",
-                environment::CHECKPOINT,
-                fixtures::CHECKPOINT_WEIGHTS,
-            )
-        })
+    Ok(checkpoint_directory()?.join(DEFAULT_CHECKPOINT))
 }
 
 fn golden_path() -> Result<PathBuf, String> {
@@ -946,18 +931,38 @@ fn parse_shape(header: &str) -> Result<Vec<usize>, String> {
 
 /// Where a decode sub-command takes its inputs: the flag and environment
 /// overrides, resolved to files after parsing. The parser reads the
-/// `WHISPER_CHECKPOINT` environment override itself.
+/// `MODEL` environment override itself.
 #[derive(clap::Parser, Debug)]
 struct DecodeConfig {
-    /// The checkpoint directory; the weights file name is joined under it.
-    /// Falls back to the `WHISPER_CHECKPOINT` environment variable.
+    /// The model input: a remote reference (`org/name`) or a local
+    /// directory; a local directory needs `--engine`. Falls back to the
+    /// `MODEL` environment variable.
     #[arg(
         long,
-        value_name = "dir",
-        env = environment::CHECKPOINT,
-        overrides_with = "checkpoint"
+        value_name = "model",
+        env = environment::MODEL,
+        overrides_with = "model"
     )]
-    checkpoint: Option<PathBuf>,
+    model: Option<String>,
+    /// The engine type: required with a local model directory. Falls back
+    /// to the `ENGINE` environment variable.
+    #[arg(
+        long,
+        value_name = "engine",
+        env = environment::ENGINE,
+        overrides_with = "engine"
+    )]
+    engine: Option<String>,
+    /// The revision pin: a full commit sha or a tag name, taken exactly as
+    /// given; a remote reference only. Falls back to the `REVISION`
+    /// environment variable.
+    #[arg(
+        long,
+        value_name = "revision",
+        env = environment::REVISION,
+        overrides_with = "revision"
+    )]
+    revision: Option<String>,
     /// The directory the committed mel input is read from.
     #[arg(long, value_name = "dir", overrides_with = "clips")]
     clips: Option<PathBuf>,
@@ -990,14 +995,16 @@ fn beam_width(argument: &str) -> Result<usize, String> {
 }
 
 impl DecodeConfig {
-    /// The checkpoint's weights file: the directory flag (or
-    /// `WHISPER_CHECKPOINT`, read by the parser) with the weights file name
-    /// joined under it.
+    /// The checkpoint's weights file: the model input (flag or `MODEL`)
+    /// settled through the executor's resolve before any load, with the
+    /// weights file name joined under the settled directory.
     fn checkpoint_path(&self) -> Result<PathBuf, String> {
-        match &self.checkpoint {
-            Some(dir) => Ok(dir.join(fixtures::CHECKPOINT_WEIGHTS)),
-            None => checkpoint_path(),
-        }
+        let directory = checkpoint_directory_for(
+            &self.model,
+            self.engine.as_deref(),
+            self.revision.as_deref(),
+        )?;
+        Ok(directory.join(fixtures::CHECKPOINT_WEIGHTS))
     }
 
     /// The committed mel input: the clips directory with the mel file name
@@ -1491,10 +1498,22 @@ fn decode_serve(config: &DecodeConfig) -> Result<(), String> {
 /// The flags the one-shot slot-decode line takes.
 #[derive(clap::Args, Debug)]
 struct SlotDecodeConfig {
-    /// Read the model, config and tokenizer from this directory instead of
-    /// the checkpoint named by the environment.
-    #[arg(long)]
-    checkpoint: Option<PathBuf>,
+    /// The model input: a remote reference (`org/name`) or a local
+    /// directory; a local directory needs `--engine`. Falls back to the
+    /// `MODEL` environment variable.
+    #[arg(long, value_name = "model", env = environment::MODEL)]
+    model: Option<String>,
+
+    /// The engine type: required with a local model directory. Falls back
+    /// to the `ENGINE` environment variable.
+    #[arg(long, value_name = "engine", env = environment::ENGINE)]
+    engine: Option<String>,
+
+    /// The revision pin: a full commit sha or a tag name, taken exactly as
+    /// given; a remote reference only. Falls back to the `REVISION`
+    /// environment variable.
+    #[arg(long, value_name = "revision", env = environment::REVISION)]
+    revision: Option<String>,
 
     /// Read `mel_input_f16.npy` from this directory instead of the committed
     /// golden fixture.
@@ -1538,7 +1557,9 @@ impl SlotDecodeSample {
 /// harness's own, and no span is measured from the decode itself.
 fn slot_decode(config: SlotDecodeConfig) -> Result<(), String> {
     let runner = DecodeRunner::load(&DecodeConfig {
-        checkpoint: config.checkpoint,
+        model: config.model,
+        engine: config.engine,
+        revision: config.revision,
         clips: config.clips,
         steps: config.steps,
         launch_count: false,
@@ -1935,14 +1956,7 @@ impl LongFormRunner {
     /// Every input is read and every file hashed before the device opens, so
     /// a missing variable or an unreadable file refuses by name first.
     fn load() -> Result<(Self, LongFormReady), String> {
-        let checkpoint = env::var_os(environment::CHECKPOINT)
-            .map(PathBuf::from)
-            .ok_or_else(|| {
-                format!(
-                    "set {} to the checkpoint directory",
-                    environment::CHECKPOINT
-                )
-            })?;
+        let checkpoint = checkpoint_directory()?;
         let waveform_path = env::var_os(environment::LONG_FORM_WAVEFORM)
             .map(PathBuf::from)
             .ok_or_else(|| {
@@ -2564,8 +2578,8 @@ mod tests {
             let argv: Vec<String> = [
                 "whisper-rtf",
                 "decode",
-                "--checkpoint",
-                "checkpoint",
+                "--model",
+                "model",
                 "--clips",
                 "clips",
             ]
@@ -2587,32 +2601,17 @@ mod tests {
             assert_eq!(config.beams, Some(width));
         }
 
-        assert!(Cli::try_parse_from([
-            "whisper-rtf",
-            "decode",
-            "--checkpoint",
-            "checkpoint",
-            "--beams"
-        ])
-        .is_err());
-        assert!(Cli::try_parse_from([
-            "whisper-rtf",
-            "decode",
-            "--checkpoint",
-            "checkpoint",
-            "--beams",
-            "0"
-        ])
-        .is_err());
-        assert!(Cli::try_parse_from([
-            "whisper-rtf",
-            "decode",
-            "--checkpoint",
-            "checkpoint",
-            "--beams",
-            "x"
-        ])
-        .is_err());
+        assert!(
+            Cli::try_parse_from(["whisper-rtf", "decode", "--model", "model", "--beams"]).is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["whisper-rtf", "decode", "--model", "model", "--beams", "0"])
+                .is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["whisper-rtf", "decode", "--model", "model", "--beams", "x"])
+                .is_err()
+        );
     }
 
     #[test]
@@ -3465,12 +3464,7 @@ mod tests {
     #[test]
     fn long_form_serve_mode_takes_no_arguments() {
         assert!(Cli::try_parse_from(["whisper-rtf", "long-form-serve"]).is_ok());
-        let refused = Cli::try_parse_from([
-            "whisper-rtf",
-            "long-form-serve",
-            "--checkpoint",
-            "checkpoint",
-        ]);
+        let refused = Cli::try_parse_from(["whisper-rtf", "long-form-serve", "--model", "model"]);
         assert!(refused.is_err(), "extra arguments are refused");
     }
 

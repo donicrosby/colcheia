@@ -5,9 +5,28 @@
 //! configuration, so it stays with the model crate while the kernel it
 //! exercises lives in the shared layers crate.
 
+use std::path::PathBuf;
+
 use burn::tensor::{DType, Device, FloatDType, Tensor, TensorData};
+use colcheia_executor::test_support;
 use colcheia_layers::layernorm_direct::{decline_count, layer_norm, layernorm};
 use colcheia_whisper::WhisperModelConfig;
+
+/// The checkpoint directory through the serving binary's model-input
+/// resolve; an absent model input reports the skip instead of failing.
+fn checkpoint_directory() -> Option<PathBuf> {
+    match test_support::checkpoint_directory_from_env() {
+        Ok(Some(directory)) => Some(directory),
+        Ok(None) => {
+            eprintln!(
+                "set {} to the checkpoint directory; ignoring",
+                test_support::MODEL_VAR
+            );
+            None
+        }
+        Err(error) => panic!("{error}"),
+    }
+}
 
 /// Run the fused kernel against burn's composed LayerNorm on representative
 /// decoder row counts, reading dimensions from the committed checkpoint. The
@@ -22,10 +41,11 @@ use colcheia_whisper::WhisperModelConfig;
 ///   --workdir /repo/crates/colcheia-whisper \
 ///   -e XDG_CACHE_HOME=/cache \
 ///   -e LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib \
-///   -e WHISPER_CHECKPOINT=/checkpoint \
+///   -e MODEL=/checkpoint \
+///   -e ENGINE=whisper \
 ///   -e WHISPER_PROBE_MAX_RSS_BYTES=3221225472 \
 ///   -e WHISPER_PROBE_MAX_GTT_DELTA_BYTES=6442450944 \
-///   -v "${WHISPER_CHECKPOINT}:/checkpoint:ro" \
+///   -v "${MODEL}:/checkpoint:ro" \
 ///   -v "${XDG_CACHE_HOME_HOST}:/cache" \
 ///   -v "${WHISPER_REPO_HOST}:/repo:ro" \
 ///   -v "${WHISPER_TOOLING_HOST}:/tooling:ro" \
@@ -45,9 +65,7 @@ fn device_fused_layernorm_matches_composed() {
     device
         .configure(FloatDType::F16)
         .expect("configure device for the checkpoint dtype");
-    let checkpoint = std::env::var_os("WHISPER_CHECKPOINT")
-        .map(std::path::PathBuf::from)
-        .expect("set WHISPER_CHECKPOINT to the checkpoint directory");
+    let checkpoint = checkpoint_directory().expect("the model input resolves");
     let config = WhisperModelConfig::from_checkpoint_dir(checkpoint)
         .expect("the committed checkpoint config parses");
     let extent = config.d_model as usize;

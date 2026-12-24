@@ -28,7 +28,8 @@ name and layer index SHALL pass through unchanged (`layers.0.` through
   every key remapped and nothing left over on either side
 - Proved by: `checkpoint_header_and_flex_load_cover_every_module_path`
   (`crates/colcheia-whisper/tests/checkpoint.rs`; ignored by default, needs
-  `WHISPER_CHECKPOINT`, runs on the host `flex` backend)
+  `MODEL` set to the checkpoint directory — the serving binary's model
+  input — and runs on the host `flex` backend)
 
 #### Scenario: Stem and normalization spellings are renamed in place
 - **WHEN** `model.encoder.conv1.weight`, `model.encoder.layer_norm.bias` and
@@ -128,12 +129,12 @@ the production loader and asserts the remap is a bijection: equal counts,
 unique module paths, every source key remapped, remapped names equal to the
 module paths. The same assertion MUST fail when a source key or a module path
 is renamed. The test SHALL be ignored by default and run only with
-`WHISPER_CHECKPOINT` set.
+`MODEL` set to the checkpoint directory.
 
 #### Scenario: The proof passes against the committed checkpoint
 - **WHEN** the host command
-  `cargo test --locked -p colcheia-whisper --no-default-features -- --ignored --skip zero_mel_forward_produces_finite_encoder_output`
-  runs with `WHISPER_CHECKPOINT` set
+  `MODEL=<checkpoint dir> ENGINE=whisper cargo test --locked -p colcheia-whisper --no-default-features -- --ignored --skip zero_mel_forward_produces_finite_encoder_output`
+  runs
 - **THEN** the encoder bijection holds over 487 keys and the test passes
 - Proved by: `checkpoint_header_and_flex_load_cover_every_module_path`
   (`crates/colcheia-whisper/tests/checkpoint.rs`); the command is in
@@ -160,7 +161,7 @@ once.
 #### Scenario: Remap covers the decoder header
 - **WHEN** the 100 `model.decoder.*` keys of the checkpoint header pass through the decoder remapper
 - **THEN** the 100 remapped names equal the decoder module's 100 state paths as a set
-- Proved by: `tests/checkpoint.rs` `checkpoint_header_and_flex_load_cover_every_module_path` (`WHISPER_CHECKPOINT=<checkpoint dir> cargo test -p colcheia-whisper --test checkpoint -- --ignored`; the header helper is `scripts/print_decoder_keys.py`)
+- Proved by: `tests/checkpoint.rs` `checkpoint_header_and_flex_load_cover_every_module_path` (`MODEL=<checkpoint dir> ENGINE=whisper cargo test -p colcheia-whisper --test checkpoint -- --ignored`; the header helper is `scripts/print_decoder_keys.py`)
 
 ### Requirement: Every decoder source key maps to exactly one module path and every module path to exactly one source key
 

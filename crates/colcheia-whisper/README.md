@@ -12,8 +12,9 @@ pins, without the tuner.
 ## Running on the GPU
 
 Run the ignored encoder smoke test in a throwaway ROCm container. Set
-`WHISPER_CHECKPOINT` to a host directory containing `model.safetensors`,
-`config.json`, `generation_config.json` and `preprocessor_config.json`,
+`MODEL` to the serving binary's model input — here a host directory
+containing `model.safetensors`, `config.json`, `generation_config.json` and
+`preprocessor_config.json` — and `ENGINE` to the engine type, `whisper`,
 `XDG_CACHE_HOME` to a persistent host cache directory,
 `WHISPER_IMAGE` to the ROCm image tag `ghcr.io/donicrosby/speakeasy:rocm`.
 `WHISPER_GPU_GID` is the host group
@@ -70,7 +71,7 @@ the other skips name the encoder smoke test and attention-counts byte-identity
 test for their separate invocations below:
 
 ```sh
-WHISPER_CHECKPOINT=<checkpoint dir> \
+MODEL=<checkpoint dir> ENGINE=whisper \
   cargo test --locked -p colcheia-whisper --no-default-features -- \
   --ignored --skip zero_mel_forward_produces_finite_encoder_output \
   --skip hoisted_counts_are_byte_identical --skip device_
@@ -81,7 +82,7 @@ That command also runs the second-configuration state-name proof
 decoder from the committed `openai/whisper-small` configuration and compares the
 module tree's state paths against the reference's own `state_dict()` keys
 (committed under `tests/fixtures/second_config/`). It reads the fixture and needs no
-`WHISPER_CHECKPOINT`; run it alone with:
+checkpoint; run it alone with:
 
 ```sh
 cargo test --locked -p colcheia-whisper --no-default-features -- \
@@ -98,9 +99,10 @@ docker run --rm \
   --workdir /repo/crates/colcheia-whisper \
   -e XDG_CACHE_HOME=/cache \
   -e LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib \
-  -e WHISPER_CHECKPOINT=/checkpoint \
+  -e MODEL=/checkpoint \
+  -e ENGINE=whisper \
   -e WHISPER_PROBE_MAX_SYSTEM_MEM_USED=0.90 \
-  -v "${WHISPER_CHECKPOINT}:/checkpoint:ro" \
+  -v "${MODEL}:/checkpoint:ro" \
   -v "${XDG_CACHE_HOME_HOST}:/cache" \
   -v "${WHISPER_REPO_HOST}:/repo:ro" \
   -v "${WHISPER_TOOLING_HOST}:/tooling:ro" \
@@ -156,9 +158,10 @@ docker run --rm \
   --workdir /repo/crates/colcheia-whisper-harness \
   -e XDG_CACHE_HOME=/cache \
   -e LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib \
-  -e WHISPER_CHECKPOINT=/checkpoint \
+  -e MODEL=/checkpoint \
+  -e ENGINE=whisper \
   -e CONFORM_RESULTS_DIR=/out \
-  -v "${WHISPER_CHECKPOINT}:/checkpoint:ro" \
+  -v "${MODEL}:/checkpoint:ro" \
   -v "${XDG_CACHE_HOME_HOST}:/cache" \
   -v "${WHISPER_REPO}:/repo:ro" \
   -v "${WHISPER_TARGET}/debug/whisper-conform:/conform:ro" \

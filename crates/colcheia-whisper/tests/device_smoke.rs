@@ -6,8 +6,27 @@
 //! load configuration in the same process then fails. One integration binary per
 //! concern keeps the device test on the HIP backend and the host tests on `flex`.
 
+use std::path::PathBuf;
+
 use burn::tensor::{DType, Device, Tensor};
+use colcheia_executor::test_support;
 use colcheia_whisper::{load_encoder, WhisperModelConfig};
+
+/// The checkpoint directory through the serving binary's model-input
+/// resolve; an absent model input reports the skip instead of failing.
+fn checkpoint_directory() -> Option<PathBuf> {
+    match test_support::checkpoint_directory_from_env() {
+        Ok(Some(directory)) => Some(directory),
+        Ok(None) => {
+            eprintln!(
+                "set {} to the checkpoint directory; ignoring",
+                test_support::MODEL_VAR
+            );
+            None
+        }
+        Err(error) => panic!("{error}"),
+    }
+}
 
 /// Mel frames of the smoke input; the stem halves the frame count once.
 const SMOKE_MEL_FRAMES: usize = 200;
@@ -18,12 +37,12 @@ fn smoke_output_shape() -> [usize; 3] {
 }
 
 #[test]
-#[ignore = "requires WHISPER_CHECKPOINT, a ROCm/HIP device and the memory-limited container invocation in the crate README"]
+#[ignore = "requires the MODEL variable, a ROCm/HIP device and the memory-limited container invocation in the crate README"]
 fn zero_mel_forward_produces_finite_encoder_output() {
     let device = Device::rocm(0);
-    let checkpoint = std::env::var_os("WHISPER_CHECKPOINT")
-        .map(std::path::PathBuf::from)
-        .expect("set WHISPER_CHECKPOINT to the checkpoint directory");
+    let Some(checkpoint) = checkpoint_directory() else {
+        return;
+    };
     let config =
         WhisperModelConfig::from_checkpoint_dir(&checkpoint).expect("the committed config parses");
     let checkpoint = checkpoint.join("model.safetensors");

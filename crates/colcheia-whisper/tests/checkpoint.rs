@@ -10,18 +10,27 @@ use colcheia_whisper::{
     load_decoder, load_encoder, WhisperDecoder, WhisperEncoder, WhisperModelConfig,
 };
 
-fn checkpoint_file() -> PathBuf {
-    std::env::var_os("WHISPER_CHECKPOINT")
-        .map(PathBuf::from)
-        .expect("set WHISPER_CHECKPOINT to the checkpoint directory")
-        .join("model.safetensors")
+use colcheia_executor::test_support;
+
+/// The checkpoint directory through the serving binary's model-input
+/// resolve; an absent model input reports the skip instead of failing.
+fn resolve_checkpoint() -> Option<PathBuf> {
+    match test_support::checkpoint_directory_from_env() {
+        Ok(Some(directory)) => Some(directory),
+        Ok(None) => {
+            eprintln!(
+                "set {} to the checkpoint directory; ignoring",
+                test_support::MODEL_VAR
+            );
+            None
+        }
+        Err(error) => panic!("{error}"),
+    }
 }
 
-fn model_config() -> WhisperModelConfig {
-    let directory = std::env::var_os("WHISPER_CHECKPOINT")
-        .map(PathBuf::from)
-        .expect("set WHISPER_CHECKPOINT to the checkpoint directory");
-    WhisperModelConfig::from_checkpoint_dir(&directory).expect("the committed config parses")
+fn model_config() -> Option<WhisperModelConfig> {
+    let directory = resolve_checkpoint()?;
+    Some(WhisperModelConfig::from_checkpoint_dir(&directory).expect("the committed config parses"))
 }
 
 fn read_keys(helper: &str, checkpoint: &Path, prefix: Option<&str>) -> Vec<String> {
@@ -155,19 +164,23 @@ fn assert_bijection(source_keys: &[String], module_names: &[String], remapper: K
 }
 
 #[test]
-#[ignore = "requires WHISPER_CHECKPOINT; runs the full checkpoint loader on the host Flex backend"]
+#[ignore = "requires the MODEL variable; runs the full checkpoint loader on the host Flex backend"]
 fn checkpoint_header_and_flex_load_cover_every_module_path() {
-    let checkpoint = checkpoint_file();
+    let Some(directory) = resolve_checkpoint() else {
+        return;
+    };
+    let checkpoint = directory.join("model.safetensors");
     let encoder_keys = read_keys("print_encoder_keys.py", &checkpoint, None);
     let decoder_keys = read_keys("print_decoder_keys.py", &checkpoint, Some("model.decoder."));
     assert_eq!(encoder_keys.len(), 487);
     assert_eq!(decoder_keys.len(), 100);
 
     let device = Device::flex();
+    let config = model_config().expect("the checkpoint config resolves");
     let encoder =
-        load_encoder(&checkpoint, &device, &model_config()).expect("load encoder weights on Flex");
+        load_encoder(&checkpoint, &device, &config).expect("load encoder weights on Flex");
     let decoder =
-        load_decoder(&checkpoint, &device, &model_config()).expect("load decoder weights on Flex");
+        load_decoder(&checkpoint, &device, &config).expect("load decoder weights on Flex");
     let encoder_names = module_names(&encoder);
     let decoder_names = module_names(&decoder);
 

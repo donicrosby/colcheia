@@ -23,7 +23,7 @@ documented in the engine crate README's "Running on the GPU" section
 ## Dependencies
 
 - `clap` — the two binaries' command-line parsing: derive-declared subcommand
-  enums and flag structs, including the `WHISPER_CHECKPOINT` environment
-  override, which the parser reads itself. Pinned at `=4.6.10` (crates.io);
+  enums and flag structs, including the model-input environment overrides
+  (`MODEL`, `ENGINE`, `REVISION`), which the parser reads itself. Pinned at `=4.6.10` (crates.io);
   license MIT OR Apache-2.0, read from the pinned version's published
   metadata.

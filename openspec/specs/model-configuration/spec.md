@@ -65,7 +65,7 @@ SHALL be refused.
 #### Scenario: Header cross-check passes on the committed checkpoint
 - **WHEN** the header is read from the committed `model.safetensors`
 - **THEN** 487 encoder and 100 decoder keys are verified against `7 + 32 × 15` and `4 + 4 × 24`, and `embed_tokens.weight` is `[51866, 1280]`
-- Proved by: `header_cross_check_passes_on_committed_checkpoint` (host backend, `WHISPER_CHECKPOINT` set)
+- Proved by: `header_cross_check_passes_on_committed_checkpoint` (host backend, `MODEL` set to the checkpoint directory)
 
 #### Scenario: A mismatched layer count is refused
 - **WHEN** `encoder_layers` is 32 but the header has 480 encoder keys (30 layers)

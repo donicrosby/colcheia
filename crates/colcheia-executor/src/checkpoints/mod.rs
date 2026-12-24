@@ -11,6 +11,8 @@ mod home;
 mod hub;
 mod loader;
 mod registry;
+#[doc(hidden)]
+pub mod test_support;
 
 pub use home::model_home;
 pub(crate) use home::valid_pin;

@@ -18,7 +18,8 @@ pub mod pipeline;
 pub use architecture::{Architecture, ArchitectureId, WarmupShape};
 pub use checkpoint::{CheckpointSource, Revision};
 pub use checkpoints::{
-    model_home, CheckpointLoader, HubCheckpointLoader, LoaderRegistry, HUB_LOADER_NAME,
+    model_home, test_support, CheckpointLoader, HubCheckpointLoader, LoaderRegistry,
+    HUB_LOADER_NAME,
 };
 pub use device::first_present_device;
 pub use error::{CheckpointResolveError, DecodeError, DeviceAbsence, ExecutorError, RuntimeProbe};
