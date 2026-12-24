@@ -491,7 +491,7 @@ host tests.
 #### Scenario: A served request pays no compilation
 - **WHEN** the first request after a cold-cache startup is served on the device
 - **THEN** no framework kernel compilation runs during the request — the compile-cache directory gains no entry while the request is served, and the warm-up's log lines carry every served shape's duration
-- Proved by: the startup section of the measurement record in `crates/colcheia-whisper/results/` (planned; not built)
+- Proved by: the startup section of the measurement record in `crates/colcheia-whisper/results/startup-measurement-2026-12-24/`
 
 ### Requirement: The server's configuration flags mirror its environment variables
 
