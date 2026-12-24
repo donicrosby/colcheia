@@ -266,7 +266,7 @@ pub struct TimestampedDecodeConstants<'a> {
 /// suppression lists, the timestamp rules and the argmax). Both spans close on
 /// the error path too, so a failed step leaves the observer with a balanced
 /// sequence.
-pub fn greedy_decode_timestamped_captured_observed<F, O>(
+pub fn greedy_decode_timestamped_captured_observed<E, F, O>(
     constants: &TimestampedDecodeConstants<'_>,
     mut capture: Option<&mut LogitMarginCapture>,
     observer: &std::cell::RefCell<O>,
@@ -1511,13 +1511,15 @@ mod tests {
         let mut capture = LogitMarginCapture::open(full).expect("the capture opens");
 
         let error = greedy_decode_timestamped_captured(
-            &[5, 6],
-            4,
-            99,
-            &[],
-            &[2],
-            10,
-            None,
+            &TimestampedDecodeConstants {
+                forced_prefix: &[5, 6],
+                max_length: 4,
+                eos_token: 99,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[2],
+                timestamp_begin: 10,
+                max_initial_timestamp_index: None,
+            },
             Some(&mut capture),
             |_| Ok(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
         )
@@ -1536,13 +1538,15 @@ mod tests {
         // continuing from it.
         let mut calls = 0;
         let error = greedy_decode_timestamped_with(
-            &[5, 6],
-            6,
-            99,
-            &[],
-            &[],
-            10,
-            None,
+            &TimestampedDecodeConstants {
+                forced_prefix: &[5, 6],
+                max_length: 6,
+                eos_token: 99,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 10,
+                max_initial_timestamp_index: None,
+            },
             move |_input| -> Result<Vec<f32>, StubError> {
                 calls += 1;
                 match calls {
@@ -1957,7 +1961,7 @@ mod tests {
         let events = RefCell::new(Vec::new());
         let observer = |event| events.borrow_mut().push(event);
 
-        let tokens = greedy_decode_timestamped_captured_observed(
+        let tokens = greedy_decode_timestamped_captured_observed::<String, _, _>(
             &TimestampedDecodeConstants {
                 forced_prefix: &[1, 2, 3],
                 max_length: 6,
