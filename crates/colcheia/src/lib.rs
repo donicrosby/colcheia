@@ -22,7 +22,9 @@ use colcheia_executor::EngineStartup;
 
 pub use architecture::whisper::{WhisperArchitecture, WhisperEngine, WhisperLoadError};
 pub use colcheia_executor::{ArchitectureId, CheckpointSource, ExecutorError};
-pub use colcheia_whisper::{transcribe_long_form, LongFormPieces};
+pub use colcheia_whisper::{
+    long_form_setup, transcribe_long_form, transcribe_long_form_reporting, LongFormPieces,
+};
 pub use error::FacadeError;
 
 /// The settled serving arguments an architecture's factory builds from.

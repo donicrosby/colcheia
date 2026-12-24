@@ -136,7 +136,7 @@ A body without a `file` part, or with two, is a `400`.
 | `language` | Only `en`; anything else is a `400`. |
 | `temperature` | Only `0` (or omitted) — the served line is greedy; anything else is a `400`. |
 | `timestamp_granularities[]` | Only `segment` (word timestamps are not produced); present without `response_format=verbose_json` is a `400`. |
-| `stream` | Boolean, default `false`. The field is validated; server-sent-event streaming is not yet served, so `true` returns the completed response as if `false`. |
+| `stream` | Boolean, default `false`. With `true` the server answers `text/event-stream` and streams the transcript as it is composed (see Responses). |
 | `prompt` | Only empty (or omitted); any non-empty value is a `400`. |
 | unknown fields | Ignored — additive fields the reference accepts pass through. |
 
@@ -166,6 +166,13 @@ A scalar field sent more than once is a `400` naming the field.
 
 `text` is the transcript alone. `srt` and `vtt` are subtitle cues whose times
 are floored to whole milliseconds so a cue never starts after it ends.
+
+A `stream=true` answer is `text/event-stream`: one `transcript.text.delta`
+event per segment as its window completes, then a `transcript.text.done` event
+with the full `text`, `languages: [{"code":"en"}]` and
+`usage: {"type":"duration","seconds":…}`. The events are framed by axum's SSE
+responder; the channel-backed event stream adapts through tokio-stream, pinned
+at 0.1.19 in the crate's manifest.
 
 ### Errors
 
