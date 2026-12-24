@@ -99,13 +99,13 @@ than silently absorbed into that median.
 - Cache-entry accounting above counts files only; it does not weigh them.
 - Steady-state throughput and concurrency: one request at a time, one fixture.
 - Any backend other than gfx1151 HIP, and any GPU other than this one.
-- The wall a cold model home pays for the checkpoint download: recorded in the
-  session's evidence only, per the measurement contract; it joins no document.
-  At this tree the figure does not exist to measure — checkpoint resolution
-  refuses a remote reference (the `checkpoint-resolution` capabilities are
-  still `planned; not built`; building them is not part of this measurement), so a
-  cold home cannot reach the download. The attempted run and its refusal are
-  preserved in the session evidence.
+- The wall a cold model home pays for the checkpoint download: not measured,
+  and it joins no document. At this tree the figure does not exist to measure
+  — checkpoint resolution refuses a remote reference (checkpoint resolution
+  is not built here; building it is not part of this measurement), so a cold
+  home cannot reach the download. The download path was attempted once and
+  refused; the runner discarded the attempt's output — the session evidence
+  holds only a zero-byte cold-home.out — so the refusal is not preserved.
 
 `session.json` beside this file carries the machine-readable per-run figures
 and the co-tenant snapshot references.

@@ -525,6 +525,6 @@
     "cache-entry weight (file counts only)",
     "steady-state throughput and concurrency (one request at a time)",
     "any backend other than gfx1151 HIP",
-    "cold model home checkpoint-download wall (evidence only, joins no document): not measurable at this tree \u2014 checkpoint resolution refuses a remote reference (checkpoint-resolution capabilities still planned; not built), so a cold home cannot reach the download; the attempted run and refusal are in the session evidence"
+    "cold model home checkpoint-download wall (joins no document): not measurable at this tree — checkpoint resolution refuses a remote reference (checkpoint resolution is not built here), so a cold home cannot reach the download; the download path was attempted once and refused, and the runner discarded the attempt's output, so the refusal is not preserved in the session evidence"
   ]
 }
