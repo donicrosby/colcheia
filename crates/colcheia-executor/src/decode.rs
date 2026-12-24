@@ -211,6 +211,30 @@ fn top_logits(logits: &[f32], count: usize) -> Vec<(u32, f32)> {
     leading
 }
 
+/// The timestamped greedy decode's constants: the generation configuration's
+/// seven decode-time values, carried as one family.
+///
+/// An architecture fills this struct from its generation configuration (the
+/// whisper generation config's suppression lists, end-of-sequence and
+/// timestamp range, for example) and passes it by reference to the timestamped
+/// greedy entry points.
+pub struct TimestampedDecodeConstants<'a> {
+    /// The tokens the decode must begin with; never empty.
+    pub forced_prefix: &'a [u32],
+    /// The total sequence length the loop stops at, prefix included.
+    pub max_length: usize,
+    /// The end-of-sequence token; the loop stops after pushing it.
+    pub eos_token: u32,
+    /// Tokens suppressed at every position.
+    pub suppress_tokens: &'a [u32],
+    /// Tokens suppressed only at the first generated position.
+    pub begin_suppress_tokens: &'a [u32],
+    /// The first timestamp token; logits at and past it are the timestamp range.
+    pub timestamp_begin: u32,
+    /// The highest timestamp index the first generated position may take.
+    pub max_initial_timestamp_index: Option<u32>,
+}
+
 /// The timestamped greedy loop's one body, with a boundary observer installed.
 ///
 /// `greedy_decode_timestamped_captured` is this body with a no-op observer;
@@ -222,15 +246,8 @@ fn top_logits(logits: &[f32], count: usize) -> Vec<(u32, f32)> {
 /// suppression lists, the timestamp rules and the argmax). Both spans close on
 /// the error path too, so a failed step leaves the observer with a balanced
 /// sequence.
-#[allow(clippy::too_many_arguments)]
 pub fn greedy_decode_timestamped_captured_observed<F, O>(
-    forced_prefix: &[u32],
-    max_length: usize,
-    eos_token: u32,
-    suppress_tokens: &[u32],
-    begin_suppress_tokens: &[u32],
-    timestamp_begin: u32,
-    max_initial_timestamp_index: Option<u32>,
+    constants: &TimestampedDecodeConstants<'_>,
     mut capture: Option<&mut LogitMarginCapture>,
     observer: &std::cell::RefCell<O>,
     mut score_next: F,
@@ -239,16 +256,16 @@ where
     F: FnMut(usize, u32) -> Result<Vec<f32>, String>,
     O: FnMut(TimestampedDecodeEvent),
 {
-    if forced_prefix.is_empty() {
+    if constants.forced_prefix.is_empty() {
         return Err("forced decoder prefix must not be empty".to_owned());
     }
-    let mut tokens = forced_prefix.to_vec();
+    let mut tokens = constants.forced_prefix.to_vec();
 
-    while tokens.len() < max_length {
+    while tokens.len() < constants.max_length {
         let input_token = *tokens
             .last()
             .ok_or("forced decoder prefix must not be empty")?;
-        let step = tokens.len() - forced_prefix.len();
+        let step = tokens.len() - constants.forced_prefix.len();
         observe_timestamped_event(observer, TimestampedDecodeEvent::StepDeviceStart { step });
         let scores = score_next(step, input_token);
         observe_timestamped_event(
@@ -256,29 +273,30 @@ where
             TimestampedDecodeEvent::StepDeviceComplete { step },
         );
         let mut logits = scores?;
-        if logits.len() <= timestamp_begin as usize {
+        if logits.len() <= constants.timestamp_begin as usize {
             return Err(format!(
                 "the read-back logits hold {} entries, but the timestamp range starts at {timestamp_begin}",
-                logits.len()
+                logits.len(),
+                timestamp_begin = constants.timestamp_begin,
             ));
         }
         observe_timestamped_event(observer, TimestampedDecodeEvent::StepHostStart { step });
         let raw_top = capture
             .as_ref()
             .map(|_| top_logits(&logits, LOGIT_MARGIN_DEPTH));
-        let first_position = tokens.len() == forced_prefix.len();
+        let first_position = tokens.len() == constants.forced_prefix.len();
         apply_suppression_lists(
             &mut logits,
-            suppress_tokens,
-            begin_suppress_tokens,
+            constants.suppress_tokens,
+            constants.begin_suppress_tokens,
             first_position,
         );
         apply_timestamp_rules(
             &mut logits,
-            &tokens[forced_prefix.len()..],
-            timestamp_begin,
-            eos_token,
-            max_initial_timestamp_index,
+            &tokens[constants.forced_prefix.len()..],
+            constants.timestamp_begin,
+            constants.eos_token,
+            constants.max_initial_timestamp_index,
         );
         let selected: Result<u32, String> = (|| {
             let next_token = argmax_suppressed(&logits, &[], &[])?;
@@ -296,7 +314,7 @@ where
         observe_timestamped_event(observer, TimestampedDecodeEvent::StepHostComplete { step });
         let next_token = selected?;
         tokens.push(next_token);
-        if next_token == eos_token {
+        if next_token == constants.eos_token {
             break;
         }
     }
@@ -873,31 +891,14 @@ mod tests {
     /// the argmax). Both spans close on the error path too, so a failed step
     /// leaves the observer with a balanced sequence.
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     fn greedy_decode_timestamped_with<F>(
-        forced_prefix: &[u32],
-        max_length: usize,
-        eos_token: u32,
-        suppress_tokens: &[u32],
-        begin_suppress_tokens: &[u32],
-        timestamp_begin: u32,
-        max_initial_timestamp_index: Option<u32>,
+        constants: &TimestampedDecodeConstants<'_>,
         score_next: F,
     ) -> Result<Vec<u32>, String>
     where
         F: FnMut(u32) -> Result<Vec<f32>, String>,
     {
-        greedy_decode_timestamped_captured(
-            forced_prefix,
-            max_length,
-            eos_token,
-            suppress_tokens,
-            begin_suppress_tokens,
-            timestamp_begin,
-            max_initial_timestamp_index,
-            None,
-            score_next,
-        )
+        greedy_decode_timestamped_captured(constants, None, score_next)
     }
 
     /// [`greedy_decode_timestamped_with`] with an optional step capture.
@@ -909,15 +910,8 @@ mod tests {
     /// uninstrumented loop body, and `greedy_decode_timestamped_captured_observed`
     /// is the same body with one.
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     fn greedy_decode_timestamped_captured<F>(
-        forced_prefix: &[u32],
-        max_length: usize,
-        eos_token: u32,
-        suppress_tokens: &[u32],
-        begin_suppress_tokens: &[u32],
-        timestamp_begin: u32,
-        max_initial_timestamp_index: Option<u32>,
+        constants: &TimestampedDecodeConstants<'_>,
         capture: Option<&mut LogitMarginCapture>,
         mut score_next: F,
     ) -> Result<Vec<u32>, String>
@@ -926,13 +920,7 @@ mod tests {
     {
         let observer = std::cell::RefCell::new(|_: TimestampedDecodeEvent| {});
         greedy_decode_timestamped_captured_observed(
-            forced_prefix,
-            max_length,
-            eos_token,
-            suppress_tokens,
-            begin_suppress_tokens,
-            timestamp_begin,
-            max_initial_timestamp_index,
+            constants,
             capture,
             &observer,
             |_step, input_token| score_next(input_token),
@@ -1329,11 +1317,23 @@ mod tests {
         };
         let run = |capture: Option<&mut LogitMarginCapture>| {
             let mut call = 0usize;
-            greedy_decode_timestamped_captured(&prefix, 6, 2, &[], &[], 10, None, capture, |_| {
-                let scores = step_logits(call);
-                call += 1;
-                Ok(scores)
-            })
+            greedy_decode_timestamped_captured(
+                &TimestampedDecodeConstants {
+                    forced_prefix: &prefix,
+                    max_length: 6,
+                    eos_token: 2,
+                    suppress_tokens: &[],
+                    begin_suppress_tokens: &[],
+                    timestamp_begin: 10,
+                    max_initial_timestamp_index: None,
+                },
+                capture,
+                |_| {
+                    let scores = step_logits(call);
+                    call += 1;
+                    Ok(scores)
+                },
+            )
             .expect("the timestamped loop runs")
         };
 
@@ -1399,13 +1399,15 @@ mod tests {
         let prefix = [50_258_u32, 50_259, 50_360];
         let mut calls = 0usize;
         let tokens = greedy_decode_timestamped_with(
-            &prefix,
-            prefix.len() + 2,
-            50_257,
-            &[],
-            &[],
-            50_365,
-            None,
+            &TimestampedDecodeConstants {
+                forced_prefix: &prefix,
+                max_length: prefix.len() + 2,
+                eos_token: 50_257,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 50_365,
+                max_initial_timestamp_index: None,
+            },
             |_| {
                 calls += 1;
                 let mut scores = vec![-100.0_f32; 51_866];
@@ -1436,13 +1438,15 @@ mod tests {
         let prefix = [50_258_u32, 50_259, 50_360];
         let mut calls = 0usize;
         let tokens = greedy_decode_timestamped_with(
-            &prefix,
-            prefix.len() + 2,
-            50_257,
-            &[],
-            &[],
-            50_365,
-            None,
+            &TimestampedDecodeConstants {
+                forced_prefix: &prefix,
+                max_length: prefix.len() + 2,
+                eos_token: 50_257,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 50_365,
+                max_initial_timestamp_index: None,
+            },
             |_| {
                 calls += 1;
                 let mut scores = vec![-100.0_f32; 51_866];
@@ -1479,13 +1483,15 @@ mod tests {
         let prefix = [50_258_u32, 50_259, 50_360];
         let mut calls = 0usize;
         let tokens = greedy_decode_timestamped_with(
-            &prefix,
-            prefix.len() + 4,
-            50_257,
-            &[],
-            &[],
-            50_365,
-            None,
+            &TimestampedDecodeConstants {
+                forced_prefix: &prefix,
+                max_length: prefix.len() + 4,
+                eos_token: 50_257,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 50_365,
+                max_initial_timestamp_index: None,
+            },
             |_| {
                 calls += 1;
                 let mut scores = vec![-100.0_f32; 51_866];
@@ -1567,13 +1573,15 @@ mod tests {
         let prefix = [50_258_u32, 50_259, 50_360];
         let mut calls = 0usize;
         let tokens = greedy_decode_timestamped_with(
-            &prefix,
-            prefix.len() + 4,
-            50_257,
-            &[],
-            &[],
-            50_365,
-            None,
+            &TimestampedDecodeConstants {
+                forced_prefix: &prefix,
+                max_length: prefix.len() + 4,
+                eos_token: 50_257,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 50_365,
+                max_initial_timestamp_index: None,
+            },
             |_| {
                 calls += 1;
                 let mut scores = vec![-100.0_f32; 51_866];
@@ -1609,13 +1617,15 @@ mod tests {
         let run = |text_logit: f32, language_logit: f32| {
             let mut calls = 0usize;
             greedy_decode_timestamped_with(
-                &prefix,
-                prefix.len() + 3,
-                50_257,
-                &[],
-                &[],
-                50_365,
-                None,
+                &TimestampedDecodeConstants {
+                    forced_prefix: &prefix,
+                    max_length: prefix.len() + 3,
+                    eos_token: 50_257,
+                    suppress_tokens: &[],
+                    begin_suppress_tokens: &[],
+                    timestamp_begin: 50_365,
+                    max_initial_timestamp_index: None,
+                },
                 |_| {
                     calls += 1;
                     let mut scores = vec![-100.0_f32; 51_866];
@@ -1659,13 +1669,15 @@ mod tests {
         let mut calls = 0usize;
         let mut inputs = Vec::new();
         let tokens = greedy_decode_timestamped_with(
-            &prefix,
-            prefix.len() + 4,
-            50_257,
-            &[],
-            &[],
-            50_365,
-            None,
+            &TimestampedDecodeConstants {
+                forced_prefix: &prefix,
+                max_length: prefix.len() + 4,
+                eos_token: 50_257,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 50_365,
+                max_initial_timestamp_index: None,
+            },
             |input| {
                 inputs.push(input);
                 calls += 1;

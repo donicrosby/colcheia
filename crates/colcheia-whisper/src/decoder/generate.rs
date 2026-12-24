@@ -6,7 +6,7 @@ use colcheia_executor::decode::{
     beam_candidates, beam_decode_with, greedy_decode_timestamped_captured_observed,
     greedy_decode_with, observe_timestamped_event, suppression_mask, token_batch_tensor,
     token_tensor, validate_request, BeamDecodeOutput, DecodeWithSlot, LogitMarginCapture,
-    TimestampedDecodeEvent,
+    TimestampedDecodeConstants, TimestampedDecodeEvent,
 };
 use colcheia_layers::cache::KVCache;
 
@@ -300,13 +300,15 @@ where
     let mut capture = LogitMarginCapture::from_env()?;
     observe_timestamped_event(&observer, TimestampedDecodeEvent::LoopStart);
     let result = greedy_decode_timestamped_captured_observed(
-        &prefix,
-        max_length,
-        config.generation.eos_token_id,
-        &config.generation.suppress_tokens,
-        &config.generation.begin_suppress_tokens,
-        timestamp_begin,
-        config.generation.max_initial_timestamp_index,
+        &TimestampedDecodeConstants {
+            forced_prefix: &prefix,
+            max_length,
+            eos_token: config.generation.eos_token_id,
+            suppress_tokens: &config.generation.suppress_tokens,
+            begin_suppress_tokens: &config.generation.begin_suppress_tokens,
+            timestamp_begin,
+            max_initial_timestamp_index: config.generation.max_initial_timestamp_index,
+        },
         capture.as_mut(),
         &observer,
         |_step, input_token| {
@@ -391,13 +393,15 @@ impl DecodeWithSlot for WhisperDecoder {
         let mut prefix_prefilled = false;
         let mut capture = LogitMarginCapture::from_env().map_err(DecodeError::Capture)?;
         greedy_decode_timestamped_captured_observed(
-            &prefix,
-            max_length,
-            config.generation.eos_token_id,
-            &config.generation.suppress_tokens,
-            &config.generation.begin_suppress_tokens,
-            timestamp_begin,
-            config.generation.max_initial_timestamp_index,
+            &TimestampedDecodeConstants {
+                forced_prefix: &prefix,
+                max_length,
+                eos_token: config.generation.eos_token_id,
+                suppress_tokens: &config.generation.suppress_tokens,
+                begin_suppress_tokens: &config.generation.begin_suppress_tokens,
+                timestamp_begin,
+                max_initial_timestamp_index: config.generation.max_initial_timestamp_index,
+            },
             capture.as_mut(),
             &observer,
             |step, input_token| {
@@ -552,7 +556,8 @@ mod tests {
 
     use colcheia_beam_search::{BeamSearch, BeamSearchConfig, Candidate};
     use colcheia_executor::decode::{
-        beam_decode_with, build_timestamped_segments, LogitMarginCapture, TimestampedDecodeEvent,
+        beam_decode_with, build_timestamped_segments, LogitMarginCapture,
+        TimestampedDecodeConstants, TimestampedDecodeEvent,
     };
     use colcheia_layers::cache::KVCache;
     use colcheia_layers::layernorm_direct;
@@ -575,31 +580,14 @@ mod tests {
     /// the argmax). Both spans close on the error path too, so a failed step
     /// leaves the observer with a balanced sequence.
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     fn greedy_decode_timestamped_with<F>(
-        forced_prefix: &[u32],
-        max_length: usize,
-        eos_token: u32,
-        suppress_tokens: &[u32],
-        begin_suppress_tokens: &[u32],
-        timestamp_begin: u32,
-        max_initial_timestamp_index: Option<u32>,
+        constants: &TimestampedDecodeConstants<'_>,
         score_next: F,
     ) -> Result<Vec<u32>, String>
     where
         F: FnMut(u32) -> Result<Vec<f32>, String>,
     {
-        greedy_decode_timestamped_captured(
-            forced_prefix,
-            max_length,
-            eos_token,
-            suppress_tokens,
-            begin_suppress_tokens,
-            timestamp_begin,
-            max_initial_timestamp_index,
-            None,
-            score_next,
-        )
+        greedy_decode_timestamped_captured(constants, None, score_next)
     }
 
     /// [`greedy_decode_timestamped_with`] with an optional step capture.
@@ -611,15 +599,8 @@ mod tests {
     /// uninstrumented loop body, and `greedy_decode_timestamped_captured_observed`
     /// is the same body with one.
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     fn greedy_decode_timestamped_captured<F>(
-        forced_prefix: &[u32],
-        max_length: usize,
-        eos_token: u32,
-        suppress_tokens: &[u32],
-        begin_suppress_tokens: &[u32],
-        timestamp_begin: u32,
-        max_initial_timestamp_index: Option<u32>,
+        constants: &TimestampedDecodeConstants<'_>,
         capture: Option<&mut LogitMarginCapture>,
         mut score_next: F,
     ) -> Result<Vec<u32>, String>
@@ -628,13 +609,7 @@ mod tests {
     {
         let observer = std::cell::RefCell::new(|_: TimestampedDecodeEvent| {});
         colcheia_executor::decode::greedy_decode_timestamped_captured_observed(
-            forced_prefix,
-            max_length,
-            eos_token,
-            suppress_tokens,
-            begin_suppress_tokens,
-            timestamp_begin,
-            max_initial_timestamp_index,
+            constants,
             capture,
             &observer,
             |_step, input_token| score_next(input_token),
@@ -1065,13 +1040,15 @@ mod tests {
         let prefix = generation.timestamped_prefix().expect("timestamped prefix");
         let mut calls = 0usize;
         let tokens = greedy_decode_timestamped_with(
-            &prefix,
-            448,
-            generation.eos_token_id,
-            &[],
-            &[],
-            50_365,
-            Some(50),
+            &TimestampedDecodeConstants {
+                forced_prefix: &prefix,
+                max_length: 448,
+                eos_token: generation.eos_token_id,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 50_365,
+                max_initial_timestamp_index: Some(50),
+            },
             |_| {
                 calls += 1;
                 let mut scores = vec![-10.0_f32; 51_866];
@@ -1137,13 +1114,15 @@ mod tests {
         assert_eq!(generation.max_initial_timestamp_index, Some(50));
 
         let bounded = greedy_decode_timestamped_with(
-            &prefix,
-            prefix.len() + 1,
-            generation.eos_token_id,
-            &[],
-            &[],
-            50_365,
-            generation.max_initial_timestamp_index,
+            &TimestampedDecodeConstants {
+                forced_prefix: &prefix,
+                max_length: prefix.len() + 1,
+                eos_token: generation.eos_token_id,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 50_365,
+                max_initial_timestamp_index: generation.max_initial_timestamp_index,
+            },
             |_| {
                 let mut scores = vec![-100.0_f32; 51_866];
                 scores[100] = 100.0;
@@ -1160,13 +1139,15 @@ mod tests {
         );
 
         let unbounded = greedy_decode_timestamped_with(
-            &prefix,
-            prefix.len() + 1,
-            generation.eos_token_id,
-            &[],
-            &[],
-            50_365,
-            None,
+            &TimestampedDecodeConstants {
+                forced_prefix: &prefix,
+                max_length: prefix.len() + 1,
+                eos_token: generation.eos_token_id,
+                suppress_tokens: &[],
+                begin_suppress_tokens: &[],
+                timestamp_begin: 50_365,
+                max_initial_timestamp_index: None,
+            },
             |_| {
                 let mut scores = vec![-100.0_f32; 51_866];
                 scores[100] = 100.0;
