@@ -8,7 +8,9 @@ use std::sync::Mutex;
 
 use burn::tensor::ops::AttentionModuleOptions;
 use burn::tensor::{Device, Tensor, TensorData};
-use colcheia_layers::attention_direct::{attention, attention_with_attempt, decline_count};
+use colcheia_layers::attention_direct::{
+    attention, attention_with_attempt, decline_count, AttentionInputs,
+};
 
 /// Serializes the decline tests: the count is process-wide, so a parallel
 /// test's increment would race another test's before/after difference.
@@ -53,12 +55,14 @@ fn decline_runs_burn_attention_and_counts() {
     );
     let before = decline_count();
     let out = attention_with_attempt(
-        query,
-        key,
-        value,
-        None,
-        None,
-        None,
+        AttentionInputs {
+            query,
+            key,
+            value,
+            mask: None,
+            attn_bias: None,
+            cache: None,
+        },
         options,
         &|_, _, _, _| Err("the attempt declines, forced by construction".to_owned()),
     );
@@ -102,12 +106,14 @@ fn bias_declines_to_burn_attention_and_counts() {
     );
     let before = decline_count();
     let out = attention_with_attempt(
-        query,
-        key,
-        value,
-        None,
-        Some(bias),
-        None,
+        AttentionInputs {
+            query,
+            key,
+            value,
+            mask: None,
+            attn_bias: Some(bias),
+            cache: None,
+        },
         options,
         &|_, _, _, _| panic!("the served-check declines before the attempt runs"),
     );
@@ -140,7 +146,17 @@ fn non_cubecl_backend_declines_and_counts() {
         options,
     );
     let before = decline_count();
-    let out = attention(query, key, value, None, None, None, options);
+    let out = attention(
+        AttentionInputs {
+            query,
+            key,
+            value,
+            mask: None,
+            attn_bias: None,
+            cache: None,
+        },
+        options,
+    );
     assert_eq!(
         decline_count() - before,
         1,

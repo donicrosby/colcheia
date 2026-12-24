@@ -195,36 +195,48 @@ pub fn counts(
 pub type Attempt =
     dyn Fn(Tensor<4>, Tensor<4>, Tensor<4>, AttentionModuleOptions) -> Result<Tensor<4>, String>;
 
-/// Multi-head attention with burn's public signature and layout: the rule
-/// plan launches cubek's fused routine where the call is served, and a
-/// declined call runs burn's attention and is counted.
-pub fn attention(
-    query: Tensor<4>,
-    key: Tensor<4>,
-    value: Tensor<4>,
-    mask: Option<Tensor<4, Bool>>,
-    attn_bias: Option<Tensor<4>>,
-    cache: Option<AttentionCache>,
-    options: AttentionModuleOptions,
-) -> Tensor<4> {
-    attention_with_attempt(query, key, value, mask, attn_bias, cache, options, &launch)
+/// The tensors one direct-attention call carries together: the query, key and
+/// value of the current call, its mask and attention bias, and the KV cache it
+/// appends to. The serving entries take them as one argument, grouped by what
+/// the caller holds together.
+pub struct AttentionInputs {
+    /// The query of the current call, `(batch, heads, seq, dim)`.
+    pub query: Tensor<4>,
+    /// The key, `(batch, heads, seq, dim)`.
+    pub key: Tensor<4>,
+    /// The value, `(batch, heads, seq, dim)`.
+    pub value: Tensor<4>,
+    /// The boolean mask broadcast over heads and query positions, or none.
+    pub mask: Option<Tensor<4, Bool>>,
+    /// The attention bias broadcast over heads and query positions, or none.
+    pub attn_bias: Option<Tensor<4>>,
+    /// The cache the call appends its key and value to, or none.
+    pub cache: Option<AttentionCache>,
+}
+
+/// Multi-head attention with burn's layout: the rule plan launches cubek's
+/// fused routine where the call is served, and a declined call runs burn's
+/// attention and is counted.
+pub fn attention(inputs: AttentionInputs, options: AttentionModuleOptions) -> Tensor<4> {
+    attention_with_attempt(inputs, options, &launch)
 }
 
 /// [`attention`] with the attempt injectable, so a test forces a decline by
 /// construction (an attempt returning `Err`, or an input the served-check
 /// refuses) and asserts the fallback's output and the count's step.
-// The signature is burn's public attention plus the attempt, by design.
-#[allow(clippy::too_many_arguments)]
 pub fn attention_with_attempt(
-    query: Tensor<4>,
-    key: Tensor<4>,
-    value: Tensor<4>,
-    mask: Option<Tensor<4, Bool>>,
-    attn_bias: Option<Tensor<4>>,
-    cache: Option<AttentionCache>,
+    inputs: AttentionInputs,
     options: AttentionModuleOptions,
     attempt: &Attempt,
 ) -> Tensor<4> {
+    let AttentionInputs {
+        query,
+        key,
+        value,
+        mask,
+        attn_bias,
+        cache,
+    } = inputs;
     let out = match served(
         &query,
         &key,
