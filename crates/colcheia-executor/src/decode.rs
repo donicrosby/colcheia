@@ -1531,6 +1531,10 @@ mod tests {
 
     #[test]
     fn a_failing_scorer_is_reported_as_the_scorer_failure() {
+        // Rule 4 sends the first generated id into the timestamp range: the
+        // step's best timestamp id is 10, and the scorer refuses the step
+        // continuing from it.
+        let mut calls = 0;
         let error = greedy_decode_timestamped_with(
             &[5, 6],
             6,
@@ -1539,9 +1543,14 @@ mod tests {
             &[],
             10,
             None,
-            |input| -> Result<Vec<f32>, StubError> {
-                match input {
-                    6 => Ok(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            move |_input| -> Result<Vec<f32>, StubError> {
+                calls += 1;
+                match calls {
+                    1 => {
+                        let mut logits = vec![0.0; 11];
+                        logits[10] = 1.0;
+                        Ok(logits)
+                    }
                     _ => Err(StubError::ScorerClosed),
                 }
             },
@@ -1555,7 +1564,7 @@ mod tests {
                 source,
             } => {
                 assert_eq!(position, 1);
-                assert_eq!(token, 3);
+                assert_eq!(token, 10);
                 assert_eq!(source, StubError::ScorerClosed);
             }
             other => panic!("the scorer failure carries its error as source: {other:?}"),
