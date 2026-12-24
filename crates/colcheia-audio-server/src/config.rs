@@ -36,7 +36,7 @@ pub const DEFAULT_BIND: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
 
 /// The serving binary's configuration: one field per input, each settable by
 /// long flag or by its mirrored environment variable.
-#[derive(Parser, Debug, Clone)]
+#[derive(Parser, Clone)]
 #[command(
     name = "colcheia-audio-server",
     about = "The OpenAI-compatible audio transcription server."
@@ -53,9 +53,11 @@ pub struct Config {
     #[arg(long, env = ENGINE_VAR)]
     pub engine: Option<String>,
 
-    /// The revision pin: a full commit sha or a tag name, taken exactly as
-    /// given; the latest revision when unset. A pin takes a remote reference
-    /// only — a local directory names its revision no further.
+    /// The revision pin, taken exactly as given; the latest revision when
+    /// unset. The executor's resolve refuses a pin the pin contract does not
+    /// name — a full commit sha or a tag name — before any device opens. A
+    /// pin takes a remote reference only — a local directory names its
+    /// revision no further.
     #[arg(long, env = REVISION_VAR)]
     pub revision: Option<String>,
 
@@ -73,6 +75,19 @@ pub struct Config {
     pub api_token: Option<String>,
 }
 
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("model", &self.model)
+            .field("engine", &self.engine)
+            .field("revision", &self.revision)
+            .field("detector_weights", &self.detector_weights)
+            .field("bind", &self.bind)
+            .field("api_token", &self.api_token.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
+}
+
 impl Config {
     /// Parse `argv`, then settle the environment-only inputs.
     pub fn parse_args(argv: Vec<String>) -> Result<Self, clap::Error> {
@@ -86,7 +101,9 @@ impl Config {
     /// Map the model inputs to the executor's typed checkpoint source: a
     /// local directory to `Local { path }`, a remote reference to
     /// `Remote { reference, revision }` with the pin carried exactly as
-    /// given.
+    /// given. The pin contract itself — a full commit sha or a tag name —
+    /// is the executor's resolve's rule, refused there before any device
+    /// opens.
     ///
     /// # Errors
     ///
@@ -94,10 +111,9 @@ impl Config {
     /// directory and no engine names the engine that reads it;
     /// [`ConfigError::UnparseableReference`] when it is neither an existing
     /// directory nor a plain `org/name` reference;
-    /// [`ConfigError::InvalidRevision`] when a pin is neither a full commit
-    /// sha nor a tag name; [`ConfigError::RevisionWithLocalDirectory`] when a
-    /// pin is carried against a local directory. Every refusal names the
-    /// failing input only and is raised before any device opens.
+    /// [`ConfigError::RevisionWithLocalDirectory`] when a pin is carried
+    /// against a local directory. Every refusal names the failing input only
+    /// and is raised before any device opens.
     pub fn model_inputs(&self) -> Result<ModelInputs, ConfigError> {
         if Path::new(&self.model).is_dir() {
             let engine = self.engine.clone().ok_or(ConfigError::MissingEngine)?;
@@ -114,7 +130,7 @@ impl Config {
         let reference = remote_reference(&self.model)?;
         let revision = match self.revision.as_deref() {
             None => Revision::Latest,
-            Some(pin) => Revision::Pinned(valid_pin(pin)?),
+            Some(pin) => Revision::Pinned(pin.to_string()),
         };
         Ok(ModelInputs {
             source: CheckpointSource::Remote {
@@ -156,8 +172,6 @@ pub enum ConfigError {
     /// The model input is neither an existing directory nor a plain
     /// `org/name` reference.
     UnparseableReference { value: String },
-    /// A pin is neither a full commit sha nor a tag name.
-    InvalidRevision { value: String },
     /// A pin names a revision of a remote reference; a local directory needs
     /// no pin.
     RevisionWithLocalDirectory,
@@ -175,10 +189,6 @@ impl fmt::Display for ConfigError {
             Self::UnparseableReference { value } => write!(
                 f,
                 "the model input {value:?} is neither an existing local directory nor a remote reference (org/name)"
-            ),
-            Self::InvalidRevision { value } => write!(
-                f,
-                "the revision input {value:?} is neither a full commit sha nor a tag name"
             ),
             Self::RevisionWithLocalDirectory => write!(
                 f,
@@ -220,46 +230,7 @@ fn is_plain_component(component: &str) -> bool {
         && component != ".."
         && !component.starts_with('-')
         && !component.contains('\\')
-        && !component.bytes().any(|byte| byte.is_ascii_control())
-}
-
-/// Validate a pinned revision: a full commit sha or a tag name — the git
-/// tag-format subset below — taken exactly as given. A branch name cannot be
-/// told from a tag locally, and the pin contract names tags and shas only,
-/// so anything else is refused before any device opens, never sanitized.
-fn valid_pin(pin: &str) -> Result<String, ConfigError> {
-    let full_sha = pin.len() == 64 && pin.bytes().all(|byte| byte.is_ascii_hexdigit());
-    if full_sha || is_tag_name(pin) {
-        return Ok(pin.to_string());
-    }
-    Err(ConfigError::InvalidRevision {
-        value: pin.to_string(),
-    })
-}
-
-/// The git tag-format subset a pin's tag form must satisfy: git
-/// check-ref-format's rules for a name under `refs/tags/`, slashes allowed
-/// for hierarchical grouping.
-fn is_tag_name(pin: &str) -> bool {
-    !pin.is_empty()
-        && pin != "@"
-        && !pin.contains("..")
-        && !pin.contains("@{")
-        && !pin.contains('\\')
-        && !pin.starts_with('-')
-        && !pin.starts_with('/')
-        && !pin.ends_with('/')
-        && !pin.ends_with('.')
-        && !pin.ends_with(".lock")
-        && !pin
-            .chars()
-            .any(|character| character.is_control() || character.is_whitespace())
-        && !pin
-            .chars()
-            .any(|character| matches!(character, '~' | '^' | ':' | '?' | '*' | '['))
-        && pin.split('/').all(|component| {
-            !component.is_empty() && !component.starts_with('.') && !component.ends_with(".lock")
-        })
+        && !component.chars().any(char::is_control)
 }
 
 #[cfg(test)]
@@ -313,39 +284,49 @@ mod tests {
     }
 
     #[test]
-    fn a_full_sha_maps_to_the_pin_as_given() {
-        let sha = "a".repeat(64);
-        assert_eq!(valid_pin(&sha).expect("a full sha"), sha);
-    }
-
-    #[test]
-    fn a_tag_maps_to_the_pin_as_given() {
-        for tag in ["v1.0.0", "release/1.0", "2026-12-23"] {
-            assert_eq!(valid_pin(tag).expect("a tag name"), tag);
-        }
-    }
-
-    #[test]
-    fn a_pin_that_is_neither_a_sha_nor_a_tag_is_refused() {
-        for pin in [
-            "",
-            "-x",
-            "../evil",
-            "a@{b}",
-            "with space",
-            "til~de",
-            "car^et",
-            "a:b",
-            "star*y",
-            "bra[cket",
-            ".dot",
-            "ends.",
-            "main~2",
-        ] {
+    fn a_pin_is_carried_as_given() {
+        for pin in ["a".repeat(40), "v1.0.0".to_string(), "main~2".to_string()] {
+            let config = Config::parse_args(argv(&[
+                "--model",
+                "openai/whisper-large-v3-turbo",
+                "--revision",
+                &pin,
+                "--detector-weights",
+                "weights.safetensors",
+            ]))
+            .expect("the arguments parse");
             assert!(
-                matches!(valid_pin(pin), Err(ConfigError::InvalidRevision { .. })),
-                "{pin:?} is refused: neither a full sha nor a tag name"
+                matches!(
+                    config.model_inputs(),
+                    Ok(ModelInputs {
+                        source: CheckpointSource::Remote {
+                            revision: Revision::Pinned(mapped),
+                            ..
+                        },
+                        ..
+                    }) if mapped == pin
+                ),
+                "the pin {pin:?} is carried exactly as given: the resolve refuses what the contract does not name"
             );
         }
+    }
+
+    #[test]
+    fn the_token_never_appears_in_the_configuration_debug_output() {
+        let sentinel = "colcheia-test-token-sentinel";
+        let config = Config {
+            model: "openai/whisper-large-v3-turbo".to_string(),
+            engine: None,
+            revision: Some("v1.0.0".to_string()),
+            detector_weights: PathBuf::from("weights.safetensors"),
+            bind: DEFAULT_BIND,
+            api_token: Some(sentinel.to_string()),
+        };
+
+        let debug = format!("{config:?}");
+        assert!(
+            !debug.contains(sentinel),
+            "the derived debug output carried the token: {debug}"
+        );
     }
 }

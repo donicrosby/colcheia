@@ -9,14 +9,20 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use burn::tensor::Device;
-use colcheia::ServeArguments;
+use colcheia::{ServeArguments, WhisperArchitecture, WhisperLoadError};
 use colcheia_audio_server::config::{Config, ConfigError, ModelInputs};
 use colcheia_audio_server::startup::{
     start, EngineRegistry, FacadeRegistry, RegistryError, StartupError,
 };
-use colcheia_executor::{ArchitectureId, CheckpointSource, DeviceAbsence, EngineStartup, Revision};
+use colcheia_executor::{
+    Architecture, ArchitectureId, CheckpointResolveError, CheckpointSource, DeviceAbsence,
+    EngineStartup, ExecutorError, Revision, WarmupShape,
+};
+use colcheia_layers::cache::KVCache;
+use colcheia_whisper::config::WhisperCheckpointConfig;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -160,7 +166,7 @@ fn local_directory() -> String {
 }
 
 fn full_sha() -> String {
-    "a".repeat(64)
+    "a".repeat(40)
 }
 
 // --- The flags mirror the environment variables. ---
@@ -390,7 +396,7 @@ fn a_remote_reference_with_a_tag_pin_maps_the_pin_as_given() {
 }
 
 #[test]
-fn a_remote_reference_with_a_full_sha_pin_maps_the_pin_as_given() {
+fn a_remote_reference_with_a_full_sha_pin_passes_the_configuration_and_resolves() {
     let _env = EnvGuard::new();
     let sha = full_sha();
     let config = Config::parse_args(argv(&["--model", "org/model", "--revision", &sha]))
@@ -402,6 +408,18 @@ fn a_remote_reference_with_a_full_sha_pin_maps_the_pin_as_given() {
             reference: "org/model".to_string(),
             revision: Revision::Pinned(sha),
         }
+    );
+
+    let mut opener = CountingDeviceOpener::new();
+    start(
+        argv(&["--model", "org/model", "--revision", &full_sha()]),
+        &FakeRegistry::default(),
+        &mut || opener.open(),
+    )
+    .expect("the forty-hex pin passes the executor's resolve");
+    assert_eq!(
+        opener.calls, 1,
+        "the resolve passed and the device opened for the start"
     );
 }
 
@@ -446,21 +464,38 @@ fn an_unparseable_model_reference_is_refused_naming_the_model_input() {
 #[test]
 fn a_pin_that_is_neither_a_sha_nor_a_tag_is_refused_naming_the_revision() {
     let _env = EnvGuard::new();
-    let mut opener = CountingDeviceOpener::new();
-    let error = start(
-        argv(&["--model", "org/model", "--revision", "main~2"]),
-        &FakeRegistry::default(),
-        &mut || opener.open(),
-    )
-    .expect_err("a pin that is neither a sha nor a tag refuses startup");
-    assert_eq!(opener.calls, 0, "no device opened before the refusal");
-    assert!(
-        matches!(
-            error,
-            StartupError::Config(ConfigError::InvalidRevision { .. })
-        ),
-        "the refusal names the revision input: {error}"
-    );
+    for pin in ["main~2".to_string(), "a".repeat(64)] {
+        let mut opener = CountingDeviceOpener::new();
+        let error = start(
+            argv(&["--model", "org/model", "--revision", &pin]),
+            &FakeRegistry::default(),
+            &mut || opener.open(),
+        )
+        .expect_err("a pin the contract does not name refuses startup");
+        assert_eq!(opener.calls, 0, "no device opened before the refusal");
+        assert!(
+            matches!(
+                error,
+                StartupError::Engine(ExecutorError::CheckpointResolve {
+                    source: CheckpointResolveError::InvalidRevision { .. }
+                })
+            ),
+            "the executor's resolve refuses, typed: {error}"
+        );
+        let engine = std::error::Error::source(&error).expect("the executor error is the source");
+        let engine = engine
+            .downcast_ref::<ExecutorError>()
+            .expect("the executor error");
+        let resolve = std::error::Error::source(engine).expect("the resolve refusal is the source");
+        let resolve = resolve
+            .downcast_ref::<CheckpointResolveError>()
+            .expect("the resolve refusal is typed");
+        let text = resolve.to_string();
+        assert!(
+            text.contains(&pin),
+            "the refusal names the revision input: {text}"
+        );
+    }
 }
 
 #[test]
@@ -580,4 +615,153 @@ fn an_unknown_engine_name_is_refused_naming_the_registered_set() {
         text.contains(FakeRegistry::FIRST) && text.contains(FakeRegistry::SECOND),
         "the refusal names the registered set: {text}"
     );
+}
+
+// --- The configuration refuses its own inputs before the resolve. ---
+
+#[test]
+fn a_missing_model_and_a_malformed_one_are_refused_by_the_configuration_before_any_device() {
+    let _env = EnvGuard::new();
+
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(argv(&[]), &FakeRegistry::default(), &mut || opener.open())
+        .expect_err("a missing model input refuses startup");
+    assert_eq!(opener.calls, 0, "no device opened before the refusal");
+    assert!(
+        matches!(error, StartupError::Arguments(_)),
+        "the parser refuses the missing model input: {error}"
+    );
+
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(
+        argv(&["--model", "not-a-reference"]),
+        &FakeRegistry::default(),
+        &mut || opener.open(),
+    )
+    .expect_err("a malformed model input refuses startup");
+    assert_eq!(opener.calls, 0, "no device opened before the refusal");
+    assert!(
+        matches!(
+            error,
+            StartupError::Config(ConfigError::UnparseableReference { .. })
+        ),
+        "the configuration refuses the malformed model input: {error}"
+    );
+}
+
+// --- The startup allocates the cache slot from the checkpoint's configuration. ---
+
+/// A stand-in architecture whose load reads the fixture checkpoint's
+/// configuration records and whose cache allocation is the production
+/// decoder slot allocation — so the test reads the slot the startup
+/// allocated from the checkpoint's configuration.
+struct SlotArchitecture {
+    id: ArchitectureId,
+    whisper: WhisperArchitecture,
+}
+
+impl Architecture for SlotArchitecture {
+    type Engine = WhisperCheckpointConfig;
+    type Cache = KVCache;
+    type Error = WhisperLoadError;
+
+    fn id(&self) -> ArchitectureId {
+        self.id.clone()
+    }
+
+    fn load(&self, source: &CheckpointSource) -> Result<Self::Engine, Self::Error> {
+        match source {
+            CheckpointSource::Local { path } => WhisperCheckpointConfig::from_checkpoint_dir(path)
+                .map_err(|source| WhisperLoadError::CheckpointConfig { source }),
+            CheckpointSource::Remote { .. } => Err(WhisperLoadError::RemoteUnresolved),
+        }
+    }
+
+    fn allocate_cache(&self, engine: &Self::Engine) -> Result<Self::Cache, Self::Error> {
+        self.whisper.allocate_slot(engine)
+    }
+
+    fn reset_cache(&self, cache: &mut Self::Cache) -> Result<(), Self::Error> {
+        cache
+            .reset()
+            .map_err(|source| WhisperLoadError::Cache { source })
+    }
+
+    fn warmup_shapes(&self, _engine: &Self::Engine) -> Result<Vec<WarmupShape>, Self::Error> {
+        Ok(Vec::new())
+    }
+
+    fn warmup(
+        &self,
+        _engine: &mut Self::Engine,
+        _cache: &mut Self::Cache,
+        _shape: &WarmupShape,
+    ) -> Result<Duration, Self::Error> {
+        Ok(Duration::ZERO)
+    }
+}
+
+/// The registry the slot test starts through: one `SlotArchitecture` over
+/// the opened device, started on the configuration's typed source.
+struct SlotRegistry;
+
+impl EngineRegistry for SlotRegistry {
+    fn start(
+        &self,
+        startup: &mut EngineStartup,
+        arguments: &ServeArguments,
+        inputs: &ModelInputs,
+    ) -> Result<ArchitectureId, StartupError> {
+        let architecture = SlotArchitecture {
+            id: ArchitectureId::new("whisper"),
+            whisper: WhisperArchitecture::new(
+                arguments.device.clone(),
+                arguments.detector_weights.clone(),
+            ),
+        };
+        let id = architecture.id();
+        startup
+            .register(architecture)
+            .map_err(StartupError::Engine)?;
+        startup
+            .start::<SlotArchitecture>(&id, &inputs.source)
+            .map_err(StartupError::Engine)?;
+        Ok(id)
+    }
+}
+
+#[test]
+fn startup_allocates_the_slot_from_the_checkpoint_config() {
+    let _env = EnvGuard::new();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../colcheia-whisper/tests/fixtures/whisper-large-v3-turbo");
+    let checkpoint = WhisperCheckpointConfig::from_checkpoint_dir(&fixture)
+        .expect("the fixture checkpoint's configuration records parse");
+
+    let mut opener = CountingDeviceOpener::new();
+    let mut started = start(
+        argv(&[
+            "--model",
+            fixture.to_str().expect("the fixture path is utf-8"),
+            "--engine",
+            "whisper",
+        ]),
+        &SlotRegistry,
+        &mut || opener.open(),
+    )
+    .expect("the fixture checkpoint starts through the slot registry");
+    assert_eq!(opener.calls, 1, "one device opened for the started engine");
+
+    let id = started.id.clone();
+    let slot = started
+        .startup
+        .cache::<SlotArchitecture>(&id)
+        .expect("the start allocated the architecture's cache slot");
+    assert_eq!(
+        slot.capacity(),
+        checkpoint.model.max_target_positions as usize,
+        "the slot holds the checkpoint configuration's maximum decode positions"
+    );
+    assert_eq!(slot.batch(), 1, "the slot holds one window");
+    assert_eq!(slot.len(), 0, "no positions are committed at startup");
 }

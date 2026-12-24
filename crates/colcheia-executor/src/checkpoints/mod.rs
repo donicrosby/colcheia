@@ -13,6 +13,7 @@ mod loader;
 mod registry;
 
 pub use home::model_home;
+pub(crate) use home::valid_pin;
 pub use hub::{HubCheckpointLoader, HUB_LOADER_NAME};
 pub use loader::CheckpointLoader;
 pub use registry::LoaderRegistry;

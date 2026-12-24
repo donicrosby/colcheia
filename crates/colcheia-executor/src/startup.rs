@@ -2,8 +2,8 @@
 //! the checkpoint source through the loader registry, loads its engine from
 //! the resolved directory and resolves the engine typed.
 
-use crate::checkpoints::{CheckpointLoader, LoaderRegistry};
-use crate::{Architecture, ArchitectureId, CheckpointSource, ExecutorError};
+use crate::checkpoints::{valid_pin, CheckpointLoader, LoaderRegistry};
+use crate::{Architecture, ArchitectureId, CheckpointSource, ExecutorError, Revision};
 
 /// Registers a served architecture and loads its engine from a checkpoint
 /// source in the one order startup takes.
@@ -39,6 +39,33 @@ impl EngineStartup {
             registry: crate::ArchitectureRegistry::new(),
             loaders: LoaderRegistry::new()?,
         })
+    }
+
+    /// Resolve the checkpoint source's revision before any device opens: a
+    /// pinned revision must satisfy the pin contract — a full commit sha or
+    /// a tag name — refused here, typed, before the settle the start later
+    /// runs. A local source or an unpinned one resolves as given.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecutorError::CheckpointResolve`] carrying
+    /// [`crate::CheckpointResolveError::InvalidRevision`] when the pin is
+    /// neither a full commit sha nor a tag name.
+    pub fn resolve_checkpoint(&self, source: &CheckpointSource) -> Result<(), ExecutorError> {
+        if let CheckpointSource::Remote {
+            reference: _,
+            revision: Revision::Pinned(pin),
+        } = source
+        {
+            if !valid_pin(pin) {
+                return Err(ExecutorError::CheckpointResolve {
+                    source: crate::CheckpointResolveError::InvalidRevision {
+                        revision: pin.clone(),
+                    },
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Register `architecture` under its identifier.
@@ -169,7 +196,10 @@ mod tests {
     use std::time::Duration;
 
     use super::EngineStartup;
-    use crate::{Architecture, ArchitectureId, CheckpointSource, ExecutorError, WarmupShape};
+    use crate::{
+        Architecture, ArchitectureId, CheckpointResolveError, CheckpointSource, ExecutorError,
+        Revision, WarmupShape,
+    };
 
     #[derive(Debug, thiserror::Error)]
     #[error("fake architecture load failed")]
@@ -251,6 +281,43 @@ mod tests {
         startup
             .cache::<FakeArchitecture>(&id)
             .expect("the start allocated the architecture's cache slot");
+    }
+
+    #[test]
+    fn resolve_checkpoint_refuses_a_pin_that_is_neither_a_sha_nor_a_tag_before_any_load() {
+        let startup = EngineStartup::new().expect("the environment resolves a model home");
+        let remote = |revision: Revision| CheckpointSource::Remote {
+            reference: "org/model".to_string(),
+            revision,
+        };
+
+        for pin in ["a".repeat(64), "main~2".to_string()] {
+            let error = startup
+                .resolve_checkpoint(&remote(Revision::Pinned(pin.clone())))
+                .expect_err("the resolve refuses the pin the contract does not name");
+            assert!(
+                matches!(
+                    error,
+                    ExecutorError::CheckpointResolve {
+                        source: CheckpointResolveError::InvalidRevision { ref revision }
+                    } if revision == &pin
+                ),
+                "the typed refusal names the pin: {error}"
+            );
+        }
+
+        startup
+            .resolve_checkpoint(&remote(Revision::Pinned("a".repeat(40))))
+            .expect("a full commit sha resolves as given");
+        startup
+            .resolve_checkpoint(&remote(Revision::Pinned("v1.2.3".to_string())))
+            .expect("a tag name resolves as given");
+        startup
+            .resolve_checkpoint(&remote(Revision::Latest))
+            .expect("an absent pin resolves as given");
+        startup
+            .resolve_checkpoint(&local_source())
+            .expect("a local source resolves as given");
     }
 
     #[test]

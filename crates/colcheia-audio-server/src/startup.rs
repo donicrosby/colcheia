@@ -1,6 +1,6 @@
 //! Settled startup: the configuration's model inputs to the served engine,
-//! in order — configuration, the typed checkpoint source, the device, then
-//! the registry's start — before any listener binds.
+//! in order — configuration, the typed checkpoint source, the resolve, the
+//! device, then the registry's start — before any listener binds.
 
 use burn::tensor::Device;
 use colcheia::{ArchitectureSpec, ServeArguments};
@@ -10,6 +10,7 @@ use crate::config::{Config, ConfigError, ModelInputs};
 
 /// Settle the configuration and start the served engine through `registry`:
 /// the model inputs map to the executor's typed checkpoint source, the
+/// executor's resolve refuses a pin the pin contract does not name, the
 /// device opens, and the registry resolves and starts the engine — before
 /// any listener binds.
 ///
@@ -42,6 +43,9 @@ pub fn start_with_config(
         .map_err(StartupError::Config)?;
     let inputs = config.model_inputs().map_err(StartupError::Config)?;
     let mut startup = EngineStartup::new().map_err(StartupError::Engine)?;
+    startup
+        .resolve_checkpoint(&inputs.source)
+        .map_err(StartupError::Engine)?;
     let device = open_device().map_err(StartupError::Device)?;
     let arguments = ServeArguments {
         device: device.clone(),

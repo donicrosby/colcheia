@@ -89,6 +89,10 @@ pub enum CheckpointResolveError {
     /// The pinned revision carries path characters; refused, not sanitized.
     #[error("checkpoint revision `{revision}` carries path characters")]
     UnsafeRevision { revision: String },
+    /// The pinned revision names neither a full commit sha nor a tag name;
+    /// the pin contract names tags and shas only.
+    #[error("checkpoint revision `{revision}` is neither a full commit sha nor a tag name")]
+    InvalidRevision { revision: String },
     /// A declared checkpoint file name carries path characters.
     #[error("checkpoint file `{file}` carries path characters")]
     UnsafeFileName { file: String },
