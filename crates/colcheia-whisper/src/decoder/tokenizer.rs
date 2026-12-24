@@ -171,7 +171,7 @@ impl WhisperTokenizer {
     }
 }
 
-impl colcheia_executor::decode::TranscriptText for WhisperTokenizer {
+impl colcheia_executor::decode::TranscriptText<String> for WhisperTokenizer {
     fn decode_transcript(&self, tokens: &[u32]) -> Result<String, String> {
         self.decode(tokens)
     }

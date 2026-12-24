@@ -62,7 +62,8 @@ pub fn greedy_decode_with_length(
         max_length,
         config.model.vocab_size,
         config.model.max_target_positions,
-    )?;
+    )
+    .map_err(|error| error.to_string())?;
     if max_length == forced_prefix.len() {
         return Ok(forced_prefix);
     }
@@ -106,6 +107,7 @@ pub fn greedy_decode_with_length(
                 .map_err(|error| format!("logits readback: {error}"))
         },
     )
+    .map_err(|error| error.to_string())
 }
 
 /// Generate tokens while observing each step's read-back logits.
@@ -138,7 +140,8 @@ where
         max_length,
         config.model.vocab_size,
         config.model.max_target_positions,
-    )?;
+    )
+    .map_err(|error| error.to_string())?;
     if max_length == forced_prefix.len() {
         return Ok(forced_prefix);
     }
@@ -181,6 +184,7 @@ where
                 .map_err(|error| format!("logits readback: {error}"))
         },
     )
+    .map_err(|error| error.to_string())
 }
 
 /// Generate tokens from an encoder output with the reference's timestamp
@@ -199,27 +203,30 @@ where
 /// positions, the prefix included, and returns the whole sequence, the prefix
 /// included, as [`greedy_decode`] does.
 ///
-/// That loop is the reference's timestamped greedy path. When the environment
-/// variable `CONFORM_LOGIT_MARGINS` names a file, each step appends one JSON
-/// line of its logit margins to it (the chosen id and the eight highest ids
-/// before and after the suppression and timestamp rules); unset, nothing is
-/// written and the ids are unchanged.
+/// That loop is the reference's timestamped greedy path. When the caller
+/// passes a capture (a binary that owns configuration opens one from its
+/// environment and hands it in), each step appends one JSON line of its logit
+/// margins to it (the chosen id and the eight highest ids before and after
+/// the suppression and timestamp rules); without one, nothing is written and
+/// the ids are unchanged.
 ///
 /// # Errors
 ///
 /// As [`greedy_decode`], plus an error when the record carries no
 /// `no_timestamps_token_id` (the timestamp range has no start), and the
-/// capture's open or write failure when the diagnostic variable is set.
+/// capture's write failure when one is passed.
 pub fn greedy_decode_timestamped(
     decoder: &WhisperDecoder,
     encoder_hidden_states: Tensor<3>,
     config: &WhisperCheckpointConfig,
+    capture: Option<&mut LogitMarginCapture>,
 ) -> Result<Vec<u32>, String> {
     greedy_decode_timestamped_with_length(
         decoder,
         encoder_hidden_states,
         config,
         config.generation.max_length as usize,
+        capture,
     )
 }
 
@@ -234,12 +241,14 @@ pub fn greedy_decode_timestamped_with_length(
     encoder_hidden_states: Tensor<3>,
     config: &WhisperCheckpointConfig,
     max_length: usize,
+    capture: Option<&mut LogitMarginCapture>,
 ) -> Result<Vec<u32>, String> {
     greedy_decode_timestamped_with_timing_observer(
         decoder,
         encoder_hidden_states,
         config,
         max_length,
+        capture,
         |_| {},
     )
 }
@@ -266,6 +275,7 @@ pub fn greedy_decode_timestamped_with_timing_observer<F>(
     encoder_hidden_states: Tensor<3>,
     config: &WhisperCheckpointConfig,
     max_length: usize,
+    mut capture: Option<&mut LogitMarginCapture>,
     observe: F,
 ) -> Result<Vec<u32>, String>
 where
@@ -286,7 +296,8 @@ where
         max_length,
         config.model.vocab_size,
         config.model.max_target_positions,
-    )?;
+    )
+    .map_err(|error| error.to_string())?;
     if max_length == prefix.len() {
         return Ok(prefix);
     }
@@ -297,7 +308,6 @@ where
     let mut cache = new_cache(1, &device, &config.model);
     observe_timestamped_event(&observer, TimestampedDecodeEvent::CacheReady);
     let mut prefix_prefilled = false;
-    let mut capture = LogitMarginCapture::from_env()?;
     observe_timestamped_event(&observer, TimestampedDecodeEvent::LoopStart);
     let result = greedy_decode_timestamped_captured_observed(
         &TimestampedDecodeConstants {
@@ -309,7 +319,7 @@ where
             timestamp_begin,
             max_initial_timestamp_index: config.generation.max_initial_timestamp_index,
         },
-        capture.as_mut(),
+        capture.as_deref_mut(),
         &observer,
         |_step, input_token| {
             if !prefix_prefilled {
@@ -346,20 +356,21 @@ where
         },
     );
     observe_timestamped_event(&observer, TimestampedDecodeEvent::LoopComplete);
-    result
+    result.map_err(|error| error.to_string())
 }
 
-impl DecodeWithSlot for WhisperDecoder {
+impl DecodeWithSlot<String> for WhisperDecoder {
     type Config = WhisperCheckpointConfig;
 
     fn decode_timestamped_with_slot<F>(
         &self,
         encoder_hidden_states: Tensor<3>,
-        config: &WhisperCheckpointConfig,
+        config: &Self::Config,
         max_length: usize,
         cache: &mut KVCache,
+        mut capture: Option<&mut LogitMarginCapture>,
         mut observe: F,
-    ) -> Result<Vec<u32>, DecodeError>
+    ) -> Result<Vec<u32>, DecodeError<String>>
     where
         F: FnMut(usize, &[f32]),
     {
@@ -382,8 +393,7 @@ impl DecodeWithSlot for WhisperDecoder {
             max_length,
             config.model.vocab_size,
             config.model.max_target_positions,
-        )
-        .map_err(DecodeError::Request)?;
+        )?;
         if max_length == prefix.len() {
             return Ok(prefix);
         }
@@ -391,7 +401,6 @@ impl DecodeWithSlot for WhisperDecoder {
         let device = encoder_hidden_states.device();
         let observer = std::cell::RefCell::new(|_: TimestampedDecodeEvent| {});
         let mut prefix_prefilled = false;
-        let mut capture = LogitMarginCapture::from_env().map_err(DecodeError::Capture)?;
         greedy_decode_timestamped_captured_observed(
             &TimestampedDecodeConstants {
                 forced_prefix: &prefix,
@@ -402,7 +411,7 @@ impl DecodeWithSlot for WhisperDecoder {
                 timestamp_begin,
                 max_initial_timestamp_index: config.generation.max_initial_timestamp_index,
             },
-            capture.as_mut(),
+            capture.as_deref_mut(),
             &observer,
             |step, input_token| {
                 if !prefix_prefilled {
@@ -433,7 +442,6 @@ impl DecodeWithSlot for WhisperDecoder {
                 Ok(values)
             },
         )
-        .map_err(DecodeError::Decode)
     }
 }
 
@@ -473,7 +481,8 @@ pub fn beam_decode(
         max_length,
         config.model.vocab_size,
         config.model.max_target_positions,
-    )?;
+    )
+    .map_err(|error| error.to_string())?;
     let mut search = BeamSearch::new(BeamSearchConfig {
         num_beams,
         length_penalty,
@@ -509,7 +518,7 @@ pub fn beam_decode(
         .last()
         .ok_or("forced decoder prefix must not be empty")?;
 
-    beam_decode_with(
+    beam_decode_with::<String, _>(
         &mut search,
         &mut cache,
         initial_token,
@@ -543,9 +552,11 @@ pub fn beam_decode(
                 suppress_mask.as_ref()
             };
             first_step = false;
-            beam_candidates(logits, num_beams, keep, mask)
+            beam_candidates::<String>(logits, num_beams, keep, mask)
+                .map_err(|error| error.to_string())
         },
     )
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
@@ -559,6 +570,7 @@ mod tests {
         beam_decode_with, build_timestamped_segments, LogitMarginCapture,
         TimestampedDecodeConstants, TimestampedDecodeEvent,
     };
+    use colcheia_executor::DecodeError;
     use colcheia_layers::cache::KVCache;
     use colcheia_layers::layernorm_direct;
 
@@ -583,7 +595,7 @@ mod tests {
     fn greedy_decode_timestamped_with<F>(
         constants: &TimestampedDecodeConstants<'_>,
         score_next: F,
-    ) -> Result<Vec<u32>, String>
+    ) -> Result<Vec<u32>, DecodeError<String>>
     where
         F: FnMut(u32) -> Result<Vec<f32>, String>,
     {
@@ -603,7 +615,7 @@ mod tests {
         constants: &TimestampedDecodeConstants<'_>,
         capture: Option<&mut LogitMarginCapture>,
         mut score_next: F,
-    ) -> Result<Vec<u32>, String>
+    ) -> Result<Vec<u32>, DecodeError<String>>
     where
         F: FnMut(u32) -> Result<Vec<f32>, String>,
     {
@@ -824,7 +836,7 @@ mod tests {
             ],
         ];
         let mut step = 0;
-        let output = beam_decode_with(&mut search, &mut cache, 4, |_input, _cache| {
+        let output = beam_decode_with::<String, _>(&mut search, &mut cache, 4, |_input, _cache| {
             let lists = crafted[step].clone();
             step += 1;
             Ok(lists)
@@ -973,6 +985,7 @@ mod tests {
                     &config,
                     max_length,
                     cache,
+                    None,
                     |step, logits| steps.push((step, logits.to_vec())),
                 )
                 .expect("decode through the trait");
@@ -1245,8 +1258,15 @@ mod tests {
             .expect_err("a text-first slice is refused");
 
         assert!(
-            error.contains("100") && error.contains("50365"),
-            "the error names the id and timestamp_begin: {error}"
+            matches!(
+                error,
+                DecodeError::TimestampTokenBelowRange {
+                    position: 0,
+                    token: 100,
+                    timestamp_begin: 50_365
+                }
+            ),
+            "the refusal names the id and the range's start: {error:?}"
         );
     }
 }
