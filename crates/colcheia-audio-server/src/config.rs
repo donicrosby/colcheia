@@ -274,17 +274,6 @@ mod tests {
             .collect()
     }
 
-    fn config_with(arguments: &[&str]) -> Config {
-        let mut all = vec![
-            "--model",
-            "org/model",
-            "--detector-weights",
-            "weights.safetensors",
-        ];
-        all.extend_from_slice(arguments);
-        Config::parse_args(argv(&all)).expect("the arguments parse")
-    }
-
     #[test]
     fn a_local_directory_without_an_engine_is_refused() {
         let config = Config::parse_args(argv(&[
