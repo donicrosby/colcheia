@@ -21,7 +21,10 @@ pub use checkpoints::{
     model_home, CheckpointLoader, HubCheckpointLoader, LoaderRegistry, HUB_LOADER_NAME,
 };
 pub use device::first_present_device;
-pub use error::{CheckpointResolveError, DecodeError, DeviceAbsence, ExecutorError, RuntimeProbe};
+pub use error::{
+    CaptureError, CheckpointResolveError, DecodeError, DeviceAbsence, ExecutorError, RequestError,
+    RuntimeProbe,
+};
 pub use pipeline::{
     transcribe_long_form_composed, LongFormError, LongFormOptions, LongFormTimingEvent,
     TranscribedSegment, TranscribedWindow,

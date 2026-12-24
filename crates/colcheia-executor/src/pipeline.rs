@@ -354,7 +354,7 @@ pub struct DecodeConstants {
 ///
 /// Panics only when a window's sample range is not on the device after the
 /// upload, which a backend defect would indicate.
-pub fn transcribe_long_form_composed<Score, Frontend, Decode, Text, O>(
+pub fn transcribe_long_form_composed<Score, Frontend, Decode, Text, E, O>(
     samples: &[f32],
     device: &Device,
     options: LongFormOptions,
@@ -367,7 +367,8 @@ where
     Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
     Frontend: FnMut(Tensor<2>) -> Result<Tensor<3>, LongFormError>,
     Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
-    Text: TranscriptText,
+    Text: TranscriptText<E>,
+    E: std::fmt::Display,
     O: FnMut(LongFormTimingEvent),
 {
     let EngineParts {
@@ -445,7 +446,7 @@ where
             WINDOW_TIMESTAMP_UNITS,
             &tokenizer,
         )
-        .map_err(LongFormError::Decode)?
+        .map_err(|error| LongFormError::Decode(error.to_string()))?
         .iter()
         .map(|segment| TranscribedSegment {
             start: segment.start,

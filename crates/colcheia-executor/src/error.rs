@@ -206,9 +206,70 @@ impl DeviceAbsence {
     }
 }
 
-/// What a decode through [`crate::decode::DecodeWithSlot`] can refuse.
+/// What opening or appending to the logit-margin capture record refused.
 #[derive(Debug, Error)]
-pub enum DecodeError {
+pub enum CaptureError {
+    /// The record names no file, so there is nothing to append to.
+    #[error("the logit-margin capture names no file")]
+    MissingPath,
+    /// The record's file could not be opened for appending.
+    #[error(
+        "the logit-margin capture `{}` could not be opened for appending: {source}",
+        path.display()
+    )]
+    Unreadable {
+        /// The file the record was asked to append to.
+        path: std::path::PathBuf,
+        /// Why the open refused.
+        #[source]
+        source: std::io::Error,
+    },
+    /// One record line could not be written.
+    #[error("the logit-margin capture line could not be written: {source}")]
+    Write {
+        /// Why the write refused.
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// Why a decode request is refused before any step runs.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum RequestError {
+    /// The forced decoder prefix carries no tokens.
+    #[error("the forced decoder prefix must not be empty")]
+    EmptyPrefix,
+    /// A forced-prefix token addresses no row of the logits table.
+    #[error(
+        "the forced decoder prefix token {token} at position {position} is outside the vocabulary of {vocab_size} tokens"
+    )]
+    PrefixTokenOutOfVocabulary {
+        /// Where the token sits in the prefix.
+        position: usize,
+        /// The out-of-vocabulary token.
+        token: u32,
+        /// The logits table's row count.
+        vocab_size: usize,
+    },
+    /// The length bound sits outside what the positional table can address.
+    #[error(
+        "the maximum decoder length {max_length} must sit between the prefix length {prefix_length} and the positional table's {max_target_positions}"
+    )]
+    LengthOutOfTable {
+        /// The requested length bound.
+        max_length: usize,
+        /// How many tokens the prefix already fixes.
+        prefix_length: usize,
+        /// The positional table's row count.
+        max_target_positions: u32,
+    },
+}
+
+/// What a decode through [`crate::decode::DecodeWithSlot`] or the module's
+/// free decode functions can refuse. `E` is the caller's scorer or transcript
+/// error type; it rides whole as the source of the failure it caused.
+#[derive(Debug, Error)]
+pub enum DecodeError<E> {
     /// The model's configuration record cannot resolve the timestamped
     /// prefix or the timestamp range.
     #[error("the checkpoint record cannot resolve the decode's prefix")]
@@ -220,12 +281,133 @@ pub enum DecodeError {
     /// The request is refused: an empty or out-of-vocabulary prefix, or a
     /// length bound outside the positional table.
     #[error("the decode request is refused: {0}")]
-    Request(String),
-    /// The timestamped loop refused the step's logits, or the step's logits
-    /// could not be read back.
-    #[error("the decode failed: {0}")]
-    Decode(String),
-    /// The optional logit-margin capture could not be opened or written.
+    Request(#[from] RequestError),
+    /// The scorer refused the step's continuation of `token` at `position`.
+    #[error("the scorer refused the step's logits at position {position} (token {token})")]
+    Scorer {
+        /// The step whose logits the scorer refused.
+        position: usize,
+        /// The token the step continued from.
+        token: u32,
+        /// The scorer's own error.
+        #[source]
+        source: E,
+    },
+    /// The transcript decoder refused the segment's tokens at `position`.
+    #[error("the transcript decoder refused the segment's tokens at position {position}")]
+    Transcript {
+        /// The segment whose tokens the transcript decoder refused.
+        position: usize,
+        /// The transcript decoder's own error.
+        #[source]
+        source: E,
+    },
+    /// The logit-margin capture could not be opened or appended.
     #[error("the logit-margin capture failed: {0}")]
-    Capture(String),
+    Capture(#[from] CaptureError),
+    /// The read-back logits hold fewer entries than the timestamp range's
+    /// start index.
+    #[error(
+        "the read-back logits hold {len} entries, but the timestamp range starts at {timestamp_begin}"
+    )]
+    LogitsBelowTimestampBegin {
+        /// How many entries the read-back logits hold.
+        len: usize,
+        /// The timestamp range's first index.
+        timestamp_begin: u32,
+    },
+    /// The read-back logits hold more entries than a token id can address.
+    #[error("the read-back logits hold {len} entries, beyond a token id's range")]
+    LogitsExceedTokenId {
+        /// How many entries the read-back logits hold.
+        len: usize,
+    },
+    /// Every logit is suppressed or non-finite, so no token can be picked.
+    #[error("every decoder token is suppressed or has an invalid logit")]
+    NoUnsuppressedCandidate {
+        /// The step whose logits held no pickable token.
+        position: usize,
+    },
+    /// A timestamped token lies below the timestamp range's start.
+    #[error(
+        "the timestamp token {token} at position {position} is below the range that starts at {timestamp_begin}"
+    )]
+    TimestampTokenBelowRange {
+        /// The step or segment position holding the token.
+        position: usize,
+        /// The timestamped token.
+        token: u32,
+        /// The timestamp range's first index.
+        timestamp_begin: u32,
+    },
+    /// The timestamped position is not a finite number of seconds.
+    #[error("the timestamped position {position} is not finite")]
+    TimestampPositionNotFinite {
+        /// The step position that did not resolve.
+        position: usize,
+    },
+    /// The requested beam-candidate count exceeds the vocabulary.
+    #[error("the beam candidate count {keep} exceeds the vocabulary of {vocab_size} tokens")]
+    BeamCandidateCountOutOfVocabulary {
+        /// How many candidates each beam was asked to keep.
+        keep: usize,
+        /// The logits table's row count.
+        vocab_size: usize,
+    },
+    /// The beam search refused a step.
+    #[error("the beam search refused a step: {source}")]
+    BeamSearchStep {
+        /// Why the search refused the step.
+        #[source]
+        source: colcheia_beam_search::StepError,
+    },
+    /// The KV cache could not be reordered to the surviving beams.
+    #[error("the KV cache could not be reordered to the surviving beams: {source}")]
+    BeamCacheReorder {
+        /// Why the reorder refused.
+        #[source]
+        source: colcheia_layers::cache::CacheError,
+    },
+    /// The beam-step read-back transaction failed.
+    #[error("the beam candidates read-back failed: {source}")]
+    BeamReadbackTransaction {
+        /// Why the transaction refused.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The read-back transaction returned fewer entries than the tensors
+    /// registered into it.
+    #[error("the beam candidates read-back returned fewer entries than were registered")]
+    BeamReadbackMissing,
+    /// The beam candidate scores could not be decoded from the read-back.
+    #[error("the beam candidate scores could not be decoded: {source}")]
+    BeamScoresUnreadable {
+        /// Why the scores refused to decode.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The beam candidate indices could not be decoded from the read-back.
+    #[error("the beam candidate indices could not be decoded: {source}")]
+    BeamIndicesUnreadable {
+        /// Why the indices refused to decode.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The read-back entries do not hold one score and one index per beam
+    /// and kept candidate.
+    #[error(
+        "the beam candidate read-back holds {entries} entries, but {expected} were registered"
+    )]
+    BeamReadbackShape {
+        /// How many entries the read-back held.
+        entries: usize,
+        /// How many entries the beam shape requires.
+        expected: usize,
+    },
+    /// A read-back candidate index does not fit a token id.
+    #[error("the beam candidate token {token} does not fit a token id")]
+    BeamTokenIdOutOfRange {
+        /// The index the read-back carried.
+        token: i64,
+    },
 }
