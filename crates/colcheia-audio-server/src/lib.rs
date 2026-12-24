@@ -13,6 +13,7 @@ pub mod error;
 pub mod intake;
 pub mod log;
 pub mod models;
+pub mod startup;
 #[cfg(feature = "real-engine")]
 pub mod transcriber;
 pub mod validate;

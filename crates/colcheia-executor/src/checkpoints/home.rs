@@ -114,6 +114,32 @@ pub(crate) fn is_full_sha(revision: &str) -> bool {
     revision.len() == 40 && revision.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// The pin contract the startup's resolve enforces before any device opens.
+/// A pin that is all hex reads as a commit sha, and only the full forty is
+/// one — a truncated or overlong sha is refused, never pinned silently.
+/// Otherwise the pin must be a git tag name: a branch name cannot be told
+/// from a tag locally, and the contract names tags and shas only.
+pub(crate) fn valid_pin(pin: &str) -> bool {
+    let sha_shaped = !pin.is_empty() && pin.chars().all(|character| character.is_ascii_hexdigit());
+    if sha_shaped {
+        return is_full_sha(pin);
+    }
+    is_tag_name(pin)
+}
+
+/// The git tag-format subset a pin's tag form must satisfy: git
+/// check-ref-format's rules for a name under `refs/tags/`, slashes allowed
+/// for hierarchical grouping.
+fn is_tag_name(pin: &str) -> bool {
+    !pin.is_empty()
+        && pin.len() <= 128
+        && !pin.starts_with('-')
+        && !pin.ends_with(".lock")
+        && pin.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.' | '/')
+        })
+}
+
 /// The hub cache layout's repository folder for a validated reference:
 /// `models--<owner>--<name>`.
 pub(crate) fn repository_folder(reference: &str) -> Result<String, CheckpointResolveError> {
