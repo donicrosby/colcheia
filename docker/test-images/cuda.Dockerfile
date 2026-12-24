@@ -52,12 +52,22 @@ WORKDIR /repo
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
 
-# Autotune stays off for the GPU tests. The workspace's test binaries land in
-# /opt/tests, one directory per crate, stripped: they are run, not debugged.
+# cudarc's build script takes the CUDA version from nvcc by default, and
+# cudarc 0.19.10's version table ends at CUDA 13.4; the version is named
+# explicitly so nvcc is not probed. The driver API is backward compatible:
+# the driver the NVIDIA container runtime injects at run time serves the
+# 13.4 bindings.
+ENV CUDARC_CUDA_VERSION=13040
+
+# Autotune stays off for the GPU tests. The suite compiles here with the
+# network on; the binaries land in /opt/tests in the closure step below.
 RUN cargo fetch --locked \
     && cargo test --workspace --no-run --locked --offline --no-default-features \
-        --message-format=json > /tmp/cargo-test-artifacts.json \
-    && mkdir -p /opt/tests \
+        --message-format=json > /tmp/cargo-test-artifacts.json
+
+# One directory per crate of stripped test binaries, and a manifest listing
+# them: they are run, not debugged.
+RUN mkdir -p /opt/tests \
     && : > /opt/tests/manifest \
     && grep '"reason":"compiler-artifact"' /tmp/cargo-test-artifacts.json \
         | grep '"test":true' \
@@ -69,11 +79,29 @@ RUN cargo fetch --locked \
         name=$(basename "${executable}"); \
         cp "${executable}" "/opt/tests/${package}/${name}"; \
         strip "/opt/tests/${package}/${name}"; \
-        printf '%s %s\n' "${package}" "${name}" >> /opt/tests/manifest; \
+        printf '%s\n' "/opt/tests/${package}/${name}" >> /opt/tests/manifest; \
     done < /tmp/test-executables \
-    && printf '#!/bin/sh\nset -eu\nfailed=0\nfor binary in /opt/tests/*/*; do\n    package=${binary#/opt/tests/}\n    package=${package%%/*}\n    name=${binary##*/}\n    echo "== ${package}/${name}"\n    if "${binary}" "$@"; then\n        :\n    else\n        status=$?\n        echo "-- ${package}/${name} failed (${status})"\n        failed=1\n    fi\ndone\nexit "${failed}"\n' > /opt/tests/run \
-    && chmod 0755 /opt/tests/run \
     && chown -R 1000:1000 /opt/tests
+
+# Runs every compiled test binary of one crate (or all of them). Arguments
+# after the crate name go to each binary's harness.
+RUN cat > /opt/tests/run <<'SH'
+#!/bin/sh
+set -u
+crate=${1:-}
+if [ $# -gt 0 ]; then shift; fi
+status=0
+while IFS= read -r binary; do
+    case "$crate" in
+    "" | all) ;;
+    *) case "$binary" in /opt/tests/"$crate"/*) ;; *) continue ;; esac ;;
+    esac
+    printf '\n== %s\n' "$binary"
+    "$binary" "$@" || status=1
+done < /opt/tests/manifest
+exit "$status"
+SH
+RUN chmod 0755 /opt/tests/run
 
 # Final stage: the matching official runtime variant of the chosen devel tag
 # carries the CUDA runtime libraries the test binaries link against. The
