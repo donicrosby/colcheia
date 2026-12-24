@@ -37,6 +37,9 @@ pub fn start_with_config(
     registry: &impl EngineRegistry,
     open_device: &mut dyn FnMut() -> Result<Device, DeviceAbsence>,
 ) -> Result<Started, StartupError> {
+    config
+        .ensure_authenticated_if_exposed()
+        .map_err(StartupError::Config)?;
     let inputs = config.model_inputs().map_err(StartupError::Config)?;
     let mut startup = EngineStartup::new().map_err(StartupError::Engine)?;
     let device = open_device().map_err(StartupError::Device)?;
