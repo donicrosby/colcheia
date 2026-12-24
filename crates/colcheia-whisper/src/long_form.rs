@@ -302,17 +302,9 @@ pub fn transcribe_long_form(
     config: &WhisperCheckpointConfig,
     samples: &[f32],
     options: LongFormOptions,
-    logit_margins: Option<std::path::PathBuf>,
 ) -> Result<Vec<TranscribedSegment>, LongFormError> {
     Ok(pipeline::flatten_windows(transcribe_long_form_windows(
-        detector,
-        encoder,
-        decoder,
-        frontend,
-        config,
-        samples,
-        options,
-        logit_margins,
+        detector, encoder, decoder, frontend, config, samples, options,
     )?))
 }
 
@@ -372,11 +364,13 @@ pub fn transcribe_long_form_windows(
     frontend: &WhisperFrontend,
     config: &WhisperCheckpointConfig,
     samples: &[f32],
-    options: LongFormOptions,
-    logit_margins: Option<std::path::PathBuf>,
+    mut options: LongFormOptions,
 ) -> Result<Vec<TranscribedWindow>, LongFormError> {
     let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
     let device = frontend.mel_filters.device();
+    // The capture path moves into the boxed decode closure; the composed
+    // pipeline reads nothing else of it.
+    let logit_margins = options.logit_margins.take();
     let setup = long_form_setup(
         detector,
         encoder,
@@ -892,7 +886,7 @@ mod tests {
             &samples,
             &config,
             &frontend,
-            options,
+            options.clone(),
             |samples| Ok(two_chunk_probabilities(samples)),
             |_mel, prefix, _max_length| {
                 let mut ids = prefix.to_vec();
@@ -1148,7 +1142,7 @@ mod tests {
             },
             ..LongFormOptions::default()
         };
-        let (shortened, _) = run(overridden);
+        let (shortened, _) = run(overridden.clone());
         assert_eq!(shortened.len(), 1);
         let expected_audio: Vec<f32> = samples[0..7424]
             .iter()

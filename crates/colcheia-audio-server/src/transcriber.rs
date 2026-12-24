@@ -15,7 +15,6 @@ pub struct LongFormTranscriber {
     startup: Mutex<EngineStartup>,
     id: ArchitectureId,
     options: LongFormOptions,
-    logit_margins: Option<PathBuf>,
 }
 
 impl LongFormTranscriber {
@@ -24,8 +23,10 @@ impl LongFormTranscriber {
         Self {
             startup: Mutex::new(startup),
             id,
-            options: LongFormOptions::default(),
-            logit_margins,
+            options: LongFormOptions {
+                logit_margins,
+                ..LongFormOptions::default()
+            },
         }
     }
 }
@@ -56,8 +57,7 @@ impl Transcriber for LongFormTranscriber {
             frontend,
             checkpoint,
             &audio.samples,
-            self.options,
-            self.logit_margins.clone(),
+            self.options.clone(),
         )
         .map_err(|_| ApiError::internal())
     }

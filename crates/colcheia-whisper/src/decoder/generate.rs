@@ -275,7 +275,7 @@ pub fn greedy_decode_timestamped_with_timing_observer<F>(
     encoder_hidden_states: Tensor<3>,
     config: &WhisperCheckpointConfig,
     max_length: usize,
-    mut capture: Option<&mut LogitMarginCapture>,
+    capture: Option<&mut LogitMarginCapture>,
     observe: F,
 ) -> Result<Vec<u32>, String>
 where
@@ -319,7 +319,7 @@ where
             timestamp_begin,
             max_initial_timestamp_index: config.generation.max_initial_timestamp_index,
         },
-        capture.as_deref_mut(),
+        capture,
         &observer,
         |_step, input_token| {
             if !prefix_prefilled {
@@ -368,7 +368,7 @@ impl DecodeWithSlot<String> for WhisperDecoder {
         config: &Self::Config,
         max_length: usize,
         cache: &mut KVCache,
-        mut capture: Option<&mut LogitMarginCapture>,
+        capture: Option<&mut LogitMarginCapture>,
         mut observe: F,
     ) -> Result<Vec<u32>, DecodeError<String>>
     where
@@ -411,7 +411,7 @@ impl DecodeWithSlot<String> for WhisperDecoder {
                 timestamp_begin,
                 max_initial_timestamp_index: config.generation.max_initial_timestamp_index,
             },
-            capture.as_deref_mut(),
+            capture,
             &observer,
             |step, input_token| {
                 if !prefix_prefilled {

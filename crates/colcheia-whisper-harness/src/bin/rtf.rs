@@ -2048,7 +2048,9 @@ impl LongFormComposition for LongFormRunner {
             .len();
         sync(&self.client)?;
         let started = Instant::now();
-        let margins = std::env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from);
+        let mut options = options;
+        options.logit_margins =
+            std::env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from);
         let windows = transcribe_long_form_windows(
             &mut self.detector,
             &self.encoder,
@@ -2057,7 +2059,6 @@ impl LongFormComposition for LongFormRunner {
             &self.record,
             &self.samples,
             options,
-            margins,
         )
         .map_err(|error| error.to_string())?;
         sync(&self.client)?;
@@ -2320,8 +2321,8 @@ fn long_form_stage_spans(
 /// marked `instrumented: true`.
 fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreakdown, String> {
     let options = LongFormOptions::default();
+    let margins = std::env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from);
     let client = &runner.client;
-    let logit_margins = std::env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from);
     for _ in 0..WARMUPS {
         let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
         let LongFormSetup { parts, decode } = long_form_setup(
@@ -2330,7 +2331,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
             &runner.decoder,
             &runner.frontend,
             &runner.record,
-            logit_margins.clone(),
+            margins.clone(),
             &observer,
         )
         .map_err(|error| error.to_string())?;
@@ -2340,7 +2341,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
             &decode,
             &device,
             &runner.samples,
-            options,
+            options.clone(),
             &observer,
         )
         .map_err(|error| error.to_string())?;
@@ -2366,7 +2367,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
             &runner.decoder,
             &runner.frontend,
             &runner.record,
-            logit_margins.clone(),
+            margins.clone(),
             &observer,
         )
         .map_err(|error| error.to_string())?;
@@ -2376,7 +2377,7 @@ fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreak
             &decode,
             &device,
             &runner.samples,
-            options,
+            options.clone(),
             &observer,
         )
         .map_err(|error| error.to_string())?;

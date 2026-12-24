@@ -3434,6 +3434,10 @@ fn long_form(run_id: &str) -> Result<bool, String> {
     .map_err(|error| error.to_string())?;
 
     // The one composition: the library's long-form entry point.
+    let options = LongFormOptions {
+        logit_margins: env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from),
+        ..LongFormOptions::default()
+    };
     let windows = transcribe_long_form_windows(
         &mut pieces.detector,
         &pieces.encoder,
@@ -3441,8 +3445,7 @@ fn long_form(run_id: &str) -> Result<bool, String> {
         &pieces.frontend,
         &record,
         &samples,
-        LongFormOptions::default(),
-        env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from),
+        options,
     )
     .map_err(|error| error.to_string())?;
 

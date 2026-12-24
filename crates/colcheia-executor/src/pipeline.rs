@@ -51,7 +51,7 @@ pub struct TranscribedSegment {
 /// tracked silence (or at the current frame when no silence is tracked) before
 /// it can become a window the frontend refuses. Every other default is the
 /// library's.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LongFormOptions {
     /// The boundary machine's options, with the maximum-speech cut at thirty
     /// seconds by default.
@@ -61,6 +61,9 @@ pub struct LongFormOptions {
     /// The decode's total length bound, the prefix included; `None` uses the
     /// generation record's `max_length`.
     pub decode_length: Option<usize>,
+    /// The logit-margin capture file the timestamped decode appends one line
+    /// per step to; `None` runs no capture.
+    pub logit_margins: Option<std::path::PathBuf>,
 }
 
 impl Default for LongFormOptions {
@@ -72,6 +75,7 @@ impl Default for LongFormOptions {
             },
             max_window_seconds: DEFAULT_MAX_WINDOW_SECONDS,
             decode_length: None,
+            logit_margins: None,
         }
     }
 }
