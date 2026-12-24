@@ -287,7 +287,13 @@ mod tests {
 
     #[test]
     fn a_local_directory_without_an_engine_is_refused() {
-        let config = config_with(&["--model", env!("CARGO_MANIFEST_DIR")]);
+        let config = Config::parse_args(argv(&[
+            "--model",
+            env!("CARGO_MANIFEST_DIR"),
+            "--detector-weights",
+            "weights.safetensors",
+        ]))
+        .expect("the arguments parse");
         assert!(matches!(
             config.model_inputs(),
             Err(ConfigError::MissingEngine)
