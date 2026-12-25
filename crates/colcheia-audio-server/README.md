@@ -233,7 +233,7 @@ Every error body is the reference's envelope:
 | Crate | What it is for | Pin |
 |---|---|---|
 | `sha2` | SHA-256 digests of the presented and configured bearer tokens, so the constant-time compare runs on fixed-length inputs | `=0.10.9` |
-| `subtle` | The constant-time comparison of the bearer tokens' fixed-length SHA-256 digests, in the request gate | `=2.6.1` |
+| `subtle` | The constant-time comparison of the bearer tokens' fixed-length SHA-256 digests, in request authentication | `=2.6.1` |
 
 ## Measurement
 

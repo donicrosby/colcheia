@@ -67,7 +67,7 @@ pub(crate) struct AppState {
     admission: IntakeAdmission,
     limits: IntakeLimits,
     logger: RequestLogger,
-    auth: auth::AuthGate,
+    auth: auth::Auth,
 }
 
 /// Build a router for transcription requests and the served-model listing,
@@ -79,24 +79,24 @@ pub fn router(engine: Arc<dyn Transcriber>) -> Router {
 /// Build a router with an explicit request logger; the host tests capture
 /// the lines in memory instead of writing to stderr.
 pub fn router_with_logger(engine: Arc<dyn Transcriber>, logger: RequestLogger) -> Router {
-    router_with_auth(engine, logger, auth::AuthGate::open())
+    router_with_auth(engine, logger, auth::Auth::unauthed())
 }
 
-/// Build a router with an explicit authentication gate over a request
-/// logger: an armed gate answers 401 on every route, including the served
-/// model listing and the fallback, unless the request carries the matching
-/// bearer token; an open gate passes every request through.
+/// Build a router with explicit bearer-token authentication over a request
+/// logger: authed answers 401 on every route, including the served model
+/// listing and the fallback, unless the request carries the matching bearer
+/// token; unauthed passes every request through.
 pub fn router_with_auth(
     engine: Arc<dyn Transcriber>,
     logger: RequestLogger,
-    gate: auth::AuthGate,
+    auth: auth::Auth,
 ) -> Router {
     let state = AppState {
         engine,
         admission: IntakeAdmission::default(),
         limits: IntakeLimits::default(),
         logger,
-        auth: gate,
+        auth,
     };
     Router::new()
         .route("/v1/audio/transcriptions", post(transcribe))

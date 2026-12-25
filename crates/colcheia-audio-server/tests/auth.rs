@@ -1,4 +1,4 @@
-//! The bearer-token gate over every route: when the gate is armed, a request
+//! Bearer-token authentication over every route: when authed, a request
 //! without the token or with a wrong token is answered 401 and never reaches
 //! a route, and a request with the matching token is served.
 
@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use colcheia_audio_server::auth::AuthGate;
+use colcheia_audio_server::auth::Auth;
 use colcheia_audio_server::error::ApiError;
 use colcheia_audio_server::intake::DecodedAudio;
 use colcheia_audio_server::validate::TranscriptionOptions;
@@ -32,7 +32,7 @@ fn armed_app() -> axum::Router {
     router_with_auth(
         Arc::new(StubTranscriber),
         colcheia_audio_server::log::RequestLogger::to_stderr(),
-        AuthGate::armed(TOKEN.into()),
+        Auth::authed(TOKEN.into()),
     )
 }
 
@@ -84,7 +84,7 @@ async fn token_required_when_configured() {
 
 /// A wrong token of the same length as the configured one is refused with
 /// the same 401 body as a missing token: the two bodies are byte-identical,
-/// so the gate's answer carries nothing of what was presented.
+/// so the 401 carries nothing of what was presented.
 #[tokio::test]
 async fn wrong_token_is_401() {
     let missing = unauthorized_body(armed_app(), None).await;
@@ -98,8 +98,8 @@ async fn wrong_token_is_401() {
 
 /// A wrong token of a different length than the configured one is refused
 /// with the same 401 body as a wrong token of the same length: the bodies
-/// are byte-identical whatever the presented token's length, so the gate's
-/// answer carries nothing of what was presented.
+/// are byte-identical whatever the presented token's length, so the 401
+/// carries nothing of what was presented.
 #[tokio::test]
 async fn wrong_length_token_is_401() {
     let same_length =

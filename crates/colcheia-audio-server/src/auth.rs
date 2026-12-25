@@ -1,11 +1,11 @@
-//! The bearer-token gate in front of every route.
+//! Bearer-token authentication in front of every route.
 //!
-//! The gate is configured with the token the configuration settled from the
-//! environment-only variable, or left open when no token is configured: an
-//! open gate passes every request through, an armed gate answers 401 unless
-//! the request carries `Authorization: Bearer <token>` whose SHA-256 digest
-//! matches the configured token's digest in constant time. The presented
-//! token is never logged and never echoed into a response body.
+//! The authentication is configured with the token the configuration settled
+//! from the environment-only variable, or unauthed when no token is
+//! configured: unauthed passes every request through, authed answers 401
+//! unless the request carries `Authorization: Bearer <token>` whose SHA-256
+//! digest matches the configured token's digest in constant time. The
+//! presented token is never logged and never echoed into a response body.
 
 use std::sync::Arc;
 
@@ -30,21 +30,22 @@ fn digest_token(token: &str) -> [u8; DIGEST_LEN] {
 /// The authentication state every request is checked against before it
 /// reaches a route.
 #[derive(Clone)]
-pub struct AuthGate {
+pub struct Auth {
     token_digest: Option<Arc<[u8; DIGEST_LEN]>>,
 }
 
-impl AuthGate {
-    /// The gate with no token configured: every request passes through.
+impl Auth {
+    /// The unauthed state, with no token configured: every request passes
+    /// through.
     #[must_use]
-    pub fn open() -> Self {
+    pub fn unauthed() -> Self {
         Self { token_digest: None }
     }
 
-    /// The gate armed with the configured token: the token's digest is
+    /// The authed state, with the configured token: the token's digest is
     /// computed once and held behind a handle for the process's life.
     #[must_use]
-    pub fn armed(token: Arc<str>) -> Self {
+    pub fn authed(token: Arc<str>) -> Self {
         Self {
             token_digest: Some(Arc::new(digest_token(&token))),
         }
@@ -85,8 +86,9 @@ impl AuthGate {
     }
 }
 
-/// Answer every request that fails the gate with 401 before it reaches a
-/// route; a request the gate passes continues unchanged.
+/// Answer every request that fails authentication with 401 before it
+/// reaches a route; a request that passes authentication continues
+/// unchanged.
 pub(crate) async fn require_bearer(
     State(state): State<AppState>,
     request: Request,
