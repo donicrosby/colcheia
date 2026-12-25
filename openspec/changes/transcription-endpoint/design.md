@@ -209,6 +209,11 @@ Dependencies, versions read from the crates.io registry API [R7]:
 - `tokio` — the workspace's locked 1.x (the lock carries 1.54.1; registry
   newest 1.54.2 [R7]); features `rt-multi-thread`, `macros`, `time`,
   `signal`, `net`.
+- `tokio-stream` 0.1.19 — the standard channel-to-stream adapter of the
+  tokio ecosystem; the server uses it to adapt the sink's
+  `tokio::sync::mpsc` channel into the response body's SSE event stream
+  (`UnboundedReceiverStream` under axum's `Sse` responder). MIT license,
+  read at the 0.1.19 tag.
 - `symphonia` 0.6.1 — pure-Rust decode/demux, no system codec dependency.
   Format and codec support per its README [R6]: WAV, FLAC, MP3/MP2/MP1,
   AAC-LC and ALAC in ISO/MP4, OGG/Vorbis, MKV/WebM demux; the `opus` decoder

@@ -206,7 +206,7 @@ measurement item.
 
 ## 8. Streaming: segment deltas over SSE — host
 
-- [ ] Add `crates/colcheia-audio-server/src/stream.rs`: `stream=true` answers
+- [x] Add `crates/colcheia-audio-server/src/stream.rs`: `stream=true` answers
   `text/event-stream`, installs the reporting sink through the item-1 entry
   point, writes one `transcript.text.delta` per segment as its window
   completes, and ends with `transcript.text.done` carrying the full text,

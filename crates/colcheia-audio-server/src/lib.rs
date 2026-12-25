@@ -14,6 +14,7 @@ pub mod intake;
 pub mod log;
 pub mod models;
 pub mod startup;
+pub mod stream;
 #[cfg(feature = "real-engine")]
 pub mod transcriber;
 pub mod validate;
@@ -41,6 +42,22 @@ pub trait Transcriber: Send + Sync + 'static {
         audio: &DecodedAudio,
         options: &TranscriptionOptions,
     ) -> Result<Vec<TranscribedSegment>, ApiError>;
+
+    /// Transcribe decoded audio, reporting each window's segments through
+    /// `sink` as its window completes, and return the composed recording.
+    ///
+    /// The default reports nothing and returns the composed segments;
+    /// engines that compose window by window override it to stream segment
+    /// deltas as they complete.
+    fn transcribe_streaming(
+        &self,
+        audio: &DecodedAudio,
+        options: &TranscriptionOptions,
+        sink: &mut dyn FnMut(&[TranscribedSegment]),
+    ) -> Result<Vec<TranscribedSegment>, ApiError> {
+        let _ = sink;
+        self.transcribe(audio, options)
+    }
 }
 
 #[derive(Clone)]
@@ -126,6 +143,12 @@ async fn serve(
     );
     let options = validate::validate_request(&fields)?;
     line.record_options(&options.model, options.response_format, options.stream);
+    if options.stream {
+        // The engine runs on the blocking pool and its events stream to the
+        // client as each window completes; the response is composed now.
+        let response = stream::serve_streaming(Arc::clone(&state.engine), audio, options);
+        return Ok((response, Instant::now()));
+    }
     let engine = Arc::clone(&state.engine);
     let engine_options = options.clone();
     let (engine_started, segments) = tokio::task::spawn_blocking(move || {

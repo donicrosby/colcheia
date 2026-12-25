@@ -160,12 +160,12 @@ transcript.
 #### Scenario: Deltas arrive per window, in order
 - **WHEN** a streaming request is served through a multi-window composition
 - **THEN** each delta's payload is one segment's text, the delta order equals the composed segment order, and the first delta arrives after the first window completes rather than after the whole recording
-- Proved by: host test `stream_deltas_arrive_per_window` in `crates/colcheia-audio-server/tests/stream.rs` (planned; not built)
+- Proved by: host test `stream_deltas_arrive_per_window` in `crates/colcheia-audio-server/tests/stream.rs`
 
 #### Scenario: The done event carries the full transcript and duration usage
 - **WHEN** the composition completes
 - **THEN** the final event is `transcript.text.done` with the full `text`, `languages: [{"code":"en"}]` and `usage: {"type":"duration","seconds":…}`, and a client disconnect before completion drops the request's audio and stops the sink
-- Proved by: host test `stream_done_carries_full_text` in `crates/colcheia-audio-server/tests/stream.rs` (planned; not built)
+- Proved by: host tests `stream_done_carries_full_text` and `client_disconnect_stops_the_sink` in `crates/colcheia-audio-server/tests/stream.rs`
 
 ### Requirement: The server binds loopback by default and authenticates broader binds
 
