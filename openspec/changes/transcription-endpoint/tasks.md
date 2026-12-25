@@ -225,7 +225,7 @@ measurement item.
 
 ## 9. Authentication and the bind refusal — host
 
-- [ ] Add `crates/colcheia-audio-server/src/auth.rs`: when
+- [x] Add `crates/colcheia-audio-server/src/auth.rs`: when
   `COLCHEIA_API_TOKEN` is set, every request carries the matching bearer
   token or is answered 401 (constant-time comparison); the startup refusal of
   a non-loopback bind without a token is proven where it lives —

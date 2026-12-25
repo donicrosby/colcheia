@@ -164,9 +164,9 @@ async fn log_lines_carry_no_content() {
                 name: "model",
                 value: "whisper-1",
             },
-            // The endpoint has no authentication yet; an unrecognized token
-            // field is ignored by validation, and its content must stay out of
-            // the log all the same.
+            // The router under test has no token configured; an unrecognized
+            // token field is ignored by validation, and its content must stay
+            // out of the log all the same.
             Part {
                 name: "token",
                 value: TOKEN_SENTINEL,

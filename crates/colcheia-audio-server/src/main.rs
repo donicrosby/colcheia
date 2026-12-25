@@ -64,9 +64,17 @@ async fn serve_started(started: Started) -> Result<(), StartupError> {
         "colcheia-audio-server listening on {} on {:?}",
         started.config.bind, started.device
     );
+    let gate = match &started.config.api_token {
+        Some(token) => colcheia_audio_server::auth::AuthGate::armed(token.as_str().into()),
+        None => colcheia_audio_server::auth::AuthGate::open(),
+    };
     axum::serve(
         listener,
-        colcheia_audio_server::router(Arc::new(transcriber)),
+        colcheia_audio_server::router_with_auth(
+            Arc::new(transcriber),
+            colcheia_audio_server::log::RequestLogger::to_stderr(),
+            gate,
+        ),
     )
     .await
     .map_err(StartupError::Listener)
