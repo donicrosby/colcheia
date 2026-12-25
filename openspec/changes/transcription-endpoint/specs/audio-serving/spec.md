@@ -246,5 +246,5 @@ remains to parity.
 
 #### Scenario: The session keeps the device discipline
 - **WHEN** the endpoint arm runs
-- **THEN** the server binds loopback inside its own container with the client in the same container, the container keeps its no-network flag, the image is digest-pinned, autotune is off, the quiet-window predicate and the co-tenant snapshots hold per repetition, the memory watchdog is the entrypoint, and the session's wall stays under the documented 5400 s cap
+- **THEN** the server binds loopback inside its own container with the client in the same container, the container keeps its no-network flag, the image is digest-pinned, autotune is on by build at the measured tree (the autotune-off arm is not measured), the quiet-window predicate and the co-tenant snapshots hold per repetition, the memory watchdog is the entrypoint, and the session's wall stays under the documented 5400 s cap
 - Proved by: the endpoint section's session conditions in `crates/colcheia-whisper-harness/results/rtf.md`.

@@ -302,7 +302,8 @@ measurement item.
   passage (both single-window), both stream modes, ten warm-ups and five
   repetitions per cell, min and median, the quiet-window predicate,
   co-tenant snapshots before and after each repetition, the memory watchdog
-  as the entrypoint with its interval beside every peak, autotune off. The
+  as the entrypoint with its interval beside every peak, autotune on by
+  build at the measured tree (the autotune-off arm is not measured). The
   server runs in its arm's container bound to loopback inside it; the client
   runs in the same container over that loopback and lives in the measurement
   host's own tooling (nothing committed here). Extend the host tooling's

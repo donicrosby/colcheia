@@ -10,7 +10,8 @@ the long-form line's recorded RTF is 0.037663 (median, candidate arm) on the
 24.85 s LibriSpeech clip — the re-measure in
 `crates/colcheia-whisper/results/rtf.md`, the candidate and baseline arms
 over one kernel driver, interleaved with the faster-whisper baseline,
-autotune off.
+autotune on by build at the measured tree (the autotune-off arm is not
+measured).
 The committed voice fixtures are all single-window (24.85 s, 21.54 s, 6.0 s);
 the record carries no multi-window fixture, so cost beyond one window is
 extrapolated, not measured. Nothing in the workspace serves it over HTTP. The roadmap's OpenAI audio API row asks for
@@ -419,7 +420,8 @@ which this change cites and does not edit: ten warm-ups then five repetitions,
 min and median, synchronization at the boundaries, arms interleaved in one
 session, the quiet-window predicate, co-tenant snapshots before and after each
 repetition, the memory watchdog as the container entrypoint with its sampling
-interval beside every peak, autotune off (`--no-default-features`). The device
+interval beside every peak, autotune on by build at the measured tree (the
+autotune-off arm is not measured). The device
 discipline is the archived long-form performance design's section 5, inherited
 by reference: one container per arm from the digest-pinned image, no live
 service touched, the fault rule in force.
