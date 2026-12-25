@@ -186,7 +186,7 @@ bearer token on every request when one is configured.
 #### Scenario: A configured token is required and compared in constant time
 - **WHEN** a token is configured and a request carries no token, a wrong token, or the matching token
 - **THEN** the first two are answered 401 and the third is served; the presented token is digested with SHA-256 and the digest compared to the configured token's digest in constant time, and the token appears in no log line or error body
-- Proved by: host tests `token_required_when_configured` and `wrong_token_is_401` in `crates/colcheia-audio-server/tests/auth.rs`
+- Proved by: host tests `token_required_when_configured`, `wrong_token_is_401`, and `wrong_length_token_is_401` in `crates/colcheia-audio-server/tests/auth.rs`
 
 ### Requirement: Admission is bounded by the device
 

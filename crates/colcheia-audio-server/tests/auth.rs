@@ -50,6 +50,27 @@ async fn get(app: axum::Router, authorization: Option<&str>) -> axum::response::
     .expect("the router responds")
 }
 
+async fn unauthorized_body(app: axum::Router, authorization: Option<&str>) -> axum::body::Bytes {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/v1/audio/transcriptions");
+    if let Some(authorization) = authorization {
+        request = request.header("Authorization", authorization);
+    }
+    let response = app
+        .oneshot(
+            request
+                .body(Body::empty())
+                .expect("the request is well formed"),
+        )
+        .await
+        .expect("the router responds");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the 401 body reads")
+}
+
 #[tokio::test]
 async fn token_required_when_configured() {
     let app = armed_app();
@@ -61,53 +82,32 @@ async fn token_required_when_configured() {
     assert_eq!(answered.status(), StatusCode::OK);
 }
 
-/// A wrong token of the same length as the configured one is refused
-/// through the same 401 path as a missing token.
+/// A wrong token of the same length as the configured one is refused with
+/// the same 401 body as a missing token: the two bodies are byte-identical,
+/// so the gate's answer carries nothing of what was presented.
 #[tokio::test]
 async fn wrong_token_is_401() {
-    let response = armed_app()
-        .oneshot(
-            Request::post("/v1/audio/transcriptions")
-                .header(
-                    axum::http::header::AUTHORIZATION,
-                    "Bearer the-configured-bearer-tokeX",
-                )
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let body = response.into_body();
-    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-    let text = String::from_utf8(bytes.to_vec()).unwrap();
-    assert!(
-        !text.contains(TOKEN),
-        "the 401 body must not echo the presented token: {text}"
+    let missing = unauthorized_body(armed_app(), None).await;
+    let same_length =
+        unauthorized_body(armed_app(), Some("Bearer the-configured-bearer-tokeX")).await;
+    assert_eq!(
+        missing, same_length,
+        "the 401 body must be byte-identical for a missing token and a same-length wrong token: {same_length:?}"
     );
 }
 
 /// A wrong token of a different length than the configured one is refused
-/// through the same 401 path, so the gate answers the same to every wrong
-/// token whatever its length.
+/// with the same 401 body as a wrong token of the same length: the bodies
+/// are byte-identical whatever the presented token's length, so the gate's
+/// answer carries nothing of what was presented.
 #[tokio::test]
 async fn wrong_length_token_is_401() {
-    let response = armed_app()
-        .oneshot(
-            Request::post("/v1/audio/transcriptions")
-                .header(axum::http::header::AUTHORIZATION, "Bearer wrong")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let body = response.into_body();
-    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-    let text = String::from_utf8(bytes.to_vec()).unwrap();
-    assert!(
-        !text.contains(TOKEN),
-        "the 401 body must not echo the presented token: {text}"
+    let same_length =
+        unauthorized_body(armed_app(), Some("Bearer the-configured-bearer-tokeX")).await;
+    let different_length = unauthorized_body(armed_app(), Some("Bearer wrong")).await;
+    assert_eq!(
+        same_length, different_length,
+        "the 401 body must be byte-identical for a same-length wrong token and a different-length wrong token: {different_length:?}"
     );
 }
 
