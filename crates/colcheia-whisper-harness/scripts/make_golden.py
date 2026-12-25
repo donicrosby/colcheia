@@ -43,7 +43,7 @@ array, and the decoder's forced prefix, suppression lists and greedy lengths.
 
 Usage::
 
-    WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py [--out DIR] [--layers DIR] [--width N ...]
+    MODEL=<dir> python3 scripts/make_golden.py [--out DIR] [--layers DIR] [--width N ...]
 
 ``--out`` defaults to ``crates/colcheia-whisper/golden/``.
 ``--layers`` defaults to ``$CONFORM_LAYERS_DIR`` and must be outside the crate;
@@ -55,7 +55,7 @@ run regenerates and asserts the committed widths.
 
 Voice fixtures::
 
-    WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py --voice <fixture> [--out DIR] [--width N ...]
+    MODEL=<dir> python3 scripts/make_golden.py --voice <fixture> [--out DIR] [--width N ...]
 
 ``--voice`` regenerates one fixture under ``golden/voice/<fixture>/`` from its
 committed audio and transcript (the inputs): it derives the frontend mel and
@@ -81,7 +81,7 @@ asserts its hash.
 
 Hand-off check::
 
-    WHISPER_CHECKPOINT=<dir> python3 scripts/make_golden.py --beam-handoff-check [--width N] [--out DIR]
+    MODEL=<dir> python3 scripts/make_golden.py --beam-handoff-check [--width N] [--out DIR]
 
 Runs the beam reference one input (the golden mel) at one width both ways —
 mel features in, and the encoder output handed to the call — and requires the
@@ -1239,8 +1239,8 @@ def main() -> None:
 
     parser.add_argument(
         "--checkpoint",
-        default=os.environ.get("WHISPER_CHECKPOINT"),
-        help="checkpoint directory (default: $WHISPER_CHECKPOINT)",
+        default=os.environ.get("MODEL"),
+        help="checkpoint directory (default: $MODEL)",
     )
     parser.add_argument(
         "--voice",
@@ -1263,7 +1263,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     if not args.checkpoint:
-        raise SystemExit("set WHISPER_CHECKPOINT to the checkpoint directory")
+        raise SystemExit("set MODEL to the checkpoint directory")
     if args.width:
         widths = tuple(dict.fromkeys(args.width))
     else:
@@ -1379,7 +1379,7 @@ def main() -> None:
             "image_digest": IMAGE_DIGEST,
             "model_revision": MODEL_REVISION,
             "input_sha256": hashes["mel_input_f16.npy"],
-            "generation_command": "WHISPER_CHECKPOINT=<checkpoint> "
+            "generation_command": "MODEL=<checkpoint> "
             "CONFORM_LAYERS_DIR=<host-scratch-dir> "
             "python3 scripts/make_golden.py --layers <host-scratch-dir>",
             "sha256": layer_hashes,

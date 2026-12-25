@@ -1396,11 +1396,18 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "reads the committed model.safetensors; set WHISPER_CHECKPOINT and run with --ignored"]
+    #[ignore = "reads the committed model.safetensors; set MODEL to the checkpoint directory and run with --ignored"]
     fn header_cross_check_passes_on_committed_checkpoint() {
-        let dir = std::env::var_os("WHISPER_CHECKPOINT")
-            .expect("set WHISPER_CHECKPOINT to the checkpoint directory");
-        let dir = PathBuf::from(dir);
+        use colcheia_executor::test_support;
+        let Some(dir) =
+            test_support::checkpoint_directory_from_env().expect("the model input resolves")
+        else {
+            eprintln!(
+                "set {} to the checkpoint directory; ignoring",
+                test_support::MODEL_VAR
+            );
+            return;
+        };
         let config =
             WhisperModelConfig::from_checkpoint_dir(&dir).expect("the committed config parses");
         cross_check_safetensors_header(&config, dir.join("model.safetensors"))

@@ -5,7 +5,8 @@
 //! the device has been configured for the checkpoint. The constructor's first
 //! act is proved where the device is still fresh — in a child process of this
 //! same test, where `LongFormPieces::load` is the first thing that touches the
-//! host device. Set `WHISPER_CHECKPOINT` to the checkpoint directory and
+//! host device. Set `MODEL` to the checkpoint directory (the serving binary's
+//! model input) and
 //! `VOICE_ACTIVITY_BASELINE_WEIGHTS` to the detector file the long-form path
 //! loads by default; a test whose variable is unset prints which and passes
 //! without asserting.
@@ -14,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use burn::tensor::{Device, FloatDType};
+use colcheia_executor::test_support;
 use colcheia_whisper::{
     device_configured_for_checkpoint, LongFormPieces, WhisperCheckpointConfig,
     WhisperPreprocessorConfig,
@@ -42,8 +44,13 @@ fn load_on_a_fresh_device(
 
 #[test]
 fn the_long_form_pieces_load_in_an_order_a_device_accepts() {
-    let Some(checkpoint) = std::env::var_os("WHISPER_CHECKPOINT").map(PathBuf::from) else {
-        println!("skipping {TEST_NAME}: set WHISPER_CHECKPOINT to the checkpoint directory");
+    let Some(checkpoint) =
+        test_support::checkpoint_directory_from_env().expect("the model input resolves")
+    else {
+        println!(
+            "skipping {TEST_NAME}: set {} to the checkpoint directory",
+            test_support::MODEL_VAR
+        );
         return;
     };
     let Some(weights) = std::env::var_os("VOICE_ACTIVITY_BASELINE_WEIGHTS").map(PathBuf::from)

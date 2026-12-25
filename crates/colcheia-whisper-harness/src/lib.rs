@@ -6,6 +6,10 @@
 //! module and referenced everywhere else. The conformance suite's tests keep
 //! their own literal copies as independent oracles of the emitted documents.
 
+use std::path::PathBuf;
+
+use colcheia_executor::test_support;
+
 /// Subcommand names the harness binaries dispatch on.
 pub mod subcommands {
     pub const GOLDEN: &str = "golden";
@@ -39,8 +43,16 @@ pub mod operations {
 
 /// Environment variables the harness binaries read.
 pub mod environment {
-    /// Checkpoint directory override (otherwise resolved from the model home).
-    pub const CHECKPOINT: &str = "WHISPER_CHECKPOINT";
+    /// The variable carrying the model input: a remote reference
+    /// (`org/name`) or a local directory — the serving binary's variable,
+    /// which the binaries' `--model` flag also mirrors.
+    pub const MODEL: &str = "MODEL";
+    /// The variable carrying the engine type: required with a local model
+    /// directory, which carries no statement of which engine reads it.
+    pub const ENGINE: &str = "ENGINE";
+    /// The variable carrying the optional revision pin: a full commit sha
+    /// or a tag name, taken exactly as given; a remote reference only.
+    pub const REVISION: &str = "REVISION";
     /// Golden fixture root for the conformance binary.
     pub const CONFORM_GOLDEN_ROOT: &str = "CONFORM_GOLDEN_ROOT";
     /// Golden directory for the conformance binary.
@@ -301,4 +313,39 @@ pub mod stop_reason {
     pub const MAX_LENGTH: &str = "max_length";
     /// The decode ended for any other reason.
     pub const OTHER: &str = "other";
+}
+
+/// The checkpoint directory every binary resolves before any load: the
+/// model input — the serving binary's variables, or the same values by
+/// flag — taken through the executor's resolve, so a remote reference
+/// settles from the model home and a local directory names its engine.
+pub fn checkpoint_directory() -> Result<PathBuf, String> {
+    match test_support::checkpoint_directory_from_env() {
+        Ok(Some(directory)) => Ok(directory),
+        Ok(None) => Err(model_input_unset()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// The checkpoint directory for a model input the parser already settled
+/// from its flag or environment override.
+pub fn checkpoint_directory_for(
+    model: &Option<String>,
+    engine: Option<&str>,
+    revision: Option<&str>,
+) -> Result<PathBuf, String> {
+    let model = model.as_deref().ok_or_else(model_input_unset)?;
+    test_support::checkpoint_directory_from(
+        Some(model.to_string()),
+        engine.map(str::to_owned),
+        revision.map(str::to_owned),
+    )
+    .map_err(|error| error.to_string())
+}
+
+fn model_input_unset() -> String {
+    format!(
+        "set {} to a checkpoint directory or a remote reference",
+        environment::MODEL
+    )
 }

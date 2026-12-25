@@ -272,11 +272,14 @@ pub(crate) mod tests {
         names
     }
 
-    /// The encoder tensor names read from the committed safetensors header.
+    /// The encoder tensor names read from the committed safetensors header,
+    /// through the serving binary's model-input resolve.
     fn checkpoint_encoder_keys() -> Vec<String> {
-        let dir = std::env::var_os("WHISPER_CHECKPOINT")
-            .expect("set WHISPER_CHECKPOINT to the checkpoint directory");
-        let header = read_safetensors_header(std::path::Path::new(&dir).join("model.safetensors"))
+        use colcheia_executor::test_support;
+        let dir = test_support::checkpoint_directory_from_env()
+            .expect("the model input resolves")
+            .expect("set MODEL to the checkpoint directory");
+        let header = read_safetensors_header(dir.join("model.safetensors"))
             .expect("read the committed header");
         let mut keys: Vec<String> = header
             .keys()
@@ -333,8 +336,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[ignore = "reads the committed model.safetensors header; set WHISPER_CHECKPOINT and run with --ignored"]
+    #[ignore = "reads the committed model.safetensors header; set MODEL to the checkpoint directory and run with --ignored"]
     fn encoder_state_names_are_the_checkpoint_keys() {
+        if colcheia_executor::test_support::checkpoint_directory_from_env()
+            .expect("the model input resolves")
+            .is_none()
+        {
+            eprintln!(
+                "set {} to the checkpoint directory; ignoring",
+                colcheia_executor::test_support::MODEL_VAR
+            );
+            return;
+        }
         // The positional table is a visited parameter at the checkpoint path:
         // the committed record builds it `[max_source_positions, d_model]`.
         let config = checkpoint_config();

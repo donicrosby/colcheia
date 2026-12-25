@@ -23,7 +23,9 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
-use colcheia_whisper_harness::{environment, fixtures, result_keys, stop_reason, subcommands};
+use colcheia_whisper_harness::{
+    checkpoint_directory, environment, fixtures, result_keys, stop_reason, subcommands,
+};
 
 use burn::tensor::{DType, Device, FloatDType, Int, Tensor, TensorData};
 use colcheia_executor::decode::{
@@ -188,42 +190,24 @@ impl Shapes {
     }
 }
 
-/// The checkpoint's model configuration, built from the `WHISPER_CHECKPOINT` directory.
+/// The checkpoint's model configuration, built from the resolved
+/// `MODEL` directory.
 fn checkpoint_config() -> Result<WhisperModelConfig, String> {
-    let directory = env::var_os(environment::CHECKPOINT)
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            format!(
-                "set {} to the checkpoint directory",
-                environment::CHECKPOINT
-            )
-        })?;
+    let directory = checkpoint_directory()?;
     WhisperModelConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
-/// The checkpoint's preprocessor configuration, built from the `WHISPER_CHECKPOINT` directory.
+/// The checkpoint's preprocessor configuration, built from the resolved
+/// `MODEL` directory.
 fn checkpoint_preprocessor() -> Result<WhisperPreprocessorConfig, String> {
-    let directory = env::var_os(environment::CHECKPOINT)
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            format!(
-                "set {} to the checkpoint directory",
-                environment::CHECKPOINT
-            )
-        })?;
+    let directory = checkpoint_directory()?;
     WhisperPreprocessorConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
-/// The checkpoint's model and generation records, built from the `WHISPER_CHECKPOINT` directory.
+/// The checkpoint's model and generation records, built from the resolved
+/// `MODEL` directory.
 fn checkpoint_record() -> Result<WhisperCheckpointConfig, String> {
-    let directory = env::var_os(environment::CHECKPOINT)
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            format!(
-                "set {} to the checkpoint directory",
-                environment::CHECKPOINT
-            )
-        })?;
+    let directory = checkpoint_directory()?;
     WhisperCheckpointConfig::from_checkpoint_dir(&directory).map_err(|error| error.to_string())
 }
 
@@ -253,12 +237,16 @@ fn provenance_path(golden_directory: &Path, golden_root: &Path) -> PathBuf {
 ///
 /// The guard reads the selected golden provenance's `config_sha256` (or the pinned value
 /// while the field is absent) and compares it against the checkpoint's `config.json`
-/// before any sub-test runs a forward. Without `WHISPER_CHECKPOINT` there is nothing
+/// before any sub-test runs a forward. Without `MODEL` there is nothing
 /// to guard; the sub-test's own argument check reports the missing variable.
 fn enforce_config_provenance() -> Result<(), String> {
-    let Some(directory) = env::var_os(environment::CHECKPOINT).map(PathBuf::from) else {
+    // Unset model input: nothing to guard; the sub-test's own resolve
+    // reports the missing variable. A malformed input refuses here, named,
+    // before any sub-test runs.
+    if std::env::var_os(environment::MODEL).is_none() {
         return Ok(());
-    };
+    }
+    let directory = checkpoint_directory()?;
     let provenance = provenance_path(&golden_dir(), &golden_root());
     guard_config_provenance(directory.join(fixtures::CHECKPOINT_CONFIG), &provenance)
         .map_err(|error| error.to_string())
@@ -3823,15 +3811,7 @@ fn readback_error(error: impl std::fmt::Display) -> String {
 }
 
 fn checkpoint_file() -> Result<PathBuf, String> {
-    let directory = env::var_os(environment::CHECKPOINT)
-        .map(PathBuf::from)
-        .ok_or_else(|| {
-            format!(
-                "set {} to the checkpoint directory",
-                environment::CHECKPOINT
-            )
-        })?;
-    Ok(directory.join(fixtures::CHECKPOINT_WEIGHTS))
+    Ok(checkpoint_directory()?.join(fixtures::CHECKPOINT_WEIGHTS))
 }
 
 fn golden_dir() -> PathBuf {
