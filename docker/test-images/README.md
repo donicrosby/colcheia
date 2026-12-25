@@ -179,6 +179,91 @@ The benchmark image's stack is defined by its build recipe and dependency
 pins. The tests image and benchmark image each add runtime-specific libraries
 needed by their binaries; see the relevant Dockerfile and run commands above.
 
+## CUDA image
+
+Base: NVIDIA's official CUDA images — the devel variant for the build stage,
+`nvidia/cuda:13.5.1-devel-ubuntu24.04`, and the matching runtime variant for
+the final stage, `nvidia/cuda:13.5.1-runtime-ubuntu24.04` — each pinned by
+digest in the `FROM` lines.
+
+The tag rule: pin the current CUDA Toolkit release's devel tag and take the
+runtime variant of the same tag for the final stage. The devel variant
+carries the CUDA toolkit and NVRTC; the CUDA driver library (`libcuda.so.1`)
+is deliberately in neither stage — the host's driver is injected at run time
+by the NVIDIA container runtime, and the base's driver-querying entrypoint is
+reset so the image starts without a driver. A machine running the suite with
+the selector naming CUDA needs an NVIDIA driver meeting CUDA 13.x
+minor-version compatibility (at least 580; the 13.5 branch is R620): the
+toolkit does not bundle the driver on Linux since CUDA 13.4.
+
+The target is a multi-stage build: `tests-build` starts from the devel base
+and carries the toolchain, the repository sources and the build tree, and
+compiles the workspace's test binaries with autotune off. The final `tests`
+stage starts from the runtime variant and carries the CUDA runtime userspace,
+the `tester` user and the stripped test binaries.
+
+Build (from the repository root; the build context is the tracked tree, so
+the build stage compiles exactly what is committed):
+
+    git archive HEAD docker/test-images/cuda.Dockerfile Cargo.toml Cargo.lock rust-toolchain.toml crates \
+        | docker build --target tests -t colcheia-tests-cuda -f docker/test-images/cuda.Dockerfile -
+
+Builds inside the image set `CUDARC_CUDA_VERSION=13040`, the crate's own
+pin for a cudarc whose build script otherwise probes `nvcc` and whose
+version table ends at CUDA 13.4; the driver API is backward compatible, so
+the driver the NVIDIA container runtime injects at run time serves the 13.4
+bindings.
+
+Added packages, each with its reason: git, because the workspace pins burn,
+cubecl and cubek by git revision and cargo fetches them over HTTPS (the base
+carries no git); curl, because the pinned rustup-init is fetched over HTTPS
+(the base carries no curl); python3, because the closure step that groups
+the stripped test binaries by package parses cargo's
+`--message-format=json` artifact stream (the step the ROCm image's build
+stage runs with the same script); the Rust toolchain at the channel
+`rust-toolchain.toml` names, installed by rustup-init with
+`--profile minimal --component rustfmt,clippy`, so all three images share
+the workspace's toolchain pin. Nothing else: the devel base carries the
+distro C/C++ toolchain, the CUDA toolkit and NVRTC.
+
+The final stage carries the CUDA runtime userspace, the `tester` user (uid
+1000, gid 1000), `/repo`, and `/opt/tests`: one directory per crate of
+stripped test binaries, a `manifest` listing them, and a `run` script that
+runs one crate's binaries (or all of them) and exits nonzero when a binary
+fails. The toolchain, the sources, the build tree and the package caches
+stay in the build stage; the toolchain check prints nothing in a
+`--network none` container:
+
+    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+        colcheia-tests-cuda \
+        sh -c 'for b in cargo rustc cc gcc g++ git pip3 cmake python3; do command -v "$b"; done'
+
+A CUDA suite run names the runtime in the `COLCHEIA_BACKEND` variable and
+receives its driver and device nodes from the NVIDIA container runtime; a
+selector naming a runtime the run cannot serve fails loudly with what to
+install or set — never a skip:
+
+    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+        --gpus all -e COLCHEIA_BACKEND=cuda \
+        -v <checkout>:/repo:ro -v <models>:/models:ro \
+        colcheia-tests-cuda /opt/tests/run colcheia-whisper-harness --nocapture
+
+CUDA execution is recorded as not measured: the image's build environment
+has no NVIDIA device. The first `--gpus` run records its result in the
+harness record.
+
+The layer scan examines the added layers' Dockerfile, README and image files
+— the full list of the stage's own added files, scanned first — then checks
+dependency text and binary payloads for credential markers, host paths,
+service leftovers and tracking identifiers. Candidate matches are judged in
+context: stock vendor text (`nvidia/cuda`, `/usr/local/nvidia`) and
+non-credential structures are recorded and exempted; unexplained candidates
+stop the scan. The scan's output and the size accounting are in the build's
+evidence.
+
+Built image: `colcheia-tests-cuda`. The image's size is recorded beside its
+base's size in the build's evidence, never here.
+
 ## Running a suite
 
 The CPU image builds the tests with the Rust channel in `rust-toolchain.toml`.
@@ -217,6 +302,20 @@ binaries were compiled against. `/dev/kfd` and `/dev/dri` are the runtime's
 documented minimum; the video and render groups grant access to them. The
 memory cap belongs to the invocation: 6 GiB for a smoke, 12 GiB for
 conformance, 12 GiB and 4 CPUs for the measurement arms.
+
+The CUDA test image carries its test binaries too: the NVIDIA container
+runtime injects the host's driver and the device nodes, and the suite names
+the runtime with `COLCHEIA_BACKEND=cuda`:
+
+    docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --user 1000:1000 \
+        --gpus all -e COLCHEIA_BACKEND=cuda \
+        -v <checkout>:/repo:ro -v <models>:/models:ro \
+        colcheia-tests-cuda /opt/tests/run colcheia-whisper-harness --nocapture
+
+`--gpus all` (or a device string naming the GPUs) is the runtime's documented
+form. A run without an injected driver fails every test with the selector's
+missing-driver message, never a skip; CUDA execution is recorded as not
+measured until a machine with an NVIDIA device runs it.
 
 Builds inside the image set `CUBECL_HIP_SYS_HIP_VERSION_OVERRIDE=60850`: the
 pinned `cubecl-hip-sys` derives its bindings selection from
