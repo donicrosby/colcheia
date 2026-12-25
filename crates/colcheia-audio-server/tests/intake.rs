@@ -839,7 +839,7 @@ async fn intake_concurrency_is_bounded() {
 
     // A body that is not multipart at all: had the handler read it before
     // taking a slot, the error would be MalformedMultipart (400). The 429
-    // proves the gate comes first and the body stays unread.
+    // proves the admission comes first and the body stays unread.
     let request = Request::builder()
         .header(
             CONTENT_TYPE,
