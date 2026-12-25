@@ -1,0 +1,522 @@
+{
+  "record": "startup measurement, engine-executor candidate vs pre-refactor server",
+  "arms": {
+    "candidate": "worktree tree at 3ec0b10 (post-refactor server; clap CLI, --engine whisper, warm-up before bind)",
+    "baseline": "a61d88e (pre-refactor server; env-only config; binds an empty router; loads no engine)"
+  },
+  "device": "1x AMD Strix Halo gfx1151 iGPU (HIP), host docker socket, /dev/kfd + /dev/dri",
+  "image": "docker/test-images/rocm.Dockerfile (tests final stage; -build stage for release builds)",
+  "build": {
+    "candidate": "cargo build --release -p colcheia-audio-server --no-default-features --features real-engine --locked --offline",
+    "baseline": "cargo build --release -p colcheia-audio-server --locked --offline",
+    "candidate_sha256": "722a2f296d9a1a97e46ea8cae6bbc0cf173a92ca89fc819b9418c8483fcf1116",
+    "baseline_sha256": "b10b55bc03b25f6029e5d0df250f9f2d02732172a8d52b6938e5e34df20f17d9"
+  },
+  "inputs": {
+    "model": "whisper-large-v3-turbo local checkpoint directory",
+    "detector_weights": "silero_vad_v6.onnx (baseline asset), resolved beside the checkpoint",
+    "fixture": "passage.wav, mono 16-bit PCM, 24 kHz, ~3.7 s",
+    "request": "POST /v1/audio/transcriptions multipart, one file part, model=whisper-1"
+  },
+  "container": {
+    "limits": "--memory=12g --memory-swap=12g --cpus=4 --cap-drop ALL --security-opt no-new-privileges",
+    "network": "host",
+    "bind": "127.0.0.1:18080",
+    "xdg_cache_home": "/cache/xdg (per arm+state bind mount; cold = wiped before every run, warm = populated by the warm-up and reused)"
+  },
+  "protocol": {
+    "repetitions": "one warm-up (discarded) then five measured reps per arm x cache state",
+    "latency_metric": "curl time_total from the host network namespace",
+    "report": "min and median over the five measured reps",
+    "same_session_same_gpu": true
+  },
+  "figures": {
+    "candidate_cold": {
+      "startup_wall_ms": {
+        "n": 5,
+        "min": 1232,
+        "median": 1383,
+        "values": [
+          1333,
+          1232,
+          1385,
+          1434,
+          1383
+        ]
+      },
+      "first_request_latency_s": {
+        "n": 5,
+        "min": 172.43143,
+        "median": 179.241037,
+        "values": [
+          188.915628,
+          172.43143,
+          182.272025,
+          179.241037,
+          176.719513
+        ]
+      },
+      "second_request_latency_s": {
+        "n": 5,
+        "min": 0.51819,
+        "median": 0.523995,
+        "values": [
+          0.51819,
+          0.523512,
+          0.523995,
+          0.528011,
+          0.536231
+        ]
+      }
+    },
+    "candidate_warm": {
+      "startup_wall_ms": {
+        "n": 5,
+        "min": 1076,
+        "median": 1128,
+        "values": [
+          1128,
+          1124,
+          1178,
+          1130,
+          1076
+        ]
+      },
+      "first_request_latency_s": {
+        "n": 5,
+        "min": 38.446689,
+        "median": 40.251588,
+        "values": [
+          187.097421,
+          40.742642,
+          38.446689,
+          40.251588,
+          40.027896
+        ]
+      },
+      "second_request_latency_s": {
+        "n": 5,
+        "min": 0.532248,
+        "median": 0.542554,
+        "values": [
+          0.532248,
+          0.542554,
+          0.565713,
+          0.541226,
+          0.546398
+        ]
+      }
+    },
+    "baseline_cold": {
+      "startup_wall_ms": {
+        "n": 5,
+        "min": 1003,
+        "median": 1003,
+        "values": [
+          1003,
+          1003,
+          1003,
+          1003,
+          1003
+        ]
+      },
+      "first_request_latency_s": {
+        "n": 5,
+        "min": 0.000344,
+        "median": 0.000377,
+        "values": [
+          0.000377,
+          0.000396,
+          0.000406,
+          0.000366,
+          0.000344
+        ]
+      },
+      "second_request_latency_s": {
+        "n": 5,
+        "min": 0.000327,
+        "median": 0.000359,
+        "values": [
+          0.000377,
+          0.00034,
+          0.000327,
+          0.000359,
+          0.000359
+        ]
+      }
+    },
+    "baseline_warm": {
+      "startup_wall_ms": {
+        "n": 5,
+        "min": 1002,
+        "median": 1003,
+        "values": [
+          1003,
+          1003,
+          1002,
+          1004,
+          1002
+        ]
+      },
+      "first_request_latency_s": {
+        "n": 5,
+        "min": 0.00034,
+        "median": 0.000367,
+        "values": [
+          0.000367,
+          0.00034,
+          0.00041,
+          0.000385,
+          0.000361
+        ]
+      },
+      "second_request_latency_s": {
+        "n": 5,
+        "min": 0.000297,
+        "median": 0.000321,
+        "values": [
+          0.000321,
+          0.000366,
+          0.000297,
+          0.000318,
+          0.0004
+        ]
+      }
+    }
+  },
+  "no_compilation_during_request_proof": {
+    "method": "full-depth file count (find -type f) of the compile-cache directory around three served requests, on a warm cache and on a wiped cache",
+    "warm_cache": {
+      "files_before_request_1": 7,
+      "files_after_request_1": 7,
+      "files_after_request_2": 7,
+      "files_after_request_3": 7,
+      "request_results": [
+        "200 (39.0 s)",
+        "200 (0.54 s)",
+        "200 (0.56 s)"
+      ]
+    },
+    "cold_cache": {
+      "files_before_request_1": 7,
+      "files_after_request_1": 7,
+      "files_after_request_2": 7,
+      "files_after_request_3": 7,
+      "request_results": [
+        "200 (188.8 s)",
+        "200 (0.53 s)",
+        "200 (0.53 s)"
+      ]
+    }
+  },
+  "co_tenant": {
+    "snapshot_points": 57,
+    "note": "per-run docker stats + amdgpu counters stay in the board evidence for this session"
+  },
+  "per_run": {
+    "baseline-cold-1": {
+      "startup_wall_ms": 1003,
+      "cache_top_level_entries_after_start": 5,
+      "request_1": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000364,
+        "time_total_s": 0.000377
+      },
+      "request_2": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000367,
+        "time_total_s": 0.000377
+      }
+    },
+    "baseline-cold-2": {
+      "startup_wall_ms": 1003,
+      "cache_top_level_entries_after_start": 5,
+      "request_1": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000384,
+        "time_total_s": 0.000396
+      },
+      "request_2": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000326,
+        "time_total_s": 0.00034
+      }
+    },
+    "baseline-cold-3": {
+      "startup_wall_ms": 1003,
+      "cache_top_level_entries_after_start": 5,
+      "request_1": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000393,
+        "time_total_s": 0.000406
+      },
+      "request_2": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000314,
+        "time_total_s": 0.000327
+      }
+    },
+    "baseline-cold-4": {
+      "startup_wall_ms": 1003,
+      "cache_top_level_entries_after_start": 5,
+      "request_1": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000353,
+        "time_total_s": 0.000366
+      },
+      "request_2": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000347,
+        "time_total_s": 0.000359
+      }
+    },
+    "baseline-cold-5": {
+      "startup_wall_ms": 1003,
+      "cache_top_level_entries_after_start": 5,
+      "request_1": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000329,
+        "time_total_s": 0.000344
+      },
+      "request_2": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000349,
+        "time_total_s": 0.000359
+      }
+    },
+    "baseline-cold-warmup": {
+      "startup_wall_ms": 1003,
+      "cache_top_level_entries_after_start": 5
+    },
+    "baseline-warm-1": {
+      "startup_wall_ms": 1003,
+      "cache_top_level_entries_after_start": 5,
+      "request_1": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000357,
+        "time_total_s": 0.000367
+      },
+      "request_2": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000308,
+        "time_total_s": 0.000321
+      }
+    },
+    "baseline-warm-2": {
+      "startup_wall_ms": 1003,
+      "cache_top_level_entries_after_start": 5,
+      "request_1": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000329,
+        "time_total_s": 0.00034
+      },
+      "request_2": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000353,
+        "time_total_s": 0.000366
+      }
+    },
+    "baseline-warm-3": {
+      "startup_wall_ms": 1002,
+      "cache_top_level_entries_after_start": 5,
+      "request_1": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000396,
+        "time_total_s": 0.00041
+      },
+      "request_2": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000285,
+        "time_total_s": 0.000297
+      }
+    },
+    "baseline-warm-4": {
+      "startup_wall_ms": 1004,
+      "cache_top_level_entries_after_start": 5,
+      "request_1": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000373,
+        "time_total_s": 0.000385
+      },
+      "request_2": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000307,
+        "time_total_s": 0.000318
+      }
+    },
+    "baseline-warm-5": {
+      "startup_wall_ms": 1002,
+      "cache_top_level_entries_after_start": 5,
+      "request_1": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000348,
+        "time_total_s": 0.000361
+      },
+      "request_2": {
+        "http_code": 404,
+        "time_starttransfer_s": 0.000385,
+        "time_total_s": 0.0004
+      }
+    },
+    "baseline-warm-warmup": {
+      "startup_wall_ms": 1004,
+      "cache_top_level_entries_after_start": 5
+    },
+    "candidate-cold-1": {
+      "startup_wall_ms": 1333,
+      "start_epoch_ms": 1798145004769,
+      "request_1": {
+        "http_code": 200,
+        "time_starttransfer_s": 188.91556,
+        "time_total_s": 188.915628
+      },
+      "request_2": {
+        "http_code": 200,
+        "time_starttransfer_s": 0.518137,
+        "time_total_s": 0.51819
+      }
+    },
+    "candidate-cold-2": {
+      "startup_wall_ms": 1232,
+      "start_epoch_ms": 1798145202974,
+      "request_1": {
+        "http_code": 200,
+        "time_starttransfer_s": 172.431385,
+        "time_total_s": 172.43143
+      },
+      "request_2": {
+        "http_code": 200,
+        "time_starttransfer_s": 0.52346,
+        "time_total_s": 0.523512
+      }
+    },
+    "candidate-cold-3": {
+      "startup_wall_ms": 1385,
+      "start_epoch_ms": 1798145384893,
+      "request_1": {
+        "http_code": 200,
+        "time_starttransfer_s": 182.271979,
+        "time_total_s": 182.272025
+      },
+      "request_2": {
+        "http_code": 200,
+        "time_starttransfer_s": 0.523945,
+        "time_total_s": 0.523995
+      }
+    },
+    "candidate-cold-4": {
+      "startup_wall_ms": 1434,
+      "start_epoch_ms": 1798145576093,
+      "request_1": {
+        "http_code": 200,
+        "time_starttransfer_s": 179.240994,
+        "time_total_s": 179.241037
+      },
+      "request_2": {
+        "http_code": 200,
+        "time_starttransfer_s": 0.52796,
+        "time_total_s": 0.528011
+      }
+    },
+    "candidate-cold-5": {
+      "startup_wall_ms": 1383,
+      "start_epoch_ms": 1798145763893,
+      "request_1": {
+        "http_code": 200,
+        "time_starttransfer_s": 176.719461,
+        "time_total_s": 176.719513
+      },
+      "request_2": {
+        "http_code": 200,
+        "time_starttransfer_s": 0.536191,
+        "time_total_s": 0.536231
+      }
+    },
+    "candidate-cold-warmup": {
+      "startup_wall_ms": 1437,
+      "start_epoch_ms": 1798144998071
+    },
+    "candidate-warm-1": {
+      "startup_wall_ms": 1128,
+      "start_epoch_ms": 1798145957032,
+      "request_1": {
+        "http_code": 200,
+        "time_starttransfer_s": 187.097373,
+        "time_total_s": 187.097421
+      },
+      "request_2": {
+        "http_code": 200,
+        "time_starttransfer_s": 0.532201,
+        "time_total_s": 0.532248
+      }
+    },
+    "candidate-warm-2": {
+      "startup_wall_ms": 1124,
+      "start_epoch_ms": 1798146154181,
+      "request_1": {
+        "http_code": 200,
+        "time_starttransfer_s": 40.742581,
+        "time_total_s": 40.742642
+      },
+      "request_2": {
+        "http_code": 200,
+        "time_starttransfer_s": 0.542507,
+        "time_total_s": 0.542554
+      }
+    },
+    "candidate-warm-3": {
+      "startup_wall_ms": 1178,
+      "start_epoch_ms": 1798146206281,
+      "request_1": {
+        "http_code": 200,
+        "time_starttransfer_s": 38.446638,
+        "time_total_s": 38.446689
+      },
+      "request_2": {
+        "http_code": 200,
+        "time_starttransfer_s": 0.565661,
+        "time_total_s": 0.565713
+      }
+    },
+    "candidate-warm-4": {
+      "startup_wall_ms": 1130,
+      "start_epoch_ms": 1798146252958,
+      "request_1": {
+        "http_code": 200,
+        "time_starttransfer_s": 40.251543,
+        "time_total_s": 40.251588
+      },
+      "request_2": {
+        "http_code": 200,
+        "time_starttransfer_s": 0.541172,
+        "time_total_s": 0.541226
+      }
+    },
+    "candidate-warm-5": {
+      "startup_wall_ms": 1076,
+      "start_epoch_ms": 1798146301675,
+      "request_1": {
+        "http_code": 200,
+        "time_starttransfer_s": 40.027848,
+        "time_total_s": 40.027896
+      },
+      "request_2": {
+        "http_code": 200,
+        "time_starttransfer_s": 0.546349,
+        "time_total_s": 0.546398
+      }
+    },
+    "candidate-warm-warmup": {
+      "startup_wall_ms": 1585,
+      "start_epoch_ms": 1798145949585
+    }
+  },
+  "what_is_not_measured": [
+    "baseline first/second request latency (pre-refactor router has no transcription route; 404 in under a millisecond)",
+    "per-kernel attribution of the first-request cost (no profiler attached)",
+    "cache-entry weight (file counts only)",
+    "steady-state throughput and concurrency (one request at a time)",
+    "any backend other than gfx1151 HIP",
+    "cold model home checkpoint-download wall (joins no document): not measurable at this tree — checkpoint resolution refuses a remote reference (checkpoint resolution is not built here), so a cold home cannot reach the download; the download path was attempted once and refused, and the runner discarded the attempt's output, so the refusal is not preserved in the session evidence"
+  ]
+}
