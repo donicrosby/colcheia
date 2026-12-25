@@ -70,7 +70,7 @@ async fn wrong_token_is_401() {
             Request::post("/v1/audio/transcriptions")
                 .header(
                     axum::http::header::AUTHORIZATION,
-                    "Bearer correct-horse-battery-staplx",
+                    "Bearer the-configured-bearer-tokeX",
                 )
                 .body(Body::empty())
                 .unwrap(),
