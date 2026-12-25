@@ -6,3 +6,9 @@ members = ["crates/colcheia", "crates/colcheia-audio-frontend", "crates/colcheia
 clap = { version = "=4.6.10", features = ["derive", "env"] }
 hf-hub = { version = "=1.0.0", default-features = false, features = ["blocking", "rustls-tls"] }
 tiny_http = { version = "=0.12.0", default-features = false }
+
+# Dev and test builds carry no debuginfo: a test tree with it runs to tens of
+# gigabytes per worktree, and the suites need no file:line backtraces. Release
+# and bench builds are untouched.
+[profile.dev]
+debug = 0
