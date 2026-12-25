@@ -87,7 +87,7 @@ impl Default for IntakeLimits {
 /// How many upload requests may read and decode at once.
 pub const MAX_CONCURRENT_INTAKES: usize = 2;
 
-/// The shared admission gate for upload reads and decoding.
+/// The shared admission for upload reads and decoding.
 #[derive(Clone, Debug)]
 pub struct IntakeAdmission {
     slots: std::sync::Arc<Semaphore>,
@@ -100,13 +100,10 @@ impl Default for IntakeAdmission {
 }
 
 impl IntakeAdmission {
-    /// Create an admission gate with `limit` concurrent intake slots.
+    /// Create an admission with `limit` concurrent intake slots.
     #[must_use]
     pub fn new(limit: usize) -> Self {
-        assert!(
-            limit > 0,
-            "an intake admission gate needs at least one slot"
-        );
+        assert!(limit > 0, "an intake admission needs at least one slot");
         Self {
             slots: Arc::new(Semaphore::new(limit)),
         }
@@ -114,7 +111,7 @@ impl IntakeAdmission {
 
     /// Try to reserve an intake slot without waiting for an in-flight request.
     ///
-    /// The returned guard holds the slot until dropped, normally when intake
+    /// The returned permit holds the slot until dropped, normally when intake
     /// and decoding finish or the request future is cancelled.
     pub fn try_acquire(&self) -> Result<IntakePermit, IntakeError> {
         self.slots

@@ -123,7 +123,7 @@ impl Transcriber for StreamingStub {
             if index == 0 {
                 if let Some(hold) = &self.hold {
                     hold.lock()
-                        .expect("the hold gate")
+                        .expect("the stub's hold on the next window")
                         .recv_timeout(Duration::from_secs(5))
                         .expect("the first delta must arrive while the composition runs");
                 }
