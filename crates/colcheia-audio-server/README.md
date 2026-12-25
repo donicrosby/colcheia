@@ -68,11 +68,13 @@ inputs above.
 
 ### The exposure rule
 
-The token is settled at startup, not compared per request: there is no
-request authentication today, and requests are answered with or without an
-`Authorization` header. What the token governs is whether the server starts
-at all — a bind address that leaves loopback with `COLCHEIA_API_TOKEN`
-unset or empty is refused at startup:
+The token is settled at startup and compared on every request. When
+`COLCHEIA_API_TOKEN` is set, a request is answered 401 unless it carries the
+token as an `Authorization: Bearer` credential and the presented token's
+SHA-256 digest matches the configured token's digest in constant time; when
+it is unset, requests are served unauthenticated and the
+server must not leave loopback — a bind address that leaves loopback with
+`COLCHEIA_API_TOKEN` unset or empty is refused at startup:
 
 ```
 refusing to bind <addr> without COLCHEIA_API_TOKEN: a non-loopback bind requires a bearer token
@@ -216,8 +218,8 @@ Every error body is the reference's envelope:
 
 - The default bind is loopback; exposing the server is an explicit
   configuration choice that requires the token (see the exposure rule).
-- The token is settled at startup; requests carry no authentication, so
-  bind accordingly.
+- The token is settled at startup and compared on every request (see the
+  exposure rule), so bind accordingly.
 - The caps, intake slots, and deadlines bound what one request can hold,
   the decode work in flight, and the wait per request.
 - Log discipline: nothing is logged today — the crate emits no request or
@@ -225,6 +227,13 @@ Every error body is the reference's envelope:
   duration is recorded. Trivially, then, no audio bytes, transcript text,
   prompt text, or bearer token can enter a log line; per-request logging
   lands with the queue and latch work.
+
+## Dependencies
+
+| Crate | What it is for | Pin |
+|---|---|---|
+| `sha2` | SHA-256 digests of the presented and configured bearer tokens, so the constant-time compare runs on fixed-length inputs | `=0.10.9` |
+| `subtle` | The constant-time comparison of the bearer tokens' fixed-length SHA-256 digests, in request authentication | `=2.6.1` |
 
 ## Measurement
 

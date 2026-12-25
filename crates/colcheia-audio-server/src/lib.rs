@@ -6,6 +6,7 @@
 //! deployment is measured with the ROCm runtime only; CUDA and CPU are not
 //! measured for serving.
 
+pub mod auth;
 pub mod config;
 pub mod device;
 pub mod encode;
@@ -61,11 +62,12 @@ pub trait Transcriber: Send + Sync + 'static {
 }
 
 #[derive(Clone)]
-struct AppState {
+pub(crate) struct AppState {
     engine: Arc<dyn Transcriber>,
     admission: IntakeAdmission,
     limits: IntakeLimits,
     logger: RequestLogger,
+    auth: auth::Auth,
 }
 
 /// Build a router for transcription requests and the served-model listing,
@@ -77,11 +79,24 @@ pub fn router(engine: Arc<dyn Transcriber>) -> Router {
 /// Build a router with an explicit request logger; the host tests capture
 /// the lines in memory instead of writing to stderr.
 pub fn router_with_logger(engine: Arc<dyn Transcriber>, logger: RequestLogger) -> Router {
+    router_with_auth(engine, logger, auth::Auth::unauthed())
+}
+
+/// Build a router with explicit bearer-token authentication over a request
+/// logger: authed answers 401 on every route, including the served model
+/// listing and the fallback, unless the request carries the matching bearer
+/// token; unauthed passes every request through.
+pub fn router_with_auth(
+    engine: Arc<dyn Transcriber>,
+    logger: RequestLogger,
+    auth: auth::Auth,
+) -> Router {
     let state = AppState {
         engine,
         admission: IntakeAdmission::default(),
         limits: IntakeLimits::default(),
         logger,
+        auth,
     };
     Router::new()
         .route("/v1/audio/transcriptions", post(transcribe))
@@ -89,6 +104,10 @@ pub fn router_with_logger(engine: Arc<dyn Transcriber>, logger: RequestLogger) -
         .fallback(unknown_path)
         .layer(DefaultBodyLimit::max(
             IntakeLimits::DEFAULT_MAX_BODY_BYTES + 8192,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_bearer,
         ))
         .with_state(state)
 }
