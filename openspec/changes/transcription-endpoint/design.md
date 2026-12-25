@@ -8,7 +8,7 @@ detection, windowing and windowed timestamped greedy decode into one call,
 the committed fixtures and measured under the `rtf-measurement` capability;
 the long-form line's recorded RTF is 0.037663 (median, candidate arm) on the
 24.85 s LibriSpeech clip — the re-measure in
-`crates/colcheia-whisper/results/rtf.md`, the candidate and baseline arms
+`crates/colcheia-whisper-harness/results/rtf.md`, the candidate and baseline arms
 over one kernel driver, interleaved with the faster-whisper baseline,
 autotune on by build at the measured tree (the autotune-off arm is not
 measured).
@@ -442,7 +442,7 @@ Per request the client records request-to-first-byte and request-to-last-byte;
 the server's log line carries the composition wall (the interval around the
 engine call, host time — the call's last readback synchronizes the device, so
 no extra barrier is needed). The record section in
-`crates/colcheia-whisper/results/rtf.md` carries, per fixture and mode: the
+`crates/colcheia-whisper-harness/results/rtf.md` carries, per fixture and mode: the
 engine composition line, the endpoint's first-byte and last-byte min/median,
 the overhead (last byte minus composition wall), the endpoint RTF (last byte
 over audio seconds), the ratio against the same-session baseline, the

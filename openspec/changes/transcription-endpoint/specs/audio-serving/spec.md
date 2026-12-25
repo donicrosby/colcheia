@@ -241,7 +241,7 @@ remains to parity.
 
 #### Scenario: The record carries the endpoint's own overhead
 - **WHEN** the measurement session runs the committed 24.85 s LibriSpeech clip and the 21.54 s synthesized passage (both single-window) in both stream modes, interleaved with the faster-whisper baseline arm
-- **THEN** the dated section of `crates/colcheia-whisper/results/rtf.md` carries per fixture and mode the composition line, the first-byte and last-byte min/median after ten warm-ups and five repetitions, the overhead as last byte minus composition wall, the endpoint RTF as last byte over audio seconds, the same-session baseline ratio, the streaming first delta (on single-window fixtures the first delta is the whole composition, and multi-window first-delta latency is not measured), the co-tenant snapshots and the watchdog peaks with their interval, and what remains to parity
+- **THEN** the dated section of `crates/colcheia-whisper-harness/results/rtf.md` carries per fixture and mode the composition line, the first-byte and last-byte min/median after ten warm-ups and five repetitions, the overhead as last byte minus composition wall, the endpoint RTF as last byte over audio seconds, the same-session baseline ratio, the streaming first delta (on single-window fixtures the first delta is the whole composition, and multi-window first-delta latency is not measured), the co-tenant snapshots and the watchdog peaks with their interval, and what remains to parity
 - Proved by: the endpoint section of `crates/colcheia-whisper-harness/results/rtf.md`.
 
 #### Scenario: The session keeps the device discipline

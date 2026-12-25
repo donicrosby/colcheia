@@ -34,7 +34,7 @@ follows as stages cut from the task list.
   `long-form-transcription`. The `rtf-measurement` spec is cited as the
   measurement protocol, not edited.
 - Measure the served line once on the device: a record section in
-  `crates/colcheia-whisper/results/rtf.md` carrying the endpoint's own overhead
+  `crates/colcheia-whisper-harness/results/rtf.md` carrying the endpoint's own overhead
   (request to first byte, request to last byte) beside the engine's composition
   line, under the measurement protocol and the device discipline the archived
   long-form performance design states.
@@ -43,7 +43,7 @@ follows as stages cut from the task list.
 
 - New workspace member `crates/colcheia-audio-server`; one additive public
   function in `crates/colcheia-whisper/src/long_form.rs`; a dated section in
-  `crates/colcheia-whisper/results/rtf.md`; the crate's README.
+  `crates/colcheia-whisper-harness/results/rtf.md`; the crate's README.
 - The endpoint measurement client lives in the measurement host's own tooling,
   beside the existing runner; nothing of it is committed here.
 - Every claim about the reference API is marked VERIFIED (page named, date
