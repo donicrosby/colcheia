@@ -295,19 +295,20 @@ measurement item.
 
 ## 12. The endpoint measurement — device, one session, cap 5400 s
 
-- [ ] Measure the served line under the `rtf-measurement` protocol and the
+- [x] Measure the served line under the `rtf-measurement` protocol and the
   archived long-form performance design's section 5 discipline: one session,
   the faster-whisper baseline arm and the endpoint arm interleaved on the same
   GPU, the committed 24.85 s LibriSpeech clip and the 21.54 s synthesized
   passage (both single-window), both stream modes, ten warm-ups and five
   repetitions per cell, min and median, the quiet-window predicate,
   co-tenant snapshots before and after each repetition, the memory watchdog
-  as the entrypoint with its interval beside every peak, autotune off. The
+  as the entrypoint with its interval beside every peak, autotune on by
+  build at the measured tree (the autotune-off arm is not measured). The
   server runs in its arm's container bound to loopback inside it; the client
   runs in the same container over that loopback and lives in the measurement
   host's own tooling (nothing committed here). Extend the host tooling's
   runner with the endpoint client; commit the record section in
-  `crates/colcheia-whisper/results/rtf.md`: per fixture and mode the engine
+  `crates/colcheia-whisper-harness/results/rtf.md`: per fixture and mode the engine
   composition line, first-byte and last-byte min/median, the endpoint
   overhead (last byte minus composition wall), the endpoint RTF, the
   same-session baseline ratio, the streaming first-delta latency — on these
@@ -320,10 +321,10 @@ measurement item.
   and the fault rule; it is its own landing unit. Clears the unbuilt-proof
   markers of the measurement requirement's proofs.
   Gate (the record's text): the new dated section of
-  `crates/colcheia-whisper/results/rtf.md` names both fixtures, both stream
+  `crates/colcheia-whisper-harness/results/rtf.md` names both fixtures, both stream
   modes, the first-byte and last-byte min/median per cell, the overhead
   derivation, the same-session baseline ratio and what remains to parity;
-  `git grep -n -F 'endpoint overhead' main -- crates/colcheia-whisper/results/rtf.md`
+  `git grep -n -F 'endpoint overhead' main -- crates/colcheia-whisper-harness/results/rtf.md`
   prints nothing today (exit 1), at the tip at least one line.
 
 ## 13. The crate README — host

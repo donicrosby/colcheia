@@ -2,7 +2,7 @@
 
 ## What this record is
 
-This record holds the engine's real-time factor (RTF) against a same-session CTranslate2 baseline, as the measurements stand. Four lines are measured: the window line — the encoder-only and decoder-line arms on the committed 30-second mel window at batch 1 and batch 16; the short-window decoder line on the voice fixtures; the long-form line on the voice fixtures — whole-recording transcription with the detector in the loop, autotune off — and its autotuner-on variant; and the detector cost profile behind the long-form line. The fixtures are the committed 30-second mel window, `librispeech-scarlet-letter` (a human clip, 24.85 s of audio), `kokoro-pride-and-prejudice` (a synthesized passage, 21.542 s) and `librispeech-scarlet-letter-window` (a 6.000 s cut of the human clip). No number stands alone: each is read with its conditions — fixture, mode, batch size, precision, autotune state and which build's session produced it — stated beside every table. RTF is elapsed time over audio length (lower is faster); a ratio is candidate/baseline by medians (parity 1.0, below 1.0 faster than the baseline), always against the baseline measured in the same session.
+This record holds the engine's real-time factor (RTF) against a same-session CTranslate2 baseline, as the measurements stand. Five lines are measured: the window line — the encoder-only and decoder-line arms on the committed 30-second mel window at batch 1 and batch 16; the short-window decoder line on the voice fixtures; the long-form line on the voice fixtures — whole-recording transcription with the detector in the loop, autotune off — and its autotuner-on variant; the detector cost profile behind the long-form line; and the served endpoint line — the OpenAI-compatible transcription endpoint over container loopback against a faster-whisper baseline arm on the voice fixtures, both stream modes. The fixtures are the committed 30-second mel window, `librispeech-scarlet-letter` (a human clip, 24.85 s of audio), `kokoro-pride-and-prejudice` (a synthesized passage, 21.542 s) and `librispeech-scarlet-letter-window` (a 6.000 s cut of the human clip). No number stands alone: each is read with its conditions — fixture, mode, batch size, precision, autotune state and which build's session produced it — stated beside every table. RTF is elapsed time over audio length (lower is faster); a ratio is candidate/baseline by medians (parity 1.0, below 1.0 faster than the baseline), always against the baseline measured in the same session.
 
 ## Protocol
 
@@ -244,6 +244,23 @@ fraction of a decode step (the decoder line above runs 2.795 ms a step).
 Conditions: whisper-large-v3-turbo, batch 1, f16 decode, autotune off, the
 decoder line's 3000-frame mel window, the greedy decode of the golden mel
 fixture (8 tokens to EOT).
+### The served endpoint line on the voice fixtures: results
+
+This section's table names, per fixture and stream mode, both arms' stack, the figures the protocol fixes, and what remains to parity. The endpoint arm is this repository's audio server built at the tree that carries this section (release profile; autotune on by build, see Deviations), checkpoint whisper-large-v3-turbo, the checkpoint's own f32 weights; the server binds a loopback address inside its container and the client posts from the same container over that loopback. The server's one structured log line per request supplies the engine composition wall. Both stream modes are sent as form fields; the handler answers complete — no SSE exists yet — so the two modes measure the same code path, and first-delta latency is not measured (on these single-window fixtures the first delta would be the only delta, the whole composition's latency; multi-window first-delta latency is not measured). The baseline arm is faster-whisper 1.2.1 on CTranslate2 4.8.2 with torch 2.16.0+rocm10.2, the local float16 conversion of the same checkpoint, beam 1, language fixed to English, VAD filter off, no previous-text conditioning, resident across the session. One session; the arms interleaved per request on the same GPU; concurrency 1; ten warm-ups and five repetitions per cell; min and median; the memory watchdog at its 0.25 s sample interval is the entrypoint; a co-tenant snapshot stands before and after every repetition, `gpu_busy_percent` recorded, never gated. The cell figures pair the served composition wall with the client bytes: endpoint overhead (last byte minus composition wall) is derived per cell, and endpoint RTF is the client last byte over the served decoded seconds.
+
+| fixture | stream mode | composition wall min / median (ms) | first byte min / median (s) | last byte min / median (s) | overhead median (ms) | endpoint RTF min / median |
+|---|---|---|---|---|---|---|
+| `librispeech-scarlet-letter` (24.85 s) | `stream=false` | 468 / 482 | 0.469472772 / 0.483901396 | 0.469501476 / 0.483928427 | 1.93 | 0.018893420 / 0.019473981 |
+| `librispeech-scarlet-letter` (24.85 s) | `stream=true` | 474 / 495 | 0.476094598 / 0.496493058 | 0.476123814 / 0.496520319 | 1.60 | 0.019159912 / 0.019980697 |
+| `kokoro-pride-and-prejudice` (21.5423125 s) | `stream=false` | 493 / 565 | 0.495101168 / 0.566852400 | 0.495125233 / 0.566883228 | 2.01 | 0.022983848 / 0.026314873 |
+| `kokoro-pride-and-prejudice` (21.5423125 s) | `stream=true` | 475 / 560 | 0.477143023 / 0.562255780 | 0.477172048 / 0.562282751 | 2.17 | 0.022150456 / 0.026101318 |
+
+| fixture | baseline wall min / median (s) | baseline RTF min / median | same-session ratio (endpoint RTF median / baseline RTF median) | what remains to parity |
+|---|---|---|---|---|
+| `librispeech-scarlet-letter` | 0.456876633 / 0.458078220 | 0.018385378 / 0.018433731 | 1.056431862 | engine composition, ~1.06× |
+| `kokoro-pride-and-prejudice` | 0.469505046 / 0.472102860 | 0.021794552 / 0.021915143 | 1.200762114 | engine composition, ~1.20× |
+
+Serving overhead is 1.5–2.2 ms per request — loopback transport plus response encoding around an engine the server reports at 468–565 ms on these fixtures. The gap to the baseline is the engine's composition, not the serving layer; first-byte and last-byte min/median are separated by under 40 µs because the response is answered complete.
 
 ## Levers and their measured effect
 
@@ -802,6 +819,9 @@ Session summary: `session.json` in the profiling session's detector-profile resu
 
 ## Not measured
 
+- Endpoint first-delta latency: the handler answers complete and emits no SSE deltas, so no per-delta latency exists to measure yet.
+- Multi-window first-delta latency (the served line's fixtures are single-window; the first delta is the only delta there and equals the whole composition's latency).
+- Endpoint concurrency above one request at a time and batch above one (the served line ran one request at a time, both arms interleaved).
 - End-to-end STT RTF (decode → text): the window line times the encoder-only `encode` and the decoder line (the encoder plus the greedy decoder); the frontend stage (audio → mel) is timed nowhere on it, and both arms consume the same committed mel.
 - Batch sizes beyond 1 and 16.
 - Windows longer than 30 seconds, and streaming chunked windows.
@@ -852,3 +872,5 @@ Session summary: `session.json` in the profiling session's detector-profile resu
 - The detector fix's bounds are arithmetic on the recorded pre-fix medians and shares; the post-fix detector lower bound is an assumption (a whole-recording upload is invisible to the per-window instrumentation), not a measurement.
 - The tokenizer fix's movement was measured with a setup-only harness around the tokenizer construction.
 - Runs stopped by a device fault are no figure's source: every table comes from a session that completed, and no completed session printed a stop-reason line.
+- The served endpoint line's binary builds with autotune on: the serving crate's dependency edge on the engine crate requests default features, autotune included, and this section's change carries the record and the spec delta only. The tuner tuned during the session's first warm-up; no tuning occurs mid-repetition. The engine lines above keep the autotune-off protocol build.
+- The served endpoint line's binary was built in a pinned rust container because the build host's glibc exceeds the candidate image's; the runtime remains the candidate image's userspace on one kernel driver and one device.
