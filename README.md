@@ -87,6 +87,11 @@ under `Benchmarks` in `AGENTS.md`.
 - `notes/`: research and decisions that are not code.
 - `crates/`: the engine code.
 
+## Building and testing
+
+`cargo test` builds without debuginfo; `CARGO_PROFILE_DEV_DEBUG=2 cargo test`
+builds it back for a backtrace.
+
 ## Rules
 
 Workers and agents read `AGENTS.md` before touching anything.
