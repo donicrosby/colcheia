@@ -28,7 +28,7 @@ impl Transcriber for StubTranscriber {
     }
 }
 
-fn armed_app() -> axum::Router {
+fn authed_app() -> axum::Router {
     router_with_auth(
         Arc::new(StubTranscriber),
         colcheia_audio_server::log::RequestLogger::to_stderr(),
@@ -73,7 +73,7 @@ async fn unauthorized_body(app: axum::Router, authorization: Option<&str>) -> ax
 
 #[tokio::test]
 async fn token_required_when_configured() {
-    let app = armed_app();
+    let app = authed_app();
 
     let missing = get(app.clone(), None).await;
     assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
@@ -87,9 +87,9 @@ async fn token_required_when_configured() {
 /// so the 401 carries nothing of what was presented.
 #[tokio::test]
 async fn wrong_token_is_401() {
-    let missing = unauthorized_body(armed_app(), None).await;
+    let missing = unauthorized_body(authed_app(), None).await;
     let same_length =
-        unauthorized_body(armed_app(), Some("Bearer the-configured-bearer-tokeX")).await;
+        unauthorized_body(authed_app(), Some("Bearer the-configured-bearer-tokeX")).await;
     assert_eq!(
         missing, same_length,
         "the 401 body must be byte-identical for a missing token and a same-length wrong token: {same_length:?}"
@@ -103,8 +103,8 @@ async fn wrong_token_is_401() {
 #[tokio::test]
 async fn wrong_length_token_is_401() {
     let same_length =
-        unauthorized_body(armed_app(), Some("Bearer the-configured-bearer-tokeX")).await;
-    let different_length = unauthorized_body(armed_app(), Some("Bearer wrong")).await;
+        unauthorized_body(authed_app(), Some("Bearer the-configured-bearer-tokeX")).await;
+    let different_length = unauthorized_body(authed_app(), Some("Bearer wrong")).await;
     assert_eq!(
         same_length, different_length,
         "the 401 body must be byte-identical for a same-length wrong token and a different-length wrong token: {different_length:?}"
@@ -112,8 +112,8 @@ async fn wrong_length_token_is_401() {
 }
 
 #[tokio::test]
-async fn transcription_route_is_behind_the_gate() {
-    let app = armed_app();
+async fn transcription_route_requires_authentication() {
+    let app = authed_app();
 
     let answered = app
         .oneshot(
