@@ -23,14 +23,17 @@ ENV CARGO_HOME=/usr/local/cargo \
 
 # Git fetches the workspace's pinned framework revisions (Cargo.toml's git
 # pins), and curl fetches the pinned rustup-init below; the base ships
-# neither. The base already carries the distro C/C++ toolchain (gcc, g++,
+# neither. python3 runs the closure step below: it parses cargo's
+# --message-format=json artifact stream to group the stripped test binaries
+# by package, the step the ROCm image's build stage runs with the same
+# script. The base already carries the distro C/C++ toolchain (gcc, g++,
 # make, the C library headers) Rust's build scripts compile and link with.
 # The Rust toolchain is the channel rust-toolchain.toml names; rustup-init
 # 1.29.1 is fetched from its release URL and checked against the published
 # sha256 of the x86_64 binary.
 ARG RUSTUP_INIT_SHA256=dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl git \
+    && apt-get install -y --no-install-recommends curl git python3 \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSLO https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init \
     && echo "${RUSTUP_INIT_SHA256}  rustup-init" | sha256sum -c - \
@@ -65,22 +68,41 @@ RUN cargo fetch --locked \
         --message-format=json > /tmp/cargo-test-artifacts.json
 
 # One directory per crate of stripped test binaries, and a manifest listing
-# them: they are run, not debugged.
-RUN mkdir -p /opt/tests \
-    && : > /opt/tests/manifest \
-    && grep '"reason":"compiler-artifact"' /tmp/cargo-test-artifacts.json \
-        | grep '"test":true' \
-        | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' > /tmp/test-executables \
-    && while IFS= read -r executable; do \
-        package=$(grep -F "\"executable\":\"${executable}\"" /tmp/cargo-test-artifacts.json \
-            | sed -n 's/.*"package_id":"[^"]*#\([^@"]*\)@.*/\1/p' | head -n 1); \
-        mkdir -p "/opt/tests/${package}"; \
-        name=$(basename "${executable}"); \
-        cp "${executable}" "/opt/tests/${package}/${name}"; \
-        strip "/opt/tests/${package}/${name}"; \
-        printf '%s\n' "/opt/tests/${package}/${name}" >> /opt/tests/manifest; \
-    done < /tmp/test-executables \
-    && chown -R 1000:1000 /opt/tests
+# them: they are run, not debugged. The same closure step the ROCm image's
+# build stage runs.
+RUN python3 - <<'PY'
+import json
+import os
+import shutil
+import subprocess
+
+TESTS = "/opt/tests"
+os.makedirs(TESTS, exist_ok=True)
+executables = []
+with open("/tmp/cargo-test-artifacts.json", encoding="utf-8") as artifacts:
+    for line in artifacts:
+        line = line.strip()
+        if not line:
+            continue
+        message = json.loads(line)
+        if message.get("reason") != "compiler-artifact":
+            continue
+        executable = message.get("executable")
+        if not executable or not message.get("profile", {}).get("test"):
+            continue
+        package = message["package_id"].split("#", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+        destination = os.path.join(TESTS, package, message["target"]["name"])
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        shutil.copy2(executable, destination)
+        subprocess.run(["strip", destination], check=True)
+        executables.append(destination)
+
+with open(os.path.join(TESTS, "manifest"), "w", encoding="utf-8") as manifest:
+    for executable in sorted(executables):
+        manifest.write(executable + "\n")
+print("test binaries:", len(executables))
+PY
+RUN chown -R 1000:1000 /opt/tests
 
 # Runs every compiled test binary of one crate (or all of them). Arguments
 # after the crate name go to each binary's harness.
