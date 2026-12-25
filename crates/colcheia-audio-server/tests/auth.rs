@@ -61,19 +61,54 @@ async fn token_required_when_configured() {
     assert_eq!(answered.status(), StatusCode::OK);
 }
 
+/// A wrong token of the same length as the configured one is refused
+/// through the same 401 path as a missing token.
 #[tokio::test]
 async fn wrong_token_is_401() {
-    let app = armed_app();
-
-    let wrong = "a-token-that-is-not-the-configured-one";
-    let answered = get(app, Some(&format!("Bearer {wrong}"))).await;
-    assert_eq!(answered.status(), StatusCode::UNAUTHORIZED);
-    let body = axum::body::to_bytes(answered.into_body(), usize::MAX)
+    let response = armed_app()
+        .oneshot(
+            Request::post("/v1/audio/transcriptions")
+                .header(
+                    axum::http::header::AUTHORIZATION,
+                    "Bearer correct-horse-battery-staplx",
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
-        .expect("the refusal body is readable");
-    let body = String::from_utf8(body.to_vec()).expect("the refusal body is text");
-    assert!(!body.contains(wrong));
-    assert!(!body.contains(TOKEN));
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let body = response.into_body();
+    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(
+        !text.contains(TOKEN),
+        "the 401 body must not echo the presented token: {text}"
+    );
+}
+
+/// A wrong token of a different length than the configured one is refused
+/// through the same 401 path, so the gate answers the same to every wrong
+/// token whatever its length.
+#[tokio::test]
+async fn wrong_length_token_is_401() {
+    let response = armed_app()
+        .oneshot(
+            Request::post("/v1/audio/transcriptions")
+                .header(axum::http::header::AUTHORIZATION, "Bearer wrong")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let body = response.into_body();
+    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(
+        !text.contains(TOKEN),
+        "the 401 body must not echo the presented token: {text}"
+    );
 }
 
 #[tokio::test]

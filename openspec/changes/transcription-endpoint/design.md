@@ -279,7 +279,10 @@ and its reason.
    other.
 2. **Authentication.** An optional static bearer token, `COLCHEIA_API_TOKEN`.
    When set, every request must carry `Authorization: Bearer <token>` or be
-   answered 401; comparison is constant-time. When unset, the server serves
+   answered 401; the presented token is digested with SHA-256 and its digest
+   compared to the configured token's precomputed digest in constant time
+   (`sha2` at its pin for the digests, `subtle` at its pin for the compare).
+   When unset, the server serves
    unauthenticated on loopback only. Reason: a single-operator local service
    needs no credential ceremony, but the moment the surface leaves loopback a
    credential is mandatory; a static token is the smallest mechanism that

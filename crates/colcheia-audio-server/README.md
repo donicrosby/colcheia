@@ -70,8 +70,9 @@ inputs above.
 
 The token is settled at startup and compared on every request. When
 `COLCHEIA_API_TOKEN` is set, a request is answered 401 unless it carries the
-token as an `Authorization: Bearer` credential, and the comparison is
-constant-time; when it is unset, requests are served unauthenticated and the
+token as an `Authorization: Bearer` credential and the presented token's
+SHA-256 digest matches the configured token's digest in constant time; when
+it is unset, requests are served unauthenticated and the
 server must not leave loopback — a bind address that leaves loopback with
 `COLCHEIA_API_TOKEN` unset or empty is refused at startup:
 
@@ -231,7 +232,8 @@ Every error body is the reference's envelope:
 
 | Crate | What it is for | Pin |
 |---|---|---|
-| `subtle` | The constant-time comparison of the presented bearer token against the configured one, in the request gate | `=2.6.1` |
+| `sha2` | SHA-256 digests of the presented and configured bearer tokens, so the constant-time compare runs on fixed-length inputs | `=0.10.9` |
+| `subtle` | The constant-time comparison of the bearer tokens' fixed-length SHA-256 digests, in the request gate | `=2.6.1` |
 
 ## Measurement
 
