@@ -172,7 +172,7 @@ measurement item.
 
 ## 7. The non-streaming endpoint, end to end — host
 
-- [ ] Add `crates/colcheia-audio-server/src/lib.rs` (the router and the
+- [x] Add `crates/colcheia-audio-server/src/lib.rs` (the router and the
   request handler) and wire `POST /v1/audio/transcriptions` and
   `GET /v1/models` (the models module's handler): intake →
   validation → the engine call behind a trait seam (so host tests can stub
@@ -197,6 +197,12 @@ measurement item.
   prints at least one line at the tip;
   `cargo test -p colcheia-audio-server --test endpoint end_to_end_librispeech_fixture_json`
   prints `test result: ok. 1 passed` at the tip (fails on `main`).
+  Landed; the commits the task names, by
+  `git log --format='%h %s' main -- crates/colcheia-audio-server/src/lib.rs crates/colcheia-audio-server/src/transcriber.rs crates/colcheia-audio-server/tests/endpoint.rs`:
+  7df43ee feat(audio-server): wire transcription router
+  1226b3b test(audio-server): prove the refusal paths through the route
+  e35dfa1 feat(colcheia-audio-server): add long-form transcriber
+  e05f10f test(colcheia-audio-server): add LibriSpeech engine endpoint test
 
 ## 8. Streaming: segment deltas over SSE — host
 
@@ -222,7 +228,12 @@ measurement item.
 - [ ] Add `crates/colcheia-audio-server/src/auth.rs`: when
   `COLCHEIA_API_TOKEN` is set, every request carries the matching bearer
   token or is answered 401 (constant-time comparison); the startup refusal of
-  a non-loopback bind without a token is enforced in the same module. Add
+  a non-loopback bind without a token is proven where it lives —
+  `ensure_authenticated_if_exposed` in
+  `crates/colcheia-audio-server/src/config.rs`, by
+  `exposure_without_authentication_is_refused_from_a_flag_value` in
+  `crates/colcheia-audio-server/tests/startup.rs` — and the token check lives
+  in this module. Add
   host tests `token_required_when_configured` (no token → 401, wrong token →
   401, right token → served) and `wrong_token_is_401`. Acceptance: both pass;
   the token never appears in a log line or an error body. Clears the
@@ -243,7 +254,11 @@ measurement item.
   per write (a single stalled write, never the stream's total life, which the
   inference deadline bounds; a mid-stream write deadline ends the stream),
   and the fault latch (an engine-call error answers 500 and latches; later
-  requests answer 503 with `Retry-After`; no recovery is attempted). Add host
+  requests answer 503 with `Retry-After`; no recovery is attempted). The 60 s
+  upload deadline already exists in
+  `crates/colcheia-audio-server/src/intake.rs` (`DEFAULT_MAX_INTAKE_SECONDS`),
+  so this module owns the queue-wait, inference and per-write deadlines and
+  the latch, and nothing is applied twice. Add host
   tests
   through the item-7 seam: `queue_overflow_is_429`,
   `queue_wait_timeout_is_429`, `inference_deadline_is_503`,
