@@ -1,32 +1,69 @@
 # colcheia-executor
 
-Shared, model-independent engine startup and execution primitives: the
-architecture registry, the startup device factory, and checkpoint
-resolution from the shared model home. No model type appears in this
-crate's interface; the model crates consume the traits.
+The serving and testing spine: it resolves the model input to a
+checkpoint directory, settles the startup device, registers and starts
+architectures, and holds the decode and pipeline composition every
+served engine shares.
 
-## Dependencies
+## What it does
 
-- `hf-hub` at `1.0.0` (crates.io; `default-features = false`, features
-  `blocking` and `rustls-tls`): the Hugging Face Hub client. The
-  checkpoint resolution's hub-backed loader drives it — it resolves a
-  remote reference's revision to the commit the hub names and downloads
-  only the checkpoint files an architecture declares, through the client's
-  own cache, so a model home the hub's tooling laid is served without a
-  request. When no token is configured explicitly, the client attaches the
-  hub's implicit credential to every fetch — the `HF_TOKEN` variable, then
-  the `HF_TOKEN_PATH` file, then the `token` file under the hub home, read
-  at the tag — and the serving configuration will carry the explicit token
-  when it gains the knob. The features: `blocking` for the synchronous client the startup
-  path calls, `rustls-tls` as the TLS backend (the client's default TLS
-  stays off). The pin is declared in the workspace dependency table.
+Serving starts from a model input — a remote reference or a local
+directory — and a run needs a checkpoint directory and a started engine.
+The checkpoint resolution settles the first: a remote reference is
+resolved through the shared model home by a registered loader, fetching
+only the files the architecture names; a local directory is read as it
+stands. A revision pin is taken exactly as given. Loaders register by
+open name; the hub-backed loader is the first registration and serves by
+default.
 
-## Development dependencies
+The registry and the startup sequence hold the type-erased registry and
+the engine startup: architectures register by identifier, load from a
+`CheckpointSource`, and resolve typed again. The device factory builds
+the startup device once, before the listener binds, and never falls back
+to the portable CPU runtime — CPU inference is not the served line.
 
-- `tiny_http` at `0.12.0`: the loopback hub the loader tests start; no test
-  touches the network beyond the server the test itself starts.
+The decode and pipeline modules hold what every served engine shares:
+the decode building blocks (beam decode over a `BeamSearch`, timestamped
+segments, the decode-with-slot trait) and the long-form pipeline that
+composes windowing, the detector and the model's per-window decode. The
+tensors run on burn; the composition knows no model.
 
-## Testing
+## What lives here
 
-`cargo test -p colcheia-executor` runs the unit tests, including the
-checkpoint-resolution suite against the loopback hub.
+- `checkpoints` and `checkpoint`: the model home, the `CheckpointLoader`
+  trait, the `LoaderRegistry`, the hub-backed loader, `CheckpointSource`
+  and `Revision`.
+- `architecture`, `registry` and `startup`: the `Architecture` trait,
+  the `ArchitectureRegistry` and `EngineStartup`.
+- `device`: the startup device factory.
+- `decode` and `pipeline`: the shared decode building blocks and the
+  long-form composition.
+
+Belongs elsewhere: a model's own forward passes belong to the model
+crate; the compile-time list of architectures belongs to the facade
+crate; the HTTP surface belongs to `colcheia-audio-server`. An algorithm
+not specific to one model lives here or in its own crate, never inside
+a model's crate.
+
+## Using it
+
+Callers meet the crate in one order: resolve the model input, settle the
+device with `first_present_device`, build an `EngineStartup`, register
+an `Architecture`, start it from the `CheckpointSource`. The facade crate
+composes exactly this order; a new caller composes the same.
+
+The device factory probes the compiled-in accelerator runtimes most
+capable first and answers a typed absence when none is present; the
+probe never panics and never silently falls back. The registry resolves
+an engine typed: a wrong type or a missing load is a typed error, never
+a panic.
+
+Tests resolve their checkpoints through `test_support` — the same
+resolution, with its inputs read from the environment.
+
+## What it does not do
+
+It serves no socket: the HTTP surface is the serving crate's. It picks
+no model: the architecture list is the facade's. The served line has
+been measured on the HIP runtime; other runtimes are not measured,
+never excluded.
