@@ -401,7 +401,9 @@ fn queue_wait_spans_permit_release_to_engine_call() {
         .expect("the test runtime builds");
     let capture = LineCapture::default();
     // The subscriber is the thread-local default for the test thread (which
-    // block_on runs on) and is inherited by every task the test spawns.
+    // block_on runs on); a spawned task does not inherit it, so the task
+    // installs the subscriber itself and the captured line is read back
+    // from this capture.
     let _log = tracing::subscriber::set_default(capture.subscriber());
     runtime.block_on(queue_wait_spans_permit_release_to_engine_call_inner(
         capture,
