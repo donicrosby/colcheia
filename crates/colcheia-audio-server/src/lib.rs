@@ -63,7 +63,6 @@ pub trait Transcriber: Send + Sync + 'static {
 }
 
 #[derive(Clone)]
-
 pub(crate) struct AppState {
     engine: Arc<dyn Transcriber>,
     admission: IntakeAdmission,
