@@ -32,8 +32,8 @@ copies as independent oracles of the emitted documents.
 
 - The two binaries (`conform`, `rtf`) and the name library.
 - `golden/`: the committed reference tree and its provenance record.
-- `scripts/`: the reference regeneration and the interleaved measurement
-  runner.
+- `scripts/`: the reference regeneration (`make_golden.py`) and the
+  voice-fixture tooling.
 
 Belongs elsewhere: the code being measured lives in the model and shared
 crates; this crate measures, it never fixes. A measurement script that
