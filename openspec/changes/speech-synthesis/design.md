@@ -235,8 +235,8 @@ timing measured against a same-session reference baseline; backend-agnostic
 throughout.
 
 Non-goals: the proposal's Non-goals section carries them (25 Hz family,
-compressed formats, phonemizer front end, numeric speed beyond the
-documented mapping, training).
+compressed formats beyond MP3, phonemizer front end, numeric speed beyond
+the documented mapping, training).
 
 ## Decisions
 
@@ -295,7 +295,7 @@ documented mapping, training).
   storage surface.
 - D6 — Endpoint contract for `POST /v1/audio/speech` (JSON in, audio out):
   `model` (a served synthesis id), `input` (the text), `voice`, `instructions`,
-  `response_format` (`wav` | `pcm`, default `mp3` refused with 400 — see D17),
+  `response_format` (`wav` | `pcm` | `mp3`, default `wav`),
   `speed` (a number default 1.0, recorded range [0.5, 2.0]; mapped to a
   rate instruction in documented steps per family and size; out of range
   refused 400 naming `speed`; where the served model takes no rate
@@ -427,14 +427,40 @@ documented mapping, training).
   crate's tokenizer is not reused: it reads a `tokenizer.json` the Qwen
   checkpoints do not ship (F15). Reason: different artifact formats; keeping
   each model's tokenizer in its own crate.
-- D16 — Output encoding: pcm s16le 24 kHz mono, and wav as its container for
-  non-streaming responses; the serving crate's encode module grows the
-  synthesis writer beside the transcription writers. No compressed format: no
-  codec dependency is justified by this change (proposal Non-goals).
-- D17 — `response_format` default: the OpenAI default (`mp3`) is refused with
-  a 400 that names the supported formats, rather than silently substituted.
-  Reason: a client asking for mp3 and receiving raw pcm has been misled; the
-  departure is explicit.
+- D16 — Output encoding: pcm s16le 24 kHz mono, wav as its container for
+  non-streaming responses, and mp3 (MPEG-2 layer III, 24 kHz mono, 64 kbps
+  CBR, content type `audio/mpeg`) behind the server's `mp3` Cargo feature
+  (off by default, on in the serving image). The serving crate's encode
+  module grows the synthesis writer beside the transcription writers. The
+  encode runs on the CPU after synthesis, per finalized audio (the
+  streaming writer encodes each packet boundary; the non-streaming writer
+  encodes at close), within the timing stage's write deadline. The timing
+  record carries the encode cost. Other compressed formats (ogg, opus) are
+  listed as optional and only with permissively licensed encoders at tags.
+- D17 — `response_format` default: `wav`, not the OpenAI default (`mp3`),
+  because wav is the format a parity test consumes and the format always
+  available regardless of the mp3 feature gate. The three supported formats
+  are listed in the 400 response when an unknown one is requested.
+- DM — MP3 encoder license decision. At tags read on 2026-12-26:
+  `mp3lame-encoder` 0.3.0 (crates.io, LGPL-3.0) vendors LAME inside
+  `mp3lame-sys` under `lame/` and compiles it statically via `cc` — no
+  system-link feature. `shine-rs` 0.1.6 (crates.io, LGPL-2.0) is a
+  pure-Rust port, statically linked. Neither is maintainably permissive;
+  both carry an LGPL license that forbids static linking into a binary
+  the posture requires to be free of copyleft code (the espeak-ng
+  precedent). The reached decision: LAME (libmp3lame 3.100, LGPL v2 per
+  its COPYING, the license text ("Link to LAME as separate library …
+  dynamically linked") explicitly blesses dynamic linking) through a
+  `libmp3lame-sys`-style crate linking the system library dynamically,
+  behind the server's `mp3` feature (off by default). The serving image
+  installs the `libmp3lame0` Debian package. Other compressed formats
+  (ogg, opus) are listed as optional and only with permissively licensed
+  encoders at tags (e.g. audiopus 0.3.0-rc.0 ISC, libopus BSD).
+
+  Bitrate: 64 kbps CBR, MPEG-2 layer III at 24 kHz mono (the model's
+  native sample rate, verified at the tokenizer tag — no resampling).
+  64 kbps is above the speech-bandwidth transparency knee at 24 kHz and
+  keeps voice-bridge payloads small.
 - D18 — Streaming packet decode: the vocoder runs incrementally at packet
   granularity with its own left-context state (its transformer window is 72
   frames and it is pure left-context, F5, F18), rather than the reference's

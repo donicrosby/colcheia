@@ -102,7 +102,7 @@
       voice-selection rules per family, per-family speed handling (mapped to
       a rate instruction on CustomVoice 1.7B, refused 400 on other
       families/sizes),
-      `wav`/`pcm` encoding and the 400 on the mp3 default — over a stub
+      `wav`/`pcm`/`mp3` encoding and the 400 on unsupported formats — over a stub
       synthesizer. Gate: `cargo test -p colcheia-audio-server synthesis`
       green, including the cross-modality allowlist refusals.
 - [ ] 5.2 Add streaming: chunked raw-pcm packets at the engine's four-frame
@@ -118,7 +118,14 @@
       dependency at an exact pin and record it in the serving crate's README.
       Gate: `cargo test -p colcheia-audio-server` green, including batching,
       clone-lifecycle and auth-reuse tests.
-- [ ] 5.4 Wire the engine synthesizer into the server under the `engine`
+- [ ] 5.4 Implement MP3 output behind the server's `mp3` feature: LAME
+      (libmp3lame, LGPL v2) linked dynamically — never vendored or statically
+      linked — through a system-library binding crate; 24 kHz mono, 64 kbps
+      CBR, MPEG-2 layer III. The encode runs on the CPU after synthesis.
+      Gate: `cargo test -p colcheia-audio-server mp3` green, response body
+      starts with the MPEG sync word `0xFF 0xE`, and a round-trip decode
+      recovers the PCM waveform.
+- [ ] 5.5 Wire the engine synthesizer into the server under the `engine`
       feature, as the transcriber is; the stub remains the host-test seam.
       Extend startup so the served synthesis models resolve and warm
       through the executor registry. Gate:

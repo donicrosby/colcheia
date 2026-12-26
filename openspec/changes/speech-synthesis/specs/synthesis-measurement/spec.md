@@ -67,6 +67,22 @@ reference encode time) named beside the figures.
   and their difference — proved by the measurement record under the
   crate's results directory
 
+### Requirement: MP3 encode cost
+
+When the `mp3` feature is enabled, the elapsed time to encode the
+synthesized audio SHALL be measured per response under the same protocol:
+five repetitions after one warm-up, min and median recorded. The encode
+time SHALL be carried in the timing record beside the first-packet
+latency and RTF figures, and SHALL be shown to complete within the write
+deadline.
+
+#### Scenario: Encode time is recorded
+
+- **WHEN** the MP3 timing runs complete
+- **THEN** the timing record carries the median encode time per-second
+  and total — proved by the measurement record under the crate's results
+  directory
+
 ### Requirement: Measurement conditions and evidence
 
 Every synthesis timing figure SHALL name what produced it — the family and

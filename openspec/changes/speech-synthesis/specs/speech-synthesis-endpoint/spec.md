@@ -140,10 +140,12 @@ than carried into composition.
 
 ### Requirement: Synthesis response formats
 
-`response_format` SHALL accept `wav` for a non-streaming response — a 24 kHz
-mono 16-bit container — and `pcm` for raw s16le bytes; the OpenAI default
-`mp3` and every other format SHALL be refused 400 naming the supported set,
-never silently substituted.
+`response_format` SHALL accept `wav` (24 kHz mono 16-bit, default),
+`pcm` (raw s16le), and `mp3` (MPEG-2 layer III, 24 kHz mono, 64 kbps
+CBR) — the last behind the server's `mp3` feature. An unknown format
+SHALL be refused 400 naming the supported set, never silently
+substituted. Other compressed formats (`ogg`, `opus`) SHALL be optional
+with permissively licensed encoders only.
 
 #### Scenario: A wav response parses
 
@@ -151,11 +153,21 @@ never silently substituted.
 - **THEN** the body parses as a 24 kHz mono s16 wav of the generated length —
   proved by the serving crate's host encode test
 
-#### Scenario: An unsupported format is refused
+#### Scenario: An unknown format is refused
 
-- **WHEN** `response_format` is `mp3` or absent
-- **THEN** the response is 400 naming `wav` and `pcm` — proved by the serving
-  crate's host route test
+- **WHEN** `response_format` names a format the server does not support
+  (e.g. `opus` without the optional feature)
+- **THEN** the response is 400 naming the supported formats — proved by the
+  serving crate's host route test
+
+#### Scenario: An MP3 body carries a valid frame header
+
+- **WHEN** synthesis completes with `response_format: mp3` and
+  `content-type: audio/mpeg`
+- **THEN** the first two bytes of the body are `0xFF 0xE` (MPEG audio
+  frame sync word) and the response decodes through a standard MP3
+  decoder to a waveform matching the one WAV encodes — proved by the
+  serving crate's host format test driven by `response_format=mp3`
 
 ### Requirement: Streaming synthesis packets
 

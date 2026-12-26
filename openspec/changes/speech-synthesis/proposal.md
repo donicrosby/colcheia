@@ -59,7 +59,7 @@ recorded in the parity evidence before any fallback work starts.
   the Base models take. For design: the description prompt path. Registered as
   an executor architecture, resolved from the shared model home.
 - The serving crate gains `POST /v1/audio/speech`, OpenAI-compatible where it
-  can be, with every departure stated: non-streaming wav and pcm responses and
+  can be, with every departure stated:  non-streaming wav, pcm and mp3 responses and
   streaming raw audio at the model's own packet framing (one packet per four
   frames, about 320 ms), voice selection across preset, clone and description,
   instruction control where the served model honors it, the existing
@@ -93,7 +93,7 @@ recorded in the parity evidence before any fallback work starts.
   backend-agnostic operation.
 - `speech-synthesis-endpoint`: the `/v1/audio/speech` serving surface —
   request and response contract, voice selection and validation, instruction
-  and speed handling, response formats, streaming packets, synthesis admission
+  and speed handling, response formats (wav, pcm and mp3), streaming packets, synthesis admission
   and deadlines, clone intake under the request caps, client disconnect, and
   the served-model modality split.
 - `synthesis-parity`: the parity oracle — teacher-forced logit agreement per
@@ -119,8 +119,8 @@ requirement's text.
 - Per-user voice stores: the voice store is server-wide and
   operator-managed. Cloned-voice intake and stored-voice retrieval are
   what this change measures.
-- Compressed response formats (mp3, opus, aac, flac): no codec dependency is
-  justified by this change.
+- Additional compressed formats beyond MP3 (ogg, opus): optional and only
+  with permissively licensed encoders at tags.
 - Any phonemizer or text-normalization front end.
 - Numeric speed beyond the documented mapping: the model takes no numeric rate
 parameter; `speed` is mapped to a rate instruction in documented steps
