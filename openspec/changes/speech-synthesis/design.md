@@ -235,8 +235,8 @@ timing measured against a same-session reference baseline; backend-agnostic
 throughout.
 
 Non-goals: the proposal's Non-goals section carries them (25 Hz family,
-persistent clone storage, compressed formats, phonemizer front end, numeric
-speed, training).
+compressed formats, phonemizer front end, numeric speed beyond the
+documented mapping, training).
 
 ## Decisions
 
@@ -260,14 +260,39 @@ speed, training).
   (F9, F13): the endpoint's voice allowlist derives from the loaded record,
   never from a list written into the code. Reason: one source of truth; a
   checkpoint update changes the allowlist without an engine edit.
-- D5 — Clones are request-scoped. The server computes the conditioning from
-  the request's reference audio on first use and drops it when the request
-  ends; both reference paths are supported (x-vector alone, and in-context
-  reference frames with their transcript). No persistent clone store: a stored
-  voice is biometric data, and storage would add lifetime, cap and deletion
-  surfaces with no current product need. Reason: privacy by construction; the
-  reference's own reusable-prompt pattern stays a client-side option (a client
-  may resend the same reference).
+- **D5 — Stored voices behind a feature (served clones without re-encoding
+  the reference on every request).** The server stores the reference's
+  voice-clone prompt — `ref_code`, `ref_spk_embedding`,
+  `x_vector_only_mode`, `icl_mode`, `ref_text` (`VoiceClonePromptItem`
+  at qwen-tts 0.1.1) — under a voices directory (`COLCHEIA_VOICE_DIR`,
+  default `./voices/` beside the runtime database, created on first use)
+  in a file versioned by model id and tokenizer variant, so a model
+  change refuses a stored voice made for another. A request whose
+  `voice` names a stored voice skips the reference encode entirely; the
+  timing record measures what the skip saves.
+
+  The capability is the Cargo feature `stored-voices` of the server, off
+  by default and on in the serving image's build (the release change's
+  image carries it; this change records that requirement). The endpoint
+  gains `POST /v1/voices` (reference audio and text, an optional name;
+  `201` with the stored name), `GET /v1/voices` (names only), and
+  `DELETE /v1/voices/{name}` (`204`). A name is validated at the
+  boundary: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` — no path separators,
+  no leading dot, no `..`; a name failing the test is a 400. Caps are
+  configuration with typed refusals: `COLCHEIA_VOICES_MAX` (count) and
+  `COLCHEIA_VOICES_MAX_BYTES` (total store bytes), exceeded → 507 naming
+  the variable. A build without `stored-voices` answers 404 on the three
+  routes.
+
+  Stored voices are biometric data. The obligations are requirements:
+  deletion works and is proven (DELETE returns 204, the file is gone, a
+  subsequent GET or POST-by-name returns 404); nothing of a voice's
+  content reaches the request log; the directory is the operator's to
+  protect and back up. Reason: the owner requires that a clone be served
+  without re-encoding its reference on every request; the storage format
+  is the reference's own prompt representation, so version-skew is caught
+  at the model id; the feature-gate keeps the default binary free of the
+  storage surface.
 - D6 — Endpoint contract for `POST /v1/audio/speech` (JSON in, audio out):
   `model` (a served synthesis id), `input` (the text), `voice`, `instructions`,
   `response_format` (`wav` | `pcm`, default `mp3` refused with 400 — see D17),
@@ -471,9 +496,10 @@ load time, not transcribed here: the record is the source of truth.
 - A phonemizer or text-normalization front end: the model consumes its own
   text tokens end to end (F11, F15); a front end would add a dependency and a
   second alignment path the model was not trained with.
-- Persistent named clone storage: biometric-data surface (lifetime, caps,
-  deletion, breach consequences) with no current need; request scope (D5) is
-  the smaller risk. Revisit as its own change if a product need appears.
+- Per-user voice stores: a multi-user store with per-tenant isolation adds a
+  tenancy layer and authentication complexity the server does not carry
+  today; the shared store behind the `stored-voices` feature (D5) is the
+  reached decision.
 - Sentence-level chunking for long form: the model handles long context
   natively (F16); chunking adds boundary artifacts and a second code path.
 - A second worker or thread for synthesis: breaks the single-inference

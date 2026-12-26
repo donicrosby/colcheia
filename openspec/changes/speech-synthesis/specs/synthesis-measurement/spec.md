@@ -52,6 +52,21 @@ figures; a concurrency not measured is recorded as not measured.
   measured concurrency with the batch cap and composition behaviour named —
   proved by the measurement record
 
+### Requirement: Reference-encode skip saving
+
+When the `stored-voices` feature is enabled, time to first packet SHALL
+be measured for the same reference served once inline and once through a
+stored voice, under the same protocol: five repetitions after one
+warm-up, min and median of each path recorded, and the saving (the
+reference encode time) named beside the figures.
+
+#### Scenario: The record names the saving
+
+- **WHEN** the stored-voice timing runs complete
+- **THEN** the figures show the inline and stored first-packet latencies
+  and their difference — proved by the measurement record under the
+  crate's results directory
+
 ### Requirement: Measurement conditions and evidence
 
 Every synthesis timing figure SHALL name what produced it — the family and

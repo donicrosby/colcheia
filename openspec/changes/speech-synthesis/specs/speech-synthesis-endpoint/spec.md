@@ -56,12 +56,11 @@ report both. Synthesis ids SHALL read as family and size
 
 ### Requirement: Voice selection per served model
 
-`voice` SHALL be validated against the served model: a CustomVoice request
-requires a preset name the loaded configuration record lists and refuses
-anything else; a VoiceDesign request requires the description in `voice`; a
-Base request omits `voice` and requires `reference_audio`, with
-`reference_text` required unless `reference_mode` is `x_vector_only`. A
-mismatch SHALL be refused 400 naming what the served model accepts.
+`voice` SHALL be validated per family: CustomVoice requires a listed
+preset; VoiceDesign takes a description; Base requires `reference_audio`
+and `reference_text` — or, with `stored-voices` on and a stored voice
+named, the reference pair may be omitted. Any mismatch SHALL be refused
+400 naming what the served model accepts.
 
 #### Scenario: An unknown preset is refused
 
@@ -218,12 +217,12 @@ beyond the cap SHALL wait in the existing bounded queue.
 
 ### Requirement: Clone intake is request-scoped
 
-Inline reference audio SHALL arrive base64-encoded in the JSON body under
-the existing body-byte cap and intake deadline, decoded and resampled to
-24 kHz by the existing intake path; the computed conditioning SHALL be
-dropped when the request ends, and the server SHALL NOT persist any clone,
-reference audio or derived embedding — a stored voice would be biometric
-data, and persistent storage is outside this change.
+Reference audio SHALL arrive base64-encoded under the body-byte cap and
+intake deadline, decoded and resampled to 24 kHz; the conditioning is
+dropped when the request ends. With `stored-voices` off, the server SHALL
+NOT persist any clone, reference audio or embedding. With it on, clones
+condition inline as before and the prompt may also be stored through the
+voice routes.
 
 #### Scenario: An oversized reference is refused
 
@@ -234,8 +233,84 @@ data, and persistent storage is outside this change.
 #### Scenario: Nothing persists after the response
 
 - **WHEN** a clone request completes
-- **THEN** no clone state remains in the process and no file was written —
-  proved by the serving crate's host clone-lifecycle test
+- **THEN** no clone state remains in the process and no file was written
+  outside the configured voices directory (when `stored-voices` is on,
+  a voice stored through the management route remains) — proved by the
+  serving crate's host clone-lifecycle test
+
+### Requirement: Stored voice storage
+
+The server MAY be built with `stored-voices` (off by default). Stored
+voices SHALL serialize the reference's voice-clone prompt — `ref_code`,
+`ref_spk_embedding`, `x_vector_only_mode`, `icl_mode`, `ref_text` —
+versioned by model id and tokenizer variant. A stored voice for one model
+SHALL be refused with a typed error when another model is served.
+
+#### Scenario: A voice stored for one model is refused by another
+
+- **WHEN** a stored voice created for CustomVoice 0.6B is presented to a
+  server serving CustomVoice 1.7B
+- **THEN** the request is refused with a typed error — proved by the
+  serving crate's host voice-lifecycle test
+
+### Requirement: Stored voice retrieval
+
+With `stored-voices` enabled, a Base-family request whose `voice` names a
+stored voice SHALL skip the reference encode and use the pre-stored
+voice-clone prompt. The timing record SHALL measure the saving against
+the same reference served inline.
+
+#### Scenario: A stored voice skips the reference encode
+
+- **WHEN** a Base request names a stored voice via `voice` without
+  `reference_audio`
+- **THEN** synthesis completes and the timing record shows the
+  reference-encode time saved — proved by a serving-crate test that
+  compares first-audio latencies (stored vs inline, same reference)
+
+### Requirement: Voice management routes
+
+With `stored-voices` enabled, the endpoint SHALL serve `POST /v1/voices`
+(reference audio and text, optional `name`; 201), `GET /v1/voices`
+(names), and `DELETE /v1/voices/{name}` (204). When the feature is off,
+all three routes SHALL answer 404.
+
+#### Scenario: A stored name persists across restarts
+
+- **WHEN** a voice is stored, the server restarts, and `GET /v1/voices`
+  runs
+- **THEN** the stored name appears — proved by a serving-crate test that
+  writes, restarts and reads
+
+### Requirement: Voice name and cap validation
+
+A name SHALL match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; a name that
+fails the pattern, is empty, or contains a path separator SHALL be
+refused 400. Caps (`COLCHEIA_VOICES_MAX` and `COLCHEIA_VOICES_MAX_BYTES`)
+SHALL be checked before storage; exceeding a cap SHALL return 507 naming
+the variable.
+
+#### Scenario: A malformed name is refused
+
+- **WHEN** `POST /v1/voices` carries a name with `..` or a leading dot
+- **THEN** the response is 400 — proved by the serving crate's host route
+  test
+
+### Requirement: Stored voice data obligations
+
+A stored voice is biometric data. The server SHALL NOT write any stored
+voice content (reference audio bytes, embedding bytes, codec tokens) to
+the request log. Deletion through `DELETE /v1/voices/{name}` SHALL remove
+the stored file; a subsequent `GET /v1/voices` SHALL NOT list the name.
+The voices directory SHALL be documented as the operator's responsibility
+to protect and back up.
+
+#### Scenario: Deletion removes the stored voice
+
+- **WHEN** a stored voice is deleted through `DELETE /v1/voices/{name}`
+- **THEN** the file is absent from the voices directory and the name is
+  absent from the `GET` listing — proved by the serving crate's host
+  voice-lifecycle test
 
 ### Requirement: Synthesis disconnect handling
 

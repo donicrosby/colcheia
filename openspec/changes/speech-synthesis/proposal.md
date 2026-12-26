@@ -66,9 +66,13 @@ recorded in the parity evidence before any fallback work starts.
   authentication, request logging and single-inference admission, and a
   synthesis-specific inference deadline. The served-model table gains a
   modality so each route validates its own subset.
-- Clone references are request-scoped: computed on first use, never stored.
-  Persistent clone storage is refused by design — a stored voice is biometric
-  data — and named as a non-goal.
+- Clone references are request-scoped on first use and may be stored under a
+  name through the voice management routes behind the `stored-voices` feature
+  (off by default, on in the serving image). A request naming a stored voice
+  skips the reference encode, using the prebuilt voice-clone prompt from the
+  reference's own storage format. The biometric-data obligations are stated as
+  requirements: deletion works and is proven; no voice content reaches the
+  request log; the directory is the operator's to protect and back up.
 - Parity and measurement harnesses: teacher-forced logit agreement against the
   pinned reference with the threshold set from a first measurement, round-trip
   WER through the engine's own Whisper, speaker similarity for clones and
@@ -112,8 +116,9 @@ requirement's text.
 
 - The 25 Hz tokenizer family and its chunk-wise diffusion decoder, including
   the VoiceEditing model that only exists at 25 Hz.
-- Persistent storage of cloned voices under a name; clones live for one
-  request.
+- Per-user voice stores: the voice store is server-wide and
+  operator-managed. Cloned-voice intake and stored-voice retrieval are
+  what this change measures.
 - Compressed response formats (mp3, opus, aac, flac): no codec dependency is
   justified by this change.
 - Any phonemizer or text-normalization front end.

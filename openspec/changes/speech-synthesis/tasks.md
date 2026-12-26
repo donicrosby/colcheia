@@ -157,6 +157,23 @@ engine task depends on a serving artifact.
       cosine) for both modes. Gate: the parity record's Base sections are
       complete with their verdicts.
 
+- [ ] 7.4 Implement the stored-voices feature in the server: the voice store
+      (serialized `VoiceClonePromptItem` versioned by model id and tokenizer
+      variant), the three voice routes (`POST /v1/voices`, `GET /v1/voices`,
+      `DELETE /v1/voices/{name}`) with name validation and cap refusals,
+      `404` on every route when the Cargo feature `stored-voices` is off,
+      reference-encode skip for a request naming a stored voice, the inline
+      reference taking precedence when both are present, and the data
+      obligations (no voice content in request logs; deletion is file removal;
+      the operator's directory). Gate: `cargo test -p colcheia-audio-server
+      voices` green — store, retrieve, reuse, delete, restart recover, cap
+      507, feature-off 404, no-leak assertions.
+- [ ] 7.5 Device-host task: measure time-to-first-packet for a stored voice
+      versus the same reference served inline, and record the saving (the
+      reference encode time) in the timing record. Gate: the measurement
+      record's stored-voice section names the inline and stored first-packet
+      latencies and their difference.
+
 ## 8. Voice design
 
 - [ ] 8.1 Implement the VoiceDesign description path: the description as

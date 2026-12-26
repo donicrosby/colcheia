@@ -133,13 +133,11 @@ within tolerance.
 
 ### Requirement: Voice conditioning
 
-The prompt SHALL compose per family from the record: CustomVoice embeds the
-preset speaker id the record names and takes instruction text only where the
-record grants instruction control; Base conditions on the reference audio
-through the speaker encoder's x-vector, the in-context reference frames with
-their transcript, or both as the request's mode selects; VoiceDesign takes
-the description as instruction text. Unsupported combinations SHALL fail
-with a typed error.
+The prompt SHALL compose per family: CustomVoice embeds the preset speaker
+id; Base conditions on reference audio (x-vector, in-context frames and
+transcript, or a pre-stored voice-clone prompt when `stored-voices` is
+enabled); VoiceDesign takes a description. Unsupported combinations SHALL
+fail with a typed error.
 
 #### Scenario: The preset prompt carries the recorded speaker id
 
