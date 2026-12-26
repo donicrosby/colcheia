@@ -246,7 +246,7 @@ measurement item.
 
 ## 10. Admission: the queue, the deadlines, the fault latch — host
 
-- [ ] Add `crates/colcheia-audio-server/src/admit.rs`: the single inference
+- [x] Add `crates/colcheia-audio-server/src/admit.rs`: the single inference
   worker, the bounded queue of 8, the 30 s queue-wait deadline (429 with
   `Retry-After`), the immediate 429 on a full queue, the 60 s upload deadline,
   the 600 s inference deadline (503 with `Retry-After`, the in-flight
