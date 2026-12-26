@@ -280,8 +280,11 @@ speed, training).
   the record (required); Base — omitted (the reference fields carry the
   voice); VoiceDesign — the natural-language description of the voice
   (required). `instructions` is honored on the models that take instruction
-  control (F14) and refused with 400 on those that do not. Every departure
-  from the OpenAI contract is stated in the endpoint capability. Reason:
+  control (F14) and refused with 400 on those that do not. An empty or
+  whitespace-only `input` and a `language` the served model's record does
+  not list are client faults refused at the boundary with 400 naming the
+  field. Every departure from the OpenAI contract is stated in the endpoint
+  capability. Reason:
   compatible where the model honors it, explicit elsewhere; a refused field
   beats a silently ignored one.
 - D7 — Served synthesis ids: `qwen3-tts-customvoice-0.6`,

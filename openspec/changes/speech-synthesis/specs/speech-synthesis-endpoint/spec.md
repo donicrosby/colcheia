@@ -111,6 +111,19 @@ engine-side failure for the id would surface only after the boundary.
   before any composition is scheduled — proved by the serving crate's host
   route test
 
+### Requirement: An empty input is refused at the boundary
+
+An `input` that is empty or whitespace-only SHALL be refused at the
+boundary with 400 naming the field — the same class of client fault as an
+unsupported language id, refused where the contract says it lives rather
+than carried into composition.
+
+#### Scenario: An empty or whitespace-only input is refused at the boundary
+
+- **WHEN** a request posts an empty `input` and a whitespace-only `input`
+- **THEN** both are refused with 400 naming the field, before any
+  composition is scheduled — proved by the serving crate's host route test
+
 ### Requirement: Synthesis response formats
 
 `response_format` SHALL accept `wav` for a non-streaming response — a 24 kHz
