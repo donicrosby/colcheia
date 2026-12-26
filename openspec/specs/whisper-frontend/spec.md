@@ -51,7 +51,7 @@ and hop 160, a 480 000-sample input produces 3001 frames before the drop and
 - Proved by: the `(1, 128, 3000)` shape check in `whisper-conform frontend`
   (`crates/colcheia-whisper-harness/src/bin/conform.rs`); the frame arithmetic is the
   `frames = spectrum.dims()[1] - 1` line in `log_mel_f32`
-  (`crates/colcheia-audio-frontend/src/features.rs`)
+  (`crates/colcheia-whisper/src/frontend.rs`)
 
 ### Requirement: Log-mel floor, dynamic range and normalization follow the reference
 
@@ -82,7 +82,7 @@ window's length against the committed `n_fft` (400) at construction.
 - **WHEN** the frontend is constructed on any device
 - **THEN** the window is `[400]` and the filterbank `[128, 201]`, both little-endian f32 in C order
 - Proved by: `committed_constants_have_the_specified_shapes`
-  (`crates/colcheia-audio-frontend/src/features.rs`) and the shape assertion in `WhisperFrontend::new`
+  (`crates/colcheia-whisper/src/frontend.rs`) and the shape assertion in `WhisperFrontend::new`
 
 #### Scenario: A config with num_mel_bins other than 128 is refused
 - **WHEN** the config carries `num_mel_bins: 80`
@@ -111,12 +111,12 @@ tracks the content maximum.
 - **WHEN** the committed 480 000-sample waveform runs through the padded frontend
 - **THEN** the output is byte-identical to the unpadded pipeline's output on the same input
 - Proved by: the host test `the_thirty_second_path_is_byte_identical_to_the_unpadded_pipeline`
-  in `crates/colcheia-audio-frontend/src/features.rs`, pinning both output digests
+  in `crates/colcheia-whisper/src/frontend.rs`, pinning both output digests
   measured at the base commit in two runs of the pinned image.
 
 #### Scenario: Audio longer than the sample window is refused
 - **WHEN** a waveform longer than the preprocessor record's n_samples is fed to the frontend
 - **THEN** an error naming the bound is returned before any STFT runs
 - Proved by: the host test `audio_longer_than_the_sample_window_is_refused` in
-  `crates/colcheia-audio-frontend/src/features.rs`, on an over-long constructed
+  `crates/colcheia-whisper/src/frontend.rs`, on an over-long constructed
   waveform.

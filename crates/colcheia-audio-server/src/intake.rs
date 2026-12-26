@@ -1,5 +1,5 @@
 //! The transcription request's audio upload: read under caps that bound what
-//! one request can hold, then decoded and resampled by the audio frontend
+//! one request can hold, then decoded and resampled by the audio decode
 //! crate.
 //!
 //! A request carries exactly one `file` part and a bounded set of small
@@ -12,7 +12,7 @@
 //! [`IntakeLimits::DEFAULT_MAX_DURATION_SECONDS`] is refused as soon as the
 //! running total crosses the cap, before the rest is decoded.
 //!
-//! Decode and resample live in `colcheia_audio_frontend`; this module calls
+//! Decode and resample live in `colcheia_audio_decode`; this module calls
 //! them under its own limits and maps [`DecodeError`] onto [`IntakeError`],
 //! which owns the wire envelope.
 //!
@@ -25,13 +25,13 @@
 
 use axum::extract::multipart::{Multipart, MultipartError};
 
-use colcheia_audio_frontend::DecodeError;
+use colcheia_audio_decode::DecodeError;
 
 use axum::http::header::RETRY_AFTER;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-pub use colcheia_audio_frontend::{DecodeOutcome, DecodedAudio};
+pub use colcheia_audio_decode::{DecodeOutcome, DecodedAudio};
 use serde::Serialize;
 use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -413,7 +413,7 @@ struct ErrorBody {
 /// for callers that already hold the audio; the request path uses
 /// [`decode_and_resample`], which never does.
 pub fn decode(bytes: Vec<u8>, limits: &IntakeLimits) -> Result<DecodeOutcome, IntakeError> {
-    colcheia_audio_frontend::decode(bytes, limits.max_duration_seconds).map_err(IntakeError::from)
+    colcheia_audio_decode::decode(bytes, limits.max_duration_seconds).map_err(IntakeError::from)
 }
 
 /// Decode and resample an upload to the engine rate, under this module's
@@ -422,14 +422,14 @@ pub fn decode_and_resample(
     bytes: Vec<u8>,
     limits: &IntakeLimits,
 ) -> Result<DecodeOutcome, IntakeError> {
-    colcheia_audio_frontend::decode_and_resample(bytes, limits.max_duration_seconds)
+    colcheia_audio_decode::decode_and_resample(bytes, limits.max_duration_seconds)
         .map_err(IntakeError::from)
 }
 
 /// Resample a clip already in memory to the engine rate, under this module's
 /// error boundary.
 pub fn resample(audio: DecodedAudio) -> Result<DecodedAudio, IntakeError> {
-    colcheia_audio_frontend::resample(audio).map_err(IntakeError::from)
+    colcheia_audio_decode::resample(audio).map_err(IntakeError::from)
 }
 
 impl From<DecodeError> for IntakeError {

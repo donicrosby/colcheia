@@ -1,4 +1,4 @@
-# colcheia-audio-frontend
+# colcheia-audio-decode
 
 Container decode and resampling to the engine rate.
 
