@@ -197,12 +197,12 @@ bound upload, inference and response write with the design's deadlines.
 #### Scenario: A full queue or an over-wait is a status, not a hold
 - **WHEN** a request arrives with 8 requests already queued, or waits more than 30 s for the worker
 - **THEN** it is answered 429 `rate_limit_error` with `Retry-After`, immediately in the first case and at the deadline in the second
-- Proved by: host tests `queue_overflow_is_429` and `queue_wait_timeout_is_429` in `crates/colcheia-audio-server/tests/admit.rs` (planned; not built)
+- Proved by: host tests `queue_overflow_is_429` and `queue_wait_timeout_is_429` in `crates/colcheia-audio-server/tests/admit.rs`
 
 #### Scenario: Every phase has a deadline
 - **WHEN** the upload exceeds 60 s, the inference exceeds 600 s, or any single response write stalls 30 s
 - **THEN** the request is answered with the design's status (503 with `Retry-After` for the inference deadline) and no request is held past its deadline; an inference deadline leaves the in-flight composition running to completion, with the next request queued behind it; the 30 s write deadline applies per write, never to the stream's total life — a healthy stream writing deltas over minutes is not abandoned by it, the stream's total life is bounded by the inference deadline, and a write deadline hit mid-stream ends the stream (the status is already sent)
-- Proved by: host tests `inference_deadline_is_503`, `write_deadline_is_per_write` and the upload/write deadline cases in `crates/colcheia-audio-server/tests/admit.rs` (planned; not built)
+- Proved by: host tests `inference_deadline_is_503` and `write_deadline_is_per_write` in `crates/colcheia-audio-server/tests/admit.rs` and `slow_intake_is_408` in `crates/colcheia-audio-server/tests/intake.rs`
 
 ### Requirement: Logs carry request metadata, never content
 
@@ -229,7 +229,7 @@ restart nothing.
 #### Scenario: A fault latches; validation errors do not
 - **WHEN** the engine call returns an error, or a request fails validation or decode before inference
 - **THEN** the engine error answers that request 500 and latches the server so every later request answers 503 with `Retry-After` and a log line, while the pre-inference failures answer their 4xx without latching; no recovery is attempted and nothing is restarted
-- Proved by: host test `fault_latches_503` in `crates/colcheia-audio-server/tests/admit.rs` (planned; not built)
+- Proved by: host test `fault_latches_503` in `crates/colcheia-audio-server/tests/admit.rs`
 
 ### Requirement: Endpoint overhead is measured under the measurement protocol
 

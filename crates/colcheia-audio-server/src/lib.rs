@@ -6,6 +6,7 @@
 //! deployment is measured with the ROCm runtime only; CUDA and CPU are not
 //! measured for serving.
 
+pub mod admit;
 pub mod auth;
 pub mod config;
 pub mod device;
@@ -66,6 +67,7 @@ pub(crate) struct AppState {
     engine: Arc<dyn Transcriber>,
     admission: IntakeAdmission,
     limits: IntakeLimits,
+    inference_admission: admit::Admission,
     logger: RequestLogger,
     auth: auth::Auth,
 }
@@ -91,10 +93,23 @@ pub fn router_with_auth(
     logger: RequestLogger,
     auth: auth::Auth,
 ) -> Router {
+    router_with_admission(engine, logger, auth, admit::Admission::default())
+}
+
+/// Build a router with an explicit inference admission over a request logger
+/// and bearer-token authentication: host tests shorten the deadlines through
+/// the admission; production takes [`admit::AdmissionLimits::default`].
+pub fn router_with_admission(
+    engine: Arc<dyn Transcriber>,
+    logger: RequestLogger,
+    auth: auth::Auth,
+    inference_admission: admit::Admission,
+) -> Router {
     let state = AppState {
         engine,
         admission: IntakeAdmission::default(),
         limits: IntakeLimits::default(),
+        inference_admission,
         logger,
         auth,
     };
@@ -162,24 +177,24 @@ async fn serve(
     );
     let options = validate::validate_request(&fields)?;
     line.record_options(&options.model, options.response_format, options.stream);
+    let response_format = options.response_format;
     if options.stream {
-        // The engine runs on the blocking pool and its events stream to the
-        // client as each window completes; the response is composed now.
-        let response = stream::serve_streaming(Arc::clone(&state.engine), audio, options);
+        // The composition waits in the admission queue and its events stream
+        // to the client as each window completes; the response is composed
+        // once the worker picks the request up.
+        let (response, picked_up) = state
+            .inference_admission
+            .begin_stream(Arc::clone(&state.engine), audio, options)
+            .await?;
+        line.record_queue_wait(picked_up.duration_since(wait_started));
         return Ok((response, Instant::now()));
     }
-    let engine = Arc::clone(&state.engine);
-    let engine_options = options.clone();
-    let (engine_started, segments) = tokio::task::spawn_blocking(move || {
-        let started = Instant::now();
-        let segments = engine.transcribe(&audio, &engine_options);
-        (started, segments)
-    })
-    .await
-    .map_err(|_| ApiError::internal())?;
-    let segments = segments?;
-    line.record_queue_wait(engine_started.duration_since(wait_started));
-    let (content_type, body) = encode_response(options.response_format, &segments)?;
+    let (segments, picked_up) = state
+        .inference_admission
+        .compose(Arc::clone(&state.engine), audio, options)
+        .await?;
+    line.record_queue_wait(picked_up.duration_since(wait_started));
+    let (content_type, body) = encode_response(response_format, &segments)?;
     let compose_done = Instant::now();
     let mut response = (StatusCode::OK, body).into_response();
     response
