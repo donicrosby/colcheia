@@ -7,7 +7,8 @@
 //! transcript text, prompt text or the token. The measurement client pairs
 //! its timings with the composition wall by request order.
 //!
-//! The line is one `tracing` event on this module's target, encoded by
+//! The line is one `tracing` event on this module's target, written to the
+//! installed subscriber's default stream, stdout, and encoded by
 //! `tracing-subscriber`'s standard format: a text line carrying the
 //! timestamp, the level, the target and the event's fields as `key=value`
 //! pairs.

@@ -238,9 +238,9 @@ Every error body is the reference's envelope:
 - Log discipline: one structured line per request, metadata only — the
   request counter, status, duration, queue wait, uploaded bytes, decoded
   seconds, model id, response format, stream flag, composition wall and on
-  failure the error class — encoded in the logging subscriber's standard
-  format: the timestamp, the level, the target and the fields as
-  `key=value` pairs. No audio bytes, transcript text, prompt text or bearer
+  failure the error class — written to the logging subscriber's default
+  stream, stdout, in its standard text format: the timestamp, the level,
+  the target and the fields as `key=value` pairs. No audio bytes, transcript text, prompt text or bearer
   token enter a log line.
 
 ## Dependencies
