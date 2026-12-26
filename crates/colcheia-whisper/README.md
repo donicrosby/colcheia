@@ -9,6 +9,12 @@ that record rather than compiled into the crate. On every build the attention
 call launches the fused routine directly through cubek's selection at the
 pins, without the tuner.
 
+The crate also holds the Whisper log-mel frontend (`frontend`): it turns
+raw audio at 16 kHz into the log-mel spectrogram the encoder consumes,
+covering the whole 30-second window, enforcing the 400-point window and
+128-bin mel specification at construction, and computing on the caller's
+burn device.
+
 ## Running on the GPU
 
 Run the ignored encoder smoke test in a throwaway ROCm container. Set
