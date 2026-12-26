@@ -11,7 +11,6 @@ use colcheia_audio_server::admit::{Admission, AdmissionLimits};
 use colcheia_audio_server::auth::Auth;
 use colcheia_audio_server::error::ApiError;
 use colcheia_audio_server::intake::DecodedAudio;
-use colcheia_audio_server::log::RequestLogger;
 use colcheia_audio_server::validate::TranscriptionOptions;
 use colcheia_audio_server::{router_with_admission, Transcriber};
 use colcheia_executor::TranscribedSegment;
@@ -90,12 +89,7 @@ async fn post(
 }
 
 fn app(engine: Arc<dyn Transcriber>, limits: AdmissionLimits) -> axum::Router {
-    router_with_admission(
-        engine,
-        RequestLogger::to_stderr(),
-        Auth::unauthed(),
-        Admission::new(limits),
-    )
+    router_with_admission(engine, Auth::unauthed(), Admission::new(limits))
 }
 
 fn segment(start: f64, end: f64, text: &str) -> TranscribedSegment {

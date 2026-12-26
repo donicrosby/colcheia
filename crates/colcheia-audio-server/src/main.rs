@@ -30,9 +30,11 @@ use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    tracing_subscriber::fmt().init();
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            tracing::error!("{error}");
             eprintln!("{error}");
             ExitCode::FAILURE
         }
@@ -80,7 +82,6 @@ async fn serve_started(started: Started) -> Result<(), StartupError> {
         listener,
         colcheia_audio_server::router_with_limits(
             Arc::new(transcriber),
-            colcheia_audio_server::log::RequestLogger::to_stderr(),
             auth,
             colcheia_audio_server::admit::Admission::new(admission_limits),
             intake_limits,

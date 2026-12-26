@@ -229,9 +229,10 @@ bound upload, inference and response write with the design's deadlines.
 
 ### Requirement: Logs carry request metadata, never content
 
-The server SHALL log one structured JSON line per request with the design's
-metadata fields, and SHALL never log audio bytes, transcript text, prompt
-text or the token.
+The server SHALL log one structured line per request with the design's
+metadata fields, encoded in the logging subscriber's standard format —
+the timestamp, the level, the target and the fields as `key=value` pairs —
+and SHALL never log audio bytes, transcript text, prompt text or the token.
 
 #### Scenario: A request's log line is metadata only
 - **WHEN** a request completes whose transcript and fields contain sentinel strings

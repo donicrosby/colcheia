@@ -1,3 +1,16 @@
+//! The request log line: one structured line per request, metadata only.
+//!
+//! The serving crate records each request's metadata into a
+//! [`colcheia_audio_server::log::RequestLog`] as the request is answered and
+//! emits it as one `tracing` event; the suite installs a
+//! `tracing-subscriber` subscriber over a shared buffer and asserts on the
+//! encoded text line: timestamp, level, target and the fields as
+//! `key=value` pairs. The assertions below define the line's content — the
+//! field set, the composition wall, and the exclusion of the bearer header,
+//! the token, transcript text, prompt text and the uploaded filename.
+//! `router` is the production assembly and exercises the same emission path
+//! the binary runs.
+
 use std::future::Future as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -8,12 +21,11 @@ use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{Request, StatusCode};
 use colcheia_audio_server::error::ApiError;
 use colcheia_audio_server::intake::DecodedAudio;
-use colcheia_audio_server::log::RequestLogger;
 use colcheia_audio_server::validate::TranscriptionOptions;
-use colcheia_audio_server::{router_with_logger, Transcriber};
+use colcheia_audio_server::{router, Transcriber};
 use colcheia_executor::TranscribedSegment;
-use serde_json::Value;
 use tower::ServiceExt;
+use tracing_subscriber::fmt::MakeWriter;
 
 const BOUNDARY: &str = "colcheia-log-boundary";
 const TRANSCRIPT_SENTINEL: &str = "SENTINEL-TRANSCRIPT-7f3a9c1e";
@@ -65,6 +77,71 @@ fn multipart_body(parts: &[Part<'_>], files: &[FilePart<'_>]) -> Vec<u8> {
     }
     body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
     body
+}
+
+/// The lines a subscriber built over this capture writes, in order.
+#[derive(Clone, Default)]
+struct LineCapture(Arc<Mutex<Vec<String>>>);
+
+impl LineCapture {
+    fn lines(&self) -> Vec<String> {
+        self.0.lock().map(|lines| lines.clone()).unwrap_or_default()
+    }
+
+    /// The standard-format subscriber this suite asserts on, writing to this
+    /// capture with ANSI styling off so the text line reads as plain text.
+    /// Built fresh for each scope that installs it.
+    fn subscriber(&self) -> impl tracing::Subscriber + Send + Sync {
+        tracing_subscriber::fmt()
+            .with_writer(self.clone())
+            .with_ansi(false)
+            .finish()
+    }
+}
+
+struct LineWriter {
+    pending: Vec<u8>,
+    capture: Arc<Mutex<Vec<String>>>,
+}
+
+impl std::io::Write for LineWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.pending.extend_from_slice(bytes);
+        while let Some(at) = self.pending.iter().position(|byte| *byte == b'\n') {
+            let rest = self.pending.split_off(at + 1);
+            let mut line = std::mem::replace(&mut self.pending, rest);
+            line.pop();
+            let line = String::from_utf8_lossy(&line).into_owned();
+            if let Ok(mut lines) = self.capture.lock() {
+                lines.push(line);
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for LineCapture {
+    type Writer = LineWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        LineWriter {
+            pending: Vec::new(),
+            capture: Arc::clone(&self.0),
+        }
+    }
+}
+
+/// The `key=value` field's value in a formatted line, or None when the
+/// field is absent — an unset option never records, so it never appears.
+/// The values these fixtures log carry no whitespace.
+fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    line.split_whitespace()
+        .filter_map(|token| token.split_once('='))
+        .find_map(|(name, value)| (name == key).then_some(value))
 }
 
 /// A transcriber whose transcript text carries the transcript sentinel, so a
@@ -148,8 +225,8 @@ fn request(body: Vec<u8>) -> Request<Body> {
 
 #[tokio::test]
 async fn log_lines_carry_no_content() {
-    let (logger, capture) = RequestLogger::to_memory();
-    let app = router_with_logger(Arc::new(SentinelTranscriber), logger);
+    let capture = LineCapture::default();
+    let app = router(Arc::new(SentinelTranscriber));
     let wav = fixture("passage.wav");
     // The fixture's container magic: any verbatim dump of the uploaded audio
     // into a log line would carry it.
@@ -179,16 +256,6 @@ async fn log_lines_carry_no_content() {
             bytes: &wav,
         }],
     );
-    let response = app.clone().oneshot(request(ok_body)).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("the response body is readable");
-    let body = String::from_utf8(body.to_vec()).expect("the json body is utf-8");
-    assert!(
-        body.contains(TRANSCRIPT_SENTINEL),
-        "the transcript sentinel really crossed the response"
-    );
 
     // A request whose prompt field carries a sentinel; validation refuses a
     // non-empty prompt with a 400, and the failure is logged too.
@@ -210,12 +277,26 @@ async fn log_lines_carry_no_content() {
             bytes: &wav,
         }],
     );
+
+    let _log = tracing::subscriber::set_default(capture.subscriber());
+    let response = app.clone().oneshot(request(ok_body)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the response body is readable");
+    let body = String::from_utf8(body.to_vec()).expect("the json body is utf-8");
+    assert!(
+        body.contains(TRANSCRIPT_SENTINEL),
+        "the transcript sentinel really crossed the response"
+    );
     let response = app.oneshot(request(refused_body)).await.unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    drop(_log);
 
-    let lines = capture.lines();
-    assert_eq!(lines.len(), 2, "one log line per request");
-    for line in &lines {
+    // The capture holds only the crate's request lines: every line below
+    // names the crate's log target.
+    let captured = capture.lines();
+    for line in &captured {
         assert!(
             line.is_ascii(),
             "a log line is pure ascii; audio bytes would break that: {line}"
@@ -236,11 +317,16 @@ async fn log_lines_carry_no_content() {
             );
         }
     }
+    let lines: Vec<&String> = captured
+        .iter()
+        .filter(|line| line.contains("colcheia_audio_server::log:"))
+        .collect();
+    assert_eq!(lines.len(), 2, "one log line per request: {captured:?}");
 
     // The success line carries the metadata fields, the composition wall
     // among them — the measurement client pairs by request order.
-    let line: Value = serde_json::from_str(&lines[0]).expect("the log line is one json object");
-    for field in [
+    let line = lines[0];
+    for field_name in [
         "ts",
         "req",
         "status",
@@ -253,34 +339,51 @@ async fn log_lines_carry_no_content() {
         "stream",
         "composition_wall_ms",
     ] {
-        assert!(line.get(field).is_some(), "missing field `{field}`");
+        assert!(
+            field(line, field_name).is_some(),
+            "missing field `{field_name}`: {line}"
+        );
     }
-    assert_eq!(line["req"], 1);
-    assert_eq!(line["status"], 200);
-    assert_eq!(line["uploaded_bytes"], wav.len());
-    assert!(
-        line["decoded_seconds"].as_f64().expect("a number") > 0.0,
-        "the decoded length is logged"
-    );
-    assert_eq!(line["model"], "whisper-1");
-    assert_eq!(line["response_format"], "json");
-    assert_eq!(line["stream"], false);
-    assert!(
-        line["composition_wall_ms"].as_u64().is_some(),
-        "the composition wall is logged"
+    assert_eq!(field(line, "req"), Some("1"), "the counter starts at 1");
+    assert_eq!(field(line, "status"), Some("200"));
+    assert_eq!(
+        field(line, "uploaded_bytes").and_then(|value| value.parse::<usize>().ok()),
+        Some(wav.len()),
+        "the line carries the uploaded size"
     );
     assert!(
-        line.get("error_class").is_none() || line["error_class"].is_null(),
-        "a success carries no error class"
+        field(line, "decoded_seconds")
+            .and_then(|value| value.parse::<f64>().ok())
+            .is_some_and(|seconds| seconds > 0.0),
+        "the decoded length is logged: {line}"
+    );
+    assert_eq!(field(line, "model"), Some("\"whisper-1\""));
+    assert_eq!(field(line, "response_format"), Some("\"json\""));
+    assert_eq!(field(line, "stream"), Some("false"));
+    assert!(
+        field(line, "composition_wall_ms")
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some(),
+        "the composition wall is logged: {line}"
+    );
+    assert!(
+        field(line, "error_class").is_none(),
+        "a success carries no error class: {line}"
     );
 
     // The failure line carries the status and the error class, and no
     // validated options — the request never reached validation.
-    let line: Value = serde_json::from_str(&lines[1]).expect("the log line is one json object");
-    assert_eq!(line["req"], 2);
-    assert_eq!(line["status"], 400);
-    assert_eq!(line["error_class"], "invalid_request_error");
-    assert!(line["model"].is_null(), "no options were validated");
+    let line = lines[1];
+    assert_eq!(field(line, "req"), Some("2"));
+    assert_eq!(field(line, "status"), Some("400"));
+    assert_eq!(
+        field(line, "error_class"),
+        Some("\"invalid_request_error\"")
+    );
+    assert!(
+        field(line, "model").is_none(),
+        "no options were validated: {line}"
+    );
 }
 
 /// Queue wait spans the intake permit's release to the engine call's start.
@@ -296,7 +399,13 @@ fn queue_wait_spans_permit_release_to_engine_call() {
         .enable_all()
         .build()
         .expect("the test runtime builds");
-    runtime.block_on(queue_wait_spans_permit_release_to_engine_call_inner());
+    let capture = LineCapture::default();
+    // The subscriber is the thread-local default for the test thread (which
+    // block_on runs on) and is inherited by every task the test spawns.
+    let _log = tracing::subscriber::set_default(capture.subscriber());
+    runtime.block_on(queue_wait_spans_permit_release_to_engine_call_inner(
+        capture,
+    ));
 }
 
 /// A short synthetic wav of silence, so the intake decode is fast and the
@@ -322,13 +431,12 @@ fn short_wav(seconds: u32) -> Vec<u8> {
     bytes
 }
 
-async fn queue_wait_spans_permit_release_to_engine_call_inner() {
+async fn queue_wait_spans_permit_release_to_engine_call_inner(capture: LineCapture) {
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let transcriber: Arc<dyn Transcriber> = Arc::new(HeldEngineTranscriber {
         entered: Mutex::new(Some(entered_tx)),
     });
-    let (logger, capture) = RequestLogger::to_memory();
-    let app = router_with_logger(Arc::clone(&transcriber), logger);
+    let app = router(Arc::clone(&transcriber));
     let wav = short_wav(5);
     let body = multipart_body(
         &[Part {
@@ -344,11 +452,18 @@ async fn queue_wait_spans_permit_release_to_engine_call_inner() {
     );
 
     // The first request's engine call takes the entered slot, signals and
-    // holds its blocking-pool thread — the engine is busy.
+    // holds its blocking-pool thread — the engine is busy. Its handler runs
+    // on the runtime's worker thread, so the capture's subscriber is set as
+    // that thread's default inside the task; the crate's tokio build keeps
+    // no subscriber propagation of its own.
     let first = tokio::spawn({
         let app = app.clone();
         let body = body.clone();
-        async move { app.oneshot(request(body)).await }
+        let capture = capture.clone();
+        async move {
+            let _log = tracing::subscriber::set_default(capture.subscriber());
+            app.oneshot(request(body)).await
+        }
     });
     entered_rx
         .await
@@ -416,21 +531,24 @@ async fn queue_wait_spans_permit_release_to_engine_call_inner() {
     let first = first.await.expect("the first task joined").unwrap();
     assert_eq!(first.status(), StatusCode::OK);
 
-    let lines = capture.lines();
+    let captured = capture.lines();
+    let lines: Vec<&String> = captured
+        .iter()
+        .filter(|line| line.contains("colcheia_audio_server::log:"))
+        .collect();
     assert_eq!(lines.len(), 2, "one log line per request");
-    let line = |req: u64| -> Value {
-        lines
+    let wait = |req: &str| -> u64 {
+        let line = lines
             .iter()
-            .map(|line| serde_json::from_str::<Value>(line).expect("one json object"))
-            .find(|line| line["req"] == req)
-            .expect("a line for the request")
+            .find(|line| field(line, "req") == Some(req))
+            .unwrap_or_else(|| panic!("a line for request {req}"));
+        field(line, "queue_wait_ms")
+            .expect("the queue wait is logged")
+            .parse()
+            .expect("the queue wait is a number")
     };
-    let first_wait = line(1)["queue_wait_ms"]
-        .as_u64()
-        .expect("the first queue wait is a number");
-    let second_wait = line(2)["queue_wait_ms"]
-        .as_u64()
-        .expect("the second queue wait is a number");
+    let first_wait = wait("1");
+    let second_wait = wait("2");
     assert!(
         second_wait > 0,
         "the queued request waited for the engine, first {first_wait} ms, second {second_wait} ms"
