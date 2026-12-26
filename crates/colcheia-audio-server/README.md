@@ -11,12 +11,12 @@ then listens.
 ## Build
 
 ```sh
-cargo build --release -p colcheia-audio-server --features real-engine
+cargo build --release -p colcheia-audio-server
 ```
 
-The `real-engine` feature compiles the inference engine in. Without it the
+The engine is the default feature. Without it (`--no-default-features`) the
 binary still starts and binds, but serves an empty router — no transcription
-route, no engine.
+route, no engine; that build is for host tests.
 
 At startup the binary settles the model input through the executor's
 resolution — a remote reference fetched into the shared model home, a local
@@ -33,7 +33,7 @@ prints `colcheia-audio-server listening on <addr> on <device>`, and serves
 until killed. Startup fails fast: a missing required input, a malformed
 `--bind`/`COLCHEIA_BIND`, a refused model input, or an absent device is a
 startup error, not a runtime one. The full configuration, including the
-required inputs, is demanded in every build mode, also without `real-engine`.
+required inputs, is demanded in every build mode, also without `engine`.
 
 ## Configuration
 

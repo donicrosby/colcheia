@@ -361,7 +361,7 @@ async fn models_route_lists_the_models() {
     );
 }
 
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 #[tokio::test]
 async fn end_to_end_librispeech_fixture_json() {
     use axum::body::to_bytes;
@@ -417,7 +417,7 @@ async fn end_to_end_librispeech_fixture_json() {
     startup
         .start::<colcheia::architecture::whisper::WhisperArchitecture>(&id, &source)
         .expect("load the committed checkpoint and detector weights");
-    let real = LongFormTranscriber::new(startup, id);
+    let real = LongFormTranscriber::new(startup, id, None);
 
     let boundary = "colcheia-librispeech-boundary";
     let mut body = format!(
@@ -456,7 +456,7 @@ async fn end_to_end_librispeech_fixture_json() {
     assert_transcript_accepted(&reference, decoded);
 }
 
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 fn normalize_words(text: &str) -> Vec<String> {
     const NUMBER_WORDS: &[&str] = &[
         "zero",
@@ -560,7 +560,7 @@ fn normalize_words(text: &str) -> Vec<String> {
     folded
 }
 
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 fn assert_transcript_accepted(reference: &str, decoded: &str) {
     let reference_words = normalize_words(reference);
     let decoded_words = normalize_words(decoded);
@@ -570,8 +570,8 @@ fn assert_transcript_accepted(reference: &str, decoded: &str) {
     for (row, score_row) in scores.iter_mut().enumerate().take(rows + 1).skip(1) {
         score_row[0] = -(row as i32);
     }
-    for column in 1..=columns {
-        scores[0][column] = -(column as i32);
+    for (column, score) in scores[0].iter_mut().enumerate().take(columns + 1).skip(1) {
+        *score = -(column as i32);
     }
     for row in 1..=rows {
         for column in 1..=columns {

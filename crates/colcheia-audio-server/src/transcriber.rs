@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::{path::PathBuf, sync::Mutex};
 
 use colcheia::{
     long_form_setup, transcribe_long_form, transcribe_long_form_reporting, LongFormPieces,
@@ -86,14 +86,22 @@ impl Transcriber for LongFormTranscriber {
         // The reporting entry point takes the raw scoring and decode seams;
         // the engine's own setup binds the loaded pieces into them.
         let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
-        let setup = long_form_setup(detector, encoder, decoder, frontend, checkpoint, &observer)
-            .map_err(|_| ApiError::internal())?;
+        let setup = long_form_setup(
+            detector,
+            encoder,
+            decoder,
+            frontend,
+            checkpoint,
+            self.options.logit_margins.clone(),
+            &observer,
+        )
+        .map_err(|_| ApiError::internal())?;
         let parts = setup.parts;
         transcribe_long_form_reporting(
             &audio.samples,
             checkpoint,
             frontend,
-            self.options,
+            self.options.clone(),
             parts.score_recording,
             parts.decode_window,
             sink,
