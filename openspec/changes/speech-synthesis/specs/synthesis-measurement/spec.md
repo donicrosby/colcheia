@@ -1,0 +1,67 @@
+## Purpose
+
+The timing record for speech synthesis on the device host: time to first
+packet, real-time factor per family and size, and concurrent streams under
+batched decode, each measured against the reference implementation in the
+same session on the same accelerator under the repository's benchmark
+discipline — five repetitions after a warm-up, min and median reported,
+co-tenant state in evidence only.
+
+## ADDED Requirements
+
+### Requirement: Time to first packet
+
+The engine SHALL report time to first packet for every served family and
+size in streaming mode, measured on the device host inside the ROCm
+container, five repetitions after one warm-up, min and median recorded,
+against the reference implementation measured in the same session on the
+same accelerator.
+
+#### Scenario: The record holds the figure with its baseline
+
+- **WHEN** a family's timing run completes
+- **THEN** the results record holds min and median time to first packet
+  beside the reference's same-session figure and the ratio — proved by the
+  measurement record under the crate's results directory
+
+### Requirement: Real-time factor per family and size
+
+The engine SHALL report the real-time factor — generation wall time over
+audio duration — for every served family and size in non-streaming mode,
+under the same protocol and same-session baseline as the first-packet
+measurement.
+
+#### Scenario: The record holds the factor per family
+
+- **WHEN** the timing runs complete
+- **THEN** the results record holds min and median real-time factor per
+  family and size beside the same-session reference ratio — proved by the
+  measurement record
+
+### Requirement: Concurrent stream timing
+
+The engine SHALL report time to first packet and real-time factor for
+concurrent synthesis streams under the batched decode at the concurrency
+levels the measurement names, with the batch cap recorded beside the
+figures; a concurrency not measured is recorded as not measured.
+
+#### Scenario: Concurrency figures carry the batch conditions
+
+- **WHEN** a concurrency timing run completes
+- **THEN** the record holds per-stream min and median figures at each
+  measured concurrency with the batch cap and composition behaviour named —
+  proved by the measurement record
+
+### Requirement: Measurement conditions and evidence
+
+Every synthesis timing figure SHALL name what produced it — the family and
+size, precision, runtime, batch, protocol and the same-session baseline —
+and co-tenant and device state SHALL stay in the run's evidence, never in a
+committed document; raw captures are regenerable and never committed.
+
+#### Scenario: The record is readable alone
+
+- **WHEN** the results record is read without its evidence
+- **THEN** every figure carries the conditions a reader needs, and no date,
+  digest or co-tenant state appears in it — proved by the measurement record
+  and the repository's file-hygiene gate
