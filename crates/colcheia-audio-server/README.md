@@ -69,7 +69,10 @@ positive whole number of seconds (a positive count for the queue's capacity);
 anything else — a value that is not a whole number, zero, or a negative — is
 a refused input naming the variable and the value. A whole number the limit's
 consumer cannot represent — a queue capacity past the sync semaphore's permit
-ceiling, a deadline past the instant arithmetic — is refused the same way. The served engine is whatever the
+ceiling, a deadline past the instant arithmetic — is refused the same way. A
+set-but-empty or non-UTF-8 value refuses the same way: only an unset variable
+settles the default. `COLCHEIA_BIND` and `COLCHEIA_API_TOKEN` keep their
+documented empty-as-unset convention. The served engine is whatever the
 registry resolved: the binary names no architecture outside the facade's
 registration, and the load is the proof of presence.
 

@@ -145,11 +145,11 @@ impl Config {
     pub fn parse_args(argv: Vec<String>) -> Result<Self, clap::Error> {
         let mut config = Self::try_parse_from(argv)?;
         config.api_token = read_variable(TOKEN_VAR);
-        config.queue_capacity = read_variable(QUEUE_CAPACITY_VAR);
-        config.queue_wait = read_variable(QUEUE_WAIT_VAR);
-        config.inference_deadline = read_variable(INFERENCE_DEADLINE_VAR);
-        config.write_deadline = read_variable(WRITE_DEADLINE_VAR);
-        config.upload_deadline = read_variable(UPLOAD_DEADLINE_VAR);
+        config.queue_capacity = read_limit(QUEUE_CAPACITY_VAR);
+        config.queue_wait = read_limit(QUEUE_WAIT_VAR);
+        config.inference_deadline = read_limit(INFERENCE_DEADLINE_VAR);
+        config.write_deadline = read_limit(WRITE_DEADLINE_VAR);
+        config.upload_deadline = read_limit(UPLOAD_DEADLINE_VAR);
         Ok(config)
     }
 
@@ -345,6 +345,14 @@ fn read_variable(variable: &str) -> Option<String> {
     std::env::var(variable)
         .ok()
         .filter(|value| !value.is_empty())
+}
+
+/// The serving limits' read: an unset variable settles `None`; a set value
+/// reads whatever its bytes — an empty or non-UTF-8 value is a set value that
+/// is not a positive whole number and refuses below, naming the variable and
+/// the value, rather than silently settling the default.
+fn read_limit(variable: &str) -> Option<String> {
+    std::env::var_os(variable).map(|value| value.to_string_lossy().into_owned())
 }
 
 /// Settle a variable carrying a positive whole number of seconds (a positive

@@ -5,7 +5,8 @@
 //! serialize their environment mutations under one guard, like the startup
 //! tests.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -56,6 +57,11 @@ impl EnvGuard {
     }
 
     fn set(&mut self, key: &str, value: &str) {
+        self.saved.push((key.to_string(), std::env::var_os(key)));
+        std::env::set_var(key, value);
+    }
+
+    fn set_os(&mut self, key: &str, value: &OsStr) {
         self.saved.push((key.to_string(), std::env::var_os(key)));
         std::env::set_var(key, value);
     }
@@ -281,4 +287,32 @@ fn a_deadline_past_the_instant_range_refuses_startup() {
             "{variable}={value} refuses naming the value: {text}"
         );
     }
+}
+
+#[test]
+fn an_empty_limit_value_refuses_startup() {
+    let text = refused_startup(QUEUE_CAPACITY_VAR, "");
+    assert!(
+        text.contains(QUEUE_CAPACITY_VAR),
+        "the refusal names the variable: {text}"
+    );
+    assert!(text.contains("\"\""), "the refusal names the value: {text}");
+}
+
+#[test]
+fn a_non_utf8_limit_value_refuses_startup() {
+    let mut env = EnvGuard::new();
+    env.set_os(QUEUE_CAPACITY_VAR, OsStr::from_bytes(&[0xff]));
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(argv(), &NeverRegistry, &mut || opener.open())
+        .expect_err("a non-UTF-8 limit value refuses startup");
+    assert_eq!(
+        opener.calls, 0,
+        "no device opens before the limit's refusal"
+    );
+    let text = error.to_string();
+    assert!(
+        text.contains(QUEUE_CAPACITY_VAR),
+        "the refusal names the variable: {text}"
+    );
 }
