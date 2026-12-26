@@ -22,7 +22,7 @@ The golden tests pin the boundary decisions against the reference.
   which emits sample boundaries only.
 - `collector`: the window assembly — `collect_windows` and
   `collect_window_cuts` join whole chunks up to a maximum.
-- `map`: `ChunkTimeMap` answers which chunk a window-relative time
+- `map`: `SilenceMap` answers which chunk a window-relative time
   belongs to and what that time was in the recording.
 - `SpeechChunk`, the type every consumer passes, and `WindowingError`,
   the typed refusal.
@@ -37,7 +37,7 @@ model's long-form entry point.
 Feed per-frame probabilities in frame order under a `BoundaryOptions`;
 consume the chunks, then assemble windows with `collect_windows`. A chunk
 longer than the maximum is never split — it occupies a window of its own
-that exceeds the maximum. Build a `ChunkTimeMap` when times must be
+that exceeds the maximum. Build a `SilenceMap` when times must be
 reported in recording time; it validates its input, and empty chunks, a
 zero sampling rate or an inverted or unordered chunk are typed refusals,
 never panics.
