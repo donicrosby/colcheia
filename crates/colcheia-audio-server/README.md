@@ -11,12 +11,12 @@ then listens.
 ## Build
 
 ```sh
-cargo build --release -p colcheia-audio-server --features engine
+cargo build --release -p colcheia-audio-server
 ```
 
-The `engine` feature compiles the inference engine in. Without it the
+The engine is the default feature. Without it (`--no-default-features`) the
 binary still starts and binds, but serves an empty router — no transcription
-route, no engine.
+route, no engine; that build is for host tests.
 
 At startup the binary settles the model input through the executor's
 resolution — a remote reference fetched into the shared model home, a local
