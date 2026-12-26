@@ -10,22 +10,22 @@
 //! The served line has been measured on the ROCm runtime only; the CUDA
 //! runtime and the portable CPU runtime are not measured for this server.
 
-#[cfg(not(feature = "real-engine"))]
+#[cfg(not(feature = "engine"))]
 use axum::Router;
 use std::process::ExitCode;
 
-#[cfg(not(feature = "real-engine"))]
+#[cfg(not(feature = "engine"))]
 use colcheia_audio_server::config::Config;
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 use colcheia_audio_server::startup::Started;
 use colcheia_audio_server::startup::StartupError;
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 use colcheia_audio_server::startup::{start, FacadeRegistry};
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 use colcheia_audio_server::transcriber::LongFormTranscriber;
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 use std::sync::Arc;
-#[cfg(not(feature = "real-engine"))]
+#[cfg(not(feature = "engine"))]
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -41,7 +41,7 @@ async fn main() -> ExitCode {
 
 /// Settle the startup configuration and the device, start the served
 /// architecture through the executor's registry, then listen.
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 async fn run() -> Result<(), StartupError> {
     let mut open_device = colcheia_audio_server::device::first_present_device;
     let started = start(
@@ -53,7 +53,7 @@ async fn run() -> Result<(), StartupError> {
 }
 
 /// Serve the started engine, holding its device for the life of the process.
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 async fn serve_started(started: Started) -> Result<(), StartupError> {
     let admission_limits = started
         .config
@@ -91,7 +91,7 @@ async fn serve_started(started: Started) -> Result<(), StartupError> {
 }
 
 /// Keep the listener available without loading the inference engine.
-#[cfg(not(feature = "real-engine"))]
+#[cfg(not(feature = "engine"))]
 async fn run() -> Result<(), StartupError> {
     let config = Config::parse_args(std::env::args().collect()).map_err(StartupError::Arguments)?;
     config

@@ -11,7 +11,7 @@ measured repetitions preceded by one warm-up run whose figures are discarded.
 - Measurement image: `docker/test-images/rocm.Dockerfile` (`colcheia-tests-rocm`
   final stage for the run, `-build` stage for the release builds; both binaries
   built `--locked --offline` inside the build stage). The candidate binary is
-  built with `--no-default-features --features real-engine` (autotune off); the
+  built with `--no-default-features --features engine` (autotune off); the
   baseline binary with default features.
 - Candidate: the engine-executor tree (post-refactor server: configuration →
   resolve → device → load → slot allocation → warm-up → bind; warm-up shapes

@@ -178,7 +178,7 @@ measurement item.
   validation → the engine call behind a trait seam (so host tests can stub
   the inference) → encoding. The engine call runs on the single blocking
   worker; the seam is the admission item's stub point. Add the host test
-  `end_to_end_librispeech_fixture_json`: the real engine on the host backend
+  `end_to_end_librispeech_fixture_json`: the engine on the host backend
   with the committed 24.85 s LibriSpeech clip and its checkpoint, a multipart
   request, and the json body's text agreeing with the fixture's committed
   transcript at word level under the fixture's acceptance rule (the comparison

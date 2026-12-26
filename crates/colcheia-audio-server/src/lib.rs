@@ -17,7 +17,7 @@ pub mod log;
 pub mod models;
 pub mod startup;
 pub mod stream;
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 pub mod transcriber;
 pub mod validate;
 

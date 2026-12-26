@@ -361,7 +361,7 @@ async fn models_route_lists_the_models() {
     );
 }
 
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 #[tokio::test]
 async fn end_to_end_librispeech_fixture_json() {
     use axum::body::to_bytes;
@@ -456,7 +456,7 @@ async fn end_to_end_librispeech_fixture_json() {
     assert_transcript_accepted(&reference, decoded);
 }
 
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 fn normalize_words(text: &str) -> Vec<String> {
     const NUMBER_WORDS: &[&str] = &[
         "zero",
@@ -560,7 +560,7 @@ fn normalize_words(text: &str) -> Vec<String> {
     folded
 }
 
-#[cfg(feature = "real-engine")]
+#[cfg(feature = "engine")]
 fn assert_transcript_accepted(reference: &str, decoded: &str) {
     let reference_words = normalize_words(reference);
     let decoded_words = normalize_words(decoded);
