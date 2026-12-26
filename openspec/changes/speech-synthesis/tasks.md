@@ -171,10 +171,17 @@ engine task depends on a serving artifact.
       `404` on every route when the Cargo feature `stored-voices` is off,
       reference-encode skip for a request naming a stored voice, the inline
       reference taking precedence when both are present, and the data
-      obligations (no voice content in request logs; deletion is file removal;
-      the operator's directory). Gate: `cargo test -p colcheia-audio-server
-      voices` green — store, retrieve, reuse, delete, restart recover, cap
-      507, feature-off 404, no-leak assertions.
+      obligations (no voice content in the request log, the reference text
+      included; deletion is file removal and a synthesis naming the deleted
+      voice is 404; the operator's directory). Gate: `cargo test -p
+      colcheia-audio-server voices` green — store, retrieve, reuse, delete,
+      restart recover, cap 507, feature-off 404, deleted-voice 404 (a
+      synthesis naming a deleted voice), no-leak assertions (no voice content
+      — reference audio bytes, reference text, embedding bytes, codec tokens
+      — reaches the request log for the voices and synthesis routes), and the
+      four malformed-name cases (`..`, leading dot, slash and decoded `%2F` in
+      a DELETE path segment, name over the 64-character bound) each 400 naming
+      the field and none touching the voices directory.
 - [ ] 7.5 Device-host task: measure time-to-first-packet for a stored voice
       versus the same reference served inline, and record the saving (the
       reference encode time) in the timing record. Gate: the measurement
