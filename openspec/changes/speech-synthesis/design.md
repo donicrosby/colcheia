@@ -271,7 +271,13 @@ speed, training).
 - D6 — Endpoint contract for `POST /v1/audio/speech` (JSON in, audio out):
   `model` (a served synthesis id), `input` (the text), `voice`, `instructions`,
   `response_format` (`wav` | `pcm`, default `mp3` refused with 400 — see D17),
-  `speed` (accepted only at 1.0), `stream` (boolean), plus the extensions the
+  `speed` (a number default 1.0, recorded range [0.5, 2.0]; mapped to a
+  rate instruction in documented steps per family and size; out of range
+  refused 400 naming `speed`; where the served model takes no rate
+  instruction a `speed` other than 1.0 SHALL be refused 400 — never
+  silently ignored; the mapping table and the per-family verified-at-tag
+  facts are the decision record below),
+  `stream` (boolean), plus the extensions the
   OpenAI shape has no field for: `language` (optional, defaults to the model's
   automatic selection), `reference_audio` (base64 audio bytes for clones),
   `reference_text` (its transcript; required unless x-vector-only), and
@@ -287,6 +293,29 @@ speed, training).
   capability. Reason:
   compatible where the model honors it, explicit elsewhere; a refused field
   beats a silently ignored one.
+
+  **Speed mapping table** (verified at qwen-tts 0.1.1, PyPI — no numeric
+  rate parameter exists at the tag; rate is controlled through the
+  `instruct` text only). The mapping is a step function with no finer
+  control:
+
+  | Family | Size | Takes instruct | Rate behavior |
+  |---|---|---|---|
+  | CustomVoice | 1.7B | yes | Instruction appended to `instruct` |
+  | CustomVoice | 0.6B | no (reference forces `instruct = None`) | `speed != 1.0` refused 400 |
+  | Base (clone) | both | no (no `instruct` parameter in generate signature) | `speed != 1.0` refused 400 |
+  | VoiceDesign | 1.7B | required (`instruct` is positional) | Instruction embedded; out of the change's scope |
+
+  | Speed range | Rate instruction |
+  |---|---|
+  | [0.50, 0.80) | Speak very slowly. |
+  | [0.80, 0.95) | Speak slowly. |
+  | [0.95, 1.05] | _(no instruction)_ |
+  | (1.05, 1.50] | Speak quickly. |
+  | (1.50, 2.00] | Speak very quickly. |
+
+  The achieved rate is qualitative — the server does not measure or
+  guarantee it.
 - D7 — Served synthesis ids: `qwen3-tts-customvoice-0.6`,
   `qwen3-tts-customvoice-1.7`, `qwen3-tts-base-0.6`, `qwen3-tts-base-1.7`,
   `qwen3-tts-voicedesign-1.7`. The served-model table gains a modality
@@ -455,9 +484,10 @@ load time, not transcribed here: the record is the source of truth.
 - SSE framing for audio streaming: the transcription stream frames JSON
   events because its payload is structured; an audio stream's payload is
   bytes, and chunked transfer of raw packets is the compatible shape (D8).
-- Accepting `speed` values other than 1.0 by mapping them to instructions:
-  the mapping would be invented, unauditable, and wrong for most voices;
-  refusal is honest (proposal Non-goals, D6).
+- Refusing `speed` entirely (the prior non-goal): the mapping to a rate
+  instruction is documented, stable per release, and the reference's
+  instruct channel exists on the served families where it is honored;
+  refusal would deny the user what the model can already do.
 
 ## Open Questions
 

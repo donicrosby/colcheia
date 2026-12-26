@@ -75,12 +75,10 @@ mismatch SHALL be refused 400 naming what the served model accepts.
 - **THEN** the response is 400 — proved by the serving crate's host
   voice-validation test
 
-### Requirement: Instructions and speed handling
+### Requirement: Instruction forwarding
 
 `instructions` SHALL be forwarded only where the served model's record
-grants instruction control and refused 400 otherwise; `speed` SHALL be
-accepted only at 1.0 and any other value refused 400 stating that the model
-takes no numeric rate. A refused field SHALL never be silently ignored.
+grants instruction control and refused 400 otherwise.
 
 #### Scenario: Instructions on a model without control are refused
 
@@ -89,11 +87,28 @@ takes no numeric rate. A refused field SHALL never be silently ignored.
 - **THEN** the response is 400 naming the model's capability — proved by the
   serving crate's host route test
 
-#### Scenario: A numeric speed other than one is refused
+### Requirement: Speed handling
 
-- **WHEN** `speed` carries any value other than 1.0
-- **THEN** the response is 400 — proved by the serving crate's host route
+`speed` SHALL be a number with default 1.0 and recorded range [0.5, 2.0].
+Out of range SHALL be refused 400 naming `speed`. Within range, `speed`
+maps to a rate instruction appended to `instruct` in documented steps.
+Where the served model takes no rate instruction, a `speed` other than
+1.0 SHALL be refused 400 naming `speed`, never silently ignored.
+
+#### Scenario: Speed maps to a rate instruction on a model that honors it
+
+- **WHEN** `speed` 1.5 is sent to a CustomVoice 1.7B model whose record
+  grants instruction control
+- **THEN** the instruct text gains the step's rate instruction and the
+  response completes normally — proved by the serving crate's host route
   test
+
+#### Scenario: A speed other than one is refused where the model takes no rate instruction
+
+- **WHEN** `speed` carries any value other than 1.0 on a served Base
+  (clone) model, or on a CustomVoice 0.6B model
+- **THEN** the response is 400 naming `speed` — proved by the serving
+  crate's host route test
 
 ### Requirement: Language selection
 

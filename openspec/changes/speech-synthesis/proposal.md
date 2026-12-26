@@ -117,9 +117,10 @@ requirement's text.
 - Compressed response formats (mp3, opus, aac, flac): no codec dependency is
   justified by this change.
 - Any phonemizer or text-normalization front end.
-- Numeric `speed` control: the model takes no numeric rate parameter, so the
-  endpoint accepts only the neutral value and rate is requested through
-  instructions where the served model honors them.
+- Numeric speed beyond the documented mapping: the model takes no numeric rate
+parameter; `speed` is mapped to a rate instruction in documented steps
+(default 1.0 emits no instruction) and refused with 400 naming `speed`
+where the served model takes no rate instruction — never silently ignored.
 - Training and fine-tuning of any Qwen3-TTS model.
 
 ## Impact

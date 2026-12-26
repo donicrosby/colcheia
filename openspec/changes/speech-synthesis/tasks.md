@@ -99,7 +99,9 @@
 
 - [ ] 5.1 Add the synthesis modality to the served-model table and the route
       `POST /v1/audio/speech` with its JSON contract, field validation,
-      voice-selection rules per family, instruction and speed refusals,
+      voice-selection rules per family, per-family speed handling (mapped to
+      a rate instruction on CustomVoice 1.7B, refused 400 on other
+      families/sizes),
       `wav`/`pcm` encoding and the 400 on the mp3 default — over a stub
       synthesizer. Gate: `cargo test -p colcheia-audio-server synthesis`
       green, including the cross-modality allowlist refusals.
