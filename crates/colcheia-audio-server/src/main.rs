@@ -55,6 +55,14 @@ async fn run() -> Result<(), StartupError> {
 /// Serve the started engine, holding its device for the life of the process.
 #[cfg(feature = "real-engine")]
 async fn serve_started(started: Started) -> Result<(), StartupError> {
+    let admission_limits = started
+        .config
+        .admission_limits()
+        .map_err(StartupError::Config)?;
+    let intake_limits = started
+        .config
+        .intake_limits()
+        .map_err(StartupError::Config)?;
     let transcriber =
         LongFormTranscriber::new(started.startup, started.id, started.config.logit_margins);
     let listener = tokio::net::TcpListener::bind(started.config.bind)
@@ -70,10 +78,12 @@ async fn serve_started(started: Started) -> Result<(), StartupError> {
     };
     axum::serve(
         listener,
-        colcheia_audio_server::router_with_auth(
+        colcheia_audio_server::router_with_limits(
             Arc::new(transcriber),
             colcheia_audio_server::log::RequestLogger::to_stderr(),
             auth,
+            colcheia_audio_server::admit::Admission::new(admission_limits),
+            intake_limits,
         ),
     )
     .await
@@ -87,6 +97,8 @@ async fn run() -> Result<(), StartupError> {
     config
         .ensure_authenticated_if_exposed()
         .map_err(StartupError::Config)?;
+    config.admission_limits().map_err(StartupError::Config)?;
+    config.intake_limits().map_err(StartupError::Config)?;
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(StartupError::Listener)?;

@@ -7,12 +7,16 @@
 //! executor resolves it from the hub's cache variables when it settles a
 //! remote source.
 
-use std::fmt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use clap::Parser;
 use colcheia_executor::{CheckpointSource, Revision};
+use tokio::sync::Semaphore;
+
+use crate::admit::AdmissionLimits;
+use crate::intake::IntakeLimits;
 
 /// The variable carrying the model input: a remote reference (`org/name`) or
 /// a local directory.
@@ -25,6 +29,16 @@ pub const REVISION_VAR: &str = "REVISION";
 pub const BIND_VAR: &str = "COLCHEIA_BIND";
 /// The variable carrying the bearer token; environment-only, never a flag.
 pub const TOKEN_VAR: &str = "COLCHEIA_API_TOKEN";
+/// The variable carrying the bounded queue's capacity, in waiting requests.
+pub const QUEUE_CAPACITY_VAR: &str = "COLCHEIA_QUEUE_CAPACITY";
+/// The variable carrying the queue-wait deadline, in seconds.
+pub const QUEUE_WAIT_VAR: &str = "COLCHEIA_QUEUE_WAIT_SECS";
+/// The variable carrying the inference deadline, in seconds.
+pub const INFERENCE_DEADLINE_VAR: &str = "COLCHEIA_INFERENCE_DEADLINE_SECS";
+/// The variable carrying one response write's deadline, in seconds.
+pub const WRITE_DEADLINE_VAR: &str = "COLCHEIA_WRITE_DEADLINE_SECS";
+/// The variable carrying one upload's deadline, in seconds.
+pub const UPLOAD_DEADLINE_VAR: &str = "COLCHEIA_UPLOAD_DEADLINE_SECS";
 /// The variable carrying the voice-activity detector's weights.
 pub const DETECTOR_WEIGHTS_VAR: &str = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
 /// The variable carrying the logit-margins capture record's path.
@@ -79,6 +93,32 @@ pub struct Config {
     /// Path of the logit-margins capture record the decode writes per window.
     #[arg(long, env = LOGIT_MARGINS_VAR, value_name = "PATH")]
     pub logit_margins: Option<PathBuf>,
+
+    /// The bounded queue's capacity, in waiting requests; unset settles
+    /// [`AdmissionLimits::QUEUE_CAPACITY`]. Environment-only, never a flag.
+    #[arg(skip)]
+    pub queue_capacity: Option<String>,
+
+    /// The queue-wait deadline, in seconds; unset settles
+    /// [`AdmissionLimits::MAX_QUEUE_WAIT`]. Environment-only, never a flag.
+    #[arg(skip)]
+    pub queue_wait: Option<String>,
+
+    /// The inference deadline, in seconds; unset settles
+    /// [`AdmissionLimits::MAX_INFERENCE`]. Environment-only, never a flag.
+    #[arg(skip)]
+    pub inference_deadline: Option<String>,
+
+    /// One response write's deadline, in seconds; unset settles
+    /// [`AdmissionLimits::MAX_WRITE`]. Environment-only, never a flag.
+    #[arg(skip)]
+    pub write_deadline: Option<String>,
+
+    /// One upload's deadline, in seconds; unset settles
+    /// [`IntakeLimits::DEFAULT_MAX_INTAKE_SECONDS`]. Environment-only, never
+    /// a flag.
+    #[arg(skip)]
+    pub upload_deadline: Option<String>,
 }
 
 impl std::fmt::Debug for Config {
@@ -91,6 +131,11 @@ impl std::fmt::Debug for Config {
             .field("bind", &self.bind)
             .field("api_token", &self.api_token.as_ref().map(|_| "[redacted]"))
             .field("logit_margins", &self.logit_margins)
+            .field("queue_capacity", &self.queue_capacity)
+            .field("queue_wait", &self.queue_wait)
+            .field("inference_deadline", &self.inference_deadline)
+            .field("write_deadline", &self.write_deadline)
+            .field("upload_deadline", &self.upload_deadline)
             .finish()
     }
 }
@@ -99,9 +144,12 @@ impl Config {
     /// Parse `argv`, then settle the environment-only inputs.
     pub fn parse_args(argv: Vec<String>) -> Result<Self, clap::Error> {
         let mut config = Self::try_parse_from(argv)?;
-        config.api_token = std::env::var(TOKEN_VAR)
-            .ok()
-            .filter(|token| !token.is_empty());
+        config.api_token = read_variable(TOKEN_VAR);
+        config.queue_capacity = read_limit(QUEUE_CAPACITY_VAR);
+        config.queue_wait = read_limit(QUEUE_WAIT_VAR);
+        config.inference_deadline = read_limit(INFERENCE_DEADLINE_VAR);
+        config.write_deadline = read_limit(WRITE_DEADLINE_VAR);
+        config.upload_deadline = read_limit(UPLOAD_DEADLINE_VAR);
         Ok(config)
     }
 
@@ -161,6 +209,63 @@ impl Config {
         }
         Err(ConfigError::ExposureWithoutAuthentication { bind: self.bind })
     }
+
+    /// The settled admission limits: the queue's capacity and the queue-wait,
+    /// inference and per-write deadlines, each read from its variable; an
+    /// unset variable settles the production constant.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::InvalidLimit`] when a variable carries a value
+    /// that is not a positive whole number of seconds — a positive count for
+    /// the queue's capacity — or a whole number the limit's consumer cannot
+    /// represent: a capacity past the sync semaphore's permit ceiling, a
+    /// deadline past the instant arithmetic.
+    pub fn admission_limits(&self) -> Result<AdmissionLimits, ConfigError> {
+        Ok(AdmissionLimits {
+            queue_capacity: bounded_capacity(
+                self.queue_capacity.as_deref(),
+                QUEUE_CAPACITY_VAR,
+                AdmissionLimits::QUEUE_CAPACITY as u64,
+            )?,
+            max_queue_wait: bounded_deadline(
+                self.queue_wait.as_deref(),
+                QUEUE_WAIT_VAR,
+                AdmissionLimits::MAX_QUEUE_WAIT.as_secs(),
+            )?,
+            max_inference: bounded_deadline(
+                self.inference_deadline.as_deref(),
+                INFERENCE_DEADLINE_VAR,
+                AdmissionLimits::MAX_INFERENCE.as_secs(),
+            )?,
+            max_write: bounded_deadline(
+                self.write_deadline.as_deref(),
+                WRITE_DEADLINE_VAR,
+                AdmissionLimits::MAX_WRITE.as_secs(),
+            )?,
+        })
+    }
+
+    /// The settled intake limits: the request-shape caps are not inputs and
+    /// keep their production values; the upload deadline reads its variable,
+    /// an unset variable settling the production default.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::InvalidLimit`] when the upload-deadline
+    /// variable carries a value that is not a positive whole number of
+    /// seconds, or one past the instant arithmetic the deadline adds to.
+    pub fn intake_limits(&self) -> Result<IntakeLimits, ConfigError> {
+        let upload_deadline = bounded_deadline(
+            self.upload_deadline.as_deref(),
+            UPLOAD_DEADLINE_VAR,
+            IntakeLimits::DEFAULT_MAX_INTAKE_SECONDS as u64,
+        )?;
+        Ok(IntakeLimits {
+            max_intake_seconds: upload_deadline.as_secs() as f64,
+            ..IntakeLimits::default()
+        })
+    }
 }
 
 /// The settled model inputs: the typed checkpoint source the executor
@@ -172,44 +277,40 @@ pub struct ModelInputs {
 }
 
 /// Why the configuration was refused.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     /// A local directory carries no statement of which engine reads it.
+    #[error("the engine input is required with a local model directory: pass --engine or set {ENGINE_VAR}")]
     MissingEngine,
     /// The model input is neither an existing directory nor a plain
     /// `org/name` reference.
-    UnparseableReference { value: String },
+    #[error("the model input {value:?} is neither an existing local directory nor a remote reference (org/name)")]
+    UnparseableReference {
+        /// The value the model input carried.
+        value: String,
+    },
     /// A pin names a revision of a remote reference; a local directory needs
     /// no pin.
+    #[error("the revision input takes a remote reference only: a local directory names no pin")]
     RevisionWithLocalDirectory,
     /// A bind beyond loopback requires the token, from the environment.
-    ExposureWithoutAuthentication { bind: SocketAddr },
+    #[error(
+        "refusing to bind {bind} without {TOKEN_VAR}: a non-loopback bind requires a bearer token"
+    )]
+    ExposureWithoutAuthentication {
+        /// The bind address the configuration settled.
+        bind: SocketAddr,
+    },
+    /// A serving-limit variable carried a value that is not a positive whole
+    /// number — a positive count for the queue's capacity.
+    #[error("the {variable} value {value:?} is not a positive whole number")]
+    InvalidLimit {
+        /// The variable that carried the value.
+        variable: &'static str,
+        /// The value the variable carried.
+        value: String,
+    },
 }
-
-impl fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::MissingEngine => write!(
-                f,
-                "the engine input is required with a local model directory: pass --engine or set {ENGINE_VAR}"
-            ),
-            Self::UnparseableReference { value } => write!(
-                f,
-                "the model input {value:?} is neither an existing local directory nor a remote reference (org/name)"
-            ),
-            Self::RevisionWithLocalDirectory => write!(
-                f,
-                "the revision input takes a remote reference only: a local directory names no pin"
-            ),
-            Self::ExposureWithoutAuthentication { bind } => write!(
-                f,
-                "refusing to bind {bind} without {TOKEN_VAR}: a non-loopback bind requires a bearer token"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for ConfigError {}
 
 /// The serving-side mirror of the hub loader's reference rule: a plain
 /// `org/name` pair whose components carry nothing the loader must refuse
@@ -229,8 +330,6 @@ fn remote_reference(input: &str) -> Result<String, ConfigError> {
     }
 }
 
-/// The hub loader's plain-component rule, mirrored so the configuration
-/// refuses an unsafe reference at startup instead of at the first fetch.
 fn is_plain_component(component: &str) -> bool {
     !component.is_empty()
         && component != "."
@@ -238,6 +337,83 @@ fn is_plain_component(component: &str) -> bool {
         && !component.starts_with('-')
         && !component.contains('\\')
         && !component.chars().any(char::is_control)
+}
+
+/// The environment-only inputs' read: an unset or empty variable settles
+/// `None`, exactly as the token reads.
+fn read_variable(variable: &str) -> Option<String> {
+    std::env::var(variable)
+        .ok()
+        .filter(|value| !value.is_empty())
+}
+
+/// The serving limits' read: an unset variable settles `None`; a set value
+/// reads whatever its bytes — an empty or non-UTF-8 value is a set value that
+/// is not a positive whole number and refuses below, naming the variable and
+/// the value, rather than silently settling the default.
+fn read_limit(variable: &str) -> Option<String> {
+    std::env::var_os(variable).map(|value| value.to_string_lossy().into_owned())
+}
+
+/// Settle a variable carrying a positive whole number of seconds (a positive
+/// count for the queue's capacity): an unset variable settles `default`;
+/// anything else — not a whole number, zero, negative — refuses with
+/// [`ConfigError::InvalidLimit`] naming the variable and the value.
+fn whole_number(
+    value: Option<&str>,
+    variable: &'static str,
+    default: u64,
+) -> Result<u64, ConfigError> {
+    let Some(value) = value else {
+        return Ok(default);
+    };
+    match value.parse::<u64>() {
+        Ok(number) if number > 0 => Ok(number),
+        _ => Err(ConfigError::InvalidLimit {
+            variable,
+            value: value.to_string(),
+        }),
+    }
+}
+
+/// The queue capacity's range: the value must convert to `usize` and stay
+/// within the semaphore's permit ceiling, or the bounded queue the admission
+/// builds panics at startup.
+fn bounded_capacity(
+    value: Option<&str>,
+    variable: &'static str,
+    default: u64,
+) -> Result<usize, ConfigError> {
+    let capacity = whole_number(value, variable, default)?;
+    match usize::try_from(capacity) {
+        Ok(count) if count <= Semaphore::MAX_PERMITS => Ok(count),
+        _ => Err(ConfigError::InvalidLimit {
+            variable,
+            value: value.map_or_else(|| capacity.to_string(), str::to_string),
+        }),
+    }
+}
+
+/// The deadline variables' range, one rule for all four: the duration a value
+/// settles must add to a live instant — a std instant for the admission's
+/// deadlines, a tokio instant for the intake's — or the addition panics at
+/// request time.
+fn bounded_deadline(
+    value: Option<&str>,
+    variable: &'static str,
+    default: u64,
+) -> Result<Duration, ConfigError> {
+    let seconds = whole_number(value, variable, default)?;
+    let duration = Duration::from_secs(seconds);
+    let fits_std_instant = Instant::now().checked_add(duration).is_some();
+    let fits_tokio_instant = tokio::time::Instant::now().checked_add(duration).is_some();
+    if fits_std_instant && fits_tokio_instant {
+        return Ok(duration);
+    }
+    Err(ConfigError::InvalidLimit {
+        variable,
+        value: value.map_or_else(|| seconds.to_string(), str::to_string),
+    })
 }
 
 #[cfg(test)]
@@ -329,6 +505,11 @@ mod tests {
             bind: DEFAULT_BIND,
             api_token: Some(sentinel.to_string()),
             logit_margins: None,
+            queue_capacity: None,
+            queue_wait: None,
+            inference_deadline: None,
+            write_deadline: None,
+            upload_deadline: None,
         };
 
         let debug = format!("{config:?}");

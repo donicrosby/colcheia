@@ -51,6 +51,11 @@ in the process list. The flags parse with clap's derive API, pinned at
 | The voice-activity detector's weights | `--detector-weights` | `VOICE_ACTIVITY_BASELINE_WEIGHTS` | **required** | File holding the detector's weights, resolved beside a local model directory or fetched with a remote reference. |
 | The bind address | `--bind` | `COLCHEIA_BIND` | `127.0.0.1:8000` | Address and port the listener binds. A value that is not an `address:port` pair is a startup error. |
 | The bearer token required by every request | *(environment-only)* | `COLCHEIA_API_TOKEN` | unset | Optional bearer token (see the exposure rule below). |
+| The bounded queue's capacity | *(environment-only)* | `COLCHEIA_QUEUE_CAPACITY` | 8 waiting requests | How many requests may wait for the single inference worker before an arrival is answered 429. |
+| The queue-wait deadline | *(environment-only)* | `COLCHEIA_QUEUE_WAIT_SECS` | 30 | Seconds a request may wait in the queue before it is refused. |
+| The inference deadline | *(environment-only)* | `COLCHEIA_INFERENCE_DEADLINE_SECS` | 600 | Seconds one inference may run before its request is answered 503; the in-flight composition still runs to completion. |
+| The response-write deadline | *(environment-only)* | `COLCHEIA_WRITE_DEADLINE_SECS` | 30 | Seconds one response write may stall before it is abandoned. |
+| The upload deadline | *(environment-only)* | `COLCHEIA_UPLOAD_DEADLINE_SECS` | 60 | Seconds reading, decoding and resampling one upload may take before its slot returns and it is refused. |
 
 The model home is not an input of this crate: the executor resolves it when
 it settles a remote source — from `HF_HUB_CACHE`, then
@@ -59,7 +64,15 @@ it settles a remote source — from `HF_HUB_CACHE`, then
 the files the engine declares absent.
 
 Every refused input stops startup before any device opens and before any
-request, naming the failing input only. The served engine is whatever the
+request, naming the failing input only. The five serving limits take a
+positive whole number of seconds (a positive count for the queue's capacity);
+anything else — a value that is not a whole number, zero, or a negative — is
+a refused input naming the variable and the value. A whole number the limit's
+consumer cannot represent — a queue capacity past the sync semaphore's permit
+ceiling, a deadline past the instant arithmetic — is refused the same way. A
+set-but-empty or non-UTF-8 value refuses the same way: only an unset variable
+settles the default. `COLCHEIA_BIND` and `COLCHEIA_API_TOKEN` keep their
+documented empty-as-unset convention. The served engine is whatever the
 registry resolved: the binary names no architecture outside the facade's
 registration, and the load is the proof of presence.
 
