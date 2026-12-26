@@ -1412,7 +1412,6 @@ dependencies = [
 name = "colcheia-audio-frontend"
 version = "0.1.0"
 dependencies = [
- "burn",
  "rubato",
  "symphonia",
 ]
@@ -1507,7 +1506,6 @@ dependencies = [
  "burn-cubecl",
  "burn-signal",
  "burn-store",
- "colcheia-audio-frontend",
  "colcheia-beam-search",
  "colcheia-executor",
  "colcheia-layers",

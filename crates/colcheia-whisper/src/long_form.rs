@@ -50,7 +50,7 @@
 
 use burn::tensor::{Device, DeviceError, Tensor};
 
-use colcheia_audio_frontend::{FrontendError, WhisperFrontend};
+use crate::frontend::{FrontendError, WhisperFrontend};
 use colcheia_executor::decode::{LogitMarginCapture, TranscriptText};
 use colcheia_executor::pipeline::{
     self, observe_long_form_event, DecodeConstants, EngineParts, LongFormError, LongFormOptions,

@@ -26,11 +26,11 @@ use burn::tensor::ops::PadMode;
 use burn::tensor::{DType, Device, Tensor, TensorData};
 
 /// The 400-sample Hann window, committed for reproducibility by
-/// `colcheia-audio-frontend/scripts/make_frontend_constants.py`.
+/// `colcheia-whisper/scripts/make_frontend_constants.py`.
 const HANN_WINDOW_NPY: &[u8] = include_bytes!("../frontend/hann_window_400.npy");
 
 /// The `(128, 201)` slaney mel filterbank, committed for reproducibility by
-/// `colcheia-audio-frontend/scripts/make_frontend_constants.py`. Whisper checkpoints do not ship the
+/// `colcheia-whisper/scripts/make_frontend_constants.py`. Whisper checkpoints do not ship the
 /// filterbank; the Hugging Face `WhisperFeatureExtractor` computes it from the
 /// sampling rate (spec §4.1, §6.2, §11.11).
 const MEL_FILTERBANK_NPY: &[u8] = include_bytes!("../frontend/mel_filterbank_128x201.npy");

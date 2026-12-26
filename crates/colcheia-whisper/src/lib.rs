@@ -13,6 +13,7 @@ pub const ARCHITECTURE_ID: &str = "whisper";
 pub mod config;
 pub mod decoder;
 mod encoder;
+pub mod frontend;
 mod loader;
 mod long_form;
 pub mod provenance;
@@ -34,11 +35,11 @@ pub use decoder::{
     WhisperDecoderBlock, WhisperTokenizer,
 };
 
-pub use colcheia_audio_frontend::{FrontendError, WhisperFrontend};
 pub use encoder::{
     ConvStem, EncoderBlockStage, EncoderStage, EncoderTimingEvent, SelfAttention, WhisperEncoder,
     WhisperEncoderBlock,
 };
+pub use frontend::{FrontendError, WhisperFrontend};
 pub use loader::{
     device_configured_for_checkpoint, load_decoder, load_decoder_report, load_encoder,
     load_encoder_report, LoadCounts,
