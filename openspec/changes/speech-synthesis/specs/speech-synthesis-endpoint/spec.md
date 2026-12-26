@@ -304,16 +304,19 @@ the variable.
 
 #### Scenario: A malformed name is refused
 
-- **WHEN** `POST /v1/voices` carries a name with `..` or a leading dot
-- **THEN** the response is 400 — proved by the serving crate's host route
-  test
+- **WHEN** a voice route receives a name containing `..`, a leading dot,
+  a path separator (a slash or a percent-encoded `%2F` in a `DELETE`
+  path segment), or a name over the 64-character bound
+- **THEN** each is refused 400 naming the field, and none touches the
+  voices directory — proved by the serving crate's host route test
 
 ### Requirement: Stored voice data obligations
 
 A stored voice is biometric data. The server SHALL NOT write any stored
-voice content (reference audio bytes, embedding bytes, codec tokens) to
+voice content (reference audio bytes, reference text, embedding bytes, codec tokens) to
 the request log. Deletion through `DELETE /v1/voices/{name}` SHALL remove
 the stored file; a subsequent `GET /v1/voices` SHALL NOT list the name.
+After deletion, a synthesis request naming the voice SHALL answer 404.
 The voices directory SHALL be documented as the operator's responsibility
 to protect and back up.
 
@@ -322,6 +325,13 @@ to protect and back up.
 - **WHEN** a stored voice is deleted through `DELETE /v1/voices/{name}`
 - **THEN** the file is absent from the voices directory and the name is
   absent from the `GET` listing — proved by the serving crate's host
+  voice-lifecycle test
+
+#### Scenario: A synthesis naming a deleted voice is refused
+
+- **WHEN** a voice is deleted through `DELETE /v1/voices/{name}` and a
+  synthesis request names it
+- **THEN** the response is 404 — proved by the serving crate's host
   voice-lifecycle test
 
 ### Requirement: Synthesis disconnect handling
