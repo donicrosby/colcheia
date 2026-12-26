@@ -41,6 +41,8 @@ pub fn start_with_config(
     config
         .ensure_authenticated_if_exposed()
         .map_err(StartupError::Config)?;
+    config.admission_limits().map_err(StartupError::Config)?;
+    config.intake_limits().map_err(StartupError::Config)?;
     let inputs = config.model_inputs().map_err(StartupError::Config)?;
     let mut startup = EngineStartup::new().map_err(StartupError::Engine)?;
     startup

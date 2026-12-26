@@ -333,6 +333,11 @@ and its reason.
    `Retry-After` while the in-flight composition runs to completion and the
    next request queues behind it. This is stated rather than hidden: there is
    no cancellation seam in the engine, and adding one is not this change.
+   Each limit is set through the environment, unset settling the value above:
+   `COLCHEIA_QUEUE_CAPACITY` (default 8), `COLCHEIA_QUEUE_WAIT_SECS` (30),
+   `COLCHEIA_INFERENCE_DEADLINE_SECS` (600), `COLCHEIA_WRITE_DEADLINE_SECS`
+   (30) and `COLCHEIA_UPLOAD_DEADLINE_SECS` (60); a value that is not a
+   positive whole number refuses startup naming the variable and the value.
 6. **Concurrency.** One inference on the device at a time: a single worker
    owns the engine call. A bounded queue of 8 waiting requests sits in front
    of it; a request that finds the queue full is answered 429 immediately,

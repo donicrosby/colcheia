@@ -188,6 +188,24 @@ bearer token on every request when one is configured.
 - **THEN** the first two are answered 401 and the third is served; the presented token is digested with SHA-256 and the digest compared to the configured token's digest in constant time, and the token appears in no log line or error body
 - Proved by: host tests `token_required_when_configured`, `wrong_token_is_401`, and `wrong_length_token_is_401` in `crates/colcheia-audio-server/tests/auth.rs`
 
+### Requirement: The serving limits are read from the environment
+
+Every limit the admission and the intake enforce SHALL be settable through
+the environment — `COLCHEIA_QUEUE_CAPACITY`, `COLCHEIA_QUEUE_WAIT_SECS`,
+`COLCHEIA_INFERENCE_DEADLINE_SECS`, `COLCHEIA_WRITE_DEADLINE_SECS` and
+`COLCHEIA_UPLOAD_DEADLINE_SECS` — with an unset variable settling the
+design's default. A value that is not a positive whole number SHALL refuse
+startup before any device opens, naming the variable and the value.
+
+#### Scenario: Every limit reads from the environment with the design's defaults
+- **WHEN** a limit variable is set to a positive whole number of seconds
+- **THEN** the admission or the intake enforces that limit in place of the default
+- **WHEN** no limit variable is set
+- **THEN** the defaults hold: 8 waiting requests, a 30 s queue wait, a 600 s inference deadline, a 30 s write deadline and a 60 s upload deadline
+- **WHEN** a limit variable carries a value that is not a positive whole number
+- **THEN** startup refuses before any device opens, naming the variable and the value
+- Proved by: host tests `the_queue_capacity_variable_sets_the_queue_capacity`, `the_queue_wait_variable_sets_the_queue_wait_deadline`, `the_inference_deadline_variable_sets_the_inference_deadline`, `the_write_deadline_variable_sets_the_write_deadline`, `the_upload_deadline_variable_sets_the_upload_deadline`, `unset_limit_variables_settle_the_production_defaults`, `a_non_number_limit_refuses_startup`, `a_zero_limit_refuses_startup`, `a_negative_limit_refuses_startup` and `every_limit_variable_refuses_a_value_that_is_not_a_positive_whole_number` in `crates/colcheia-audio-server/tests/limits.rs`
+
 ### Requirement: Admission is bounded by the device
 
 The server SHALL run one inference at a time behind a bounded queue of 8,

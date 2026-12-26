@@ -98,17 +98,49 @@ pub fn router_with_auth(
 
 /// Build a router with an explicit inference admission over a request logger
 /// and bearer-token authentication: host tests shorten the deadlines through
-/// the admission; production takes [`admit::AdmissionLimits::default`].
+/// the admission; production settles the limits from the configuration
+/// through [`router_with_limits`].
 pub fn router_with_admission(
     engine: Arc<dyn Transcriber>,
     logger: RequestLogger,
     auth: auth::Auth,
     inference_admission: admit::Admission,
 ) -> Router {
+    build_router(
+        engine,
+        logger,
+        auth,
+        inference_admission,
+        IntakeLimits::default(),
+    )
+}
+
+/// Build a router with explicit serving limits — the inference admission
+/// and the intake caps — over a request logger and bearer-token
+/// authentication: production settles both from the configuration; host
+/// tests shorten the deadlines through [`router_with_admission`].
+pub fn router_with_limits(
+    engine: Arc<dyn Transcriber>,
+    logger: RequestLogger,
+    auth: auth::Auth,
+    inference_admission: admit::Admission,
+    limits: IntakeLimits,
+) -> Router {
+    build_router(engine, logger, auth, inference_admission, limits)
+}
+
+/// The shared router assembly behind the builder seams.
+fn build_router(
+    engine: Arc<dyn Transcriber>,
+    logger: RequestLogger,
+    auth: auth::Auth,
+    inference_admission: admit::Admission,
+    limits: IntakeLimits,
+) -> Router {
     let state = AppState {
         engine,
         admission: IntakeAdmission::default(),
-        limits: IntakeLimits::default(),
+        limits,
         inference_admission,
         logger,
         auth,
