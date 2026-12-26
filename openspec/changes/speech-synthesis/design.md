@@ -209,10 +209,10 @@ Sources cited below by short key:
   checkpoints/). VERIFIED.
 - F24 — The serving surface: the router exposes `POST
   /v1/audio/transcriptions` and `GET /v1/models` behind bearer authentication
-  and a request logger; intake caps the body (32 MiB default), field shapes,
-  decoded duration (600 s) and intake time (10 s); admission runs one
-  inference at a time behind a bounded queue (capacity 32, queue wait 15 s,
-  inference deadline 60 s, write stall 15 s); the served-model table is one
+  and a request logger; intake caps the body (25 MiB default), field shapes,
+  decoded duration (1800 s) and intake time (60 s); admission runs one
+  inference at a time behind a bounded queue (capacity 8, queue wait 30 s,
+  inference deadline 600 s, write stall 30 s); the served-model table is one
   constant behind both the models listing and the model validation; the
   transcription stream frames JSON events (`[ENGINE]`
   crates/colcheia-audio-server/src/{lib.rs,intake.rs,admit.rs,models.rs,
@@ -299,15 +299,25 @@ speed, training).
   OpenAI speech endpoint's streaming shape is bytes, not events.
 - D9 — Admission: the single-inference worker and bounded queue are unchanged;
   the limits configuration gains a synthesis inference deadline
-  (`max_synthesis`, environment-configurable, default 300 s) and a synthesis
-  batch cap (`max_synthesis_streams`, default 6). The transcription inference
-  deadline (60 s default, F24) cannot serve synthesis: a request inside the
-  long-form limits can ask for up to 8192 frames — about 655 s of audio —
-  whose generation at the reference's real-time factors (F17) runs to minutes.
-  A synthesis that passes its deadline is answered 503 and abandoned at the
-  next packet boundary. Reason: the deadline must bound the longest legitimate
-  synthesis without letting a runaway hold the worker; the numbers state why
-  the existing deadline cannot serve.
+  (`max_synthesis`, environment-configurable, default 600 s) and a synthesis
+  batch cap (`max_synthesis_streams`, default 6). The default is the figure
+  the server's inference deadline already uses (F24), so the worker's two
+  availability limits form one consistent pair, and the arithmetic holds at
+  the reference figures: the API default for generation length stays 4096
+  frames (F10) — about 328 s of audio at 12.5 frames per second (F3), about
+  152 s to generate at the worst reference real-time factor, the 1.7B's
+  0.463 at concurrency 6 (F17), which is the default batch cap — and even
+  the long-form limit's 8192 frames (D12), about 655 s of audio, is about
+  303 s: both inside 600 s. A 300 s default would sit below that 8192-frame
+  corner, so a maximal 1.7B request could answer 503 in the default
+  configuration. A synthesis that passes its deadline is answered 503 and
+  abandoned at the next packet boundary. The reference figures bound the
+  worst case but are not a promise: the timing stage measures the engine's
+  own real-time factor per family and size before this default is relied on,
+  and that stage's record states this reconciliation again with the measured
+  figures. Reason: the deadline must bound the longest legitimate synthesis
+  without letting a runaway hold the worker, and one figure shared with the
+  inference deadline keeps the two availability limits consistent.
 - D10 — Concurrent streams are served as one batched decode: the worker
   composes the admitted synthesis streams into a single batched generation
   (cache slots carry batch rows, the pattern beam decoding already uses), and

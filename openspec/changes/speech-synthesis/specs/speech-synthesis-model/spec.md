@@ -184,8 +184,8 @@ at a packet boundary when its cancellation is signaled.
 
 - **WHEN** a streaming generation runs
 - **THEN** packets of four frames' audio arrive sequentially and concatenate
-  to the non-streaming output of the same seed — proved by the crate's host
-  streaming test
+  to the non-streaming output of the same seed within the fixture tolerance
+  — proved by the crate's host streaming test
 
 #### Scenario: Cancellation stops within one packet
 

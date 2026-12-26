@@ -95,6 +95,22 @@ takes no numeric rate. A refused field SHALL never be silently ignored.
 - **THEN** the response is 400 — proved by the serving crate's host route
   test
 
+### Requirement: Language selection
+
+A well-formed `language` id that the served model's configuration record
+does not list SHALL be refused at the boundary with 400 naming the record's
+supported language ids — never carried into composition, where an
+engine-side failure for the id would surface only after the boundary.
+
+#### Scenario: An unsupported language is refused at the boundary
+
+- **WHEN** a request for a served CustomVoice model carries
+  `"language": "ar"` — a well-formed id outside the ten languages and
+  dialect ids the configuration record lists
+- **THEN** the response is 400 naming the record's supported language ids,
+  before any composition is scheduled — proved by the serving crate's host
+  route test
+
 ### Requirement: Synthesis response formats
 
 `response_format` SHALL accept `wav` for a non-streaming response — a 24 kHz
@@ -141,7 +157,8 @@ bounded queue, with the limits configuration carrying a synthesis-specific
 inference deadline and a synthesis batch cap; a synthesis that passes its
 deadline SHALL be answered 503 in the existing envelope and abandoned at its
 next packet boundary. The transcription inference deadline SHALL NOT be
-reused: a synthesis inside the long-form limits legitimately runs past it.
+reused as the synthesis deadline: the two are separate limits, each
+configurable on its own.
 
 #### Scenario: A slow synthesis times out
 

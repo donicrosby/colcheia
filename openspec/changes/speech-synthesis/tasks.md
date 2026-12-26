@@ -116,12 +116,16 @@
       dependency at an exact pin and record it in the serving crate's README.
       Gate: `cargo test -p colcheia-audio-server` green, including batching,
       clone-lifecycle and auth-reuse tests.
-- [ ] 5.4 Replace the stub with the real engine behind the server's
-      synthesizer interface and extend startup so the served synthesis
-      models resolve and warm through the executor registry. Gate:
+- [ ] 5.4 Wire the engine synthesizer into the server under the `engine`
+      feature, as the transcriber is; the stub remains the host-test seam.
+      Extend startup so the served synthesis models resolve and warm
+      through the executor registry. Gate:
       `cargo test -p colcheia-audio-server -p colcheia` green, and a host
       smoke run of the server answering a seeded CustomVoice request on the
       default runtime.
+
+Stages 6–8 are gated only by stage 4 and run in parallel with stage 5; no
+engine task depends on a serving artifact.
 
 ## 6. The 1.7B tier and instruction control
 
@@ -176,7 +180,8 @@
       session on the same accelerator; co-tenant state in evidence only; the
       evergreen record lands under the crate's `results/`. Gate: the
       measurement record holds every figure with its conditions and
-      same-session ratios.
+      same-session ratios, and restates the synthesis-deadline
+      reconciliation with the measured figures.
 
 ## 10. Documentation and final gates
 
