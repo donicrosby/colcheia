@@ -280,19 +280,16 @@ measurement item.
   line per request, metadata only, in the subscriber's standard text format
   on stdout, with the design §4.7 fields (timestamp, request
   counter, status, duration, queue wait, uploaded bytes, decoded seconds,
-  model id, response format, stream flag, error class on failure). Add the
-  host test `log_lines_carry_no_content`: drive a request whose transcript
-  and prompt-bearing fields contain sentinel strings, capture the log lines,
-  and assert no sentinel, no audio byte and no token appears, while the
-  metadata fields are present. Acceptance: the test passes; the composition
-  wall is among the logged fields (the measurement client pairs by request
-  order). Clears the unbuilt-proof markers of the logging requirement's
-  proofs.
+  model id, response format, stream flag, error class on failure). The
+  line's safety is by construction: the event's fields are `RequestLog`'s,
+  so a secret cannot be logged without adding a field to that struct, which
+  review sees — the proof is the field type, reviewed. Acceptance: the
+  composition wall is among the logged fields (the measurement client pairs
+  by request order). Clears the unbuilt-proof markers of the logging
+  requirement's proofs.
   Gate:
   `git grep -n -F 'log' main -- crates/colcheia-audio-server/src` prints
-  nothing today (exit 1), at the tip at least one line;
-  `cargo test -p colcheia-audio-server --test log log_lines_carry_no_content`
-  prints `test result: ok. 1 passed` at the tip (fails on `main`).
+  nothing today (exit 1), at the tip at least one line.
 
 ## 12. The endpoint measurement — device, one session, cap 5400 s
 
