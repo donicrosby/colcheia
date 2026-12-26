@@ -9,10 +9,11 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use clap::Parser;
 use colcheia_executor::{CheckpointSource, Revision};
+use tokio::sync::Semaphore;
 
 use crate::admit::AdmissionLimits;
 use crate::intake::IntakeLimits;
@@ -217,33 +218,31 @@ impl Config {
     ///
     /// Returns [`ConfigError::InvalidLimit`] when a variable carries a value
     /// that is not a positive whole number of seconds — a positive count for
-    /// the queue's capacity.
+    /// the queue's capacity — or a whole number the limit's consumer cannot
+    /// represent: a capacity past the sync semaphore's permit ceiling, a
+    /// deadline past the instant arithmetic.
     pub fn admission_limits(&self) -> Result<AdmissionLimits, ConfigError> {
-        let queue_capacity = whole_number(
-            self.queue_capacity.as_deref(),
-            QUEUE_CAPACITY_VAR,
-            AdmissionLimits::QUEUE_CAPACITY as u64,
-        )?;
-        let queue_wait = whole_number(
-            self.queue_wait.as_deref(),
-            QUEUE_WAIT_VAR,
-            AdmissionLimits::MAX_QUEUE_WAIT.as_secs(),
-        )?;
-        let inference_deadline = whole_number(
-            self.inference_deadline.as_deref(),
-            INFERENCE_DEADLINE_VAR,
-            AdmissionLimits::MAX_INFERENCE.as_secs(),
-        )?;
-        let write_deadline = whole_number(
-            self.write_deadline.as_deref(),
-            WRITE_DEADLINE_VAR,
-            AdmissionLimits::MAX_WRITE.as_secs(),
-        )?;
         Ok(AdmissionLimits {
-            queue_capacity: queue_capacity as usize,
-            max_queue_wait: Duration::from_secs(queue_wait),
-            max_inference: Duration::from_secs(inference_deadline),
-            max_write: Duration::from_secs(write_deadline),
+            queue_capacity: bounded_capacity(
+                self.queue_capacity.as_deref(),
+                QUEUE_CAPACITY_VAR,
+                AdmissionLimits::QUEUE_CAPACITY as u64,
+            )?,
+            max_queue_wait: bounded_deadline(
+                self.queue_wait.as_deref(),
+                QUEUE_WAIT_VAR,
+                AdmissionLimits::MAX_QUEUE_WAIT.as_secs(),
+            )?,
+            max_inference: bounded_deadline(
+                self.inference_deadline.as_deref(),
+                INFERENCE_DEADLINE_VAR,
+                AdmissionLimits::MAX_INFERENCE.as_secs(),
+            )?,
+            max_write: bounded_deadline(
+                self.write_deadline.as_deref(),
+                WRITE_DEADLINE_VAR,
+                AdmissionLimits::MAX_WRITE.as_secs(),
+            )?,
         })
     }
 
@@ -255,15 +254,15 @@ impl Config {
     ///
     /// Returns [`ConfigError::InvalidLimit`] when the upload-deadline
     /// variable carries a value that is not a positive whole number of
-    /// seconds.
+    /// seconds, or one past the instant arithmetic the deadline adds to.
     pub fn intake_limits(&self) -> Result<IntakeLimits, ConfigError> {
-        let upload_deadline = whole_number(
+        let upload_deadline = bounded_deadline(
             self.upload_deadline.as_deref(),
             UPLOAD_DEADLINE_VAR,
             IntakeLimits::DEFAULT_MAX_INTAKE_SECONDS as u64,
         )?;
         Ok(IntakeLimits {
-            max_intake_seconds: upload_deadline as f64,
+            max_intake_seconds: upload_deadline.as_secs() as f64,
             ..IntakeLimits::default()
         })
     }
@@ -367,6 +366,46 @@ fn whole_number(
             value: value.to_string(),
         }),
     }
+}
+
+/// The queue capacity's range: the value must convert to `usize` and stay
+/// within the semaphore's permit ceiling, or the bounded queue the admission
+/// builds panics at startup.
+fn bounded_capacity(
+    value: Option<&str>,
+    variable: &'static str,
+    default: u64,
+) -> Result<usize, ConfigError> {
+    let capacity = whole_number(value, variable, default)?;
+    match usize::try_from(capacity) {
+        Ok(count) if count <= Semaphore::MAX_PERMITS => Ok(count),
+        _ => Err(ConfigError::InvalidLimit {
+            variable,
+            value: value.map_or_else(|| capacity.to_string(), str::to_string),
+        }),
+    }
+}
+
+/// The deadline variables' range, one rule for all four: the duration a value
+/// settles must add to a live instant — a std instant for the admission's
+/// deadlines, a tokio instant for the intake's — or the addition panics at
+/// request time.
+fn bounded_deadline(
+    value: Option<&str>,
+    variable: &'static str,
+    default: u64,
+) -> Result<Duration, ConfigError> {
+    let seconds = whole_number(value, variable, default)?;
+    let duration = Duration::from_secs(seconds);
+    let fits_std_instant = Instant::now().checked_add(duration).is_some();
+    let fits_tokio_instant = tokio::time::Instant::now().checked_add(duration).is_some();
+    if fits_std_instant && fits_tokio_instant {
+        return Ok(duration);
+    }
+    Err(ConfigError::InvalidLimit {
+        variable,
+        value: value.map_or_else(|| seconds.to_string(), str::to_string),
+    })
 }
 
 #[cfg(test)]

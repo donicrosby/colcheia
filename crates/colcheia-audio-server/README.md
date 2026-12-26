@@ -67,7 +67,9 @@ Every refused input stops startup before any device opens and before any
 request, naming the failing input only. The five serving limits take a
 positive whole number of seconds (a positive count for the queue's capacity);
 anything else — a value that is not a whole number, zero, or a negative — is
-a refused input naming the variable and the value. The served engine is whatever the
+a refused input naming the variable and the value. A whole number the limit's
+consumer cannot represent — a queue capacity past the sync semaphore's permit
+ceiling, a deadline past the instant arithmetic — is refused the same way. The served engine is whatever the
 registry resolved: the binary names no architecture outside the facade's
 registration, and the load is the proof of presence.
 

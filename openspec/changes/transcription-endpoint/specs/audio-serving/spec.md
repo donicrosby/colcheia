@@ -194,8 +194,9 @@ Every limit the admission and the intake enforce SHALL be settable through
 the environment — `COLCHEIA_QUEUE_CAPACITY`, `COLCHEIA_QUEUE_WAIT_SECS`,
 `COLCHEIA_INFERENCE_DEADLINE_SECS`, `COLCHEIA_WRITE_DEADLINE_SECS` and
 `COLCHEIA_UPLOAD_DEADLINE_SECS` — with an unset variable settling the
-design's default. A value that is not a positive whole number SHALL refuse
-startup before any device opens, naming the variable and the value.
+design's default. A value that is not a positive whole number, or a whole
+number the limit's consumer cannot represent, SHALL refuse startup before
+any device opens, naming the variable and the value.
 
 #### Scenario: Every limit reads from the environment with the design's defaults
 - **WHEN** a limit variable is set to a positive whole number of seconds
@@ -204,7 +205,9 @@ startup before any device opens, naming the variable and the value.
 - **THEN** the defaults hold: 8 waiting requests, a 30 s queue wait, a 600 s inference deadline, a 30 s write deadline and a 60 s upload deadline
 - **WHEN** a limit variable carries a value that is not a positive whole number
 - **THEN** startup refuses before any device opens, naming the variable and the value
-- Proved by: host tests `the_queue_capacity_variable_sets_the_queue_capacity`, `the_queue_wait_variable_sets_the_queue_wait_deadline`, `the_inference_deadline_variable_sets_the_inference_deadline`, `the_write_deadline_variable_sets_the_write_deadline`, `the_upload_deadline_variable_sets_the_upload_deadline`, `unset_limit_variables_settle_the_production_defaults`, `a_non_number_limit_refuses_startup`, `a_zero_limit_refuses_startup`, `a_negative_limit_refuses_startup` and `every_limit_variable_refuses_a_value_that_is_not_a_positive_whole_number` in `crates/colcheia-audio-server/tests/limits.rs`
+- **WHEN** a limit variable carries a positive whole number the limit's consumer cannot represent (a queue capacity above the sync semaphore's permit ceiling, or a deadline in seconds the instant arithmetic cannot hold)
+- **THEN** startup refuses before any device opens, naming the variable and the value
+- Proved by: host tests `the_queue_capacity_variable_sets_the_queue_capacity`, `the_queue_wait_variable_sets_the_queue_wait_deadline`, `the_inference_deadline_variable_sets_the_inference_deadline`, `the_write_deadline_variable_sets_the_write_deadline`, `the_upload_deadline_variable_sets_the_upload_deadline`, `unset_limit_variables_settle_the_production_defaults`, `a_non_number_limit_refuses_startup`, `a_zero_limit_refuses_startup`, `a_negative_limit_refuses_startup`, `every_limit_variable_refuses_a_value_that_is_not_a_positive_whole_number`, `a_capacity_past_the_permit_ceiling_refuses_startup` and `a_deadline_past_the_instant_range_refuses_startup` in `crates/colcheia-audio-server/tests/limits.rs`
 
 ### Requirement: Admission is bounded by the device
 

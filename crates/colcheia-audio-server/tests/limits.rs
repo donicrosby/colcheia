@@ -19,6 +19,7 @@ use colcheia_audio_server::config::{
 use colcheia_audio_server::intake::IntakeLimits;
 use colcheia_audio_server::startup::{start, EngineRegistry, StartupError};
 use colcheia_executor::{ArchitectureId, DeviceAbsence, EngineStartup};
+use tokio::sync::Semaphore;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -244,5 +245,40 @@ fn every_limit_variable_refuses_a_value_that_is_not_a_positive_whole_number() {
                 "{variable}={value} refuses naming the value: {text}"
             );
         }
+    }
+}
+
+#[test]
+fn a_capacity_past_the_permit_ceiling_refuses_startup() {
+    let capacity = (Semaphore::MAX_PERMITS as u64 + 1).to_string();
+    let text = refused_startup(QUEUE_CAPACITY_VAR, &capacity);
+    assert!(
+        text.contains(QUEUE_CAPACITY_VAR),
+        "the refusal names the variable: {text}"
+    );
+    assert!(
+        text.contains(&capacity),
+        "the refusal names the value: {text}"
+    );
+}
+
+#[test]
+fn a_deadline_past_the_instant_range_refuses_startup() {
+    let value = u64::MAX.to_string();
+    for variable in [
+        QUEUE_WAIT_VAR,
+        INFERENCE_DEADLINE_VAR,
+        WRITE_DEADLINE_VAR,
+        UPLOAD_DEADLINE_VAR,
+    ] {
+        let text = refused_startup(variable, &value);
+        assert!(
+            text.contains(variable),
+            "{variable}={value} refuses naming the variable: {text}"
+        );
+        assert!(
+            text.contains(&value),
+            "{variable}={value} refuses naming the value: {text}"
+        );
     }
 }

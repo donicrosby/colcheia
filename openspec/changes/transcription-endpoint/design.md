@@ -338,6 +338,13 @@ and its reason.
    `COLCHEIA_INFERENCE_DEADLINE_SECS` (600), `COLCHEIA_WRITE_DEADLINE_SECS`
    (30) and `COLCHEIA_UPLOAD_DEADLINE_SECS` (60); a value that is not a
    positive whole number refuses startup naming the variable and the value.
+   Each variable's upper range is bounded by what its consumer can represent:
+   the queue capacity converts to `usize` and must stay within tokio's
+   `Semaphore::MAX_PERMITS` — the bounded queue's channel panics above it at
+   startup — and each deadline must form a `Duration` that adds to a live
+   instant (a std instant for the admission's deadlines, a tokio instant for
+   the intake's), or that addition panics at request time; a value past those
+   bounds refuses startup with the same typed error.
 6. **Concurrency.** One inference on the device at a time: a single worker
    owns the engine call. A bounded queue of 8 waiting requests sits in front
    of it; a request that finds the queue full is answered 429 immediately,
