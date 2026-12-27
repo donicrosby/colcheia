@@ -203,7 +203,7 @@ needs are applied with tooling kept outside the repository.
   tensor-name mapping literals become constants; the loader's host tests
   pin the values. Gate: the loader host tests pass; whole suite; validate;
   scan.
-- [ ] 8. Apply the names policy in the whisper crate's remainder.
+- [x] 8. Apply the names policy in the whisper crate's remainder.
   Special-token and decode-path literals become constants, read against
   the offender table in the design. Gate: the golden run is
   bitwise-identical; whole suite; validate; scan.
@@ -218,7 +218,7 @@ needs are applied with tooling kept outside the repository.
   names the decode home). Gate per sweep: the pinned validate of this
   change `--strict` with no `would refuse` line in the output; every
   rewritten citation names a path that exists at HEAD.
-- [ ] 10. Close out. Rehearse the archive on a scratch export of `main`:
+- [x] 10. Close out. Rehearse the archive on a scratch export of `main`:
   fold this change with the pinned CLI, sweep the folded store for
   `planned; not built` (scoped to spec files) and print nothing, read
   every proof line the fold carries for a path that exists at HEAD. Then
