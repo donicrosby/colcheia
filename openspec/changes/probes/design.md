@@ -5,25 +5,25 @@
 Facts read at the reviewed base (`38fdf2fe284d22a7107d5dfabed5244c73d58298`):
 
 - The startup order today: `main` → `run()` calls `start(...)` and then
-  `serve_started(started)` (`crates/colcheia-audio-server/src/main.rs:42-53`).
+  `serve_started(started)` (`crates/colcheia-audio-server/src/main.rs:43-54`).
   `start` parses the arguments and delegates to `start_with_config`
-  (`crates/colcheia-audio-server/src/startup.rs:10-28`), which validates the
+  (`crates/colcheia-audio-server/src/startup.rs:11-29`), which validates the
   configuration, resolves the checkpoint, opens the device and starts the
   engine through the registry (`src/startup.rs:30-62`). Only then does
   `serve_started` bind the `TcpListener` and serve (`src/main.rs:55-90`,
-  the bind at lines 68-70). While the model loads, no listener exists and a
+  the bind at lines 69-71). While the model loads, no listener exists and a
   probe meets a refused connection.
 - The fault latch is `Admission`'s `Shared.latched: AtomicBool`
   (`src/admit.rs:88-89`); the worker loop sets it on any engine-call error
   (`src/admit.rs:267-268` and `src/admit.rs:285-286`), and
-  `refuse_if_latched` (`src/admit.rs:205-211`) answers every later request
+  `refuse_if_latched` (`src/admit.rs:204-211`) answers every later request
   503 `service_unavailable_error` with `Retry-After: 30`
   (`RETRY_AFTER_SECONDS`, `src/admit.rs:30`; the error constructor
-  `src/error.rs:117-124`). Only a transcription request discovers the
+  `src/error.rs:118-124`). Only a transcription request discovers the
   latched state.
 - The router registers `/v1/audio/transcriptions` and `/v1/models`, a 404
   fallback, the body limit, and the bearer-token middleware as a layer over
-  everything registered before it (`src/lib.rs:113-140`). axum applies a
+  everything registered before it (`src/lib.rs:114-141`). axum applies a
   router layer only to the routes registered before the call; routes added
   afterwards are not covered (VERIFIED — axum 0.8 API documentation,
   `Router::layer`: the middleware is only applied to existing routes, and
@@ -35,12 +35,12 @@ Facts read at the reviewed base (`38fdf2fe284d22a7107d5dfabed5244c73d58298`):
 - Admission is a bounded queue of 8 with deadlines; overload and over-wait
   answer 429 with `Retry-After` (`src/admit.rs`).
 - There is no shutdown handling at the base: `axum::serve` runs without a
-  graceful-shutdown trigger in both builds (`src/main.rs:81-89` and
-  `src/main.rs:105-107`), so the process ends on the signal with in-flight
+  graceful-shutdown trigger in both builds (`src/main.rs:80-89` and
+  `src/main.rs:106-108`), so the process ends on the signal with in-flight
   work dropped.
 - The listener-only build (`--no-default-features`) parses and validates
   the configuration, binds, and serves an empty router
-  (`src/main.rs:92-108`); it exists for host tests of the listener surface.
+  (`src/main.rs:93-109`); it exists for host tests of the listener surface.
 
 ## 2. Platform guidance
 
@@ -85,7 +85,7 @@ ends.
 - *The listener binds before the engine loads.* The bind moves to after
   the configuration is read and accepted — a configuration refusal still
   refuses startup before anything binds — and before the device opens and
-  the model loads, so both probes answer throughout startup. A
+  the model loads, so both probes answer with honest status once the listener binds; the pre-bind window (configuration parsing only) is brief, and what protects the process during that window is the platform's startup protection (a deployment's `startupProbe` or `initialDelaySeconds`, as §2 and the deployment contract name). A
   transcription request during the load is refused 503 with the standard
   `service_unavailable_error` body and `Retry-After` (30 s, the same retry
   hint the latched and inference-deadline refusals carry): the server is
