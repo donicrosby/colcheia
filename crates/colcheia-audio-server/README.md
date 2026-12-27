@@ -17,7 +17,7 @@ in the process list.
 | Revision | `--revision` | `REVISION` | latest | A full commit sha or tag name, taken exactly as given; only with a remote reference. |
 | Detector weights | `--detector-weights` | `VOICE_ACTIVITY_BASELINE_WEIGHTS` | *required* | File holding the voice-activity detector's weights. |
 | Bind address | `--bind` | `COLCHEIA_BIND` | `127.0.0.1:8000` | Address and port the listener binds. A non-loopback bind requires the token. |
-| Logit margins record | `--logit-margins` | `CONFORM_LOGIT_MARGINS` | unset | Path the decode writes per-window logit margins to; the conformance harness sets it. |
+| Logit margins record | `--logit-margins` | `COLCHEIA_LOGIT_MARGINS` | unset | Path the decode writes per-window logit margins to; the conformance harness sets it. |
 | Bearer token | *(env only)* | `COLCHEIA_API_TOKEN` | unset | The token every request must carry when set; a non-loopback bind without one is refused at startup. |
 | Queue capacity | *(env only)* | `COLCHEIA_QUEUE_CAPACITY` | 8 | How many requests may wait for the single inference worker before an arrival is answered 429. |
 | Queue-wait deadline | *(env only)* | `COLCHEIA_QUEUE_WAIT_SECS` | 30 | Seconds a request may wait in the queue before it is refused. |
