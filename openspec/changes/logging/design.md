@@ -2,7 +2,7 @@
 
 The server installs `tracing_subscriber::fmt().init()` and emits one typed `RequestLog` event when a transcription request is answered. The rest of the program reports through return values only: startup steps, intake and validation outcomes, admission, engine progress, boundary refusals, and shutdown leave no line. The existing `RequestLog` is the construction pattern: fields are typed request metadata, and no test captures or parses the formatted line.
 
-This change adds a program-wide operational surface without changing the HTTP API. It adds one capability, `operational-logging`, rather than editing the transcription endpoint's active `audio-serving` capability. The transcription endpoint continues to own the request-summary requirement; the speech-synthesis endpoint continues to own its stored-voice request-log prohibition.
+This change adds a program-wide operational surface without changing the HTTP API. It adds one capability, `operational-logging`, rather than editing the transcription endpoint's active `audio-serving` capability. The transcription endpoint continues to own the request-summary requirement. The logging capability states its own stored-voice prohibition.
 
 ## Goals
 
@@ -18,13 +18,13 @@ This change adds a program-wide operational surface without changing the HTTP AP
 - No transcript text, prompt text, reference text, audio bytes, bearer token, uploaded filename, voice content, or arbitrary request string in a field.
 - No per-token text event and no per-sample event.
 - No change to routes, request or response bodies, limits, status codes, or error envelopes.
-- No duplicate stored-voice logging rule; the speech-synthesis endpoint's `Stored voice data obligations` requirement remains the owning rule for reference audio, reference text, embedding bytes, and codec tokens.
+- No duplicate stored-voice logging rule; the logging spec states its own prohibition on reference audio, reference text, embedding bytes, and codec tokens.
 
 ## Decisions
 
 ### Standard subscriber and runtime filter
 
-The server binary enables `env-filter` on its existing pinned `tracing-subscriber` dependency and installs the standard subscriber as the crate designs it:
+The server binary adds the `env-filter` feature to its pinned `tracing-subscriber` dependency (which it already depends on, without the feature) and installs the standard subscriber as the crate designs it:
 
 ```rust
 let filter = tracing_subscriber::EnvFilter::builder()
@@ -136,7 +136,7 @@ All external-behavior claims below are VERIFIED against the named upstream sourc
 ## Security and privacy
 
 - Authentication state is logged as a boolean, never as the bearer token or a token suffix.
-- Request, prompt, transcript, reference, voice, and audio content has no field in any typed log record. Stored voice content remains governed by the speech-synthesis endpoint's `Stored voice data obligations` requirement.
+- Request, prompt, transcript, reference, voice, and audio content has no field in any typed log record. The stored-voice prohibition is stated in the operational-logging spec's metadata-only requirement.
 - Uploaded filenames and arbitrary multipart values are not fields; validation logs field names and typed rule identifiers only.
 - ANSI sanitization remains enabled by default, so logged values cannot write terminal control sequences through the standard formatter.
 - Event volume is bounded by startup steps, requests, admission transitions, long-form windows, and decode steps; it is not bounded by audio samples or token text. `RUST_LOG` controls verbosity without code changes.

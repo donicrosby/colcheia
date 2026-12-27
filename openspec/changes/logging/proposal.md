@@ -13,8 +13,8 @@ The program emits exactly one request-summary line. Startup, intake, admission d
 
 ## Impact
 
-- Affected code: the server binary and its startup, router, authentication, intake, validation, admission, response, and shutdown paths; the executor's checkpoint, device, model-start, and pipeline paths; the Whisper long-form and decode paths; the audio frontend; the voice-activity loader and detector.
-- Affected specs: adds the `operational-logging` capability. The active transcription endpoint's request-summary requirement and the speech-synthesis endpoint's stored-voice request-log prohibition remain the owning requirements for their route-specific facts.
+- Affected code: the server binary and its startup, router, authentication, intake, validation, admission, response, and shutdown paths; the executor's checkpoint, device, model-start, and pipeline paths; the Whisper long-form and decode paths; the audio frontend; the voice-activity detector.
+- Affected specs: adds the `operational-logging` capability. The active transcription endpoint's request-summary requirement remains the owning requirement for its route-specific facts; the logging capability states its own stored-voice prohibition.
 - Operational behavior: no HTTP route, request shape, response shape, limit, status code, or error envelope changes. The default output remains one standard text line per event on stdout; `RUST_LOG` changes verbosity without a rebuild.
-- Dependencies: no new direct logging dependency; the server enables the `env-filter` feature on its existing pinned `tracing-subscriber` dependency.
-- Non-goals: no JSON formatter, custom writer, custom format or styling, log-capture tests, metrics pipeline, distributed trace exporter, per-token text logging, per-sample logging, or restatement of the speech-synthesis stored-voice prohibition.
+- Dependencies: no new direct logging dependency; the server adds the `env-filter` feature to its pinned `tracing-subscriber` dependency (which it already depends on, without the feature).
+- Non-goals: no JSON formatter, custom writer, custom format or styling, log-capture tests, metrics pipeline, distributed trace exporter, per-token text logging, per-sample logging, or restatement of the stored-voice prohibition.

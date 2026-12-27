@@ -126,7 +126,7 @@ Every event's fields SHALL come from a typed log record or typed error whose val
 - **WHEN** the startup configuration event is assembled
 - **THEN** it carries authentication as a configured/not-configured boolean and carries the typed limits and model settings, never the token — proved by the typed startup configuration record and review of the configuration mapping
 
-#### Scenario: Stored voice content remains governed by its endpoint rule
+#### Scenario: Stored voice content is prohibited by this spec
 
 - **WHEN** a route logs a request involving a stored voice
-- **THEN** the speech-synthesis endpoint's `Stored voice data obligations` requirement remains the owning prohibition for reference audio, reference text, embedding bytes, and codec tokens, and this change adds no duplicate copy — proved by review of the typed voice request fields against that requirement
+- **THEN** no event SHALL carry reference audio, reference text, embedding bytes, or codec tokens — proved by the typed field declarations and review of every voice-related event site
