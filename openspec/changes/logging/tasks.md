@@ -27,7 +27,7 @@
 
 ## 6. Engine progress logging
 
-- [ ] Add one `debug` event per long-form window and one `trace` event per decode step in the executor and Whisper paths, carrying indices, counts, durations, and outcomes only; keep model-load, checkpoint-resolution, device-open, voice-activity, and audio-frontend events at library levels.
+- [ ] Add one `debug` event per long-form window and one `trace` event per decode step in the executor and Whisper paths, carrying indices, counts, durations, and outcomes only; keep model-load, checkpoint-resolution, device-open, voice-activity, and audio-decode events at library levels.
 - [ ] Gates: the suites as they stand, `cargo clippy --workspace --all-targets -- -D warnings`, `uvx --from pre-commit pre-commit run --all-files`, the publication scan over the change range, and `bash scripts/openspec-validate.sh`.
 
 ## 7. Shutdown logging
