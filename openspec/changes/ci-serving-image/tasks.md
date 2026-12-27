@@ -33,3 +33,23 @@
 - [ ] 8.1 Run `bash scripts/openspec-validate.sh` — must print `openspec: OK`.
 - [ ] 8.2 Run `uvx --from pre-commit pre-commit run --all-files` — must pass.
 - [ ] 8.3 Run the publication scan over `main..HEAD` — must print nothing refused.
+
+## 9. Workspace version
+
+- [ ] 9.1 Add `[workspace.package] version = "0.1.0"` to the root `Cargo.toml` and set `version.workspace = true` in every member crate's `Cargo.toml`, replacing the existing `version = "0.1.0"`. Gate: `cargo metadata --no-deps --format-version 1` prints `"version": "0.1.0"` for every workspace member, and `cargo check --workspace` passes.
+
+## 10. Release workflow: tag trigger and version check
+
+- [ ] 10.1 Add `.github/workflows/release.yml`: a workflow triggered on `push: tags: ['v*']` that checks the tagged commit is reachable from the default branch, reads the workspace version from `cargo metadata --no-deps --format-version 1`, compares it against the tag (stripped of the `v` prefix), and fails naming both when they disagree — before any image is built. Gate: `yamllint .github/workflows/release.yml` (valid YAML); a dry run of the version check against a mismatched tag proven failing.
+
+## 11. Release workflow: versioned image and provenance
+
+- [ ] 11.1 Extend the release workflow to build and publish the image from the same `docker/serving/Dockerfile` as the branch workflow, tagged `ghcr.io/donicrosby/colcheia:v<version>`, with build-provenance attestation, and generate a software bill of materials attached to the release. Gate: the workflow's build step references `docker/serving/Dockerfile` and carries `provenance: mode=max` and `sbom: true`.
+
+## 12. Release workflow: GitHub Release and notes
+
+- [ ] 12.1 Extend the release workflow to create a GitHub Release with `softprops/action-gh-release@v3` using `generate_release_notes: true` and `previous_tag` set to the previous release tag, and attach the SBOM as a release asset. Gate: the release step's action ref is pinned in the lockfile.
+
+## 13. README: release section
+
+- [ ] 13.1 Add a `## Release` section to `README.md`: bump the workspace version in the root `Cargo.toml` by pull request, tag `v<version>` at the merged commit on the default branch, push the tag, and read the workflow's result. Evergreen — no version numbers in the procedure. Gate: `grep -q '## Release' README.md`.

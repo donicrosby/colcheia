@@ -1,4 +1,4 @@
-# Proposal: CI, serving image, locked actions, Dependabot, Apache-2.0
+# Proposal: CI, serving image, locked actions, Dependabot, Apache-2.0, and release process
 
 ## Why
 
@@ -6,7 +6,9 @@ The repository has no CI, no container image, no license, and no dependency-upda
 automation. Every check — formatting, lint, the test suite, spec validation — runs
 only when a person remembers to run it, and the audio server has no published
 artifact a deployer can pull. The owner has chosen Apache-2.0 as the license, and
-the serving image is the single published artifact.
+the serving image is the single published artifact. There is no way to cut a
+release: no git tag triggers a release workflow, no tagged image carries a
+version, and no GitHub Release records what shipped.
 
 ## What Changes
 
@@ -21,6 +23,12 @@ the serving image is the single published artifact.
   tree; the final stage carries only the runtime userspace, a non-root user and
   the binary. Base images are pinned by digest. Build provenance is attested by
   the build action.
+- A release workflow, triggered by a `v*` tag push, verifies the tag agrees with
+  the workspace version in the root manifest, builds and publishes a versioned
+  image (`ghcr.io/donicrosby/colcheia:v<version>`) from the same Dockerfile,
+  generates a software bill of materials, and creates a GitHub Release with
+  auto-generated notes. The README gains a release section that describes the
+  procedure — evergreen, no version numbers.
 - A GitHub Actions CI workflow runs on pull requests and pushes to the default
   branch on GitHub-hosted runners (the public repository's free minutes — never a
   billable resource). It runs `cargo fmt --check`, `cargo clippy --workspace
@@ -63,6 +71,10 @@ the serving image is the single published artifact.
 - `dependency-updates`: A Dependabot configuration that opens weekly grouped
   pull requests for the cargo, github-actions and docker ecosystems, with no
   auto-merge and with git-pinned dependencies excluded.
+- `release-workflow`: A GitHub Actions workflow triggered by a `v*` tag push
+  that verifies tag-manifest agreement, builds and publishes a versioned image,
+  generates a software bill of materials, and creates a GitHub Release with
+  auto-generated notes from the commits since the previous tag.
 
 ### Modified Capabilities
 
@@ -71,8 +83,9 @@ None. Every capability this change introduces is new.
 ## Impact
 
 - New files: `LICENSE`, `.github/workflows/ci.yml`, `.github/workflows/publish.yml`,
-  `.github/workflows/actions.lock`, `.github/dependabot.yml`,
-  `docker/serving/Dockerfile`, and a new `## License` section in `README.md`.
+  `.github/workflows/release.yml`, `.github/workflows/actions.lock`,
+  `.github/dependabot.yml`, `docker/serving/Dockerfile`, and a `## License`
+  section and a `## Release` section in `README.md`.
 - The workspace `Cargo.toml` gains `license = "Apache-2.0"`.
 - The `rust-toolchain.toml` is relied on by the CI workflow; the toolchain
   version is what the repository already pins.

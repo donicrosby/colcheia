@@ -1,0 +1,183 @@
+# Spec Delta
+
+## Purpose
+
+Defines the GitHub Actions release workflow triggered by a `v*` tag push. The
+workflow verifies tag-manifest agreement, builds and publishes a versioned
+image, generates a software bill of materials, and creates a GitHub Release
+with auto-generated notes.
+
+## ADDED Requirements
+
+### Requirement: A tag push triggers the release workflow
+
+A GitHub Actions workflow SHALL run when a `v*` tag is pushed to the
+repository. The workflow SHALL be the only way a release starts: no manual
+workflow dispatch, no release created by hand.
+
+#### Scenario: A `v*` tag push triggers the release
+
+- **WHEN** a tag matching `v*` is pushed to the repository
+- **THEN** the release workflow runs on a GitHub-hosted runner.
+
+#### Scenario: A push without a `v*` tag does not trigger the release
+
+- **WHEN** a branch or a non-`v*` tag is pushed
+- **THEN** the release workflow does not run.
+
+Proved-by: the `on: push: tags: ['v*']` trigger in `.github/workflows/release.yml`.
+
+### Requirement: The tag version must agree with the manifest
+
+Before any image is built, the release workflow SHALL read the workspace
+`version` from `[workspace.package]` in the root `Cargo.toml` at the tagged
+commit through `cargo metadata --no-deps --format-version 1`. The tag's version
+(stripped of the `v` prefix) SHALL equal that value. A disagreement SHALL fail
+the workflow, and the failure message SHALL name both the tag's version and the
+manifest's version.
+
+#### Scenario: The tag agrees with the manifest
+
+- **WHEN** the tag is `v0.1.0` and `cargo metadata --no-deps --format-version 1`
+  prints `"version": "0.1.0"` for every workspace member
+- **THEN** the version check passes and the workflow proceeds.
+
+#### Scenario: The tag disagrees with the manifest
+
+- **WHEN** the tag is `v0.2.0` and `cargo metadata --no-deps --format-version 1`
+  prints `"version": "0.1.0"`
+- **THEN** the workflow fails before any image is built, and the failure names
+  both `0.2.0` (tag) and `0.1.0` (manifest).
+
+Proved-by: a step that runs `cargo metadata --no-deps --format-version 1` and
+reads `packages[0].version` (every member inherits from
+`[workspace.package] version`, so the value is one); the step compares it
+against `github.ref_name` stripped of the `v` prefix; a dry run against a
+mismatched tag proven failing.
+
+### Requirement: The release image reuses the same Dockerfile
+
+The release workflow SHALL build the image from the same `docker/serving/Dockerfile`
+as the branch publish workflow. A second build definition SHALL NOT exist.
+
+#### Scenario: The release image is built from the same Dockerfile
+
+- **WHEN** the release workflow builds the image
+- **THEN** the build step uses the same `docker/serving/Dockerfile` as the
+  branch publish workflow, and the repository carries one Dockerfile for the
+  serving image.
+
+Proved-by: `docker/serving/Dockerfile` is the single source; both workflows
+reference it.
+
+### Requirement: The tagged image carries the version
+
+The release workflow SHALL publish the image to `ghcr.io/donicrosby/colcheia`
+tagged with `v<version>`, where `<version>` is the tag's version. The workflow
+SHALL NOT publish a `latest` tag or a floating tag (such as `v1` tracking the
+newest `v1.x`). The image SHALL carry a build-provenance attestation, generated
+by the build action. A software bill of materials SHALL be attached to the
+release.
+
+#### Scenario: A versioned image is published
+
+- **WHEN** the tag `v0.1.0` is pushed and the version check passes
+- **THEN** the image `ghcr.io/donicrosby/colcheia:v0.1.0` is published with a
+  build-provenance attestation, and a software bill of materials is attached
+  to the GitHub Release.
+
+#### Scenario: No floating tag is published
+
+- **WHEN** the release workflow runs
+- **THEN** only the `v<version>` tag is pushed; no `latest` or `v1`-style
+  floating tag is published.
+
+Proved-by: the `docker/build-push-action` step with `tags:
+ghcr.io/donicrosby/colcheia:v${{ steps.version.outputs.version }}`,
+`provenance: mode=max`, and `sbom: true`; the SBOM file uploaded as a release
+asset. The absence of a `latest` or floating tag is visible in the workflow's
+`tags` input (one tag, the version).
+
+### Requirement: The tagged commit must be reachable from the default branch
+
+The release workflow SHALL verify that the tagged commit is reachable from the
+default branch. A tag on a fork or a branch that diverged from the default
+branch SHALL fail the workflow before any image is built.
+
+#### Scenario: The tagged commit is on the default branch
+
+- **WHEN** the tagged commit is an ancestor of the default branch (`git
+  merge-base --is-ancestor`)
+- **THEN** the reachability check passes and the workflow proceeds.
+
+#### Scenario: The tagged commit is not on the default branch
+
+- **WHEN** the tagged commit is not reachable from the default branch
+- **THEN** the workflow fails before any image is built, and the failure names
+  the tagged commit and the default branch.
+
+Proved-by: a step that runs `git merge-base --is-ancestor $GITHUB_SHA
+origin/<default-branch>`; the workflow fetches the default branch before the
+check.
+
+### Requirement: A GitHub Release is created with auto-generated notes
+
+The release workflow SHALL create a GitHub Release for the tag. The release
+SHALL be titled with the version and the release's name. The release notes
+SHALL be generated by GitHub's release notes feature through
+`softprops/action-gh-release` with `generate_release_notes: true` and the
+previous tag set as the comparison base.
+
+#### Scenario: A GitHub Release is created
+
+- **WHEN** the image has been published and the SBOM generated
+- **THEN** a GitHub Release is created for the tag, titled with the version and
+  the release's name, with auto-generated notes listing the merged pull
+  requests, new contributors, and a compare link since the previous tag.
+
+Proved-by: the `softprops/action-gh-release@v3` step with
+`generate_release_notes: true`, `previous_tag` set to the previous release tag,
+`tag_name: ${{ github.ref_name }}`, and the SBOM uploaded as a release asset
+with `files`.
+
+### Requirement: The release workflow runs with least privilege
+
+The workflow SHALL declare `permissions: contents: read` at the top level. The
+release job SHALL declare exactly: `contents: write` (the GitHub Release),
+`packages: write` (the container registry push), `id-token: write` (the OIDC
+token for provenance attestation), and `attestations: write` (the attestation
+the build action stores). The checkout action SHALL carry
+`persist-credentials: false`. Every other job SHALL keep `contents: read` and
+grant nothing else.
+
+#### Scenario: The workflow permissions are minimal
+
+- **WHEN** the release workflow is read
+- **THEN** it declares `permissions: contents: read` at the top level; the
+  release job declares `contents: write`, `packages: write`, `id-token: write`,
+  and `attestations: write`; the checkout step carries `persist-credentials:
+  false`; and no other permission is granted.
+
+Proved-by: the `permissions:` block in `.github/workflows/release.yml`, read as
+text by the `gh actions-lock --verify` lint the CI workflow already runs.
+`id-token: write` is needed for `docker/build-push-action` provenance with
+`mode=max` (VERIFIED at Docker's "Add SBOM and provenance attestations with
+GitHub Actions"); `attestations: write` is needed for container image
+attestations (VERIFIED at GitHub's "Using artifact attestations").
+
+### Requirement: The release procedure is documented in the README
+
+The README SHALL carry a `## Release` section that describes the procedure:
+bump the workspace version in the root `Cargo.toml` by pull request, tag
+`v<version>` at the merged commit on the default branch, push the tag, and read
+the workflow's result. The section SHALL be evergreen: no version numbers in
+the procedure, no dates, no digests.
+
+#### Scenario: A reader learns the release procedure from the README
+
+- **WHEN** the README is read
+- **THEN** the `## Release` section states the steps to cut a release —
+  version bump, tag, push, verify — without naming a specific version or date.
+
+Proved-by: the `## Release` section of `README.md`, reviewed for evergreen
+content.
