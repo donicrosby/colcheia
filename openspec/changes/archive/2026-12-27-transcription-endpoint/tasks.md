@@ -343,7 +343,7 @@ measurement item.
 
 ## 14. Close-out: the full gate and the archive — host
 
-- [ ] Run the full gate at the tip: `bash scripts/openspec-validate.sh`
+- [x] Run the full gate at the tip: `bash scripts/openspec-validate.sh`
   prints `openspec: OK`; `uvx --from pre-commit pre-commit run --all-files`
   passes; the added lines carry no local path, no tracking identifier and no
   process word; every preceding
