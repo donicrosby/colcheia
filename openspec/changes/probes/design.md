@@ -114,8 +114,10 @@ ends.
   request-span requirement lives with the logging change, which had not
   landed at this base; this change therefore carries no delta to it, and
   the probes' own requirement states the exclusion.
-- *Probe answers carry `Cache-Control: no-store`.* A stored 200 `ready` routes traffic to a server that has latched or is stopping — the failure the liveness/readiness split exists to prevent, introduced by a cache rather than the server.
-
+- *Probe answers carry `Cache-Control: no-store`.* A stored 200 `ready`
+  routes traffic to a server that has latched or is stopping — the
+  failure the liveness/readiness split exists to prevent, introduced by
+  a cache rather than the server.
 - *Readiness is not load.* `/ready` never reflects queue depth or an
   in-flight request: a full queue is a 429 with `Retry-After`, admission's
   business (the audio-serving requirement "Admission is bounded by the

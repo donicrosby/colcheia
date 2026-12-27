@@ -12,11 +12,9 @@ process's life.
 ### Requirement: The server answers health and readiness probes
 
 The server SHALL answer `GET /health` and `GET /ready` with a status code
-and a one-word state body — the word is the whole body — SHALL answer HEAD
-as GET does (the router's default, the body stripped), SHALL refuse all
-other methods with 405 (the router's default), SHALL NOT list the paths in
-`GET /v1/models`, and a probe SHALL touch no engine work: no inference, no
-device work, no queue.
+and a one-word state body — the word is the whole body — SHALL NOT list
+the paths in `GET /v1/models`, and a probe SHALL touch no engine work: no
+inference, no device work, no queue.
 
 #### Scenario: The two probe paths answer GET with a state word
 - **WHEN** `GET /health` or `GET /ready` arrives
@@ -44,6 +42,21 @@ loading is not a liveness failure.
 - **WHEN** the fault latch is set
 - **THEN** `GET /health` answers 503 `unhealthy`
 - Proved by: host test `latched_health_is_unhealthy` in `crates/colcheia-audio-server/tests/probes.rs`
+
+### Requirement: Probe methods are the router's defaults
+
+The server SHALL answer HEAD as GET does (the body stripped — VERIFIED,
+axum 0.8.9 src/routing/method_routing.rs:55-56) and SHALL refuse all other
+methods with 405 (the router's default — VERIFIED, axum 0.8.9
+src/routing/method_routing.rs:750-751). The server's contract is that
+nothing overrides these defaults.
+
+#### Scenario: The router's defaults answer HEAD and refuse others
+
+- **WHEN** a HEAD request arrives at `/health` or `/ready`
+- **THEN** the answer is the same as GET with the body removed
+- **WHEN** a method other than GET or HEAD arrives at either path
+- **THEN** the answer is 405 Method Not Allowed
 
 ### Requirement: Probe answers are not cached
 
