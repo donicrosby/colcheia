@@ -206,12 +206,13 @@ panic.
 #### Scenario: The counts are the filled window
 - **WHEN** a one-position incremental step runs at cache length `len`
 - **THEN** the counts tensor holds `len + 1`, read from the narrowed key and value tensors' own sequence dimension, and the routine attends exactly the filled window
-- Proved by: code reading of `crates/colcheia-whisper/src/attention_direct.rs` and `src/decoder/cache.rs` (`write_self` narrows to `[0, len + 1)`); the poison protocol under the routine (`whisper-conform decoder-cache-identity`, planned re-run)
+- Proved by: code reading of `crates/colcheia-layers/src/attention_direct.rs` and
+  `crates/colcheia-layers/src/cache.rs` (`write_self` narrows to `[0, len + 1)`); the poison protocol under the routine (`whisper-conform decoder-cache-identity`, planned re-run)
 
 #### Scenario: A decline runs the fallback for that call
 - **WHEN** the attempt declines, forced by construction in the host test
 - **THEN** burn's attention produces the call's output, the process-wide count increments by one, and the forward returns without panicking
-- Proved by: the host tests in `crates/colcheia-whisper/tests/attention_direct.rs` (planned)
+- Proved by: the host tests in `crates/colcheia-layers/tests/attention_direct.rs` (planned)
 
 #### Scenario: The cache controls hold under the routine
 - **WHEN** `whisper-conform decoder-cache-identity` runs on the direct-launch build
@@ -252,12 +253,12 @@ and count the decline; a decline SHALL NOT panic.
 #### Scenario: A decline runs the composed LayerNorm
 - **WHEN** the attempt declines, forced by construction in the host test
 - **THEN** burn's composed LayerNorm produces the call's output, the process-wide count increments by one, and the call returns without panicking
-- Proved by: the host tests in `crates/colcheia-whisper/tests/layernorm_direct.rs` (planned)
+- Proved by: the host tests in `crates/colcheia-layers/tests/layernorm_direct.rs` (planned)
 
 #### Scenario: One code path for every shape
 - **WHEN** the prefix-prefill, batched and one-row incremental forwards run
 - **THEN** one kernel source serves each, the extent (the module's gamma dimension) and the epsilon (the engine's constant, every served module built through the engine's constructor with it — the module's own epsilon is not readable at the pinned revision) comptime and the row count read from the input metadata, with no shape, vendor or runtime literal
-- Proved by: code reading of `crates/colcheia-whisper/src/layernorm_direct.rs`, the host tests, and `git grep -n 'LayerNormConfig' -- crates/colcheia-whisper/src/decoder.rs crates/colcheia-whisper/src/decoder/` printing nothing (planned)
+- Proved by: code reading of `crates/colcheia-layers/src/layernorm_direct.rs`, the host tests, and `git grep -n 'LayerNormConfig' -- crates/colcheia-whisper/src/decoder.rs crates/colcheia-whisper/src/decoder/` printing nothing (planned)
 
 ### Requirement: The fused LayerNorm keeps the landed decoder numerics and widens no tolerance
 
@@ -294,7 +295,7 @@ a memo miss SHALL rebuild byte-identically.
 #### Scenario: Cross counts built once per decode
 - **WHEN** a decode runs many generated steps
 - **THEN** the cross-attention counts tensor is uploaded once and reused, the routine given the same encoder extent at every step
-- Proved by: the trace's upload count and code reading of `crates/colcheia-whisper/src/attention_direct.rs` (planned)
+- Proved by: the trace's upload count and code reading of `crates/colcheia-layers/src/attention_direct.rs` (planned)
 
 #### Scenario: Self counts once per cache length
 - **WHEN** a generated step runs its four self-attention calls

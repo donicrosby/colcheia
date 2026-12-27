@@ -30,7 +30,7 @@ with start, end and text.
 #### Scenario: The device run on the committed voice fixtures
 - **WHEN** the entry point runs on each committed voice fixture's audio in the documented device invocation after every piece's golden passes
 - **THEN** for each window the windowing goldens commit for that fixture: the window's chunk list equals the reference's, exactly; the window's words equal the reference's — the two decoded texts with the characters `, . ? ! ; :` removed and whitespace collapsed are equal, timestamp tokens and punctuation not compared; the window yields as many segments as the reference's window; and every segment's start and end, window-relative, is within 1.00 s of the reference's paired segment's — a fixture yielding more than one window compared window by window, its returned segments concatenated in recording order for the summary; recorded in the conformance record, whose per-window entry also reports the strict facts (ids equal, the first difference, texts equal, the restored difference)
-- Proved by: the device conformance record's long-form section against the set's `decoder_timestamped_windows.json` and `decoder_timestamped_windows_restored.json` (record: crates/colcheia-whisper/results/conformance.md, "Long-form conformance under the amended boundary rule")
+- Proved by: the device conformance record's long-form section against the set's `decoder_timestamped_windows.json` and `decoder_timestamped_windows_restored.json` (record: crates/colcheia-whisper-harness/results/conformance.md, "Long-form under the corrected boundary rule")
 
 Measurement note. The token-for-token demand was replaced by
 the boundary rule above after the device measurement of the synthesized
@@ -45,8 +45,8 @@ produced on the committed fixtures (0.82 s) and below what a systematic
 drift produces — a clock or silence-map error moves every boundary the same
 way. The strict facts are still reported per window, so an exact match shows
 as exact and a divergence as one; only `pass` follows this rule (record:
-`crates/colcheia-whisper/results/conformance.md`, "Long-form conformance
-under the amended boundary rule").
+`crates/colcheia-whisper-harness/results/conformance.md`, "Long-form under
+the corrected boundary rule").
 
 ### Requirement: The long-form path takes its options as explicit inputs
 
@@ -80,7 +80,7 @@ feeds.
 #### Scenario: A short window is padded before the encoder
 - **WHEN** a window shorter than the configured sample window is fed to the frontend
 - **THEN** the encoder receives the whole log-mel including the padding region, the padding region at the reference's content-tracking silence floor
-- Proved by: the frontend-short conformance sub-test and a host composition test on a short window (record: crates/colcheia-whisper/results/conformance.md, "Timestamped decode conformance, second run")
+- Proved by: the frontend-short conformance sub-test and a host composition test on a short window (record: crates/colcheia-whisper-harness/results/conformance.md, "Timestamped decoding")
 
 ### Requirement: The long-form path's speed is judged by its same-session ratio to the standard
 
@@ -94,7 +94,7 @@ meeting the standard's speed.
 #### Scenario: The record states the multiple while a ratio is above 1.0
 - **WHEN** the long-form timing record states a fixture's same-session ratio above 1.0
 - **THEN** it states the multiple and what remains to parity, and no sentence describes the path as meeting the standard's speed
-- Proved by: `crates/colcheia-whisper/results/rtf.md`, "Long-form line on the voice fixtures (2026-12-12)" — each fixture's ratio and its "slower than the standard" statement
+- Proved by: `crates/colcheia-whisper-harness/results/rtf.md`, "Long-form line on the voice fixtures: results" — each fixture's ratio and its "slower than the standard" statement
 
 #### Scenario: The floor is faster than real time
 - **WHEN** the long-form line's real-time factor is read
@@ -104,7 +104,7 @@ meeting the standard's speed.
 #### Scenario: Parity is every ratio at or below 1.0
 - **WHEN** every committed fixture's same-session ratio is at or below 1.0
 - **THEN** the path meets the standard's speed; while any ratio is above 1.0 it does not, and the record states the multiple and the remainder
-- Proved by: the dated section "Long-form re-measure" of `crates/colcheia-whisper/results/rtf.md` (2026-12-14) — no recorded session has every ratio at or below 1.0
+- Proved by: the long-form section of `crates/colcheia-whisper-harness/results/rtf.md` — no recorded session has every ratio at or below 1.0
 
 ### Requirement: The composition reports each window's segments as it completes
 
