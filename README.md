@@ -1,97 +1,164 @@
-# Colcheia
+# colcheia
 
-A streaming-first speech inference engine, STT and TTS, written in Rust. Kernels on
-CubeCL, model code in Burn. The working description is "vLLM for speech, in Rust".
+A speech inference server in Rust on burn, with CubeCL as the kernel
+backend, serving Whisper transcription over an OpenAI-compatible HTTP API
+on AMD GPUs through ROCm, with CUDA and CPU builds.
 
-Status: the Whisper encoder and the greedy decoding line are built and conformed
-against the PyTorch reference; their speed is measured against CTranslate2, with
-the hardware named in every record. See `crates/colcheia-whisper` and its
-`crates/colcheia-whisper-harness/results/` records.
+Licensed under Apache-2.0 (the `LICENSE` file arrives with the release
+change).
 
-The name is the Portuguese word for the eighth note (quaver). An engine that emits
-audio one small unit of time at a time.
+## About
 
-## Specs
+Whisper serving on an integrated AMD GPU, where the usual stacks do not
+run: the numerics were proven against the reference model first, then the
+performance was measured and the conformance guard established.
 
-Requirements live in OpenSpec. `openspec/specs/` holds the current contract,
-one spec per capability, and `openspec/changes/` holds proposed and in-flight
-work; `openspec/config.yaml` says how a spec is written here. A change is
-coded only after its delta validates (`scripts/openspec-validate.sh`) and is
-archived with the CLI when it lands. Commit-time checks run with
-`uvx --from pre-commit pre-commit run --all-files`. Commit subjects follow the
-conventional format, `type(scope): subject`, with a merge's subject beginning
-`Merge `; the commit-message hook refuses any other subject at commit time.
-The hooks are installed once per clone: install pre-commit as a persistent
-tool (`uv tool install pre-commit`, or `pipx install pre-commit`), then run
-`pre-commit install --hook-type pre-commit --hook-type commit-msg`.
+The server exposes the OpenAI transcription endpoint so existing clients
+call it unmodified. Audio is decoded on intake, chunked by voice activity
+for long-form transcription, and served through bounded admission: one
+inference in flight, a bounded queue, and deadlines at every stage.
 
-Work that belongs to another repository is specified the same way, in a store
-kept beside that repository's clone rather than inside it. The CubeCL lowering
-fix, a one-plane cube-sync lowering rule with a per-unit bounded wait beside it,
-is the active change `one-plane-cube-sync` in the store beside the CubeCL fork
-clone: built and correctness-verified on two fork branches rebased onto upstream
-`main`, and no engine code depends on it. What remains is the upstream
-submission (two ordered pull requests, not yet opened) and the test items that
-need CUDA and WGPU hardware.
+## Features
 
-## Why this exists
+- `POST /v1/audio/transcriptions` — multipart file upload with the
+  request fields the reference accepts
+- `GET /v1/models` — the served model listing
+- Response formats: `json`, `text`, `verbose_json`, `srt`, and `vtt`
+- Streaming responses as server-sent events (`stream=true`)
+- Timestamped segments with `verbose_json` and
+  `timestamp_granularities[]=segment`
+- Long-form audio chunked by voice activity detection
+- Bearer-token authentication when `COLCHEIA_API_TOKEN` is set
+- Bounded admission: one inference in flight, a bounded queue, a wait
+  limit, an inference deadline, and per-write and intake deadlines
+- Fault latch: an engine error latches the server unhealthy until it is
+  restarted
 
-- No Rust engine batches or streams speech models. mistral.rs runs LLM-backbone
-  speech models only; Burn and Candle have single-model ports with no scheduler.
-- vLLM's TTS batching degrades latency under concurrency (orpheus-streaming #5,
-  open since Aug 2025), and vLLM still has no native RNNT/TDT streaming.
-- One binary that runs on CUDA, ROCm and CPU, streams first, speaks the OpenAI
-  audio API, and has no Python. On AMD, where CTranslate2's ROCm wheels hurt,
-  CubeCL is the only Rust stack that covers the hardware.
+## Quickstart
 
-The niche is portability, streaming and no-Python. It is not beating vLLM
-throughput on an H100.
+### Build
 
-## Locked decisions (kickoff)
+```sh
+cargo build --release -p colcheia-audio-server
+```
 
-- Stack: CubeCL for kernels, CubeK reused for GEMM, attention, convolution and
-  quantization, Burn for model code. Only kernels CubeK lacks get written here
-  (transposed conv1d for codec decoders, frame-level multi-codebook sampling,
-  chunk-streaming attention with cached states, paged decode at our block size).
-- Pins at kickoff: cubecl 0.11.x, cubek 0.3.x, burn 0.22.x. CubeCL is alpha and
-  breaks between minor versions. Isolate every dependency behind one `kernel`
-  crate and never bump without a ruling.
-- Targets, in order: AMD gfx1151 (Strix Halo, ROCm 7.2+), CUDA, cubecl-cpu for
-  correctness CI. Metal and Vulkan: compiles and passes tests, nothing more.
-- Four scheduler paradigms in scope for v1: Whisper-class encoder-decoder,
-  LLM-backed autoregressive audio tokens, flow-matching TTS, streaming
-  RNNT/TDT/CTC. Out of scope for v1: tensor and pipeline parallel, MoE,
-  speculative decoding, multi-LoRA hot-swap, disaggregated prefill, real prefix
-  caching.
-- "Any model family" means building-block coverage plus a fixed-shape graph
-  contract per family (`encode -> state`, `step(state) -> frame`,
-  `decode(frames) -> pcm`) plus a conformance harness with golden outputs from
-  the PyTorch reference. It is never enumeration.
-- Repo stayed local-only until there was something to show; it is published
-  now.
+The engine is the default feature. `--no-default-features` builds a
+listener-only binary for host tests — no transcription route, no engine.
 
-## The gate before any engine code
+### Run
 
-CubeCL HIP bf16 GEMM must reach at least 75 percent of rocBLAS on
-Whisper-large-v3-turbo encoder shapes on gfx1151, measured on the real box. If it
-does not, the STT story is portability, streaming and no-Python rather than
-throughput, and the roadmap is re-planned before a line of engine code is written.
-The gate's requirement, its thresholds and its measured figures live in
-`openspec/specs/performance-gate/spec.md`; how a measurement is taken here is
-under `Benchmarks` in `AGENTS.md`.
+```sh
+colcheia-audio-server \
+  --model openai/whisper-large-v3-turbo \
+  --detector-weights /path/to/voice-activity-detector.safetensors
+```
 
-## Layout
+The server prints `colcheia-audio-server listening on <addr> on <device>`
+and serves until killed. A remote reference is fetched into the shared
+model home; a local directory is read as it stands. The voice-activity
+detector weights are resolved beside a local checkpoint directory or
+fetched with a remote reference. Bind beyond loopback requires a token
+(see Configuration).
 
-- `openspec/`: the requirements — each capability's current contract under
-  `openspec/specs/`, proposed and in-flight work under `openspec/changes/`.
-- `notes/`: research and decisions that are not code.
-- `crates/`: the engine code.
+### Call
 
-## Building and testing
+```sh
+curl http://localhost:8000/v1/audio/transcriptions \
+  -F model=whisper-1 \
+  -F file=@audio.wav
+```
 
-`cargo test` builds without debuginfo; `CARGO_PROFILE_DEV_DEBUG=2 cargo test`
-builds it back for a backtrace.
+```json
+{"text": "Good morning. How are you?"}
+```
 
-## Rules
+With a bearer token:
 
-Workers and agents read `AGENTS.md` before touching anything.
+```sh
+curl http://localhost:8000/v1/audio/transcriptions \
+  -H "Authorization: Bearer $COLCHEIA_API_TOKEN" \
+  -F model=whisper-1 \
+  -F file=@audio.wav
+```
+
+## Supported models and hardware
+
+| Model | Checkpoint |
+|---|---|
+| `whisper-1` | `openai/whisper-large-v3-turbo` |
+
+| Backend | Status |
+|---|---|
+| ROCm (Strix Halo) | Measured |
+| CUDA | Correctness through the test image; performance not measured |
+| CPU | Correctness only |
+
+## Configuration
+
+Every input arrives by long flag or by its mirrored environment variable;
+a flag wins over a variable, a variable over the default. The bearer token
+and the admission limits are environment-only — a flag's value is visible
+in the process list.
+
+| Input | Flag | Variable | Default |
+|---|---|---|---|
+| The model input | `--model` | `MODEL` | Required |
+| The engine type | `--engine` | `ENGINE` | Required with a local directory |
+| The revision pin | `--revision` | `REVISION` | Latest |
+| The VAD weights | `--detector-weights` | `VOICE_ACTIVITY_BASELINE_WEIGHTS` | Required |
+| The bind address | `--bind` | `COLCHEIA_BIND` | `localhost:8000` |
+| The bearer token | — | `COLCHEIA_API_TOKEN` | Unset |
+| Queue capacity | — | `COLCHEIA_QUEUE_CAPACITY` | `8` |
+| Queue-wait deadline | — | `COLCHEIA_QUEUE_WAIT_SECS` | `30` |
+| Inference deadline | — | `COLCHEIA_INFERENCE_DEADLINE_SECS` | `600` |
+| Response-write deadline | — | `COLCHEIA_WRITE_DEADLINE_SECS` | `30` |
+| Upload deadline | — | `COLCHEIA_UPLOAD_DEADLINE_SECS` | `60` |
+
+A bind address beyond loopback without a token is refused at startup.
+
+## Repository layout
+
+Each crate carries its charter in its own README.
+
+| Crate | Purpose |
+|---|---|
+| `colcheia-audio-server` | HTTP server: routes, intake, validation, and response encoders |
+| `colcheia-whisper` | Whisper model: encoder, decoder, checkpoint loader, and long-form transcription |
+| `colcheia-executor` | Architecture registry, startup device factory, and checkpoint resolution |
+| `colcheia-voice-activity` | Voice-activity detector shared across models |
+| `colcheia-speech-windowing` | Speech windowing for long-form transcription |
+| `colcheia-audio-frontend` | Audio decode and resample |
+| `colcheia-beam-search` | Beam-search decoding |
+| `colcheia-layers` | Shared layer utilities |
+| `colcheia-test-backends` | Runtime selection for tests |
+| `colcheia-whisper-harness` | Measurement harness: conformance scoring and timing |
+
+A model's code lives in its own crate; an algorithm shared across models
+lives in a shared crate and depends on no model crate.
+
+## Documentation
+
+- Crate READMEs: `crates/*/README.md`
+- Specifications: `openspec/specs/`
+- Contributor instructions: `AGENTS.md`
+- Roadmap: `ROADMAP.md`
+
+## Contributing
+
+Commits follow the conventional-commits format; the commit-msg hook
+enforces it. Install the hooks:
+
+```sh
+pre-commit install
+```
+
+The hooks also run `pre-commit` checks over staged files. Before
+committing a spec change, run:
+
+```sh
+bash scripts/openspec-validate.sh
+```
+
+## License
+
+Apache-2.0.
