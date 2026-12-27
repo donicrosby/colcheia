@@ -50,9 +50,8 @@ manifest's version.
   both `0.2.0` (tag) and `0.1.0` (manifest).
 
 Proved-by: a step that runs `cargo metadata --no-deps --format-version 1` and
-reads `packages[0].version` (every member inherits from
-`[workspace.package] version`, so the value is one); the step compares it
-against `github.ref_name` stripped of the `v` prefix; a dry run against a
+verifies that every workspace member's `version` field equals
+`github.ref_name` stripped of the `v` prefix; a dry run against a
 mismatched tag proven failing.
 
 ### Requirement: The release image reuses the same Dockerfile
@@ -148,39 +147,50 @@ with `files`.
 ### Requirement: The release workflow runs with least privilege
 
 The workflow SHALL declare `permissions: contents: read` at the top level. The
-release job SHALL declare exactly: `contents: write` (the GitHub Release),
-`packages: write` (the container registry push), `id-token: write` (the OIDC
-token for the attest action's Sigstore signing certificate), and
-`attestations: write` (the attestation the attest action persists). The checkout action SHALL carry
-`persist-credentials: false`. Every other job SHALL keep `contents: read` and
-grant nothing else.
+release job SHALL declare exactly: `contents: write`, `packages: write`,
+`id-token: write`, `attestations: write`, and `artifact-metadata: write`.
+The checkout action SHALL carry `persist-credentials: false`. Every
+other job SHALL keep `contents: read` and grant nothing else.
 
 #### Scenario: The workflow permissions are minimal
 
 - **WHEN** the release workflow is read
 - **THEN** it declares `permissions: contents: read` at the top level; the
   release job declares `contents: write`, `packages: write`, `id-token: write`,
-  and `attestations: write`; the checkout step carries `persist-credentials:
-  false`; and no other permission is granted.
+  `attestations: write`, and `artifact-metadata: write`; the checkout step
+  carries `persist-credentials: false`; and no other permission is granted.
 
 Proved-by: `contents: write` → the `softprops/action-gh-release` step creates
 the GitHub Release and uploads assets (VERIFIED at
-https://github.com/softprops/action-gh-release/blob/v3/README.md, "A GitHub
-Action for creating GitHub Releases"). `packages: write` → the
+https://github.com/softprops/action-gh-release/blob/v3/README.md, the
+Permissions section: "This Action requires the following permissions on the
+GitHub integration token: `contents: write`"). `packages: write` → the
 `docker/build-push-action` step pushes the image to the container registry
 (VERIFIED at https://github.com/docker/build-push-action/blob/v6/README.md, the
-`push` input and `provenance` input). `id-token: write` → the
-`actions/attest-build-provenance` step mints the OIDC token for the Sigstore
-signing certificate (VERIFIED at
-https://github.com/actions/attest/blob/v4.2.1/README.md: "The `id-token`
-permission gives the action the ability to mint the OIDC token necessary to
-request a Sigstore signing certificate."). `attestations: write` → the
-`actions/attest-build-provenance` step persists the attestation (VERIFIED at
-https://github.com/actions/attest/blob/v4.2.1/README.md: "The `attestations`
-permission is necessary to persist the attestation."). `actions/attest-build-provenance`
-v4.2.2 is a wrapper on `actions/attest` (VERIFIED at its own README at the
-tag); the permissions requirement is stated in `actions/attest`'s README, which
-the wrapper delegates to.
+`push` input: "Push is a shorthand for `--output=type=registry`").
+`id-token: write` → the `actions/attest-build-provenance` step mints the OIDC
+token for the Sigstore signing certificate (VERIFIED at
+https://github.com/actions/attest/blob/508db95dd578ae2727ebd6217d5ba78e4fbda05d/README.md:
+"The `id-token` permission gives the action the ability to mint the OIDC token
+necessary to request a Sigstore signing certificate."). `attestations: write` →
+the `actions/attest-build-provenance` step persists the attestation (VERIFIED at
+https://github.com/actions/attest/blob/508db95dd578ae2727ebd6217d5ba78e4fbda05d/README.md:
+"The `attestations` permission is necessary to persist the attestation.").
+`artifact-metadata: write` → the `actions/attest-build-provenance` step creates
+the artifact storage record (VERIFIED at
+https://github.com/actions/attest/blob/508db95dd578ae2727ebd6217d5ba78e4fbda05d/README.md:
+"The `artifact-metadata` permission is necessary to create the artifact storage
+record."). The `actions/attest-build-provenance` action at v4.2.2 is "a wrapper
+on top of `actions/attest`" (VERIFIED at
+https://github.com/actions/attest-build-provenance/blob/v4.2.2/README.md); the
+wrapper's `action.yml` at v4.2.2 delegates to `actions/attest@508db95d…`
+(VERIFIED at
+https://github.com/actions/attest-build-provenance/blob/v4.2.2/action.yml:95).
+The gate for "no other permission is granted" is: the generated workflow
+YAML's `permissions:` block on the release job contains exactly these five
+keys and no others (proven by `yq '.jobs.release.permissions | keys | sort'
+.github/workflows/release.yml` printing `[attestations, artifact-metadata,
+contents, id-token, packages]` and nothing else).
 
 ### Requirement: The release procedure is documented in the README
 

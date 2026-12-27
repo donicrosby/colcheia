@@ -10,7 +10,7 @@
 
 ## 3. Action lockfile onboarding
 
-- [ ] 3.1 Install `gh actions-lock` (the `github/gh-actions-lock` CLI extension, pinned at an exact tag) and run it to write `.github/workflows/actions.lock` from the workflows. Reference same-repository composite actions as `$/…`. The lock pins every action — `docker/build-push-action`, `softprops/action-gh-release`, `actions/attest-build-provenance`, and the verify action itself — to a verified commit SHA, regardless of whether the action is first-party or third-party (VERIFIED at the `gh-actions-lock` README at its pinned tag: no distinction is made between `actions/*` and other actions). Gate: `gh actions-lock --verify` exits 0 and prints no errors.
+- [ ] 3.1 Install `gh actions-lock` (the `github/gh-actions-lock` CLI extension, pinned at an exact tag) and run it to write `.github/workflows/actions.lock` from the workflows. Reference same-repository composite actions as `$/…`. The lock pins every action — `docker/build-push-action`, `softprops/action-gh-release`, `actions/attest-build-provenance`, and the verify action itself — to a verified commit SHA, regardless of whether the action is first-party or third-party (VERIFIED at https://github.com/github/gh-actions-lock/blob/main/README.md: "pins every direct and transitive action your workflows use to a verified commit"; the delegated action `actions/attest` at `508db95d…` is locked by the same mechanism — the lockfile entry for `actions/attest-build-provenance` resolves the wrapper's `action.yml:95` to the delegated action's commit). Gate: `gh actions-lock --verify` exits 0 and prints no errors.
 
 ## 4. Dependabot configuration
 
@@ -36,7 +36,7 @@
 
 ## 9. Workspace version
 
-- [ ] 9.1 Add `[workspace.package] version = "0.1.0"` to the root `Cargo.toml` and set `version.workspace = true` in every member crate's `Cargo.toml`, replacing the existing `version = "0.1.0"`. Gate: `cargo metadata --no-deps --format-version 1` prints `"version": "0.1.0"` for every workspace member, and `cargo check --workspace` passes.
+- [x] 9.1 Add `[workspace.package] version = "0.1.0"` to the root `Cargo.toml` and set `version.workspace = true` in every member crate's `Cargo.toml`, replacing the existing `version = "0.1.0"`. Gate: `cargo metadata --no-deps --format-version 1` prints `"version": "0.1.0"` for every workspace member, and `cargo check --workspace` passes.
 
 ## 10. Release workflow: tag trigger and version check
 
