@@ -99,8 +99,9 @@ repository. Two options:
 | Build time | Adds compile time to the executor crate | No compile-time cost |
 
 **Recommendation: `gix`.** The license is permissive (MIT/Apache), the fetch
-is shallow and single-purpose, the blob is content-addressed and verified on
-read, and the image carries no `git` binary. The `git` CLI is GPLv2 and
+is shallow and single-purpose, the blob is content-addressed by its id — this
+crate computes the sha256 over the fetched bytes and compares it with the
+recorded hash — and the image carries no `git` binary. The `git` CLI is GPLv2 and
 requires it in the runtime image — a 30 MB addition for one `git show` call.
 The `gix` crate compiles to a small addition in the executor binary, and its
 feature set is narrow: `gix` with `blob` and `transport` features (no

@@ -116,7 +116,7 @@ In `crates/colcheia-audio-server/tests/`:
   a remote reference (it becomes a local-path error at fetch time, or the
   grammar rejects it).
 - Test that the hub reference with `detector_revision` unset uses the default
-  pinned commit (not `latest`).
+  pinned commit — an operator-supplied hub reference resolves `latest` unless they pin it.
 
 **Gate:** `cargo test -p colcheia-audio-server` passes.
 
