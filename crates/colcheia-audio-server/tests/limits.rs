@@ -13,10 +13,7 @@ use std::time::Duration;
 use burn::tensor::Device;
 use colcheia::ServeArguments;
 use colcheia_audio_server::admit::AdmissionLimits;
-use colcheia_audio_server::config::{
-    Config, ModelInputs, INFERENCE_DEADLINE_VAR, QUEUE_CAPACITY_VAR, QUEUE_WAIT_VAR,
-    UPLOAD_DEADLINE_VAR, WRITE_DEADLINE_VAR,
-};
+use colcheia_audio_server::config::{Config, ModelInputs};
 use colcheia_audio_server::intake::IntakeLimits;
 use colcheia_audio_server::startup::{start, EngineRegistry, StartupError};
 use colcheia_executor::{ArchitectureId, DeviceAbsence, EngineStartup};
@@ -27,11 +24,11 @@ static ENV_LOCK: Mutex<()> = Mutex::new(());
 /// Every limit variable the configuration reads, so each test starts from
 /// an unset environment no matter what the parent process exported.
 const TOUCHED: [&str; 5] = [
-    QUEUE_CAPACITY_VAR,
-    QUEUE_WAIT_VAR,
-    INFERENCE_DEADLINE_VAR,
-    WRITE_DEADLINE_VAR,
-    UPLOAD_DEADLINE_VAR,
+    "COLCHEIA_QUEUE_CAPACITY",
+    "COLCHEIA_QUEUE_WAIT_SECS",
+    "COLCHEIA_INFERENCE_DEADLINE_SECS",
+    "COLCHEIA_WRITE_DEADLINE_SECS",
+    "COLCHEIA_UPLOAD_DEADLINE_SECS",
 ];
 
 /// Serializes the environment-mutating tests and restores every variable
@@ -143,7 +140,7 @@ fn refused_startup(variable: &str, value: &str) -> String {
 #[test]
 fn the_queue_capacity_variable_sets_the_queue_capacity() {
     let mut env = EnvGuard::new();
-    env.set(QUEUE_CAPACITY_VAR, "16");
+    env.set("COLCHEIA_QUEUE_CAPACITY", "16");
     let limits = configure().admission_limits().expect("the limits settle");
     assert_eq!(limits.queue_capacity, 16);
 }
@@ -151,7 +148,7 @@ fn the_queue_capacity_variable_sets_the_queue_capacity() {
 #[test]
 fn the_queue_wait_variable_sets_the_queue_wait_deadline() {
     let mut env = EnvGuard::new();
-    env.set(QUEUE_WAIT_VAR, "45");
+    env.set("COLCHEIA_QUEUE_WAIT_SECS", "45");
     let limits = configure().admission_limits().expect("the limits settle");
     assert_eq!(limits.max_queue_wait, Duration::from_secs(45));
 }
@@ -159,7 +156,7 @@ fn the_queue_wait_variable_sets_the_queue_wait_deadline() {
 #[test]
 fn the_inference_deadline_variable_sets_the_inference_deadline() {
     let mut env = EnvGuard::new();
-    env.set(INFERENCE_DEADLINE_VAR, "900");
+    env.set("COLCHEIA_INFERENCE_DEADLINE_SECS", "900");
     let limits = configure().admission_limits().expect("the limits settle");
     assert_eq!(limits.max_inference, Duration::from_secs(900));
 }
@@ -167,7 +164,7 @@ fn the_inference_deadline_variable_sets_the_inference_deadline() {
 #[test]
 fn the_write_deadline_variable_sets_the_write_deadline() {
     let mut env = EnvGuard::new();
-    env.set(WRITE_DEADLINE_VAR, "20");
+    env.set("COLCHEIA_WRITE_DEADLINE_SECS", "20");
     let limits = configure().admission_limits().expect("the limits settle");
     assert_eq!(limits.max_write, Duration::from_secs(20));
 }
@@ -175,7 +172,7 @@ fn the_write_deadline_variable_sets_the_write_deadline() {
 #[test]
 fn the_upload_deadline_variable_sets_the_upload_deadline() {
     let mut env = EnvGuard::new();
-    env.set(UPLOAD_DEADLINE_VAR, "90");
+    env.set("COLCHEIA_UPLOAD_DEADLINE_SECS", "90");
     let limits = configure()
         .intake_limits()
         .expect("the intake limits settle");
@@ -200,9 +197,9 @@ fn unset_limit_variables_settle_the_production_defaults() {
 
 #[test]
 fn a_non_number_limit_refuses_startup() {
-    let text = refused_startup(QUEUE_WAIT_VAR, "not-a-number");
+    let text = refused_startup("COLCHEIA_QUEUE_WAIT_SECS", "not-a-number");
     assert!(
-        text.contains(QUEUE_WAIT_VAR),
+        text.contains("COLCHEIA_QUEUE_WAIT_SECS"),
         "the refusal names the variable: {text}"
     );
     assert!(
@@ -213,9 +210,9 @@ fn a_non_number_limit_refuses_startup() {
 
 #[test]
 fn a_zero_limit_refuses_startup() {
-    let text = refused_startup(QUEUE_WAIT_VAR, "0");
+    let text = refused_startup("COLCHEIA_QUEUE_WAIT_SECS", "0");
     assert!(
-        text.contains(QUEUE_WAIT_VAR),
+        text.contains("COLCHEIA_QUEUE_WAIT_SECS"),
         "the refusal names the variable: {text}"
     );
     assert!(
@@ -226,9 +223,9 @@ fn a_zero_limit_refuses_startup() {
 
 #[test]
 fn a_negative_limit_refuses_startup() {
-    let text = refused_startup(QUEUE_WAIT_VAR, "-1");
+    let text = refused_startup("COLCHEIA_QUEUE_WAIT_SECS", "-1");
     assert!(
-        text.contains(QUEUE_WAIT_VAR),
+        text.contains("COLCHEIA_QUEUE_WAIT_SECS"),
         "the refusal names the variable: {text}"
     );
     assert!(
@@ -257,9 +254,9 @@ fn every_limit_variable_refuses_a_value_that_is_not_a_positive_whole_number() {
 #[test]
 fn a_capacity_past_the_permit_ceiling_refuses_startup() {
     let capacity = (Semaphore::MAX_PERMITS as u64 + 1).to_string();
-    let text = refused_startup(QUEUE_CAPACITY_VAR, &capacity);
+    let text = refused_startup("COLCHEIA_QUEUE_CAPACITY", &capacity);
     assert!(
-        text.contains(QUEUE_CAPACITY_VAR),
+        text.contains("COLCHEIA_QUEUE_CAPACITY"),
         "the refusal names the variable: {text}"
     );
     assert!(
@@ -272,10 +269,10 @@ fn a_capacity_past_the_permit_ceiling_refuses_startup() {
 fn a_deadline_past_the_instant_range_refuses_startup() {
     let value = u64::MAX.to_string();
     for variable in [
-        QUEUE_WAIT_VAR,
-        INFERENCE_DEADLINE_VAR,
-        WRITE_DEADLINE_VAR,
-        UPLOAD_DEADLINE_VAR,
+        "COLCHEIA_QUEUE_WAIT_SECS",
+        "COLCHEIA_INFERENCE_DEADLINE_SECS",
+        "COLCHEIA_WRITE_DEADLINE_SECS",
+        "COLCHEIA_UPLOAD_DEADLINE_SECS",
     ] {
         let text = refused_startup(variable, &value);
         assert!(
@@ -291,9 +288,9 @@ fn a_deadline_past_the_instant_range_refuses_startup() {
 
 #[test]
 fn an_empty_limit_value_refuses_startup() {
-    let text = refused_startup(QUEUE_CAPACITY_VAR, "");
+    let text = refused_startup("COLCHEIA_QUEUE_CAPACITY", "");
     assert!(
-        text.contains(QUEUE_CAPACITY_VAR),
+        text.contains("COLCHEIA_QUEUE_CAPACITY"),
         "the refusal names the variable: {text}"
     );
     assert!(text.contains("\"\""), "the refusal names the value: {text}");
@@ -302,7 +299,7 @@ fn an_empty_limit_value_refuses_startup() {
 #[test]
 fn a_non_utf8_limit_value_refuses_startup() {
     let mut env = EnvGuard::new();
-    env.set_os(QUEUE_CAPACITY_VAR, OsStr::from_bytes(&[0xff]));
+    env.set_os("COLCHEIA_QUEUE_CAPACITY", OsStr::from_bytes(&[0xff]));
     let mut opener = CountingDeviceOpener::new();
     let error = start(argv(), &NeverRegistry, &mut || opener.open())
         .expect_err("a non-UTF-8 limit value refuses startup");
@@ -312,7 +309,7 @@ fn a_non_utf8_limit_value_refuses_startup() {
     );
     let text = error.to_string();
     assert!(
-        text.contains(QUEUE_CAPACITY_VAR),
+        text.contains("COLCHEIA_QUEUE_CAPACITY"),
         "the refusal names the variable: {text}"
     );
 }
