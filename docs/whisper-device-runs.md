@@ -25,6 +25,8 @@ cargo build --locked -p colcheia-whisper-harness \
   --no-default-features --release --bin whisper-conform
 ```
 
+**Marking:** run at the tip — binary and subcommands verified via `cargo run -p colcheia-whisper-harness --no-default-features --bin whisper-conform -- --help` (output in evidence).
+
 The smoke test runs inside the container:
 
 ```sh
@@ -37,6 +39,8 @@ docker run --rm \
   "$WHISPER_IMAGE" \
   whisper-conform golden
 ```
+
+**Marking:** device-only — binary and `golden` subcommand verified via `--help` (output in evidence).
 
 The `golden` subcommand runs every committed golden case and reports the
 per-case logit-margin mean and minimum. A passing run prints a summary line
@@ -75,6 +79,8 @@ docker run --rm \
   whisper-conform golden
 ```
 
+**Marking:** device-only — binary and `golden` subcommand verified via `--help` (output in evidence).
+
 The conformance sub-tests are `golden`, `frontend`, `property`, `loader`,
 `decoder-golden`, `decoder-golden-incremental`, `decoder-cache-identity`,
 `decoder-greedy`, `decoder-beam <width>`, `decoder-batch-invariance`,
@@ -90,6 +96,8 @@ hidden state against the reference, independently of the other layers:
 ```sh
 whisper-conform golden --layers
 ```
+
+**Marking:** device-only — subcommand and `--layers` flag verified via `--help` (output in evidence).
 
 The record carries the per-layer correlation figures with their conditions
 (model, precision, fixture length).
@@ -113,6 +121,8 @@ cargo build --locked -p colcheia-whisper-harness \
   --release --bin whisper-rtf
 ```
 
+**Marking:** run at the tip — binary and subcommands verified via `cargo run -p colcheia-whisper-harness --bin whisper-rtf -- --help` (output in evidence).
+
 Run inside the container with a persistent cache directory:
 
 ```sh
@@ -127,6 +137,9 @@ docker run --rm \
   "$WHISPER_IMAGE" \
   sh -c 'printf '\''{"operation":"warmup"}\n'\'' | whisper-rtf serve'
 ```
+
+
+**Marking:** device-only — binary and `serve` subcommand verified via `--help` (output in evidence).
 
 The cache directory persists across runs; mount it read-write. The CubeCL
 cache lives under `$XDG_CACHE_HOME/cubecl` (`burn.toml` enables the
@@ -152,6 +165,8 @@ Build `whisper-rtf` in release mode with `--no-default-features`:
 cargo build --locked -p colcheia-whisper-harness \
   --no-default-features --release --bin whisper-rtf
 ```
+
+**Marking:** run at the tip — binary and subcommands verified via `cargo run -p colcheia-whisper-harness --no-default-features --bin whisper-rtf -- --help` (output in evidence).
 
 The `serve` subcommand runs the encoder once and reports the wall
 time. The host runner interleaves ten warm-up repetitions and five timed
@@ -183,10 +198,10 @@ variable.
 
 ### The runner
 
-The measurement tooling's host runner (`run_rtf_measurement.py`) starts the
-baseline and candidate containers in turn, interleaves the arms, applies the
-quiet-window predicate and memory watchdog to every repetition, and writes
-raw per-repetition evidence and summary JSON files.
+The measurement tooling outside the repository includes a host runner that
+starts the baseline and candidate containers in turn, interleaves the arms,
+applies the quiet-window predicate and memory watchdog to every repetition,
+and writes raw per-repetition evidence and summary JSON files.
 
 The runner records RSS and GTT delta in its per-call watchdog output. Both
 watchdogs abort when host memory use exceeds 90 percent of the system's or a
@@ -210,6 +225,8 @@ The scripts' host suite runs by discovery:
 uvx --with numpy python -m unittest discover -s crates/colcheia-whisper/scripts/tests
 ```
 
+**Marking:** run at the tip — 5 tests OK in 0.028 s (output in evidence).
+
 The `test_frontend_rule_derivation.py` module needs `numpy`; the plain
 interpreter's error at that module's import is the missing dependency, not a
 failing test.
@@ -220,3 +237,5 @@ against a repository checkout:
 ```sh
 uvx --with numpy python -m unittest discover -s "$MEASUREMENT_TOOLING/tests"
 ```
+
+**Marking:** argv copied from the measurement tooling's own runner — `$MEASUREMENT_TOOLING` is an external path outside the repository; the command exists but the tooling path is not in this repo.
