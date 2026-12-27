@@ -1,0 +1,548 @@
+## Context
+
+The engine runs one served architecture today (Whisper) through an executor
+that owns checkpoint resolution, cache-slot allocation and warmup, behind an
+audio server with bearer authentication, request-shape intake caps, a
+single-inference admission with a bounded queue, and SSE streaming for
+transcription. Speech synthesis joins the same stack: a new model crate
+registered as an executor architecture, a new route on the same server, and
+the same benchmark and conformance discipline.
+
+Sources cited below by short key:
+
+- `[REPORT]` Qwen3-TTS Technical Report, arXiv 2601.15621 (Qwen Team).
+- `[REPO]` github.com/QwenLM/Qwen3-TTS, commit
+  `022e286b98fbec7e1e916cb940cdf532cd9f488e` (the default branch; the
+  repository publishes no tags). Files cited: `README.md`, `LICENSE`,
+  `qwen_tts/core/models/modeling_qwen3_tts.py`,
+  `qwen_tts/core/models/processing_qwen3_tts.py`,
+  `qwen_tts/core/tokenizer_12hz/modeling_tokenizer_12hz.py`,
+  `qwen_tts/inference/qwen3_tts_model.py`.
+- `[HF-*]` the Hugging Face model repositories at their default revision:
+  `HF-CV06` Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice, `HF-CV17`
+  Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice, `HF-VD17`
+  Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign, `HF-B06`
+  Qwen/Qwen3-TTS-12Hz-0.6B-Base, `HF-B17` Qwen/Qwen3-TTS-12Hz-1.7B-Base,
+  `HF-TOK` Qwen/Qwen3-TTS-Tokenizer-12Hz — `config.json`,
+  `generation_config.json`, `preprocessor_config.json`, file listings, and
+  safetensors header key sets.
+- `[PYPI]` the `qwen-tts` package's PyPI release list (latest 0.1.1).
+- `[BURN]` burn at the repository's pin
+  `b4c723732f2819c5952df1a54b9f587b6a3e477a`; `[CUBEK]` cubek at
+  `736edc96064e5a5e8ac3cd19d47dd41dfef842dd`.
+- `[ENGINE]` this repository at the change's base commit: the files named in
+  each fact.
+
+## Facts
+
+### Upstream model
+
+- F1 — The models and both tokenizers are released under Apache-2.0.
+  VERIFIED (`[REPO]` LICENSE, first line "Apache License / Version 2.0";
+  `[REPORT]` abstract).
+- F2 — Five 12 Hz checkpoints are released: 0.6B and 1.7B CustomVoice, 0.6B
+  and 1.7B Base, 1.7B VoiceDesign, plus the tokenizer repository. Each model
+  repository ships `model.safetensors`, `speech_tokenizer/model.safetensors`,
+  `config.json`, `generation_config.json`, `preprocessor_config.json`,
+  `vocab.json`, `merges.txt`, `tokenizer_config.json`. VERIFIED (`[HF-*]`
+  file listings, all five).
+- F3 — The 12 Hz tokenizer runs at 12.5 frames per second with 16 codebooks
+  (one semantic codebook of 4096 entries, fifteen acoustic RVQ codebooks of
+  2048), 24 kHz input and output, 1920-sample down- and up-sampling per frame,
+  fully causal encoder and decoder, first-packet emission at 97 ms (0.6B) and
+  101 ms (1.7B). VERIFIED (`[REPORT]` §1, §2.2; `[HF-TOK]` config.json:
+  `input_sample_rate`/`output_sample_rate` 24000,
+  `encode_downsample_rate`/`decode_upsample_rate` 1920,
+  `encoder_valid_num_quantizers` 16, `semantic_codebook_size` 4096,
+  `codebook_size` 2048).
+- F4 — The 12 Hz backbone ingests aggregated codebook features and predicts
+  the zeroth codebook per step; a multi-token prediction (MTP) module emits
+  the residual codebooks; a Code2Wav module turns frames into waveform. The
+  dual-track representation concatenates the textual and acoustic tracks along
+  the channel axis, and a learnable speaker encoder is jointly trained with
+  the backbone for identity control. VERIFIED (`[REPORT]` §3.1).
+- F5 — One speech packet is 4 frames — 320 ms of audio at 12.5 Hz — and the
+  12 Hz codec decoder is pure left-context, emitting waveform immediately
+  after the frames are available. VERIFIED (`[REPORT]` §3: "we define one
+  speech packet as 4 tokens, which means 320 ms of speech per packet").
+- F6 — The 25 Hz variant reconstructs waveform through a chunk-wise diffusion
+  transformer with look-ahead (its first packet waits on 16 generated tokens
+  plus vocoder right context). VERIFIED (`[REPORT]` §2.1, §3). This change
+  excludes it.
+- F7 — Talker (backbone) shapes, both sizes: 28 layers, 16 query heads and 8
+  key/value heads of 128 features (grouped-query attention), RMSNorm ε 1e-6,
+  SiLU feed-forward, rotary base 1e6, codec vocabulary 3072, 16 code groups,
+  text vocabulary 151936 at text width 2048, maximum positions 32768,
+  interleaved multi-section rotary embedding with sections [24, 20, 20] and
+  13 position ids per second. 0.6B: width 1024, feed-forward 3072. 1.7B: width
+  2048, feed-forward 6144. VERIFIED (`[HF-CV06]`, `[HF-CV17]`, `[HF-VD17]`,
+  `[HF-B06]` config.json `talker_config`).
+- F8 — The code predictor (MTP module), identical at both sizes: 5 layers,
+  width 1024, feed-forward 3072, 16/8 heads of 128, per-codebook vocabulary
+  2048, 16 code groups; each generation step embeds the previous codebook's
+  token through that step's own embedding table, projects the talker hidden
+  state into the predictor width, and reads that step's own output head.
+  VERIFIED (`[HF-*]` config.json `code_predictor_config`; `[REPO]`
+  modeling_qwen3_tts.py, `Qwen3TTSTalkerCodePredictor.forward` —
+  `get_input_embeddings()[generation_steps - 1]`, `lm_head[generation_steps]`).
+- F9 — Special token ids: text-track `im_start` 151644, `im_end` 151645,
+  `tts_pad` 151671, `tts_bos` 151672, `tts_eos` 151673, assistant role id
+  77091; codec-track pad 2148, bos 2149, eos 2150, language ids 2050–2074
+  (ten languages plus Beijing and Sichuan dialect ids at the CustomVoice
+  sizes), think 2154, nothink 2155, think bos/eos 2156/2157. Preset timbres
+  are codec-vocabulary ids: nine speakers (`[HF-CV06]`, `[HF-CV17]`
+  config.json `spk_id`, `codec_language_id`; `[REPO]` README speaker table).
+  VERIFIED.
+- F10 — Sampling defaults: talker and code predictor each sample with
+  temperature 0.9, top-k 50, top-p 1.0; repetition penalty 1.05; minimum 2
+  new frames; stop at codec eos 2150; the top 1024 codec ids except eos are
+  suppressed; `max_new_tokens` defaults to 4096 in the API and 8192 in the
+  checkpoint's generation record. VERIFIED (`[HF-CV06]` generation_config.json;
+  `[REPO]` modeling_qwen3_tts.py `Qwen3TTSForConditionalGeneration.generate`).
+- F11 — Prompt composition: a ChatML assistant prefix on the text track; a
+  codec prefill of think/nothink, think-bos, an optional language id and
+  think-eos; the voice conditioning (a preset speaker id's embedding, or a
+  clone's x-vector embedding, or nothing for design); then codec pad and bos;
+  then the dual-track body, where each position's input is the text-track
+  embedding (text-vocabulary embedding at width 2048 through a projection
+  into the talker width, framed by `tts_bos`/`tts_eos`) added to the codec
+  track (the previous frame's aggregated codebook embeddings). In streaming
+  mode the two tracks are aligned position by position and trailing text
+  states are appended as generation proceeds; in non-streaming mode the whole
+  text track is laid down first against codec pad. VERIFIED (`[REPO]`
+  modeling_qwen3_tts.py, `generate_talker` and `prepare_inputs_for_generation`);
+  the engine's reimplementation is ASSUMED correct until the parity task
+  proves it.
+- F12 — Voice cloning (Base models): the reference audio yields (i) an
+  x-vector from a jointly trained speaker encoder — ECAPA-TDNN shape:
+  Res2Net blocks with squeeze-excitation, attentive statistics pooling,
+  multi-head attention, fully connected projection to 1024 dimensions, mel
+  input at 24 kHz — and/or (ii) in-context conditioning: the tokenizer's
+  causal audio encoder turns the reference audio into codec frames placed
+  against the reference text. `x_vector_only_mode` uses (i) alone and needs no
+  reference transcript, at reduced quality per the reference documentation.
+  Clone prompts are reusable across generations. VERIFIED (`[HF-B06]`
+  config.json `speaker_encoder_config` — `enc_dim` 1024, `sample_rate` 24000;
+  `[HF-B06]` model.safetensors header — `speaker_encoder.blocks/asp/fc/mfa`;
+  `[REPO]` modeling_qwen3_tts.py `Qwen3TTSSpeakerEncoder`, README
+  `create_voice_clone_prompt`, `x_vector_only_mode`).
+- F13 — Preset timbres ship as data with the model in the sense that the
+  speaker table is checkpoint configuration: each preset is an id inside the
+  codec vocabulary, and the CustomVoice repositories contain no separate
+  speaker-embedding artifact (no `speaker_encoder` prefix in their safetensors
+  headers). VERIFIED (`[HF-CV06]`, `[HF-CV17]` config.json `spk_id`;
+  `[HF-CV06]` model.safetensors header key set: `talker.model`,
+  `talker.code_predictor`, `talker.codec_head`, `talker.text_projection`
+  only).
+- F14 — Instruction control is a property of the served model: 1.7B
+  CustomVoice and 1.7B VoiceDesign take instructions; 0.6B CustomVoice and
+  both Base sizes take none. VERIFIED (`[REPO]` README released-models table,
+  Instruction Control column; `[REPORT]` Table 1, Instruction Following
+  column).
+- F15 — The text tokenizer is a Qwen2-style byte-level BPE shipped as
+  `vocab.json` + `merges.txt`; the reference processor wraps
+  `Qwen2TokenizerFast`. VERIFIED (`[REPO]` processing_qwen3_tts.py
+  `tokenizer_class`; `[HF-*]` file listings).
+- F16 — Long form: the report states stable synthesis beyond ten minutes, and
+  the long-context training stage extended the maximum from 8192 to 32768
+  tokens, matching the talker's `max_position_embeddings`. VERIFIED as the
+  upstream claim (`[REPORT]` §1, §3; `[HF-*]` config.json); the engine's own
+  long-form stability is ASSUMED until measured.
+- F17 — Reference efficiency on the report's hardware (context, not a target):
+  12 Hz 0.6B real-time factor 0.288 at concurrency 1 rising to 0.434 at
+  concurrency 6; 1.7B 0.313 to 0.463; language-model time-to-first-packet
+  93–328 ms across those concurrencies. VERIFIED as reported figures
+  (`[REPORT]` §3, Table 2).
+- F18 — The tokenizer's code-to-waveform decoder: latent width 1024,
+  codebook embeddings at width 512, a decoder transformer of 8 layers (16
+  heads of 64, sliding window 72, rotary base 1e4, RMSNorm ε 1e-5) followed by
+  upsampling convolution stacks of rates [8, 5, 4, 3] and ratios [2, 2]
+  (product 1920), SiLU activation; the reference decodes in chunks of 300
+  frames with 25 frames of left context and drops the context's samples from
+  the output. The tokenizer's audio encoder (used for clone references):
+  causal convolutions, 12.5 frames per second, 8 transformer layers of 8
+  heads, sliding window 250, GELU, 16 valid quantizers of 32. VERIFIED
+  (`[HF-TOK]` config.json `decoder_config`/`encoder_config`; `[REPO]`
+  modeling_tokenizer_12hz.py `chunked_decode`).
+
+### The pin
+
+- F19 — burn at `[BURN]` ships no Qwen3 model: the decoder is ported by hand,
+  as the Whisper decoder was. The blocks exist at the pin: RMSNorm
+  (`crates/burn-nn/src/modules/norm/rms.rs`), rotary embedding with a start
+  offset for incremental decoding (`crates/burn-nn/src/modules/rope_encoding.rs`
+  — plain single-section RoPE), 1-D convolution and transposed convolution
+  (`crates/burn-nn/src/modules/conv/`), SiLU and SwiGLU activations
+  (`crates/burn-nn/src/activation/`), and the attention entry
+  (`burn_tensor::module::attention` with `AttentionModuleOptions`) whose own
+  bench at the pin runs Qwen3-8B's grouped-head shape — 32 query heads of 128
+  features against 8 key heads — through the same call
+  (`crates/burn-backend-tests/benches/attention.rs`, `mod transformer`).
+  VERIFIED (sources read at the pin).
+- F20 — The engine reaches that attention through `colcheia-layers`'
+  `attention_direct`, which wraps the cubek fused-attention kernels with a KV
+  cache (`[ENGINE]` crates/colcheia-layers/src/attention_direct.rs; `[CUBEK]`
+  kernels). Grouped query shapes (query heads ≠ key/value heads) through this
+  wrapper are ASSUMED supported until the talker parity task measures them on
+  the device; the pin's own bench exercises the shape through burn's entry.
+- F21 — The interleaved multi-section rotary embedding the talker needs
+  (sections [24, 20, 20], 13 position ids per second) is not a feature of
+  burn-nn's `RotaryEncoding`: the model crate implements it, ported from the
+  reference (`[REPO]` modeling_qwen3_tts.py,
+  `apply_multimodal_rotary_pos_emb` and the talker attention). VERIFIED that
+  the pin lacks it and the reference defines it; the engine's port is ASSUMED
+  correct until parity.
+
+### The engine
+
+- F22 — The whisper checkpoint loader's shape, which this change follows: the
+  safetensors header is cross-checked against the configuration record before
+  any tensor moves; the store applies tensors through a key remapper and a
+  PyTorch-to-burn adapter; applied, missing and unused counts are asserted
+  against the record (`[ENGINE]` crates/colcheia-whisper/src/loader.rs,
+  `load_encoder_report`). VERIFIED.
+- F23 — An executor architecture implements `Architecture`: an id, loading
+  from a `CheckpointSource`, per-decode cache-slot allocation and reset, and
+  warmup shapes (`[ENGINE]` crates/colcheia-executor/src/architecture.rs);
+  architectures register in the `ArchitectureRegistry` and resolve checkpoints
+  from the shared model home (`[ENGINE]` crates/colcheia-executor/src/
+  checkpoints/). VERIFIED.
+- F24 — The serving surface: the router exposes `POST
+  /v1/audio/transcriptions` and `GET /v1/models` behind bearer authentication
+  and a request logger; intake caps the body (25 MiB default), field shapes,
+  decoded duration (1800 s) and intake time (60 s); admission runs one
+  inference at a time behind a bounded queue (capacity 8, queue wait 30 s,
+  inference deadline 600 s, write stall 30 s); the served-model table is one
+  constant behind both the models listing and the model validation; the
+  transcription stream frames JSON events (`[ENGINE]`
+  crates/colcheia-audio-server/src/{lib.rs,intake.rs,admit.rs,models.rs,
+  stream.rs}). VERIFIED.
+- F25 — The reference oracle: `qwen-tts` on PyPI, latest release 0.1.1; its
+  inference wrapper's own docstring states the released package simulates
+  streaming text input rather than performing true streaming generation, while
+  the model code carries the dual-track streaming composition
+  (`[PYPI]`; `[REPO]` qwen3_tts_model.py, `non_streaming_mode`). VERIFIED.
+  Parity runs therefore compare teacher-forced steps and free-running
+  non-streaming generation against the reference, never a reference streaming
+  packet sequence.
+
+## Goals / Non-Goals
+
+Goals: bring up CustomVoice 0.6B end to end first; land all three families
+and both sizes under this change; logit-level then perceptual parity against
+the pinned reference; OpenAI-compatible serving with stated departures;
+timing measured against a same-session reference baseline; backend-agnostic
+throughout.
+
+Non-goals: the proposal's Non-goals section carries them (25 Hz family,
+compressed formats beyond MP3, phonemizer front end, numeric speed beyond
+the documented mapping, training).
+
+## Decisions
+
+- D1 — New model crate `crates/colcheia-qwen3-tts`. Every module specific to
+  this model lives in it: the configuration record, loader, text BPE, talker,
+  code predictor, vocoder, speaker encoder, clone audio encoder, generation
+  loop. Shared primitives stay where they are (`colcheia-layers` attention and
+  cache, burn modules); nothing model-named enters a shared crate. Reason: the
+  repository's code-layout rule — model-specific code in the model's crate,
+  reusable algorithms in shared crates.
+- D2 — The engine registers as an executor `Architecture` (F23): checkpoint
+  resolution, model-home layout, cache-slot allocation and reset, and warmup
+  are reused as specified, with one cache slot per synthesis stream. Reason:
+  the executor already owns this lifecycle for Whisper; a second path would
+  duplicate slot discipline.
+- D3 — Port the 12 Hz family only (F3–F6); CustomVoice 0.6B is brought up
+  first and gates the rest: no later stage starts before its teacher-forced
+  parity run passes. Reason: the owner's decision; parity early bounds the
+  numerical risk (F20, F21) before the peripheral stages invest in it.
+- D4 — Preset timbres are read from the checkpoint's configuration record
+  (F9, F13): the endpoint's voice allowlist derives from the loaded record,
+  never from a list written into the code. Reason: one source of truth; a
+  checkpoint update changes the allowlist without an engine edit.
+- **D5 — Stored voices behind a feature (served clones without re-encoding
+  the reference on every request).** The server stores the reference's
+  voice-clone prompt — `ref_code`, `ref_spk_embedding`,
+  `x_vector_only_mode`, `icl_mode`, `ref_text` (`VoiceClonePromptItem`
+  at qwen-tts 0.1.1) — under a voices directory (`COLCHEIA_VOICE_DIR`,
+  default `./voices/` beside the runtime database, created on first use)
+  in a file versioned by model id and tokenizer variant, so a model
+  change refuses a stored voice made for another. A request whose
+  `voice` names a stored voice skips the reference encode entirely; the
+  timing record measures what the skip saves.
+
+  The capability is the Cargo feature `stored-voices` of the server, off
+  by default and on in the serving image's build (the release change's
+  image carries it; this change records that requirement). The endpoint
+  gains `POST /v1/voices` (reference audio and text, an optional name;
+  `201` with the stored name), `GET /v1/voices` (names only), and
+  `DELETE /v1/voices/{name}` (`204`). A name is validated at the
+  boundary: `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` — no path separators,
+  no leading dot, no `..`; a name failing the test is a 400. Caps are
+  configuration with typed refusals: `COLCHEIA_VOICES_MAX` (count) and
+  `COLCHEIA_VOICES_MAX_BYTES` (total store bytes), exceeded → 507 naming
+  the variable. A build without `stored-voices` answers 404 on the three
+  routes.
+
+  Stored voices are biometric data. The obligations are requirements:
+  deletion works and is proven (DELETE returns 204, the file is gone, a
+  subsequent GET or POST-by-name returns 404); nothing of a voice's
+  content reaches the request log; the directory is the operator's to
+  protect and back up. Reason: the owner requires that a clone be served
+  without re-encoding its reference on every request; the storage format
+  is the reference's own prompt representation, so version-skew is caught
+  at the model id; the feature-gate keeps the default binary free of the
+  storage surface.
+- D6 — Endpoint contract for `POST /v1/audio/speech` (JSON in, audio out):
+  `model` (a served synthesis id), `input` (the text), `voice`, `instructions`,
+  `response_format` (`wav` | `pcm` | `mp3`, default `wav`),
+  `speed` (a number default 1.0, recorded range [0.5, 2.0]; mapped to a
+  rate instruction in documented steps per family and size; out of range
+  refused 400 naming `speed`; where the served model takes no rate
+  instruction a `speed` other than 1.0 SHALL be refused 400 — never
+  silently ignored; the mapping table and the per-family verified-at-tag
+  facts are the decision record below),
+  `stream` (boolean), plus the extensions the
+  OpenAI shape has no field for: `language` (optional, defaults to the model's
+  automatic selection), `reference_audio` (base64 audio bytes for clones),
+  `reference_text` (its transcript; required unless x-vector-only), and
+  `reference_mode` (`x_vector_only` | `in_context`, default `in_context`).
+  `voice` semantics follow the served model: CustomVoice — a preset name from
+  the record (required); Base — omitted (the reference fields carry the
+  voice); VoiceDesign — the natural-language description of the voice
+  (required). `instructions` is honored on the models that take instruction
+  control (F14) and refused with 400 on those that do not. An empty or
+  whitespace-only `input` and a `language` the served model's record does
+  not list are client faults refused at the boundary with 400 naming the
+  field. Every departure from the OpenAI contract is stated in the endpoint
+  capability. Reason:
+  compatible where the model honors it, explicit elsewhere; a refused field
+  beats a silently ignored one.
+
+  **Speed mapping table** (verified at qwen-tts 0.1.1, PyPI — no numeric
+  rate parameter exists at the tag; rate is controlled through the
+  `instruct` text only). The mapping is a step function with no finer
+  control:
+
+  | Family | Size | Takes instruct | Rate behavior |
+  |---|---|---|---|
+  | CustomVoice | 1.7B | yes | Instruction appended to `instruct` |
+  | CustomVoice | 0.6B | no (reference forces `instruct = None`) | `speed != 1.0` refused 400 |
+  | Base (clone) | both | no (no `instruct` parameter in generate signature) | `speed != 1.0` refused 400 |
+  | VoiceDesign | 1.7B | required (`instruct` is positional) | Instruction embedded; out of the change's scope |
+
+  | Speed range | Rate instruction |
+  |---|---|
+  | [0.50, 0.80) | Speak very slowly. |
+  | [0.80, 0.95) | Speak slowly. |
+  | [0.95, 1.05] | _(no instruction)_ |
+  | (1.05, 1.50] | Speak quickly. |
+  | (1.50, 2.00] | Speak very quickly. |
+
+  The achieved rate is qualitative — the server does not measure or
+  guarantee it.
+- D7 — Served synthesis ids: `qwen3-tts-customvoice-0.6`,
+  `qwen3-tts-customvoice-1.7`, `qwen3-tts-base-0.6`, `qwen3-tts-base-1.7`,
+  `qwen3-tts-voicedesign-1.7`. The served-model table gains a modality
+  (transcription | synthesis); each route validates model ids against its own
+  modality's subset, and the models listing reports both. Reason: ids read as
+  what they serve; the modality split keeps a synthesis id out of the
+  transcription route and conversely.
+- D8 — Streaming framing: one packet per four frames — about 320 ms of audio
+  (F5) — written as chunked-transfer raw pcm (s16le, 24 kHz, mono). `wav` is
+  non-streaming only, since a wav header states a length the stream does not
+  know yet. The transcription stream's JSON-event framing does not apply: an
+  audio stream carries audio. Reason: the model's own packet definition; the
+  OpenAI speech endpoint's streaming shape is bytes, not events.
+- D9 — Admission: the single-inference worker and bounded queue are unchanged;
+  the limits configuration gains a synthesis inference deadline
+  (`max_synthesis`, environment-configurable, default 600 s) and a synthesis
+  batch cap (`max_synthesis_streams`, default 6). The default is the figure
+  the server's inference deadline already uses (F24), so the worker's two
+  availability limits form one consistent pair, and the arithmetic holds at
+  the reference figures: the API default for generation length stays 4096
+  frames (F10) — about 328 s of audio at 12.5 frames per second (F3), about
+  152 s to generate at the worst reference real-time factor, the 1.7B's
+  0.463 at concurrency 6 (F17), which is the default batch cap — and even
+  the long-form limit's 8192 frames (D12), about 655 s of audio, is about
+  303 s: both inside 600 s. A 300 s default would sit below that 8192-frame
+  corner, so a maximal 1.7B request could answer 503 in the default
+  configuration. A synthesis that passes its deadline is answered 503 and
+  abandoned at the next packet boundary. The reference figures bound the
+  worst case but are not a promise: the timing stage measures the engine's
+  own real-time factor per family and size before this default is relied on,
+  and that stage's record states this reconciliation again with the measured
+  figures. Reason: the deadline must bound the longest legitimate synthesis
+  without letting a runaway hold the worker, and one figure shared with the
+  inference deadline keeps the two availability limits consistent.
+- D10 — Concurrent streams are served as one batched decode: the worker
+  composes the admitted synthesis streams into a single batched generation
+  (cache slots carry batch rows, the pattern beam decoding already uses), and
+  the batch yields to the scheduler at every packet boundary so a queued
+  transcription can interleave and a newly admitted stream can join the next
+  composition. Each stream keeps its slot across yields. Reason: the
+  reference's concurrency behaviour (F17) presumes batching; yielding keeps
+  the single-worker admission invariant and bounds transcription latency
+  behind one packet of work. The yield-and-join mechanism is engine work of
+  this change, ASSUMED sound until the concurrency task measures it.
+- D11 — Client disconnect: when a streaming client's connection closes, that
+  stream's generation stops at the next packet boundary and its slot is
+  released; the remaining streams continue. This departs from the
+  transcription rule that an in-flight composition runs to completion: a
+  synthesis runs for minutes, and completing a dead stream would hold the
+  single worker on output nobody reads. Reason: stated departure, bounded
+  waste.
+- D12 — Long form rides the model's own handling (F16): no sentence-level
+  chunking. Limits: the prompt plus generated frames must fit the talker's
+  32768 positions, generation is capped at the record's `max_new_tokens`
+  (8192 frames), and the endpoint refuses an `input` whose tokens cannot fit
+  the prompt budget with a 400 naming the bound. Reason: the report's evidence
+  is for single-generation long form; chunking adds a second code path and
+  boundary artifacts for no measured gain.
+- D13 — Parity, staged. Stage A (per family, per size): teacher-forced
+  per-step logit agreement — the reference's talker codebook-0 logits and the
+  code predictor's per-codebook logits against the engine's for identical
+  prefixes, in fp32, threshold set from the first measurement the way the
+  Whisper parity thresholds were set. Stage B (perceptual): round-trip WER —
+  the engine's synthesized audio transcribed by this repository's own Whisper
+  against the fixture texts — and speaker similarity for clones and presets,
+  the cosine distance between x-vectors the reference's own speaker encoder
+  extracts from the reference's and the engine's audio for the same input.
+  Sampling controls (temperature, top-k, top-p, repetition penalty, seed) and
+  the precision and runtime are recorded with every figure. The oracle is
+  `qwen-tts` 0.1.1 (`[PYPI]`) in a one-off container on the device host —
+  never inside a live container, never on a billable resource. Reason: a
+  sampled autoregressive model has no waveform identity to compare; logit
+  agreement localizes numerical drift, perceptual metrics prove the product.
+- D14 — Fixtures: committed fixtures stay small — short utterances' inputs
+  with reference logits, codes and waveform slices — generated on CPU in a
+  one-off container from the pinned reference by a script under the new
+  crate's `scripts/`, justified in its commit body like the whisper golden
+  generator. Large arrays are not committed; their hashes ride the parity
+  record. Reason: the whisper golden discipline, already proven in this
+  repository.
+- D15 — The text tokenizer is implemented in the model crate directly over
+  `vocab.json` + `merges.txt` (byte-level BPE, Qwen2 merge order), with a
+  parity test against fixtures from the reference processor. The whisper
+  crate's tokenizer is not reused: it reads a `tokenizer.json` the Qwen
+  checkpoints do not ship (F15). Reason: different artifact formats; keeping
+  each model's tokenizer in its own crate.
+- D16 — Output encoding: pcm s16le 24 kHz mono, wav as its container for
+  non-streaming responses, and mp3 (MPEG-2 layer III, 24 kHz mono, 64 kbps
+  CBR, content type `audio/mpeg`) behind the server's `mp3` Cargo feature
+  (off by default, on in the serving image). The serving crate's encode
+  module grows the synthesis writer beside the transcription writers. The
+  encode runs on the CPU after synthesis, per finalized audio (the
+  streaming writer encodes each packet boundary; the non-streaming writer
+  encodes at close), within the timing stage's write deadline. The timing
+  record carries the encode cost. Other compressed formats (ogg, opus) are
+  listed as optional and only with permissively licensed encoders at tags.
+- D17 — `response_format` default: `wav`, not the OpenAI default (`mp3`),
+  because wav is the format a parity test consumes and the format always
+  available regardless of the mp3 feature gate. The three supported formats
+  are listed in the 400 response when an unknown one is requested.
+- DM — MP3 encoder license decision. At tags read on 2026-12-26:
+  `mp3lame-encoder` 0.3.0 (crates.io, LGPL-3.0) vendors LAME inside
+  `mp3lame-sys` under `lame/` and compiles it statically via `cc` — no
+  system-link feature. `shine-rs` 0.1.6 (crates.io, LGPL-2.0) is a
+  pure-Rust port, statically linked. Neither is maintainably permissive;
+  both carry an LGPL license that forbids static linking into a binary
+  the posture requires to be free of copyleft code (the espeak-ng
+  precedent). The reached decision: LAME (libmp3lame 3.100, LGPL v2 per
+  its COPYING, the license text ("Link to LAME as separate library …
+  dynamically linked") explicitly blesses dynamic linking) through a
+  `libmp3lame-sys`-style crate linking the system library dynamically,
+  behind the server's `mp3` feature (off by default). The serving image
+  installs the `libmp3lame0` Debian package. Other compressed formats
+  (ogg, opus) are listed as optional and only with permissively licensed
+  encoders at tags (e.g. audiopus 0.3.0-rc.0 ISC, libopus BSD).
+
+  Bitrate: 64 kbps CBR, MPEG-2 layer III at 24 kHz mono (the model's
+  native sample rate, verified at the tokenizer tag — no resampling).
+  64 kbps is above the speech-bandwidth transparency knee at 24 kHz and
+  keeps voice-bridge payloads small.
+- D18 — Streaming packet decode: the vocoder runs incrementally at packet
+  granularity with its own left-context state (its transformer window is 72
+  frames and it is pure left-context, F5, F18), rather than the reference's
+  300-frame offline chunks. The equivalence of incremental and chunked decode
+  within tolerance is a parity obligation of the vocoder task. Reason: a
+  320 ms packet cannot wait for a 24 s chunk.
+
+## Module shapes at the released sizes
+
+All shapes from `[HF-*]` config.json and safetensors headers (F7, F8, F12,
+F18); widths per size:
+
+| Module | 0.6B | 1.7B |
+| --- | --- | --- |
+| Talker: layers × width × FFN | 28 × 1024 × 3072 | 28 × 2048 × 6144 |
+| Talker attention: query heads × KV heads × head dim | 16 × 8 × 128 | 16 × 8 × 128 |
+| Codec embedding / head (vocab 3072) | 3072 × 1024 | 3072 × 2048 |
+| Text embedding (vocab 151936, width 2048) → projection | 151936 × 2048 → 1024 | 151936 × 2048 → 2048 |
+| Talker KV cache per layer | 2 × (batch, 8, seq, 128) | 2 × (batch, 8, seq, 128) |
+| Code predictor: layers × width × FFN, heads | 5 × 1024 × 3072, 16 × 8 × 128 | same |
+| Code predictor: per-codebook embedding tables / heads | 15 × (2048 × 1024) / 15 × (1024 → 2048) | same |
+| Code predictor input projection (talker width → 1024) | 1024 → 1024 | 2048 → 1024 |
+| Speaker encoder (Base only): x-vector | 1024 @ 24 kHz mel | same |
+| Vocoder (shared): transformer 8 × (16 × 64), window 72; upsample [8,5,4,3] × [2,2] = 1920 → 24 kHz | same | same |
+| Vocoder codebooks: semantic 4096, acoustic 15 × 2048, embedding width 512, latent 1024 | same | same |
+| Clone audio encoder: 12.5 fps, causal conv, transformer 8 × 8 heads, window 250, 16 of 32 quantizers | same | same |
+
+The speaker encoder's mel parameters (bins, window, hop) are read from the
+Base checkpoint's `preprocessor_config.json` into the configuration record at
+load time, not transcribed here: the record is the source of truth.
+
+## Risks / Trade-offs
+
+- R1 — Grouped-query attention and the interleaved multi-section rotary
+  embedding are the two blocks the pin has not run for this model (F20, F21).
+  Mitigation: CustomVoice 0.6B teacher-forced parity gates every later stage
+  (D3); if parity is unreachable at the pin, the proposal's Kokoro-82M
+  fallback decision point is reached with evidence, before peripheral work.
+- R2 — The code predictor's per-step embedding/head structure is unusual; a
+  wrong port shows up as drift in later codebooks only. Mitigation: parity
+  compares per-codebook logits, not just the aggregate frame.
+- R3 — Incremental vocoder decode (D18) departs from the reference's chunked
+  call. Mitigation: the vocoder task proves incremental and chunked outputs
+  agree within tolerance on fixtures before streaming ships.
+- R4 — Batched streaming synthesis with yield-and-join (D10) is the largest
+  engine mechanism this change adds; device memory at 1.7B × 6 streams is
+  unmeasured. Mitigation: the batch cap is configuration, the memory watchdog
+  discipline is unchanged, and the concurrency task measures before the
+  default is relied on.
+- R5 — The reference package does not itself perform true streaming
+  generation (F25), so no reference packet sequence exists to compare
+  against; streaming parity rests on teacher-forced agreement plus the
+  non-streaming free-run comparison. Accepted: stated in the parity record.
+
+## Alternatives discarded
+
+- The 25 Hz family: diffusion decoder with look-ahead (F6) against this
+  change's low-latency causal target; the owner's decision excludes it.
+- A phonemizer or text-normalization front end: the model consumes its own
+  text tokens end to end (F11, F15); a front end would add a dependency and a
+  second alignment path the model was not trained with.
+- Per-user voice stores: a multi-user store with per-tenant isolation adds a
+  tenancy layer and authentication complexity the server does not carry
+  today; the shared store behind the `stored-voices` feature (D5) is the
+  reached decision.
+- Sentence-level chunking for long form: the model handles long context
+  natively (F16); chunking adds boundary artifacts and a second code path.
+- A second worker or thread for synthesis: breaks the single-inference
+  admission invariant; batched decode with packet-boundary yield (D10) serves
+  concurrency inside the existing admission.
+- Reusing the whisper crate's tokenizer: it reads `tokenizer.json`, which
+  these checkpoints do not ship (F15, D15).
+- SSE framing for audio streaming: the transcription stream frames JSON
+  events because its payload is structured; an audio stream's payload is
+  bytes, and chunked transfer of raw packets is the compatible shape (D8).
+- Refusing `speed` entirely (the prior non-goal): the mapping to a rate
+  instruction is documented, stable per release, and the reference's
+  instruct channel exists on the served families where it is honored;
+  refusal would deny the user what the model can already do.
+
+## Open Questions
+
+None. The threshold values for logit parity and the perceptual bounds are set
+from first measurements by design (D13), the way the Whisper parity thresholds
+were; they are recorded in the parity evidence when measured, not chosen here.
