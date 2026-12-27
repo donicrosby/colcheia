@@ -46,7 +46,7 @@ dependencies because they are the repository's standing pins of a
 pre-release stack — and from crates.io serde `1.0.229`, serde_json
 `=1.0.154`, symphonia `=0.6.1` with the server's codec feature set, and
 rubato `=5.1.1`. Per new crate: harness — the burn family, serde,
-serde_json; layers — burn, burn-cubecl, cubek; audio frontend — burn,
+serde_json; layers — burn, burn-cubecl, cubek; colcheia-audio-decode — burn,
 symphonia, rubato, serde; facade — none; the executor's additions copy from
 the whisper manifest what the moved loop and pipeline files import, under
 the same rule. Pins stay restated per crate: the root manifest has no
@@ -92,7 +92,7 @@ A crate exists only with a second consumer or a different build unit.
 Applied:
 
 - Four new crates, each with its second consumer at birth: layers (engine and
-  model crates), audio frontend (server and model crates), facade (server
+  model crates), colcheia-audio-decode (server and model crates), facade (server
   now, any later entry point, and the registry list that must live above the
   models), harness (a different build unit — binaries, not a library).
 - One harness crate with two binaries, not two crates: they share fixture
@@ -104,7 +104,7 @@ Applied:
   crate, engine knobs already live in the engine.
 - Not split: no `colcheia-long-form` crate — the pipeline is a module of the
   engine; its only consumer is the engine's run path.
-- Not merged: speech-windowing is not folded into the audio frontend. It is
+- Not merged: speech-windowing is not folded into colcheia-audio-decode. It is
   a settled shared crate with its own capability spec; folding rewrites ten
   requirement homes for no behavior or grok-ability gain.
 - Not split: no platforms crate. vLLM's `platforms/` puts device-specific
@@ -313,7 +313,7 @@ move. Each stage is one behavior-preserving step with one concern.
    specs' records citations ride the gate's bare-directory term, and
    the frontend citation forms ride the frontend stage's tree grep,
    neither of them this classifier.
-2. **Audio frontend crate.** Decode and resample move out of the server's
+2. **Audio decode crate.** Decode and resample move out of the server's
    intake; the log-mel frontend moves out of the whisper crate, its config
    arriving as plain values. The module's two committed arrays — the Hann
    window and the mel filterbank its `include_bytes!` embed — move with it

@@ -86,7 +86,7 @@ The server README gains a logging section naming `RUST_LOG`, the `info` default,
 - `colcheia_audio_server`
 - `colcheia_executor`
 - `colcheia_whisper`
-- `colcheia_audio_frontend`
+- `colcheia_audio_decode`
 - `colcheia_voice_activity`
 - `colcheia`
 

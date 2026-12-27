@@ -37,8 +37,7 @@ knob and environment name typed in one place (each claim cited at a tag in
 
 - The target crate tree (`design.md`): the executor crate becomes the engine
   (decode loop and long-form pipeline stages join startup there); a shared
-  layers crate (key-value cache, direct attention and layernorm kernels); an
-  audio frontend crate (decode, resample, features) shared by the server and
+  layers crate (key-value cache, direct attention and layernorm kernels); an audio decode crate (decode, resample, features) shared by the server and
   the models; `colcheia-whisper` keeps only the model file; a facade crate
   holds the architecture registry; the harness binaries become their own
   workspace member.
@@ -91,7 +90,7 @@ knob and environment name typed in one place (each claim cited at a tag in
   MODIFIED block must quote the requirement as it will stand when this
   change folds, and three of the affected specs are being rewritten by
   changes still in flight.
-- Crates: four new workspace members (harness, layers, audio frontend,
+- Crates: four new workspace members (harness, layers, colcheia-audio-decode,
   facade); the executor crate gains decode and pipeline modules; the server
   crate slims to the wire surface and stops depending on a model crate.
 - The slices run only after the engine-executor change has landed; the

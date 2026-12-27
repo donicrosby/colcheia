@@ -13,7 +13,7 @@ The program emits exactly one request-summary line. Startup, intake, admission d
 
 ## Impact
 
-- Affected code: the server binary and its startup, router, authentication, intake, validation, admission, response, and shutdown paths; the executor's checkpoint, device, model-start, and pipeline paths; the Whisper long-form and decode paths; the audio frontend; the voice-activity detector.
+- Affected code: the server binary and its startup, router, authentication, intake, validation, admission, response, and shutdown paths; the executor's checkpoint, device, model-start, and pipeline paths; the Whisper long-form and decode paths; the audio decode crate; the voice-activity detector.
 - Affected specs: adds the `operational-logging` capability. The active transcription endpoint's request-summary requirement remains the owning requirement for its route-specific facts; the logging capability states its own stored-voice prohibition.
 - Operational behavior: no HTTP route, request shape, response shape, limit, status code, or error envelope changes. The default output remains one standard text line per event on stdout; `RUST_LOG` changes verbosity without a rebuild.
 - Dependencies: no new direct logging dependency; the server adds the `env-filter` feature to its pinned `tracing-subscriber` dependency (which it already depends on, without the feature).

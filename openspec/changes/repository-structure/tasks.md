@@ -132,7 +132,7 @@ needs are applied with tooling kept outside the repository.
   path, in a spec or a staying document, prints and fails the gate);
   whole suite;
   validate; scan.
-- [x] 2. Create the audio frontend crate. Move container decode and
+- [x] 2. Create the audio decode crate. Move container decode and
   resample out of the server's intake and the log-mel frontend out of the
   whisper crate into `colcheia-audio-decode`, its feature parameters
   plain values; the module's two committed arrays
