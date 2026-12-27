@@ -579,7 +579,7 @@ the golden root.
 - **WHEN** the runner is given a voice fixture
 - **THEN** it sets the candidate's and the baseline's mel input to that fixture's
   `mel_input_f16.npy` (the same path through `WHISPER_GOLDEN_INPUT`), and the
-  conformance binary reads the same set through `CONFORM_GOLDEN_DIR`
+  conformance binary reads the same set through `COLCHEIA_GOLDEN_DIR`
 - Proved by: the `--fixture` argument in the interleaved measurement runner
   (`container_command`, the measurement host's own tooling), `golden_path` in `src/bin/rtf.rs` and `golden_dir` in
   `src/bin/conform.rs`; a host test there pins the resolved path for each fixture

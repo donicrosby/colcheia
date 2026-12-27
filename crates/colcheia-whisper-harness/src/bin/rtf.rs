@@ -1582,7 +1582,7 @@ fn slot_decode(config: SlotDecodeConfig) -> Result<(), String> {
 
     // One warm-up pass over both arms so the timed decodes run on compiled
     // kernels.
-    let margins = std::env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from);
+    let margins = std::env::var_os(environment::COLCHEIA_LOGIT_MARGINS).map(PathBuf::from);
     let mut capture = LogitMarginCapture::from_flag(margins.is_some(), margins)
         .map_err(|error| error.to_string())?;
     let mut warm = new_cache(1, &runner.device, &record.model);
@@ -2064,7 +2064,7 @@ impl LongFormComposition for LongFormRunner {
         let started = Instant::now();
         let mut options = options;
         options.logit_margins =
-            std::env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from);
+            std::env::var_os(environment::COLCHEIA_LOGIT_MARGINS).map(PathBuf::from);
         let windows = transcribe_long_form_windows(
             &mut self.detector,
             &self.encoder,
@@ -2335,7 +2335,7 @@ fn long_form_stage_spans(
 /// marked `instrumented: true`.
 fn time_long_form_breakdown(runner: &mut LongFormRunner) -> Result<LongFormBreakdown, String> {
     let options = LongFormOptions::default();
-    let margins = std::env::var_os(environment::CONFORM_LOGIT_MARGINS).map(PathBuf::from);
+    let margins = std::env::var_os(environment::COLCHEIA_LOGIT_MARGINS).map(PathBuf::from);
     let client = &runner.client;
     for _ in 0..WARMUPS {
         let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});

@@ -42,7 +42,7 @@ pub const UPLOAD_DEADLINE_VAR: &str = "COLCHEIA_UPLOAD_DEADLINE_SECS";
 /// The variable carrying the voice-activity detector's weights.
 pub const DETECTOR_WEIGHTS_VAR: &str = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
 /// The variable carrying the logit-margins capture record's path.
-pub const LOGIT_MARGINS_VAR: &str = "CONFORM_LOGIT_MARGINS";
+pub const LOGIT_MARGINS_VAR: &str = "COLCHEIA_LOGIT_MARGINS";
 
 /// The default bind address: loopback on an unprivileged port.
 pub const DEFAULT_BIND: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(

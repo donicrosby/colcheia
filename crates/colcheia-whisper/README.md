@@ -139,7 +139,7 @@ attention path).
 `decoder-batch-invariance`, and the long-form set `decoder-timestamped`,
 `frontend-short`, `long-form`, `detector`) on the same container invocation. A
 voice fixture set is selected through
-`CONFORM_GOLDEN_DIR=golden/voice/<name>/`, and the guard reads the golden root's
+`COLCHEIA_GOLDEN_DIR=golden/voice/<name>/`, and the guard reads the golden root's
 `golden` sub-test peaks at 1.79 GB process-tree RSS and 1.72 GB GTT delta on
 the `--no-default-features` build (1.70 GB / 1.80 GB with the stem as an F32
 unfold + GEMM); the decoder sub-tests peak at 1.7 GB process-tree RSS and
@@ -166,7 +166,7 @@ docker run --rm \
   -e LD_LIBRARY_PATH=/opt/rocm/core-7.13/lib \
   -e MODEL=/checkpoint \
   -e ENGINE=whisper \
-  -e CONFORM_RESULTS_DIR=/out \
+  -e COLCHEIA_RESULTS_DIR=/out \
   -v "${MODEL}:/checkpoint:ro" \
   -v "${XDG_CACHE_HOME_HOST}:/cache" \
   -v "${WHISPER_REPO}:/repo:ro" \
@@ -194,18 +194,18 @@ The ready probe checks that the measurement container can see the GPU and the we
 The four long-form sub-tests read their references from the fixture set the
 golden-directory variable selects and the files the variable names:
 
-- `CONFORM_GOLDEN_DIR=golden/voice/<name>/ CONFORM_GOLDEN_ROOT=golden
+- `COLCHEIA_GOLDEN_DIR=golden/voice/<name>/ COLCHEIA_GOLDEN_ROOT=golden
   whisper-conform decoder-timestamped` runs the timestamped greedy loop on the
   set's `mel_input_f16.npy` and compares the post-prefix ids and the paired
   segments with `decoder_timestamped_fp32.npy` and
   `decoder_timestamped_segments.json`.
-- `CONFORM_GOLDEN_DIR=golden/voice/librispeech-scarlet-letter-window/
+- `COLCHEIA_GOLDEN_DIR=golden/voice/librispeech-scarlet-letter-window/
   whisper-conform frontend-short` reads the set's `waveform_f32.npy`
   `(1, 96000)`, `frontend_logmel_fp64.npy` and `frontend_logmel_fp32.npy`,
   runs the padded frontend and reports the padding region's maximum absolute
   difference (frames 602 and on) beside the whole-mel percentiles.
 - `long-form` runs the long-form entry point with its defaults on the fixture's
-  waveform. `CONFORM_WAVEFORM` names a `(1, N)` little-endian f32 `.npy` of the
+  waveform. `COLCHEIA_WAVEFORM` names a `(1, N)` little-endian f32 `.npy` of the
   fixture's samples; its data bytes must hash to the input sha256 the set's
   `decoder_timestamped_windows.json` records, or the sub-test refuses before
   any decode. `VOICE_ACTIVITY_BASELINE_WEIGHTS` names the detector file (an
