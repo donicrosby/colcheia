@@ -1,17 +1,5 @@
 # Roadmap
 
-## Release
-
-- **Continuous integration.** GitHub Actions on every push and pull
-  request: build, test, lint, and the spec validation gates.
-- **Serving image.** A multi-stage Docker image published to GitHub
-  Container Registry (GHCR) that carries the binary, its runtime
-  userspace, and nothing else.
-- **Dependency locking.** Locked GitHub Actions and Dependabot
-  configuration so dependencies update through a deliberate bump, not
-  a surprise break.
-- **License file.** A `LICENSE` file at the repository root.
-
 ## Speech synthesis
 
 Qwen3-TTS served alongside Whisper transcription in the same binary.
