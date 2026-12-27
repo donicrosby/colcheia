@@ -15,9 +15,11 @@ refuses a configuration it does not build, and it cross-checks the
 preprocessor record against the embedded Hann window and mel filterbank
 before any tensor is created.
 
-The crate re-exports the log-mel frontend (`WhisperFrontend`) from
-`colcheia-audio-frontend`; a caller that needs only the frontend depends on
-that crate directly.
+The crate defines the Whisper log-mel frontend (`WhisperFrontend`): it turns
+raw audio at 16 kHz into the log-mel spectrogram the encoder consumes,
+covering the whole 30-second window, enforcing the 400-point window and
+128-bin mel specification at construction, and computing on the caller's
+burn device.
 
 ## What lives here
 
@@ -43,10 +45,9 @@ that crate directly.
   `WhisperTokenizer`.
 
 What is Whisper-specific stays here. Shared code lives elsewhere: the audio
-frontend in `colcheia-audio-frontend`, the audio decode pipeline in
-`colcheia-audio-decode`, the serving executor in `colcheia-executor`, the
-beam search in `colcheia-beam`, and the sliding-window machine in
-`colcheia-windower`.
+decode pipeline in `colcheia-audio-decode`, the serving executor in
+`colcheia-executor`, the beam search in `colcheia-beam-search`, and the
+sliding-window machine in `colcheia-speech-windowing`.
 
 ## Using it
 
@@ -70,8 +71,8 @@ A caller meets the crate in this order:
    the configuration's layer counts. The `_report` variants return the
    counts so a caller can assert them.
 
-4. **Build the frontend.** `WhisperFrontend` is re-exported from
-   `colcheia-audio-frontend`. It embeds a fixed 400-point Hann window and a
+4. **Build the frontend.** `WhisperFrontend` is defined in this crate's
+   `frontend` module. It embeds a fixed 400-point Hann window and a
    `(128, 201)` mel filterbank; construction cross-checks the preprocessor
    record's `n_fft` and `num_mel_bins` against the embedded arrays and
    refuses a mismatch.
@@ -139,8 +140,7 @@ A caller meets the crate in this order:
 
 The crate does not download checkpoints, manage a model home, or select a
 device — those are the caller's or the executor's responsibility. It does
-not serve HTTP; the server is `colcheia-audio-server`. It does not decode
-audio containers or resample; the audio frontend is
+not serve HTTP; the server is `colcheia-audio-server`. It does not decode audio containers or resample; audio decoding is
 `colcheia-audio-decode`. It does not run the sliding-window machine or the
 voice-activity detector directly; the long-form pipeline composes them.
 

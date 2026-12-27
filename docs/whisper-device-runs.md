@@ -32,7 +32,7 @@ docker run --rm \
   --device=/dev/kfd --device=/dev/dri \
   --group-add "$(stat -c '%g' /dev/kfd)" \
   --security-opt seccomp=unconfined \
-  -e WHISPER_CHECKPOINT=/checkpoint \
+  -e MODEL=/checkpoint \
   -v "$WHISPER_CHECKPOINT_HOST:/checkpoint:ro" \
   "$WHISPER_IMAGE" \
   whisper-conform golden
@@ -69,25 +69,26 @@ docker run --rm \
   --device=/dev/kfd --device=/dev/dri \
   --group-add "$(stat -c '%g' /dev/kfd)" \
   --security-opt seccomp=unconfined \
-  -e WHISPER_CHECKPOINT=/checkpoint \
-  -e CONFORM_LONG_FORM_AUDIO=/audio \
+  -e MODEL=/checkpoint \
   -v "$WHISPER_CHECKPOINT_HOST:/checkpoint:ro" \
-  -v "$WHISPER_AUDIO_HOST:/audio:ro" \
   "$WHISPER_IMAGE" \
-  whisper-conform all
+  whisper-conform golden
 ```
 
-The `all` subcommand runs golden, frontend and property in sequence and
-reports the per-mode outcome. The record of truth is
-`crates/colcheia-whisper-harness/results/conformance.md`.
+The conformance sub-tests are `golden`, `frontend`, `property`, `loader`,
+`decoder-golden`, `decoder-golden-incremental`, `decoder-cache-identity`,
+`decoder-greedy`, `decoder-beam <width>`, `decoder-batch-invariance`,
+`decoder-timestamped`, `frontend-short`, `long-form`, and `detector`. There
+is no `all` subcommand; each sub-test is run individually. The record of
+truth is `crates/colcheia-whisper-harness/results/conformance.md`.
 
 ### Per-layer scoring
 
-The `layers` subcommand scores each encoder layer's hidden state against
-the reference, independently of the other layers:
+The `--layers` flag on `golden` or `decoder-golden` scores each layer's
+hidden state against the reference, independently of the other layers:
 
 ```sh
-whisper-conform layers
+whisper-conform golden --layers
 ```
 
 The record carries the per-layer correlation figures with their conditions
@@ -100,15 +101,16 @@ the chosen configuration. A cold run pays the profile cost on the first
 request. Pre-tuning runs every kernel the engine calls on a representative
 input so the cache is warm before the first client request.
 
-The pre-tune tool is `whisper-rtf` from the harness crate, invoked with
-the `pretune` subcommand. It runs one encoder forward pass, one decode step
-and one long-form window through the detector, the frontend, the encoder
-and the decoder, covering every autotuned kernel. Build it in release mode
-with `--no-default-features`:
+Pre-tuning is done by running `whisper-rtf` in `serve` mode with autotune on
+(default features) and sending a `{"operation":"warmup"}` command on stdin.
+It drives one encoder forward pass, one decode step and one long-form window
+through the detector, the frontend, the encoder and the decoder, covering
+every autotuned kernel. Build it in release mode with default features
+(autotune on):
 
 ```sh
 cargo build --locked -p colcheia-whisper-harness \
-  --no-default-features --release --bin whisper-rtf
+  --release --bin whisper-rtf
 ```
 
 Run inside the container with a persistent cache directory:
@@ -118,17 +120,17 @@ docker run --rm \
   --device=/dev/kfd --device=/dev/dri \
   --group-add "$(stat -c '%g' /dev/kfd)" \
   --security-opt seccomp=unconfined \
-  -e WHISPER_CHECKPOINT=/checkpoint \
-  -e CUBECL_KERNEL_CACHE_DIR=/cache \
+  -e MODEL=/checkpoint \
+  -e XDG_CACHE_HOME=/cache \
   -v "$WHISPER_CHECKPOINT_HOST:/checkpoint:ro" \
   -v "$WHISPER_CACHE_HOST:/cache" \
   "$WHISPER_IMAGE" \
-  whisper-rtf pretune
+  sh -c 'printf '\''{"operation":"warmup"}\n'\'' | whisper-rtf serve'
 ```
 
-The cache directory persists across runs; mount it read-write. The
-autotuner's budget and level are the crate's defaults; the environment
-variables that govern them are in `crates/colcheia-whisper/src/config.rs`.
+The cache directory persists across runs; mount it read-write. The CubeCL
+cache lives under `$XDG_CACHE_HOME/cubecl` (`burn.toml` enables the
+persistent kernel cache).
 
 ## RTF measurement
 
@@ -151,7 +153,7 @@ cargo build --locked -p colcheia-whisper-harness \
   --no-default-features --release --bin whisper-rtf
 ```
 
-The `encode-serve` subcommand runs the encoder once and reports the wall
+The `serve` subcommand runs the encoder once and reports the wall
 time. The host runner interleaves ten warm-up repetitions and five timed
 repetitions per arm, applies a quiet-window predicate between repetitions,
 and records co-tenant snapshots and host-memory use at each repetition.
