@@ -207,7 +207,7 @@ needs are applied with tooling kept outside the repository.
   Special-token and decode-path literals become constants, read against
   the offender table in the design. Gate: the golden run is
   bitwise-identical; whole suite; validate; scan.
-- [ ] 9. Run the staged sweeps for capabilities an active change owns, each
+- [x] 9. Run the staged sweeps for capabilities an active change owns, each
   when its two gates hold — the owning change archived and the move that
   makes its citations false landed: `model-configuration` after the
   engine-executor archive (cache home, registration home, harness
