@@ -1,0 +1,86 @@
+---
+name: CI
+
+"on":
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check and test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: ${{ hashFiles('Cargo.lock') }}
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Lint with Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run the tests
+        env:
+          COLCHEIA_BACKEND: cpu
+        run: cargo test --workspace
+
+      - name: Validate the OpenSpec store
+        run: bash scripts/openspec-validate.sh
+
+      - name: Run the pre-commit hooks
+        run: uvx --from pre-commit pre-commit run --all-files
+
+      - name: Check the commit subjects
+        run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              base="$(jq -r '.pull_request.base.sha' "$GITHUB_EVENT_PATH")"
+              head="$(jq -r '.pull_request.head.sha' "$GITHUB_EVENT_PATH")"
+              ;;
+            *)
+              base="$(jq -r '.before' "$GITHUB_EVENT_PATH")"
+              head="$GITHUB_SHA"
+              ;;
+          esac
+          if [ -z "$base" ] ||
+             [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            echo "No base commit to compare against; nothing to check."
+            exit 0
+          fi
+          failed=0
+          while read -r sha; do
+            message="$(mktemp)"
+            git log -1 --format=%B "$sha" > "$message"
+            if ! uvx --from conventional-pre-commit==4.5.0 \
+                 conventional-pre-commit "$message"; then
+              echo "Commit $sha does not follow Conventional Commits." >&2
+              failed=1
+            fi
+            rm -f "$message"
+          done < <(git rev-list "$base..$head")
+          exit "$failed"
+
+      - name: Verify the action lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh extension install github/gh-actions-lock --pin v0.5.1
+          gh actions-lock --verify

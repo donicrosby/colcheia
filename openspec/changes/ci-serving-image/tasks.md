@@ -6,7 +6,7 @@
 
 ## 2. CI workflow
 
-- [ ] 2.1 Add `.github/workflows/ci.yml`: a workflow triggered on pull requests and pushes to the default branch that runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` on the CPU runtime, `bash scripts/openspec-validate.sh`, `uvx --from pre-commit pre-commit run --all-files`, a commit-subject check (Conventional Commits format over the pull request's commits), and `gh actions-lock --verify`. Least privilege (`permissions: contents: read`, `persist-credentials: false`), concurrency cancellation, a Rust cache keyed on the lockfile. Gate: `yamllint .github/workflows/ci.yml` (the workflow is valid YAML).
+- [x] 2.1 Add `.github/workflows/ci.yml`: a workflow triggered on pull requests and pushes to the default branch that runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` on the CPU runtime, `bash scripts/openspec-validate.sh`, `uvx --from pre-commit pre-commit run --all-files`, a commit-subject check (Conventional Commits format over the pull request's commits), and `gh actions-lock --verify`. Least privilege (`permissions: contents: read`, `persist-credentials: false`), concurrency cancellation, a Rust cache keyed on the lockfile. Gate: `yamllint .github/workflows/ci.yml` (the workflow is valid YAML).
 
 ## 3. Action lockfile onboarding
 
