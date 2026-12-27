@@ -10,6 +10,7 @@
 - **Dependency locking.** Locked GitHub Actions and Dependabot
   configuration so dependencies update through a deliberate bump, not
   a surprise break.
+- **License file.** A `LICENSE` file at the repository root.
 
 ## Speech synthesis
 

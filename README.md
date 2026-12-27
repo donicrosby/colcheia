@@ -4,8 +4,7 @@ A speech inference server in Rust on burn, with CubeCL as the kernel
 backend, serving Whisper transcription over an OpenAI-compatible HTTP API
 on AMD GPUs through ROCm, with CUDA and CPU builds.
 
-Licensed under Apache-2.0 (the `LICENSE` file arrives with the release
-change).
+Licensed under Apache-2.0.
 
 ## About
 
@@ -106,7 +105,8 @@ in the process list.
 | The engine type | `--engine` | `ENGINE` | Required with a local directory |
 | The revision pin | `--revision` | `REVISION` | Latest |
 | The VAD weights | `--detector-weights` | `VOICE_ACTIVITY_BASELINE_WEIGHTS` | Required |
-| The bind address | `--bind` | `COLCHEIA_BIND` | `localhost:8000` |
+| Logit-margins capture | `--logit-margins` | `CONFORM_LOGIT_MARGINS` | Unset |
+| The bind address | `--bind` | `COLCHEIA_BIND` | `127.0.0.1:8000` |
 | The bearer token | — | `COLCHEIA_API_TOKEN` | Unset |
 | Queue capacity | — | `COLCHEIA_QUEUE_CAPACITY` | `8` |
 | Queue-wait deadline | — | `COLCHEIA_QUEUE_WAIT_SECS` | `30` |
@@ -122,12 +122,13 @@ Each crate carries its charter in its own README.
 
 | Crate | Purpose |
 |---|---|
+| `colcheia` | Architecture registry, the `start_engine` entry point, and the serving surface's arguments |
 | `colcheia-audio-server` | HTTP server: routes, intake, validation, and response encoders |
 | `colcheia-whisper` | Whisper model: encoder, decoder, checkpoint loader, and long-form transcription |
 | `colcheia-executor` | Architecture registry, startup device factory, and checkpoint resolution |
 | `colcheia-voice-activity` | Voice-activity detector shared across models |
 | `colcheia-speech-windowing` | Speech windowing for long-form transcription |
-| `colcheia-audio-frontend` | Audio decode and resample |
+| `colcheia-audio-decode` | Audio decode and resample |
 | `colcheia-beam-search` | Beam-search decoding |
 | `colcheia-layers` | Shared layer utilities |
 | `colcheia-test-backends` | Runtime selection for tests |
@@ -145,14 +146,14 @@ lives in a shared crate and depends on no model crate.
 
 ## Contributing
 
-Commits follow the conventional-commits format; the commit-msg hook
-enforces it. Install the hooks:
+Commits follow the conventional-commits format, enforced by the
+commit-msg hook. Install the hooks:
 
 ```sh
 pre-commit install
 ```
 
-The hooks also run `pre-commit` checks over staged files. Before
+The hooks check staged files at commit time. Before
 committing a spec change, run:
 
 ```sh
