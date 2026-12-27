@@ -535,7 +535,7 @@ synthetic set at the golden root SHALL remain byte-identical and keep every
 existing sub-test.
 
 #### Scenario: Engine token identity on real speech
-- **WHEN** `whisper-conform decoder-greedy` runs with `CONFORM_GOLDEN_DIR` pointing
+- **WHEN** `whisper-conform decoder-greedy` runs with `COLCHEIA_GOLDEN_DIR` pointing
   at a voice fixture set
 - **THEN** it runs the engine encoder on that set's `mel_input_f16.npy`, compares
   the post-prefix tokens with `decoder_greedy_fp32.npy`, and reports

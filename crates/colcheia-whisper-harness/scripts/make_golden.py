@@ -46,7 +46,7 @@ Usage::
     MODEL=<dir> python3 scripts/make_golden.py [--out DIR] [--layers DIR] [--width N ...]
 
 ``--out`` defaults to ``crates/colcheia-whisper/golden/``.
-``--layers`` defaults to ``$CONFORM_LAYERS_DIR`` and must be outside the crate;
+``--layers`` defaults to ``$COLCHEIA_LAYERS_DIR`` and must be outside the crate;
 it stores per-layer arrays that are intentionally not committed.
 ``--width`` names the beam reference widths (default: the committed widths
 5 and 2). The beam decode runs the reference's ``generate`` at fp32 with the
@@ -1233,8 +1233,8 @@ def main() -> None:
     parser.add_argument("--out", default=DEFAULT_OUT)
     parser.add_argument(
         "--layers",
-        default=os.environ.get("CONFORM_LAYERS_DIR"),
-        help="write non-committed per-layer arrays under this directory (default: $CONFORM_LAYERS_DIR)",
+        default=os.environ.get("COLCHEIA_LAYERS_DIR"),
+        help="write non-committed per-layer arrays under this directory (default: $COLCHEIA_LAYERS_DIR)",
     )
 
     parser.add_argument(
@@ -1380,7 +1380,7 @@ def main() -> None:
             "model_revision": MODEL_REVISION,
             "input_sha256": hashes["mel_input_f16.npy"],
             "generation_command": "MODEL=<checkpoint> "
-            "CONFORM_LAYERS_DIR=<host-scratch-dir> "
+            "COLCHEIA_LAYERS_DIR=<host-scratch-dir> "
             "python3 scripts/make_golden.py --layers <host-scratch-dir>",
             "sha256": layer_hashes,
         }
