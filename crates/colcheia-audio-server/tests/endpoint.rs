@@ -369,7 +369,8 @@ async fn end_to_end_librispeech_fixture_json() {
     use std::path::PathBuf;
 
     const GOLDEN_SET: &str = "librispeech-scarlet-letter";
-    let golden_dir = std::env::var_os("COLCHEIA_GOLDEN_DIR")
+    const GOLDEN_DIR_VAR: &str = "COLCHEIA_GOLDEN_DIR";
+    let golden_dir = std::env::var_os(GOLDEN_DIR_VAR)
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -394,7 +395,7 @@ async fn end_to_end_librispeech_fixture_json() {
     };
     if !audio_path.is_file() || !reference_path.is_file() {
         eprintln!(
-            "skipping end_to_end_librispeech_fixture_json: set COLCHEIA_GOLDEN_DIR to the LibriSpeech fixture directory"
+            "skipping end_to_end_librispeech_fixture_json: set {GOLDEN_DIR_VAR} to the LibriSpeech fixture directory"
         );
         return;
     }

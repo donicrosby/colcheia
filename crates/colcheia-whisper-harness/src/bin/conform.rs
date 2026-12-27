@@ -1428,12 +1428,12 @@ fn within_cache_identity_bound(left: &[f32], right: &[f32]) -> (bool, f64) {
 mod tests {
     use super::{
         beam_verdict, cache_identity_verdict, detector_device_summary, detector_input_summary,
-        detector_verdict, first_difference, first_value_difference, frontend_rule, load_reference,
-        padding_max_abs_difference, provenance_path, repeat_encoder_rows, repeat_token_rows,
-        restored_first_difference, segment_first_difference, summary_json, two_decimals,
-        waveform_samples, window_comparison, within_cache_identity_bound, write_npy_f32,
-        CacheIdentityArm, Cli, ConformMode, DetectorGolden, DetectorVerdict, Npy, Parser,
-        RestoredSegmentReference, RestoredWindowsReference, SegmentRecord, SpeechChunk,
+        detector_verdict, environment, first_difference, first_value_difference, frontend_rule,
+        load_reference, padding_max_abs_difference, provenance_path, repeat_encoder_rows,
+        repeat_token_rows, restored_first_difference, segment_first_difference, summary_json,
+        two_decimals, waveform_samples, window_comparison, within_cache_identity_bound,
+        write_npy_f32, CacheIdentityArm, Cli, ConformMode, DetectorGolden, DetectorVerdict, Npy,
+        Parser, RestoredSegmentReference, RestoredWindowsReference, SegmentRecord, SpeechChunk,
         TimestampedSegmentsReference, TimestampedWindowsReference, TranscribedSegment,
         WindowSummary, DETECTOR_DEVICE_RULE, FRONTEND_CANDIDATE_LIMIT, FRONTEND_RATIO_LIMIT,
         LONG_FORM_BOUNDARY_TOLERANCE_SECONDS, PADDING_FIRST_FRAME, SHORT_WAVEFORM_SAMPLES,
@@ -1519,14 +1519,14 @@ mod tests {
         fs::create_dir_all(&fixture).expect("create voice fixture directory");
         let expected = configured_root.join("PROVENANCE.json");
         fs::write(&expected, "{}").expect("write configured root provenance");
-        let previous = std::env::var_os("COLCHEIA_GOLDEN_ROOT");
-        std::env::set_var("COLCHEIA_GOLDEN_ROOT", &configured_root);
+        let previous = std::env::var_os(environment::COLCHEIA_GOLDEN_ROOT);
+        std::env::set_var(environment::COLCHEIA_GOLDEN_ROOT, &configured_root);
 
         let actual = provenance_path(&fixture, &super::golden_root());
 
         match previous {
-            Some(value) => std::env::set_var("COLCHEIA_GOLDEN_ROOT", value),
-            None => std::env::remove_var("COLCHEIA_GOLDEN_ROOT"),
+            Some(value) => std::env::set_var(environment::COLCHEIA_GOLDEN_ROOT, value),
+            None => std::env::remove_var(environment::COLCHEIA_GOLDEN_ROOT),
         }
         assert_eq!(actual, expected);
         fs::remove_dir_all(configured_root).expect("remove temporary directory");

@@ -131,6 +131,7 @@ DECODER_CHECK_TOKENS = 32
 
 CRATE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OUT = os.path.join(CRATE_ROOT, "golden")
+LAYERS_DIR_VAR = "COLCHEIA_LAYERS_DIR"
 
 TENSORS = (
     "mel_input_f16.npy",
@@ -1233,7 +1234,7 @@ def main() -> None:
     parser.add_argument("--out", default=DEFAULT_OUT)
     parser.add_argument(
         "--layers",
-        default=os.environ.get("COLCHEIA_LAYERS_DIR"),
+        default=os.environ.get(LAYERS_DIR_VAR),
         help="write non-committed per-layer arrays under this directory (default: $COLCHEIA_LAYERS_DIR)",
     )
 

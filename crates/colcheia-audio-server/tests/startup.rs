@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use burn::tensor::Device;
 use colcheia::{ServeArguments, WhisperArchitecture, WhisperLoadError};
-use colcheia_audio_server::config::{Config, ConfigError, ModelInputs};
+use colcheia_audio_server::config::{Config, ConfigError, ModelInputs, BIND_VAR, TOKEN_VAR};
 use colcheia_audio_server::startup::{
     start, EngineRegistry, FacadeRegistry, RegistryError, StartupError,
 };
@@ -39,8 +39,8 @@ const TOUCHED: &[&str] = &[
     "MODEL",
     "ENGINE",
     "REVISION",
-    "COLCHEIA_BIND",
-    "COLCHEIA_API_TOKEN",
+    BIND_VAR,
+    TOKEN_VAR,
     "VOICE_ACTIVITY_BASELINE_WEIGHTS",
     "HF_HUB_CACHE",
     "HUGGINGFACE_HUB_CACHE",
@@ -226,7 +226,7 @@ fn every_variable_resolves_through_its_flag() {
 #[test]
 fn the_token_arrives_from_the_environment_only() {
     let mut env = EnvGuard::new();
-    env.set("COLCHEIA_API_TOKEN", "env-token");
+    env.set(TOKEN_VAR, "env-token");
     env.set("MODEL", "org/model");
     let config = Config::parse_args(argv(&[])).expect("the environment configures");
     assert_eq!(config.api_token.as_deref(), Some("env-token"));
