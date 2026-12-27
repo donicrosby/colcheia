@@ -105,9 +105,10 @@ checked on every fetch regardless of the variable.
 ### Requirement: The detector weights resolution is logged at startup
 
 The server SHALL log one line at startup naming the detector weights
-resolution: the source kind (local, hub, git, or release), the repository, and
-the revision. A local path SHALL be logged as "local" without the path — a path
-may carry a user name. The request log SHALL be unchanged.
+resolution: the source kind (local, hub, git, or release), the host (for git
+and release), the repository, and the revision. A local path SHALL be logged
+as "local" without the path — a path may carry a user name. The log line SHALL
+never carry a URL with a userinfo part. The request log SHALL be unchanged.
 
 #### Scenario: A local path is logged as local
 - **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a local path
@@ -116,10 +117,28 @@ may carry a user name. The request log SHALL be unchanged.
 
 #### Scenario: A remote reference is logged with its repository and revision
 - **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a remote reference
-- **THEN** the startup log carries the source kind, the repository, and the
-  revision
+- **THEN** the startup log carries the source kind, the host (for git and
+  release), the repository, and the revision — never a URL with a userinfo part
 
 #### Scenario: The request log carries no detector weights field
 - **WHEN** any request is served
 - **THEN** the request log line carries the metadata fields of the
   request-logging requirement and no detector weights field
+
+### Requirement: Credentials in remote reference URLs refuse startup
+
+The server SHALL refuse startup when a git reference URL contains embedded
+credentials (a userinfo part in the authority — `user:password@` or
+`token@`). The refusal SHALL be a typed error naming the reason; the URL SHALL
+never be logged. The git and release paths support public sources only; a
+private reference is the local path's job. The hub path's authentication is
+through `HF_TOKEN`, read by `hf-hub` from the environment — never from the URL.
+
+#### Scenario: A git URL with userinfo refuses startup
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is `git+https://token@host/repo#commit:path`
+- **THEN** startup refuses with an error naming the credential-in-URL reason,
+  and the URL is not logged
+
+#### Scenario: A git URL without userinfo starts normally
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is `git+https://host/repo#commit:path`
+- **THEN** the server starts and fetches the blob

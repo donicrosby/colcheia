@@ -6,8 +6,11 @@ The voice-activity detector's weights currently arrive as a `PathBuf` through
 `VOICE_ACTIVITY_BASELINE_WEIGHTS` (or `--detector-weights`), read directly by
 clap. The detector's loader (`colcheia-voice-activity/src/loader.rs`) accepts
 bytes through `load_network_from_bytes` and proves every source tensor's key
-(name and shape) before any tensor loads — the format (ONNX or safetensors) is
-distinguished by the tensor names present. The crate bundles no weights; the
+(name and shape) before any tensor loads. The file's format (ONNX or
+safetensors) is chosen by `DetectorConfig`'s constant default
+(`WeightsFile::BaselineOnnx` for the default; the operator explicitly selects
+the file). The loader's tensor-name check is a validation — the format is
+decided before the loader sees the bytes. The crate bundles no weights; the
 operator supplies the file.
 
 The model's source already resolves from a local directory or a hub reference
@@ -16,8 +19,8 @@ The model's source already resolves from a local directory or a hub reference
 `HubCheckpointLoader` over `hf-hub` 1.0.0. The hf-hub dependency is configured
 with `blocking` and `rustls-tls` features, which bring in `reqwest` (an async
 HTTP client with rustls) and `futures`. VERIFIED: workspace `Cargo.toml` line 7
-and `Cargo.lock` entries for `hf-hub` and `reqwest`, read at commit
-`96a666ed0d14`.
+and `Cargo.lock` entries for `hf-hub` 1.0.0 and `reqwest` 0.13.5, read at the
+tip `2fb70a79`.
 
 The measured detector file is the ONNX asset bundled in faster-whisper 1.2.1:
 repository `SYSTRAN/faster-whisper` (MIT), tag `v1.2.1` → commit
@@ -103,12 +106,16 @@ The `gix` crate compiles to a small addition in the executor binary, and its
 feature set is narrow: `gix` with `blob` and `transport` features (no
 `worktree`, no `index`, no `revision` walking — just fetch one blob by id).
 
-The `gix` crate's blob read verifies the blob id: when you request a blob by
-its sha, `gix` reads the object from the pack and hashes it, comparing against
-the requested id. VERIFIED: `gix` documentation at the latest release — the
-`gix::objs::Object::decode()` path hashes the decoded bytes. This means a git
-reference pinned to a commit sha gets content-addressed integrity for free: the
-blob's id is a sha1 of the content, and `gix` refuses a mismatch.
+**Integrity.** `gix` is not in the local registry, so no claim about its
+internals is made here. The integrity anchor for every remote source is the
+sha256 check this project performs over the fetched bytes (the default's
+recorded sha256 for every fetch; the operator's optional
+`VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256` for their own reference). The git
+form identifies the blob by commit and path — the commit sha names a tree,
+the tree names the blob — and the sha256 over the bytes is what verifies
+them. A git reference pinned to a commit sha therefore gets
+content-addressed identification plus this project's own integrity check;
+no claim about `gix`'s internal verification is needed or made.
 
 ### Decision 3: The release fetch — reuse `reqwest`
 
@@ -117,13 +124,23 @@ The release form fetches an asset from the GitHub releases API
 `browser_download_url` → download the asset). This needs an HTTP client.
 
 The tree already carries `reqwest` through `hf-hub`'s `rustls-tls` feature.
-VERIFIED: `Cargo.lock` lists `reqwest` 0.12.x as a dependency of `hf-hub`.
+VERIFIED: `Cargo.lock` lists `reqwest` 0.13.5 as a dependency of `hf-hub`.
 
 **Decision:** Add `reqwest` as a direct dependency of `colcheia-executor` (or a
 new small module), reusing the same TLS backend. The release fetch is a small
 type — a function that takes `owner`, `repo`, `tag`, and `asset` and returns
 bytes — behind the executor's own interface. No generic "downloader"
 abstraction.
+
+**Redirect policy.** `reqwest` 0.13.5's default redirect policy is
+`Policy::limited(10)` — up to 10 hops, no scheme-downgrade refusal
+(`https_only` is false by default). GitHub release assets redirect from
+`github.com` to `objects.githubusercontent.com`. The client SHALL be
+built with `https_only(true)` so that a redirect from HTTPS to HTTP is
+refused (reqwest returns an error). The design allows at most 10 hops and
+refuses any scheme downgrade. (Sources: `reqwest-0.13.5/src/redirect.rs:4-5`
+for the default, `:160-164` for `Default`, `:273-291` for
+`TowerRedirectPolicy`'s `https_only` flag.)
 
 **Alternatives considered:**
 - `ureq` (blocking HTTP): simpler but adds a second HTTP client. `reqwest` is
@@ -186,15 +203,53 @@ resolved to bytes — and belongs in the same crate.
   compile-time cost is paid once per clean build.
 - **GitHub API rate limits.** The release fetch hits the GitHub API
   unauthenticated (60 requests/hour/IP). Mitigation: the fetch happens once at
-  startup; document that a `GITHUB_TOKEN` environment variable raises the limit
-  (the `reqwest` client reads it from the environment).
+  startup. The git and release paths support public sources only — no token,
+  no credentials in URLs. For the hub path, `hf-hub` 1.0.0 reads the
+  `HF_TOKEN` environment variable (priority: `HF_TOKEN` env → `HF_TOKEN_PATH`
+  file → `$HF_HOME/token` file; `hf-hub-1.0.0/src/client.rs:559-571`).
+  A URL with embedded credentials (userinfo in the authority) SHALL refuse
+  startup with a typed error naming the reason, and the URL SHALL never be
+  logged.
 - **Network dependency at startup.** A server that previously started offline
   now needs network access for the default. Mitigation: the operator can set
   `VOICE_ACTIVITY_BASELINE_WEIGHTS` to a local path for offline deployments.
 - **Tag movement.** The default pins a commit sha, not a tag. An operator who
-  chooses a tag in the git form accepts that tags move. The release form uses
-  a tag but release assets are immutable in practice (GitHub does not allow
-  editing a release's assets).
+  chooses a tag in the git form accepts that tags move. The release form names
+  a tag to locate the release but the integrity anchor is the asset's sha256
+  (the recorded one for the default; the operator's
+  `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256` for their own). A tag can be
+  reassigned on GitHub — the sha256 catches any mismatch.
+- **The default uses the git form, not the release form.** The measured file
+  lives in a git tree (faster-whisper's repository), so the git form is the
+  natural home. The release form is for operators who prefer a release asset.
+
+## Partial download and cache state
+
+### Hub path
+
+`hf-hub` 1.0.0 handles the download lifecycle: it downloads to a
+`<blob_path>.incomplete` temporary file, then atomically renames it into place
+on success (`hf-hub-1.0.0/src/repository/download.rs:550-576`). A partial or
+failed download leaves the `.incomplete` file behind; the next fetch overwrites
+it. The hub cache's content-addressed layout means a blob that already exists
+at the right etag is not re-downloaded.
+
+### Git and release paths
+
+For the git and release paths, this project's own code manages the lifecycle:
+
+- **Temporary file.** The bytes land in a temporary file beside the cache
+  location (e.g., `<cache>/<source kind>/<repository>/<filename>.partial`).
+- **Complete file.** The sha256 is computed over the complete file.
+- **Atomic rename.** Only after a matching sha256 the temporary file is
+  atomically renamed into place (`std::fs::rename` on the same filesystem is
+  atomic on Unix).
+- **Cleanup.** A failed or mismatched fetch removes the temporary file and
+  leaves no partial content behind. The next startup fetches again — a
+  missing or corrupt cache file is treated the same as a cold cache.
+- **No content-addressed de-duplication.** The git and release paths cache
+  the one file for the one reference; there is no blob-level de-duplication
+  across references.
 
 ## Open Questions
 
