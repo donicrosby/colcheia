@@ -74,17 +74,20 @@ reference it.
 
 The release workflow SHALL publish the image to `ghcr.io/donicrosby/colcheia`
 tagged with `v<version>`, where `<version>` is the tag's version. The workflow
-SHALL NOT publish a `latest` tag or a floating tag (such as `v1` tracking the
-newest `v1.x`). The image SHALL carry a build-provenance attestation, generated
-by the build action. A software bill of materials SHALL be attached to the
-release.
+SHALL NOT publish a `latest` tag or a floating tag. The image SHALL carry a
+BuildKit provenance attestation (`provenance: mode=max`). A GitHub artifact
+attestation, generated after the push, SHALL be bound to the image's digest. A
+software bill of materials SHALL be attached to the release.
 
 #### Scenario: A versioned image is published
 
 - **WHEN** the tag `v0.1.0` is pushed and the version check passes
 - **THEN** the image `ghcr.io/donicrosby/colcheia:v0.1.0` is published with a
-  build-provenance attestation, and a software bill of materials is attached
-  to the GitHub Release.
+  BuildKit provenance attestation
+- **AND** `actions/attest-build-provenance` attests the pushed image, bound to
+  the build step's `digest` output, with `push-to-registry: true`, and the
+  attestation URL is linked from the release notes
+- **AND** a software bill of materials is attached to the GitHub Release
 
 #### Scenario: No floating tag is published
 
@@ -94,9 +97,10 @@ release.
 
 Proved-by: the `docker/build-push-action` step with `tags:
 ghcr.io/donicrosby/colcheia:v${{ steps.version.outputs.version }}`,
-`provenance: mode=max`, and `sbom: true`; the SBOM file uploaded as a release
-asset. The absence of a `latest` or floating tag is visible in the workflow's
-`tags` input (one tag, the version).
+`provenance: mode=max`, and `sbom: true`; the `actions/attest-build-provenance`
+step after the push, bound to the build step's `digest` output; the SBOM file
+uploaded as a release asset. The absence of a `latest` or floating tag is
+visible in the workflow's `tags` input (one tag, the version).
 
 ### Requirement: The tagged commit must be reachable from the default branch
 
@@ -130,10 +134,11 @@ previous tag set as the comparison base.
 
 #### Scenario: A GitHub Release is created
 
-- **WHEN** the image has been published and the SBOM generated
+- **WHEN** the image has been published, attested, and the SBOM generated
 - **THEN** a GitHub Release is created for the tag, titled with the version and
   the release's name, with auto-generated notes listing the merged pull
-  requests, new contributors, and a compare link since the previous tag.
+  requests, new contributors, a compare link since the previous tag, and the
+  attestation URL from the attest step's output.
 
 Proved-by: the `softprops/action-gh-release@v3` step with
 `generate_release_notes: true`, `previous_tag` set to the previous release tag,
@@ -145,8 +150,8 @@ with `files`.
 The workflow SHALL declare `permissions: contents: read` at the top level. The
 release job SHALL declare exactly: `contents: write` (the GitHub Release),
 `packages: write` (the container registry push), `id-token: write` (the OIDC
-token for provenance attestation), and `attestations: write` (the attestation
-the build action stores). The checkout action SHALL carry
+token for the attest action's Sigstore signing certificate), and
+`attestations: write` (the attestation the attest action persists). The checkout action SHALL carry
 `persist-credentials: false`. Every other job SHALL keep `contents: read` and
 grant nothing else.
 
@@ -158,12 +163,24 @@ grant nothing else.
   and `attestations: write`; the checkout step carries `persist-credentials:
   false`; and no other permission is granted.
 
-Proved-by: the `permissions:` block in `.github/workflows/release.yml`, read as
-text by the `gh actions-lock --verify` lint the CI workflow already runs.
-`id-token: write` is needed for `docker/build-push-action` provenance with
-`mode=max` (VERIFIED at Docker's "Add SBOM and provenance attestations with
-GitHub Actions"); `attestations: write` is needed for container image
-attestations (VERIFIED at GitHub's "Using artifact attestations").
+Proved-by: `contents: write` → the `softprops/action-gh-release` step creates
+the GitHub Release and uploads assets (VERIFIED at
+https://github.com/softprops/action-gh-release/blob/v3/README.md, "A GitHub
+Action for creating GitHub Releases"). `packages: write` → the
+`docker/build-push-action` step pushes the image to the container registry
+(VERIFIED at https://github.com/docker/build-push-action/blob/v6/README.md, the
+`push` input and `provenance` input). `id-token: write` → the
+`actions/attest-build-provenance` step mints the OIDC token for the Sigstore
+signing certificate (VERIFIED at
+https://github.com/actions/attest/blob/v4.2.1/README.md: "The `id-token`
+permission gives the action the ability to mint the OIDC token necessary to
+request a Sigstore signing certificate."). `attestations: write` → the
+`actions/attest-build-provenance` step persists the attestation (VERIFIED at
+https://github.com/actions/attest/blob/v4.2.1/README.md: "The `attestations`
+permission is necessary to persist the attestation."). `actions/attest-build-provenance`
+v4.2.2 is a wrapper on `actions/attest` (VERIFIED at its own README at the
+tag); the permissions requirement is stated in `actions/attest`'s README, which
+the wrapper delegates to.
 
 ### Requirement: The release procedure is documented in the README
 

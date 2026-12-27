@@ -10,7 +10,7 @@
 
 ## 3. Action lockfile onboarding
 
-- [ ] 3.1 Install `gh actions-lock` (the `github/gh-actions-lock` CLI extension, pinned at an exact tag) and run it to write `.github/workflows/actions.lock` from the workflows. Reference same-repository composite actions as `$/…`. Gate: `gh actions-lock --verify` exits 0 and prints no errors.
+- [ ] 3.1 Install `gh actions-lock` (the `github/gh-actions-lock` CLI extension, pinned at an exact tag) and run it to write `.github/workflows/actions.lock` from the workflows. Reference same-repository composite actions as `$/…`. The lock pins every action — `docker/build-push-action`, `softprops/action-gh-release`, `actions/attest-build-provenance`, and the verify action itself — to a verified commit SHA, regardless of whether the action is first-party or third-party (VERIFIED at the `gh-actions-lock` README at its pinned tag: no distinction is made between `actions/*` and other actions). Gate: `gh actions-lock --verify` exits 0 and prints no errors.
 
 ## 4. Dependabot configuration
 
@@ -44,7 +44,8 @@
 
 ## 11. Release workflow: versioned image and provenance
 
-- [ ] 11.1 Extend the release workflow to build and publish the image from the same `docker/serving/Dockerfile` as the branch workflow, tagged `ghcr.io/donicrosby/colcheia:v<version>`, with build-provenance attestation, and generate a software bill of materials attached to the release. Gate: the workflow's build step references `docker/serving/Dockerfile` and carries `provenance: mode=max` and `sbom: true`.
+- [ ] 11.1 Extend the release workflow to build and publish the image from the same `docker/serving/Dockerfile` as the branch workflow, tagged `ghcr.io/donicrosby/colcheia:v<version>`, with build-provenance attestation (`provenance: mode=max`, `sbom: true`), and generate a software bill of materials attached to the release. Gate: the workflow's build step references `docker/serving/Dockerfile` and carries `provenance: mode=max` and `sbom: true`.
+- [ ] 11.2 Extend the release workflow to attest the pushed image with `actions/attest-build-provenance` (locked at its exact tag in the lockfile), bound to the build step's `digest` output, with `push-to-registry: true` so the attestation is published to the registry. The attest step's `attestation-url` output is linked from the release notes. Gate: the attest step follows the image push and carries `subject-digest: ${{ steps.build.outputs.digest }}` and `push-to-registry: true`.
 
 ## 12. Release workflow: GitHub Release and notes
 

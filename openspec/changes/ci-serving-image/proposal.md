@@ -21,13 +21,15 @@ version, and no GitHub Release records what shipped.
   on every push to the default branch, tagged with the short sha and the branch
   name, never `latest`. The build stage carries the toolchain, sources and build
   tree; the final stage carries only the runtime userspace, a non-root user and
-  the binary. Base images are pinned by digest. Build provenance is attested by
-  the build action.
+  the binary. Base images are pinned by digest. BuildKit provenance is
+  attested by the build action; a GitHub artifact attestation, generated after
+  the push, is bound to the image's digest.
 - A release workflow, triggered by a `v*` tag push, verifies the tag agrees with
   the workspace version in the root manifest, builds and publishes a versioned
   image (`ghcr.io/donicrosby/colcheia:v<version>`) from the same Dockerfile,
-  generates a software bill of materials, and creates a GitHub Release with
-  auto-generated notes. The README gains a release section that describes the
+  attests it with a GitHub artifact attestation bound to the digest, generates a
+  software bill of materials, and creates a GitHub Release with auto-generated
+  notes. The README gains a release section that describes the
   procedure — evergreen, no version numbers.
 - A GitHub Actions CI workflow runs on pull requests and pushes to the default
   branch on GitHub-hosted runners (the public repository's free minutes — never a
