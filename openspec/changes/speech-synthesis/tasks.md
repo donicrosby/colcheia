@@ -176,7 +176,11 @@ engine task depends on a serving artifact.
       voice is 404; the operator's directory). Gate: `cargo test -p
       colcheia-audio-server voices` green — store, retrieve, reuse, delete,
       restart recover, cap 507, feature-off 404, deleted-voice 404 (a
-      synthesis naming a deleted voice), no-leak assertions (no voice content
+      synthesis naming a deleted voice), cross-model refusal (a voice stored
+      for one model presented to a server serving another — created for
+      CustomVoice 0.6B, presented to a server serving CustomVoice 1.7B —
+      refused with the typed error, proved by the serving crate's host
+      voice-lifecycle test), no-leak assertions (no voice content
       — reference audio bytes, reference text, embedding bytes, codec tokens
       — reaches the request log for the voices and synthesis routes), and the
       four malformed-name cases (`..`, leading dot, slash and decoded `%2F` in
