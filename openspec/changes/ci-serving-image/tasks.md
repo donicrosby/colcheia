@@ -14,7 +14,7 @@
 
 ## 4. Dependabot configuration
 
-- [ ] 4.1 Add `.github/dependabot.yml` covering the `cargo`, `github-actions` and `docker` ecosystems, weekly, grouped per ecosystem, no auto-merge. Exclude git-pinned dependencies from the cargo configuration. Gate: `yamllint .github/dependabot.yml` (the configuration is valid YAML and matches Dependabot's schema).
+- [x] 4.1 Add `.github/dependabot.yml` covering the `cargo`, `github-actions` and `docker` ecosystems, weekly, grouped per ecosystem, no auto-merge. Exclude git-pinned dependencies from the cargo configuration. Gate: `yamllint .github/dependabot.yml` (the configuration is valid YAML and matches Dependabot's schema).
 
 ## 5. Serving Dockerfile
 
