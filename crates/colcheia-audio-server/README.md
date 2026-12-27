@@ -214,7 +214,7 @@ Every error body is the reference's envelope:
   `compression_ratio`, `no_speech_prob` are omitted: the engine's segments
   carry times and text, and the greedy line produces no logprobs or speech
   probabilities. There are no word timestamps.
-- **The codec gaps.** Decoding goes through the shared audio frontend:
+- **The codec gaps.** Decoding goes through the shared audio decode crate:
   WAV and raw PCM, MP3, FLAC, AAC in MP4/M4A, Vorbis in Ogg, and Matroska.
   Opus and WebM are not decodable and answer `415`.
 - **The rejected fields.** `include[]`, `chunking_strategy`,

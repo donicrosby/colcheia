@@ -1,0 +1,12 @@
+[package]
+name = "colcheia-audio-decode"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+default = []
+
+[dependencies]
+rubato = "=5.1.1"
+symphonia = { version = "=0.6.1", features = ["aac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }

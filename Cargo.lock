@@ -1409,10 +1409,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "colcheia-audio-frontend"
+name = "colcheia-audio-decode"
 version = "0.1.0"
 dependencies = [
- "burn",
  "rubato",
  "symphonia",
 ]
@@ -1425,7 +1424,7 @@ dependencies = [
  "burn",
  "clap",
  "colcheia",
- "colcheia-audio-frontend",
+ "colcheia-audio-decode",
  "colcheia-executor",
  "colcheia-layers",
  "colcheia-test-backends",
@@ -1509,7 +1508,6 @@ dependencies = [
  "burn-cubecl",
  "burn-signal",
  "burn-store",
- "colcheia-audio-frontend",
  "colcheia-beam-search",
  "colcheia-executor",
  "colcheia-layers",

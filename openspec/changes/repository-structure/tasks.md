@@ -134,7 +134,7 @@ needs are applied with tooling kept outside the repository.
   validate; scan.
 - [x] 2. Create the audio frontend crate. Move container decode and
   resample out of the server's intake and the log-mel frontend out of the
-  whisper crate into `colcheia-audio-frontend`, its feature parameters
+  whisper crate into `colcheia-audio-decode`, its feature parameters
   plain values; the module's two committed arrays
   (`frontend/hann_window_400.npy`, `frontend/mel_filterbank_128x201.npy`)
   move with it as committed bytes — byte-identical, no regeneration, no

@@ -13,14 +13,14 @@ Two arrays are written as `.npy` (little-endian float32, C order):
   16 kHz), reimplemented here so the array is reproducible from numpy alone.
 
 The Rust crate embeds the output with ``include_bytes!`` and parses it with a
-dependency-free reader (``crates/colcheia-audio-frontend/src/features.rs``);
+dependency-free reader (``crates/colcheia-whisper/src/frontend.rs``);
 it reads no file at runtime.
 
 Usage::
 
-    python3 crates/colcheia-audio-frontend/scripts/make_frontend_constants.py [--out DIR]
+    python3 crates/colcheia-whisper/scripts/make_frontend_constants.py [--out DIR]
 
-``--out`` defaults to ``crates/colcheia-audio-frontend/frontend/`` so a plain
+``--out`` defaults to ``crates/colcheia-whisper/frontend/`` so a plain
 run regenerates the committed arrays byte-for-byte.
 """
 
@@ -113,7 +113,7 @@ def main() -> None:
     parser.add_argument(
         "--out",
         default=DEFAULT_OUT,
-        help="output directory (default: crates/colcheia-audio-frontend/frontend/)",
+        help="output directory (default: crates/colcheia-whisper/frontend/)",
     )
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)

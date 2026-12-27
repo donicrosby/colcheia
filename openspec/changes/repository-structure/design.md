@@ -15,14 +15,14 @@ crate (the repository rule file, Code layout).
 | crate | what lives there | may depend on | names |
 |---|---|---|---|
 | `colcheia-layers` (new) | the key-value cache with its in-place aliasing guard, the direct attention and layernorm kernels | burn, cubek | no model |
-| `colcheia-audio-frontend` (new) | container decode, resample, log-mel feature extraction, parameterized by plain numeric config values | burn, speech-windowing, symphonia, rubato | no model |
+| `colcheia-audio-decode` (new) | container decode, resample, log-mel feature extraction, parameterized by plain numeric config values | burn, speech-windowing, symphonia, rubato | no model |
 | `colcheia-speech-windowing`, `colcheia-beam-search`, `colcheia-test-backends` (unchanged) | window functions, beam search, test runtime selection | burn | no model |
-| `colcheia-executor` (the engine; extended) | startup and device selection, the transcriber trait, cache-slot ownership, warmup, the decode loop machinery, the long-form pipeline stages, the speech-activity provider seam, engine knobs | layers, audio-frontend, speech-windowing, beam-search, burn | no model |
-| `colcheia-whisper` (slimmed) | the model file only: encoder and decoder graphs, tokenizer, loader, provenance, model configuration, sampling policy | executor, layers, audio-frontend, beam-search, speech-windowing, voice-activity | whisper |
+| `colcheia-executor` (the engine; extended) | startup and device selection, the transcriber trait, cache-slot ownership, warmup, the decode loop machinery, the long-form pipeline stages, the speech-activity provider seam, engine knobs | layers, audio-decode, speech-windowing, beam-search, burn | no model |
+| `colcheia-whisper` (slimmed) | the model file only: encoder and decoder graphs, tokenizer, loader, provenance, model configuration, sampling policy | executor, layers, audio-decode, beam-search, speech-windowing, voice-activity | whisper |
 | `colcheia-voice-activity` (unchanged home) | the VAD model | the engine's seam trait when the pipeline binds it, test-backends | the VAD model |
 | `colcheia` (new; the facade) | the architecture registry — one explicit list — and re-exports of the engine's handles | executor, whisper, later model crates | every model it registers |
-| `colcheia-audio-server` (slimmed) | the wire surface: HTTP routes, admission, validation, response encoding, serving config | facade, audio-frontend | no model |
-| `colcheia-whisper-harness` (new) | the conformance and timing binaries and their fixture loading | whisper, engine, layers, audio-frontend, speech-windowing, voice-activity | whisper |
+| `colcheia-audio-server` (slimmed) | the wire surface: HTTP routes, admission, validation, response encoding, serving config | facade, audio-decode | no model |
+| `colcheia-whisper-harness` (new) | the conformance and timing binaries and their fixture loading | whisper, engine, layers, audio-decode, speech-windowing, voice-activity | whisper |
 
 Correction to the first cut of the direction chain ("model file ← engine"):
 the edge between the engine and a model crate points the other way. The
@@ -64,9 +64,9 @@ names the migration stage that moves the module (section 8).
 | `colcheia-whisper/src/bin/conform.rs` (4,804) | `colcheia-whisper-harness/src/bin/conform.rs` | harness |
 | `colcheia-whisper/src/bin/rtf.rs` (3,130) | `colcheia-whisper-harness/src/bin/rtf.rs` | harness |
 | `colcheia-whisper/golden/` with its `PROVENANCE.json` — except `golden/second_config/`, which stays with the model crate under `tests/fixtures/` — `scripts/make_golden.py` and the `golden_voice`, `golden_voice_restore`, `voice_text` scripts it chains, the `scripts/tests/` capture set with `test_golden_voice.py` and `test_decode_identity.py`, `results/conformance.md`, `results/rtf.md` | `colcheia-whisper-harness` — the binaries are the fixtures' runtime consumer and the records are their runs'; the staying readers of moved files are served by re-pointed paths, never copies; the whisper row's "provenance" is `src/provenance.rs`, which stays, and the remaining scripts and results contents stay with the model crate | harness |
-| `colcheia-audio-server/src/intake.rs`, decode and resample machinery (858 total) | `colcheia-audio-frontend` decode and resample modules | frontend |
+| `colcheia-audio-server/src/intake.rs`, decode and resample machinery (858 total) | `colcheia-audio-decode` decode and resample modules | frontend |
 | `colcheia-audio-server/src/intake.rs`, admission guards and limits | stays in the server, calling the frontend with its limits | frontend |
-| `colcheia-whisper/src/frontend.rs` (756), the crate-root `frontend/` arrays its `include_bytes!` embeds and their repo-root generator `scripts/make_frontend_constants.py` | `colcheia-audio-frontend` features module — the arrays move with it as committed bytes into the new crate's crate-root `frontend/` directory and the generator beside them into the crate's `scripts/` directory; whisper maps its preprocessor config to the module's plain-value parameters | frontend |
+| `colcheia-whisper/src/frontend.rs` (756), the crate-root `frontend/` arrays its `include_bytes!` embeds and their repo-root generator `scripts/make_frontend_constants.py` | `colcheia-audio-decode` features module — the arrays move with it as committed bytes into the new crate's crate-root `frontend/` directory and the generator beside them into the crate's `scripts/` directory; whisper maps its preprocessor config to the module's plain-value parameters | frontend |
 | `colcheia-whisper/src/attention_direct.rs` (404) | `colcheia-layers` | layers |
 | `colcheia-whisper/src/layernorm_direct.rs` (310) | `colcheia-layers` | layers |
 | `colcheia-whisper/src/decoder/cache.rs` (563) | `colcheia-layers` cache module; the in-place aliasing guard travels with the cache | layers |
