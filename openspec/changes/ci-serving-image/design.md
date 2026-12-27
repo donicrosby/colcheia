@@ -75,10 +75,30 @@ lockfile from the workflow files and verifies it. Alternatives:
   workflow (tag references) from the machine-written lock (commit shas), so a
   reviewer reads the tag and the machine verifies the sha.
 
-The extension's version is pinned at an exact tag in CI. Same-repository
-composite actions are referenced `$/…` (the extension's syntax for actions in
-the same repository), never `./…` (a relative path, which the extension does
-not lock).
+The extension's version is pinned at an exact commit in CI. `gh extension
+install --help` on the installed `gh` (2.46.0) describes the flag as "`--pin
+string`   pin extension to a release tag or commit ref" — a commit ref is
+accepted, so CI pins the commit `d68b1a345a0aa02cf870cd0e0d78418d492d280d`
+(the `github/gh-actions-lock` v0.5.1 commit) rather than the mutable tag
+`v0.5.1`.
+
+The tool keeps the references human-readable in the workflows and records what
+each resolved to: `actions.lock` holds the commit a reference resolved to when
+the lock was written, and `gh actions-lock --verify` proves the resolution has
+not moved. VERIFIED at `github/gh-actions-lock` v0.5.1: the modes table gives
+`gh actions-lock --verify` the use "CI: the same checks as a fix run"
+(`README.md:57`), and the Limitations list says `--verify` "checks provenance
+before merge, and the runner checks it again at job start" (`README.md:77`).
+The verification therefore runs as a step after the checkout — the order the
+tool's own example workflow prescribes (`checkout`, then `gh extension
+install`, then `gh actions-lock --verify`; `.github/workflows/verify-lockfile.yml`
+at v0.5.1). The window that leaves is stated plainly: a reference that moved
+between the lock's write and the job's verification step runs once before the
+check catches it.
+
+Same-repository composite actions are referenced `$/…` (the extension's syntax
+for actions in the same repository), never `./…` (a relative path, which the
+extension does not lock).
 
 ### Dependabot over Renovate
 
@@ -181,8 +201,14 @@ procedure, no dates, no digests.
   performance-gate spec governs those; the exclusion is explicit in the
   Dependabot configuration.
 - **`gh actions-lock` is pre-1.0.** The extension's API may change. Mitigation:
-  the version is pinned at an exact tag in CI, and Dependabot's
-  `github-actions` ecosystem regenerates the lockfile entry on update.
+  the version is pinned at an exact commit in CI. Dependabot's `github-actions`
+  ecosystem bumps the `uses:` reference in the workflow only and cannot write
+  `actions.lock`; the README's own instruction is to rerun the tool after such a
+  change — "Rerun `gh actions-lock` after adding a workflow or changing any
+  `uses:`" (`github/gh-actions-lock` v0.5.1, `README.md:28`) — so a Dependabot
+  update lands with the action-lock verification failing until a person
+  regenerates the lock. The failing check is the control: the update cannot
+  merge without a human running the tool.
 
 ## Open Questions
 

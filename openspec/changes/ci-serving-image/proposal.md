@@ -43,10 +43,12 @@ version, and no GitHub Release records what shipped.
   host.
 - GitHub Actions dependencies are locked: `gh actions-lock` (the
   `github/gh-actions-lock` CLI extension) writes `.github/workflows/actions.lock`,
-  CI runs `gh actions-lock --verify`, and Dependabot's `github-actions` ecosystem
-  regenerates the lockfile entry in the same pull request. Same-repository
-  composite actions are referenced `$/…`, never `./…`. The extension's own
-  version is pinned at an exact tag in CI.
+  and CI runs `gh actions-lock --verify` on every pull request and on `main`.
+  Dependabot's `github-actions` ecosystem bumps the `uses:` reference only; the
+  update lands with the verification failing until a person regenerates the lock
+  with `gh actions-lock`, which is the control that keeps a human in the loop.
+  Same-repository composite actions are referenced `$/…`, never `./…`. The
+  extension's own version is pinned at an exact commit in CI.
 - Dependabot keeps dependencies current: a configuration at the path Dependabot
   reads covers the `cargo`, `github-actions` and `docker` (base-image digests)
   ecosystems, weekly, grouped per ecosystem. No auto-merge — every update is a

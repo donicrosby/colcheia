@@ -24,8 +24,11 @@ request the repository owner reviews.
 #### Scenario: A GitHub Actions update opens a pull request
 
 - **WHEN** a new version of a GitHub Action is published
-- **THEN** Dependabot opens a single grouped pull request with the updates and
-  regenerates the `actions.lock` entry in the same pull request, weekly.
+- **THEN** Dependabot opens a single grouped pull request with the workflow's
+  `uses:` reference bumped, weekly. The pull request's own CI fails at the
+  action-lock verification — which runs on every pull request and on `main` —
+  until a person regenerates the lock with `gh actions-lock`; the update cannot
+  merge without a human running the tool.
 
 #### Scenario: A Docker base-image digest update opens a pull request
 
