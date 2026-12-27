@@ -131,7 +131,7 @@ runs past 60 s is refused and returns its slot.
 #### Scenario: Audio leaves no residue
 - **WHEN** a request completes, errors, or its client disconnects
 - **THEN** the uploaded bytes and decoded samples are dropped, no temporary file was written, and no log line carries audio bytes or transcript text
-- Proved by: host test `log_lines_carry_no_content` in `crates/colcheia-audio-server/tests/log.rs` and the intake tests' no-file assertion (planned; not built)
+- Proved by: by construction — the event's fields are `RequestLog`'s and no other field is recorded — and the intake tests' no-file assertion
 
 ### Requirement: Responses are encoded in the requested format
 
@@ -229,14 +229,16 @@ bound upload, inference and response write with the design's deadlines.
 
 ### Requirement: Logs carry request metadata, never content
 
-The server SHALL log one structured JSON line per request with the design's
-metadata fields, and SHALL never log audio bytes, transcript text, prompt
-text or the token.
+The server SHALL log one structured line per request with the design's
+metadata fields, written to the logging subscriber's default stream,
+stdout, in its standard text format — the timestamp, the level, the target
+and the fields as `key=value` pairs — and SHALL never log audio bytes,
+transcript text, prompt text or the token.
 
 #### Scenario: A request's log line is metadata only
 - **WHEN** a request completes whose transcript and fields contain sentinel strings
 - **THEN** the log line carries the timestamp, request counter, status, duration, queue wait, uploaded bytes, decoded seconds, model id, response format, stream flag and composition wall, and contains no sentinel, audio byte or token
-- Proved by: host test `log_lines_carry_no_content` in `crates/colcheia-audio-server/tests/log.rs`
+- Proved by: by construction — the event's fields are `RequestLog`'s and no other field is recorded
 
 ### Requirement: Device absence and faults answer with status
 

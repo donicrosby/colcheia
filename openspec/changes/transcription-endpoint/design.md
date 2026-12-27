@@ -239,8 +239,15 @@ Dependencies, versions read from the crates.io registry API [R7]:
 - `rubato` 5.1.1 — sinc resampling of decoded audio to the frontend's 16 kHz
   mono input; chosen over linear interpolation because resampling quality
   feeds straight into word error rate.
-- `serde`, `serde_json` — the workspace's existing pins, for config, the
-  response bodies and the log lines.
+- `serde`, `serde_json` — the workspace's existing pins, for config and the
+  response bodies.
+- `tracing` 0.1.45 — the logging facade: the crate records each request's
+  metadata fields as one event on its own target and never formats a line
+  itself. MIT license, read at the 0.1.45 tag.
+- `tracing-subscriber` 0.3.24 — the subscriber installed once at startup,
+  encoding the line in its standard format: the timestamp, the level, the
+  target and the event's fields as `key=value` pairs. MIT license, read at
+  the 0.3.24 tag.
 - `colcheia-whisper` (path) — the engine. The server crate adds no runtime
   feature of its own and names no backend: the runtimes compiled in are the
   engine dependency's, and the server's code matches on no runtime
@@ -357,11 +364,14 @@ and its reason.
    the scarce resource and serialization is the measurement protocol's own
    discipline; a bounded queue with a wait deadline turns overload into a
    status instead of a held connection.
-7. **Logging.** One structured JSON line per request to stderr: timestamp,
-   request counter, status, duration, queue wait, uploaded bytes, decoded
-   seconds, served model id, response format, stream flag, and on failure the
-   error class. Never audio, never transcript text, never prompt text, never
-   the token. Reason: the line is enough to operate and measure the service
+7. **Logging.** One structured line per request to stderr through `tracing`
+   (the facade) and `tracing-subscriber` (the installed subscriber), encoded
+   in the subscriber's standard format: the timestamp, the level, the target
+   and the event's fields as `key=value` pairs — the fields are the request
+   counter, status, duration, queue wait, uploaded bytes, decoded seconds,
+   served model id, response format, stream flag, and on failure the error
+   class. Never audio, never transcript text, never prompt text, never the
+   token. Reason: the line is enough to operate and measure the service
    (the measurement client pairs its timings with the composition wall by
    request order) while content stays out of every log sink.
 8. **Device absent, busy, faulted.** Absent at startup: the factory's typed

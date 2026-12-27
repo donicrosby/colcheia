@@ -29,11 +29,7 @@ impl Transcriber for StubTranscriber {
 }
 
 fn authed_app() -> axum::Router {
-    router_with_auth(
-        Arc::new(StubTranscriber),
-        colcheia_audio_server::log::RequestLogger::to_stderr(),
-        Auth::authed(TOKEN.into()),
-    )
+    router_with_auth(Arc::new(StubTranscriber), Auth::authed(TOKEN.into()))
 }
 
 async fn get(app: axum::Router, authorization: Option<&str>) -> axum::response::Response {

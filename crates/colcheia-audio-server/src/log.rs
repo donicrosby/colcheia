@@ -1,4 +1,4 @@
-//! One structured JSON log line per request, metadata only.
+//! One structured log line per request, metadata only.
 //!
 //! The line carries the request metadata the serving design names —
 //! timestamp, request counter, status, duration, queue wait, uploaded bytes,
@@ -6,21 +6,22 @@
 //! composition wall and the error class on failure — and never audio bytes,
 //! transcript text, prompt text or the token. The measurement client pairs
 //! its timings with the composition wall by request order.
+//!
+//! The line is one `tracing` event on this module's target, written to the
+//! installed subscriber's default stream, stdout, and encoded by
+//! `tracing-subscriber`'s standard format: a text line carrying the
+//! timestamp, the level, the target and the event's fields as `key=value`
+//! pairs.
 
-use std::io::Write as _;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use serde::Serialize;
 
 use crate::error::ApiError;
 use crate::validate::ResponseFormat;
 
-/// One structured log line's fields, serialized as a single JSON object and
-/// emitted by [`RequestLogger`]. Every field is request metadata; no field
-/// can carry audio, transcript, prompt or token content.
-#[derive(Debug, Serialize)]
+/// One request's log event: the fields recorded into the `tracing` event
+/// emitted at the request's answer. Every field is request metadata; no
+/// field can carry audio, transcript, prompt or token content.
+#[derive(Debug)]
 pub struct RequestLog {
     /// Unix timestamp in seconds (UTC); the crate pulls no time-formatting
     /// dependency for the log line.
@@ -116,89 +117,26 @@ impl RequestLog {
         self.duration_ms = answered.duration_since(started).as_millis() as u64;
         self
     }
-}
 
-/// Where serialized log lines go. Production writes to stderr; host tests
-/// capture lines in memory.
-pub trait LogSink: Send + Sync {
-    /// Emit one already-serialized line, without the trailing newline.
-    fn emit(&self, line: &str);
-}
-
-/// The production sink: one line per request on stderr.
-struct StderrSink;
-
-impl LogSink for StderrSink {
-    fn emit(&self, line: &str) {
-        let mut stderr = std::io::stderr().lock();
-        let _ = writeln!(stderr, "{line}");
-    }
-}
-
-/// Counts requests and emits one structured line per request to its sink.
-#[derive(Clone)]
-pub struct RequestLogger {
-    counter: Arc<AtomicU64>,
-    sink: Arc<dyn LogSink>,
-}
-
-impl RequestLogger {
-    /// A logger emitting one line per request to stderr.
-    pub fn to_stderr() -> Self {
-        Self {
-            counter: Arc::new(AtomicU64::new(0)),
-            sink: Arc::new(StderrSink),
-        }
-    }
-
-    /// A logger capturing lines in memory, for host tests that assert on the
-    /// emitted lines. The capture is returned with the logger.
-    pub fn to_memory() -> (Self, LogCapture) {
-        let capture = LogCapture::default();
-        let logger = Self {
-            counter: Arc::new(AtomicU64::new(0)),
-            sink: Arc::new(capture.clone()),
-        };
-        (logger, capture)
-    }
-
-    /// Claim the next request counter, starting at 1.
-    pub fn next_counter(&self) -> u64 {
-        self.counter.fetch_add(1, Ordering::Relaxed) + 1
-    }
-
-    /// Serialize and emit one line. Serialization cannot fail — every field
-    /// is a scalar or an option of one — so a failure is dropped rather than
-    /// reported into the same stderr stream the request content must never
-    /// reach by mistake.
-    pub fn emit(&self, line: &RequestLog) {
-        if let Ok(serialized) = serde_json::to_string(line) {
-            self.sink.emit(&serialized);
-        }
-    }
-}
-
-/// The lines a [`RequestLogger`] built with [`RequestLogger::to_memory`]
-/// emitted, in order.
-#[derive(Clone, Default)]
-pub struct LogCapture {
-    lines: Arc<Mutex<Vec<String>>>,
-}
-
-impl LogCapture {
-    /// The captured lines, in emission order.
-    pub fn lines(&self) -> Vec<String> {
-        self.lines
-            .lock()
-            .map(|lines| lines.clone())
-            .unwrap_or_default()
-    }
-}
-
-impl LogSink for LogCapture {
-    fn emit(&self, line: &str) {
-        if let Ok(mut lines) = self.lines.lock() {
-            lines.push(line.to_owned());
-        }
+    /// Emit the line as one `info!` event on this module's target; the
+    /// installed subscriber encodes it with the timestamp, the level, the
+    /// target and these fields as `key=value` pairs. An unset option is
+    /// omitted from the event, so it does not appear in the line.
+    pub fn emit(&self) {
+        tracing::info!(
+            target: module_path!(),
+            ts = self.ts,
+            req = self.req,
+            status = self.status,
+            duration_ms = self.duration_ms,
+            queue_wait_ms = self.queue_wait_ms,
+            uploaded_bytes = self.uploaded_bytes,
+            decoded_seconds = self.decoded_seconds,
+            model = self.model.as_deref(),
+            response_format = self.response_format,
+            stream = self.stream,
+            composition_wall_ms = self.composition_wall_ms,
+            error_class = self.error_class,
+        );
     }
 }

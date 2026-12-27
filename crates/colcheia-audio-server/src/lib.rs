@@ -31,7 +31,7 @@ use axum::Router;
 use colcheia_executor::TranscribedSegment;
 use error::ApiError;
 use intake::{DecodedAudio, IntakeAdmission, IntakeLimits};
-use log::RequestLogger;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use validate::{ResponseFormat, TranscriptionOptions};
@@ -68,71 +68,52 @@ pub(crate) struct AppState {
     admission: IntakeAdmission,
     limits: IntakeLimits,
     inference_admission: admit::Admission,
-    logger: RequestLogger,
+    request_counter: Arc<AtomicU64>,
     auth: auth::Auth,
 }
 
 /// Build a router for transcription requests and the served-model listing,
-/// logging one structured line per request to stderr.
+/// logging one structured line per request through `tracing`.
 pub fn router(engine: Arc<dyn Transcriber>) -> Router {
-    router_with_logger(engine, RequestLogger::to_stderr())
+    router_with_auth(engine, auth::Auth::unauthed())
 }
 
-/// Build a router with an explicit request logger; the host tests capture
-/// the lines in memory instead of writing to stderr.
-pub fn router_with_logger(engine: Arc<dyn Transcriber>, logger: RequestLogger) -> Router {
-    router_with_auth(engine, logger, auth::Auth::unauthed())
+/// Build a router with explicit bearer-token authentication: authed answers
+/// 401 on every route, including the served model listing and the fallback,
+/// unless the request carries the matching bearer token; unauthed passes
+/// every request through.
+pub fn router_with_auth(engine: Arc<dyn Transcriber>, auth: auth::Auth) -> Router {
+    router_with_admission(engine, auth, admit::Admission::default())
 }
 
-/// Build a router with explicit bearer-token authentication over a request
-/// logger: authed answers 401 on every route, including the served model
-/// listing and the fallback, unless the request carries the matching bearer
-/// token; unauthed passes every request through.
-pub fn router_with_auth(
-    engine: Arc<dyn Transcriber>,
-    logger: RequestLogger,
-    auth: auth::Auth,
-) -> Router {
-    router_with_admission(engine, logger, auth, admit::Admission::default())
-}
-
-/// Build a router with an explicit inference admission over a request logger
-/// and bearer-token authentication: host tests shorten the deadlines through
-/// the admission; production settles the limits from the configuration
-/// through [`router_with_limits`].
+/// Build a router with an explicit inference admission over bearer-token
+/// authentication: host tests shorten the deadlines through the admission;
+/// production settles the limits from the configuration through
+/// [`router_with_limits`].
 pub fn router_with_admission(
     engine: Arc<dyn Transcriber>,
-    logger: RequestLogger,
     auth: auth::Auth,
     inference_admission: admit::Admission,
 ) -> Router {
-    build_router(
-        engine,
-        logger,
-        auth,
-        inference_admission,
-        IntakeLimits::default(),
-    )
+    build_router(engine, auth, inference_admission, IntakeLimits::default())
 }
 
 /// Build a router with explicit serving limits — the inference admission
-/// and the intake caps — over a request logger and bearer-token
-/// authentication: production settles both from the configuration; host
-/// tests shorten the deadlines through [`router_with_admission`].
+/// and the intake caps — over bearer-token authentication: production
+/// settles both from the configuration; host tests shorten the deadlines
+/// through [`router_with_admission`].
 pub fn router_with_limits(
     engine: Arc<dyn Transcriber>,
-    logger: RequestLogger,
     auth: auth::Auth,
     inference_admission: admit::Admission,
     limits: IntakeLimits,
 ) -> Router {
-    build_router(engine, logger, auth, inference_admission, limits)
+    build_router(engine, auth, inference_admission, limits)
 }
 
 /// The shared router assembly behind the builder seams.
 fn build_router(
     engine: Arc<dyn Transcriber>,
-    logger: RequestLogger,
     auth: auth::Auth,
     inference_admission: admit::Admission,
     limits: IntakeLimits,
@@ -142,7 +123,7 @@ fn build_router(
         admission: IntakeAdmission::default(),
         limits,
         inference_admission,
-        logger,
+        request_counter: Arc::new(AtomicU64::new(0)),
         auth,
     };
     Router::new()
@@ -168,8 +149,8 @@ async fn transcribe(
     multipart: Result<axum::extract::Multipart, MultipartRejection>,
 ) -> Response {
     let started = Instant::now();
-    let logger = state.logger.clone();
-    let mut line = log::RequestLog::begin(logger.next_counter());
+    let request = state.request_counter.fetch_add(1, Ordering::Relaxed) + 1;
+    let mut line = log::RequestLog::begin(request);
     match serve(state, multipart, &mut line).await {
         Ok((response, compose_done)) => {
             let line = line.finish_success(
@@ -178,12 +159,12 @@ async fn transcribe(
                 Instant::now(),
                 started,
             );
-            logger.emit(&line);
+            line.emit();
             response
         }
         Err(error) => {
             let line = line.finish_error(&error, Instant::now(), started);
-            logger.emit(&line);
+            line.emit();
             error.into_response()
         }
     }

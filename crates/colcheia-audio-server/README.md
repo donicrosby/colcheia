@@ -235,11 +235,13 @@ Every error body is the reference's envelope:
   exposure rule), so bind accordingly.
 - The caps, intake slots, and deadlines bound what one request can hold,
   the decode work in flight, and the wait per request.
-- Log discipline: nothing is logged today — the crate emits no request or
-  response log lines at all, so no request id, model, response format, or
-  duration is recorded. Trivially, then, no audio bytes, transcript text,
-  prompt text, or bearer token can enter a log line; per-request logging
-  lands with the queue and latch work.
+- Log discipline: one structured line per request, metadata only — the
+  request counter, status, duration, queue wait, uploaded bytes, decoded
+  seconds, model id, response format, stream flag, composition wall and on
+  failure the error class — written to the logging subscriber's default
+  stream, stdout, in its standard text format: the timestamp, the level,
+  the target and the fields as `key=value` pairs. No audio bytes, transcript text, prompt text or bearer
+  token enter a log line.
 
 ## Dependencies
 
@@ -247,6 +249,8 @@ Every error body is the reference's envelope:
 |---|---|---|
 | `sha2` | SHA-256 digests of the presented and configured bearer tokens, so the constant-time compare runs on fixed-length inputs | `=0.10.9` |
 | `subtle` | The constant-time comparison of the bearer tokens' fixed-length SHA-256 digests, in request authentication | `=2.6.1` |
+| `tracing` | The logging facade: each request's metadata is recorded as one event on the crate's own target, and the crate formats no line itself | `=0.1.45` |
+| `tracing-subscriber` | The logging subscriber installed once at startup, encoding each event in its standard format: the timestamp, the level, the target and the fields as `key=value` pairs | `=0.3.24` |
 
 ## Measurement
 
