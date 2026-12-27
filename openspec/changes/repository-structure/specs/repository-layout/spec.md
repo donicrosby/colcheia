@@ -16,7 +16,7 @@ workspace without editing crates it does not own.
 
 The workspace SHALL place every module in exactly one crate, and crate
 dependencies SHALL flow from foundations to applications: a shared crate —
-layers, audio frontend, engine, beam search, speech windowing, test backends
+layers, colcheia-audio-decode, engine, beam search, speech windowing, test backends
 — MUST NOT depend on a model crate or carry a model's name, and the serving
 crate MUST NOT depend on a model crate.
 
@@ -43,7 +43,7 @@ crate MUST NOT depend on a model crate.
 - **WHEN** the workspace members are listed after the migration's last slice
 - **THEN** the engine crate holds startup, the decode loop and the
   long-form pipeline stages; the layers crate holds the key-value cache and
-  the direct kernels; the audio frontend crate holds decode, resample and
+  the direct kernels; the audio decode crate holds decode, resample and
   feature extraction; a model crate holds its graph, tokenizer, loader and
   model configuration; the facade crate holds the registry; the harness
   crate holds the conformance and timing binaries; and the serving crate
