@@ -45,7 +45,7 @@ GitHub API at the tag and the contents endpoint; the recorded hash is in
 
 ## Decisions
 
-### Decision 1: Grammar for the weights reference
+### The weights reference grammar
 
 The variable `VOICE_ACTIVITY_BASELINE_WEIGHTS` accepts one of:
 
@@ -84,7 +84,7 @@ pattern from `MODEL` with a `:file` suffix to select one file.
   colons appear in URLs (port numbers). The `#` fragment is the standard URL
   fragment and does not appear in https repository URLs.
 
-### Decision 2: The git fetch — `gix` over the git CLI
+### The git fetch — `gix` over the git CLI
 
 The git reference form needs to fetch one file at one revision from a remote
 repository. Two options:
@@ -94,7 +94,7 @@ repository. Two options:
 | License | MIT / Apache 2.0 | GPLv2 only |
 | Image footprint | Adds the `gix` crate (~2 MB compiled) | Requires `git` in the runtime image (~30 MB for `git` package) |
 | Fetch strategy | Shallow fetch of one ref and one blob; no working tree | `git clone --depth=1 --filter=blob:none` then `git show` |
-| Blob integrity | Content-addressed by blob id; `gix` verifies on read | `git` verifies on read |
+| Blob integrity | Content-addressed by blob id | Content-addressed by blob id |
 | Maintenance | Pure Rust — no system dependency, no subprocess | Subprocess management, platform-specific path resolution, stderr parsing |
 | Build time | Adds compile time to the executor crate | No compile-time cost |
 
@@ -117,7 +117,7 @@ them. A git reference pinned to a commit sha therefore gets
 content-addressed identification plus this project's own integrity check;
 no claim about `gix`'s internal verification is needed or made.
 
-### Decision 3: The release fetch — reuse `reqwest`
+### The release fetch — reuse `reqwest`
 
 The release form fetches an asset from the GitHub releases API
 (`GET /repos/{owner}/{repo}/releases/tags/{tag}` → the asset's
@@ -148,7 +148,7 @@ for the default, `:160-164` for `Default`, `:273-291` for
 - `hf-hub`'s own API: `hf-hub` only speaks the HuggingFace Hub API, not the
   GitHub releases API.
 
-### Decision 4: Integrity — sha256 for the default, optional for the operator
+### Integrity — sha256 for the default, optional for the operator
 
 The default carries the measured file's sha256, checked on every fetch. An
 operator-supplied remote reference without `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256`
@@ -164,7 +164,7 @@ compromised repository must not silently change the detector. An operator who
 points at their own file is responsible for its integrity; the optional sha256
 variable gives them the same guarantee when they want it.
 
-### Decision 5: Fetch at startup, fail fast
+### Fetch at startup, fail fast
 
 All three remote forms are fetched in the model-load step at startup, before
 the detector is constructed. A failed, unreachable, or mismatched fetch is a
@@ -176,7 +176,7 @@ without its detector, never a fallback file.
 without it. A silent fallback to a different file changes the detector's
 behavior without the operator's knowledge.
 
-### Decision 6: Where the fetch lives
+### Where the fetch lives
 
 The fetch logic lives in `colcheia-executor`, beside the existing
 `HubCheckpointLoader`. A new module `checkpoints/detector_weights.rs` (or
@@ -206,7 +206,7 @@ resolved to bytes — and belongs in the same crate.
   startup. The git and release paths support public sources only — no token,
   no credentials in URLs. For the hub path, `hf-hub` 1.0.0 reads the
   `HF_TOKEN` environment variable (priority: `HF_TOKEN` env → `HF_TOKEN_PATH`
-  file → `$HF_HOME/token` file; `hf-hub-1.0.0/src/client.rs:559-571`).
+  file → `$HF_HOME/token` file; `hf-hub-1.0.0/src/client.rs:559-592`).
   A URL with embedded credentials (userinfo in the authority) SHALL refuse
   startup with a typed error naming the reason, and the URL SHALL never be
   logged.

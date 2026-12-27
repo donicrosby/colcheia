@@ -66,5 +66,9 @@ its upstream home, and leaves the local path as the operator's override.
 - **No fallback file, no graceful degradation.** If the fetch fails, the server
   does not start. The operator must provide a reachable source.
 - **No automatic weight selection by file format.** The operator picks the file
-  (ONNX or safetensors) by pointing at it; the detector's key-proof loader
-  distinguishes them by tensor names.
+  (ONNX or safetensors) by pointing at it; the format is chosen by
+  `DetectorConfig`'s constant default (`WeightsFile::BaselineOnnx` for the
+  default; the operator explicitly selects the file —
+  `DetectorConfig::for_file`, `framing.rs:222`). The loader's tensor-name
+  check is a validation — the format is decided before the loader sees the
+  bytes.
