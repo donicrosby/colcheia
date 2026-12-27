@@ -116,4 +116,6 @@ committing a spec change, run:
 bash scripts/openspec-validate.sh
 ```
 
+## License
 
+The project is licensed under Apache-2.0; see `LICENSE`.

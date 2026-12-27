@@ -2,7 +2,7 @@
 
 ## 1. License
 
-- [ ] 1.1 Add the Apache-2.0 LICENSE file, declare `license = "Apache-2.0"` in the workspace `Cargo.toml`, and add a License section to `README.md`. Verify every git-pinned dependency's license at its pinned commit is compatible (MIT OR Apache-2.0). Gate: `grep -q 'Apache License' LICENSE && grep -q 'license = "Apache-2.0"' Cargo.toml && grep -q 'Apache-2.0' README.md`.
+- [x] 1.1 Add the Apache-2.0 LICENSE file, declare `license = "Apache-2.0"` in the workspace `Cargo.toml`, and add a License section to `README.md`. Verify every git-pinned dependency's license at its pinned commit is compatible (MIT OR Apache-2.0). Gate: `grep -q 'Apache License' LICENSE && grep -q 'license = "Apache-2.0"' Cargo.toml && grep -q 'Apache-2.0' README.md`.
 
 ## 2. CI workflow
 
