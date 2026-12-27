@@ -1,0 +1,190 @@
+# Design
+
+## Context
+
+The repository has no CI, no container image, no license and no
+dependency-update automation. Every check runs only when a person remembers to
+run it. The audio server binary exists in `crates/colcheia-audio-server` and is
+the single artifact a deployer would pull. The test suite selects its runtime
+through `COLCHEIA_BACKEND` (unset = CPU), so CI can exercise every test that
+does not need an accelerator without a GPU.
+
+The owner has decided:
+- License: Apache-2.0.
+- Images: the serving image only, published to `ghcr.io/donicrosby/colcheia`.
+- Release process: a `v*` tag pushed to the repository starts the release; the
+  tag must agree with the workspace version in `Cargo.toml`; the tagged image
+  carries the version; a GitHub Release is created with auto-generated notes;
+  the README documents the procedure.
+- Action dependencies locked through `gh actions-lock`.
+- Dependabot for cargo, github-actions and docker ecosystems, weekly grouped,
+  no auto-merge.
+- CI on GitHub-hosted runners, the public repository's free minutes.
+- Public visibility is the owner's act after this change lands.
+
+The image shape is fixed by `AGENTS.md` Images: multi-stage, build stage with
+toolchain and sources, final stage with only the runtime userspace, non-root
+user and binary.
+
+## Goals / Non-Goals
+
+**Goals:**
+- Every check that can run on a CPU-only GitHub-hosted runner runs
+  automatically on every pull request and push to the default branch.
+- The audio server ships as a pullable container image on GHCR.
+- A `v*` tag pushed to the repository triggers a release workflow: version
+  agreement check, versioned image build from the same Dockerfile, software
+  bill of materials, and GitHub Release with auto-generated notes.
+- Action versions are locked and verified in CI.
+- Dependency updates arrive as reviewable pull requests, weekly.
+- The Apache-2.0 license is declared everywhere a person looks.
+
+**Non-Goals:**
+- GPU-accelerated CI. Test suites that need the device stay `#[ignore]` in CI
+  and run on the device host.
+- Auto-merge of Dependabot pull requests. Every update is reviewed.
+- Bumping git-pinned dependencies (cubecl, cubek, burn). The pin-bump record in
+  the performance-gate spec governs those.
+- A `latest` image tag. Only the short sha and the branch name are pushed on
+  branch builds; tagged images carry the version.
+- Manual release creation or workflow dispatch. A release starts only from a
+  `v*` tag pushed to the repository, never from a button or a hand-created
+  release.
+- Floating tags (e.g., `v1` tracking the newest `v1.x`). Every tag is exact.
+- Cross-repository reusable workflows or container actions in the lockfile. The
+  `gh actions-lock` extension covers same-repository composite actions
+  (referenced `$/…`) and external actions by tag; cross-repository reusable
+  workflows and container images are outside its scope.
+
+## Decisions
+
+### CI runs on GitHub-hosted runners, not self-hosted
+
+The public repository's free minutes are the budget. Self-hosted runners would
+need a machine the owner maintains; the device host already runs benchmarks and
+device tests, and CI is a correctness gate, not a performance one.
+
+### `gh actions-lock` over `actionlint` or manual pinning
+
+`gh actions-lock` (`github/gh-actions-lock`, a GitHub CLI extension) writes a
+lockfile from the workflow files and verifies it. Alternatives:
+- `actionlint`: lints workflow syntax and checks action references, but does
+  not pin or lock. It is complementary, not a replacement.
+- Manual commit-sha pinning: fragile without automation; a human must update
+  every action reference on every bump. The lockfile separates the human-edited
+  workflow (tag references) from the machine-written lock (commit shas), so a
+  reviewer reads the tag and the machine verifies the sha.
+
+The extension's version is pinned at an exact tag in CI. Same-repository
+composite actions are referenced `$/…` (the extension's syntax for actions in
+the same repository), never `./…` (a relative path, which the extension does
+not lock).
+
+### Dependabot over Renovate
+
+Dependabot is built into GitHub, needs no external service or token, and covers
+the three ecosystems this repository needs (cargo, github-actions, docker). The
+configuration file lives at `.github/dependabot.yml`, the path GitHub reads.
+Renovate offers more granular grouping and scheduling but needs a GitHub App or
+a PAT; Dependabot's weekly grouped updates are sufficient for this repository's
+size.
+
+### Weekly grouped updates, not daily individual
+
+One pull request per ecosystem per week keeps the review burden low. Individual
+daily updates would flood the pull request list for a repository with a dozen
+crates and several actions. The owner reviews every update under the standing
+rule.
+
+### The serving image's final stage is a ROCm runtime base
+
+The audio server links against the ROCm runtime (`libamdhip64.so`) through
+cubecl-hip. The final image needs the ROCm runtime userspace — not the full
+ROCm SDK, not the kernel driver. The base image is a minimal ROCm runtime image
+pinned by digest. The CPU runtime path compiles in but is not the deployment
+target; a CPU-only image is a future concern.
+
+### The Dockerfile lives under `docker/serving/`
+
+A single image, a single directory. If the repository later adds a second image
+(e.g. a CPU-only variant or a different model), each lives in its own
+subdirectory under `docker/`.
+
+### The Rust cache key includes the lockfile
+
+`Cargo.lock` is the cache key for the Rust toolchain and target caches in CI.
+When the lockfile changes, the cache misses and the build recompiles. When it
+does not, the cache hits and the build is fast. The cache action is
+`actions/rust-cache` (or the equivalent `Swatinem/rust-cache`), which keys on
+the lockfile by default.
+
+### Release process — binding owner decisions
+
+**A release starts with a git tag.** A `v*` tag pushed to the repository
+triggers the release workflow. Nothing else starts one: no manual workflow
+dispatch, no release created by hand first.
+
+**The tag must agree with the manifest.** The tag's version equals the workspace
+`version` from `[workspace.package]` in the root `Cargo.toml`, read through
+`cargo metadata --no-deps --format-version 1` at the tagged commit. Every member
+crate inherits it with `version.workspace = true`, so the value is one. A
+disagreement fails the release workflow before anything is built, and the failure
+names both versions. The version is bumped in the manifest by an ordinary pull
+request before the tag.
+
+**The tagged image carries the version.** The image is published as
+`ghcr.io/donicrosby/colcheia:v<version>` — one spelling, the tag's — built from
+the tagged commit with the same multi-stage build, non-root final stage and
+BuildKit provenance attestation (`provenance: mode=max`) as every image. After
+the push, a GitHub artifact attestation is generated by
+`actions/attest-build-provenance`, bound to the image's digest and signed with a
+Sigstore certificate. A software bill of materials is attached to the release.
+`latest` is never published.
+
+**A GitHub Release is created by the workflow.** The release is titled with the
+version and the release's name (the first, `v0.1.0`, is the speech-transcription
+initial release). Notes are auto-generated by GitHub's release notes feature
+through `softprops/action-gh-release` v3 with `generate_release_notes: true`,
+which calls `repos.generateReleaseNotes()` and produces a "What's Changed" list
+of merged pull requests, new contributors, a compare link, and the
+attestation URL from the attest step's output —
+VERIFIED at the action's v3 README, `generate_release_notes` input, which
+delegates to the GitHub REST API's `repos.generateReleaseNotes()`. The
+`previous_tag` input is set to the previous release tag so the comparison base
+is deterministic. No hand-rolled changelog generator is written; GitHub's own is
+the standard tool.
+
+**The tagged commit must be on the default branch.** The release workflow checks
+that the tagged commit is reachable from the default branch
+(`git merge-base --is-ancestor`). A tag on a fork or on a branch that diverged
+from the default branch fails the workflow before any image is built.
+
+**The procedure is documented once.** The README gains a `## Release` section:
+bump the version by pull request, tag `v<version>` at the merged commit, push
+the tag, read the workflow's result. Evergreen — no version numbers in the
+procedure, no dates, no digests.
+
+## Risks / Trade-offs
+
+- **GitHub-hosted runners have no ROCm.** The test suite on CI runs on the CPU
+  runtime only. Accelerator-gated tests carry `#[ignore]`. A defect that only
+  surfaces on the GPU passes CI. Mitigation: the device host runs the full suite
+  with the accelerator before a pull request is merged; CI is the portable gate,
+  not the only one.
+- **The serving image build is slow on first push.** A cold `cargo build
+  --release` of the workspace on a GitHub-hosted runner takes tens of minutes.
+  Mitigation: the Rust cache warms after the first build; subsequent pushes
+  reuse cached compilation artifacts.
+- **Dependabot cannot bump git-pinned dependencies.** Dependabot's `cargo`
+  ecosystem bumps version-pinned crates; git dependencies are excluded by
+  Dependabot's own design. Mitigation: the pin-bump record in the
+  performance-gate spec governs those; the exclusion is explicit in the
+  Dependabot configuration.
+- **`gh actions-lock` is pre-1.0.** The extension's API may change. Mitigation:
+  the version is pinned at an exact tag in CI, and Dependabot's
+  `github-actions` ecosystem regenerates the lockfile entry on update.
+
+## Open Questions
+
+None. Every decision the brief left open is resolved above; every owner
+decision is binding.
