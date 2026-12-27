@@ -189,7 +189,7 @@ https://github.com/actions/attest-build-provenance/blob/v4.2.2/action.yml:95).
 The gate for "no other permission is granted" is: the generated workflow
 YAML's `permissions:` block on the release job contains exactly these five
 keys and no others (proven by `yq '.jobs.release.permissions | keys | sort'
-.github/workflows/release.yml` printing `[attestations, artifact-metadata,
+.github/workflows/release.yml` printing `[artifact-metadata, attestations,
 contents, id-token, packages]` and nothing else).
 
 ### Requirement: The release procedure is documented in the README
