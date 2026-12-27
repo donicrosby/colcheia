@@ -78,7 +78,7 @@ docker run --rm \
 ```
 
 The `all` subcommand runs golden, frontend and property in sequence and
-reports the per-mode verdict. The record of truth is
+reports the per-mode outcome. The record of truth is
 `crates/colcheia-whisper-harness/results/conformance.md`.
 
 ### Per-layer scoring

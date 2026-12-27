@@ -63,7 +63,7 @@ that need no model.
 At startup the binary needs a model input (`--model`, or the `MODEL`
 variable), the voice-activity detector's weights (`--detector-weights`, or
 `VOICE_ACTIVITY_BASELINE_WEIGHTS`), and a device to run on. The bind address
-defaults to `127.0.0.1:8000`; the token is unset.
+defaults to `localhost:8000`; the token is unset.
 
 ### Configuration
 
@@ -78,7 +78,7 @@ in the process list.
 | Engine type | `--engine` | `ENGINE` | resolved from the checkpoint | The engine that reads the model; required with a local directory, optional with a remote reference. |
 | Revision pin | `--revision` | `REVISION` | latest | A full commit sha or tag name, taken exactly as given; only with a remote reference. |
 | Detector weights | `--detector-weights` | `VOICE_ACTIVITY_BASELINE_WEIGHTS` | *required* | File holding the voice-activity detector's weights. |
-| Bind address | `--bind` | `COLCHEIA_BIND` | `127.0.0.1:8000` | Address and port the listener binds. A non-loopback bind requires the token. |
+| Bind address | `--bind` | `COLCHEIA_BIND` | `localhost:8000` | Address and port the listener binds. A non-loopback bind requires the token. |
 | Logit margins record | `--logit-margins` | `CONFORM_LOGIT_MARGINS` | unset | Path the decode writes per-window logit margins to; the conformance harness sets it. |
 | Bearer token | *(env only)* | `COLCHEIA_API_TOKEN` | unset | The token every request must carry when set; a non-loopback bind without one is refused at startup. |
 | Queue capacity | *(env only)* | `COLCHEIA_QUEUE_CAPACITY` | 8 | How many requests may wait for the single inference worker before an arrival is answered 429. |
@@ -108,7 +108,7 @@ Any other path answers a 404 error envelope.
 ### Calling the endpoint
 
 ```sh
-curl -s http://127.0.0.1:8000/v1/audio/transcriptions \
+curl -s http://localhost:8000/v1/audio/transcriptions \
   -F model=whisper-1 \
   -F file=@clip.wav
 ```
