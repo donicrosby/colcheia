@@ -4,8 +4,6 @@ A speech inference server in Rust on burn, with CubeCL as the kernel
 backend, serving Whisper transcription over an OpenAI-compatible HTTP API
 on AMD GPUs through ROCm, with CUDA and CPU builds.
 
-Licensed under Apache-2.0.
-
 ## About
 
 The server exposes the OpenAI transcription endpoint so existing clients
@@ -118,6 +116,4 @@ committing a spec change, run:
 bash scripts/openspec-validate.sh
 ```
 
-## License
 
-Apache-2.0.
