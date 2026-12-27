@@ -12,8 +12,9 @@ process's life.
 ### Requirement: The server answers health and readiness probes
 
 The server SHALL answer `GET /health` and `GET /ready` with a status code
-and a one-word state body — the word is the whole body — SHALL refuse other
-methods on the two paths with 405, SHALL NOT list the paths in
+and a one-word state body — the word is the whole body — SHALL answer HEAD
+as GET does (the router's default, the body stripped), SHALL refuse all
+other methods with 405 (the router's default), SHALL NOT list the paths in
 `GET /v1/models`, and a probe SHALL touch no engine work: no inference, no
 device work, no queue.
 
@@ -43,6 +44,18 @@ loading is not a liveness failure.
 - **WHEN** the fault latch is set
 - **THEN** `GET /health` answers 503 `unhealthy`
 - Proved by: host test `latched_health_is_unhealthy` in `crates/colcheia-audio-server/tests/probes.rs`
+
+### Requirement: Probe answers are not cached
+
+Each probe answer SHALL carry `Cache-Control: no-store`, so a proxy cannot
+serve a stale answer — a stored 200 `ready` would route traffic to a server
+that has latched or is stopping, the failure the liveness/readiness split
+exists to prevent.
+
+#### Scenario: The probe answers carry Cache-Control: no-store
+- **WHEN** `GET /health` or `GET /ready` arrives
+- **THEN** the answer carries `Cache-Control: no-store`
+- Proved by: host tests `health_carries_no_store` and `ready_carries_no_store` in `crates/colcheia-audio-server/tests/probes.rs`
 
 ### Requirement: Readiness reports whether the server can serve
 
