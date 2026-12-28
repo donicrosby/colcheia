@@ -4,7 +4,7 @@
 
 Define the voice-activity detector weights resolution: the grammar the
 `VOICE_ACTIVITY_BASELINE_WEIGHTS` variable accepts, the default when unset,
-the integrity check, and the startup behavior on fetch failure.
+the integrity model, and the startup behavior on fetch failure.
 
 ## ADDED Requirements
 
@@ -45,12 +45,11 @@ to another file.
   `VOICE_ACTIVITY_BASELINE_REVISION` are unset
 - **THEN** the server resolves the default: the ONNX asset bundled in
   faster-whisper 1.2.1 at `faster_whisper/assets/silero_vad_v6.onnx`, fetched
-  from the repository at the pinned commit, with its sha256 checked against
-  the recorded hash; a mismatch refuses startup
+  from the repository at the pinned commit
 
 #### Scenario: A fetch failure refuses startup, never falls back
 - **WHEN** a remote fetch fails for any reason — unreachable host, missing
-  revision, missing file, hash mismatch, network timeout
+  revision, missing file, network timeout
 - **THEN** the process exits non-zero with one log line naming the source,
   the revision and the failure, and no detector is constructed
 
@@ -77,30 +76,24 @@ SHALL refuse startup, naming the variable.
 - **WHEN** `VOICE_ACTIVITY_BASELINE_REVISION` is set to an empty string
 - **THEN** startup refuses before any device opens, naming the variable
 
-### Requirement: The detector weights sha256 variable adds an integrity check
+### Requirement: The detector weights carry no digest check — the reference is the anchor
 
-The server SHALL read `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256` as an optional
-sha256 hex digest. When set, the server SHALL compute the sha256 of the fetched
-bytes and SHALL compare it to the digest in constant time; a mismatch SHALL
-refuse startup naming both hashes. A set-but-empty value SHALL refuse startup,
-naming the variable. The default weights SHALL carry a hard-coded sha256
-checked on every fetch regardless of the variable.
+The server SHALL NOT read a digest variable for the detector weights and SHALL
+NOT compute a hash over the fetched bytes. A git reference at a commit is a
+content address — the commit names its tree and the tree names the blob — so
+the pinned commit is the file. A tag, a branch or a hub `latest` is a mutable
+reference the operator chose; the bytes it serves are loaded as served.
 
-#### Scenario: A matching sha256 passes the integrity check
-- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256` is set and matches the
-  fetched bytes' sha256
-- **THEN** the detector is constructed from the bytes
+#### Scenario: A commit-pinned git reference is the file's content address
+- **WHEN** the git form's revision is a commit sha
+- **THEN** the blob loaded is the one that commit's tree names at the path, and
+  no digest is computed or compared
 
-#### Scenario: A mismatching sha256 refuses startup
-- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256` is set and does not match
-  the fetched bytes' sha256
-- **THEN** startup refuses naming the expected and the computed hash
-
-#### Scenario: The default weights carry a hard-coded sha256 checked on every fetch
-- **WHEN** both `VOICE_ACTIVITY_BASELINE_WEIGHTS` and
-  `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256` are unset
-- **THEN** the default weights' sha256 is still checked; a mismatch refuses
-  startup
+#### Scenario: A tag is the operator's accepted moving reference
+- **WHEN** an operator names a tag in the git or release form, or `latest` or a
+  branch on the hub
+- **THEN** the bytes served at that reference are loaded as served, with no
+  digest compared
 
 ### Requirement: The detector weights resolution is logged at startup
 
@@ -125,20 +118,21 @@ never carry a URL with a userinfo part. The request log SHALL be unchanged.
 - **THEN** the request log line carries the metadata fields of the
   request-logging requirement and no detector weights field
 
-### Requirement: Credentials in remote reference URLs refuse startup
+### Requirement: Credentials in a git reference URL are accepted as git accepts them
 
-The server SHALL refuse startup when a git reference URL contains embedded
-credentials (a userinfo part in the authority — `user:password@` or
-`token@`). The refusal SHALL be a typed error naming the reason; the URL SHALL
-never be logged. The git and release paths support public sources only; a
-private reference is the local path's job. The hub path's authentication is
-through `HF_TOKEN`, read by `hf-hub` from the environment — never from the URL.
+The server SHALL accept a git reference URL with a userinfo part
+(`https://user:token@host/owner/repo#commit:path`) and fetch with it as git
+would; no separate credential variable or file is required. The startup line
+SHALL carry the source kind, the repository and the revision only — never the
+URL — so the credentials never reach the log. The release path calls the API
+unauthenticated: a private release asset is a typed not-found. The hub path's
+authentication is `hf-hub`'s (`HF_TOKEN`).
 
-#### Scenario: A git URL with userinfo refuses startup
-- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is `git+https://token@host/repo#commit:path`
-- **THEN** startup refuses with an error naming the credential-in-URL reason,
-  and the URL is not logged
+#### Scenario: A git URL with credentials fetches and nothing is logged of them
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is `git+https://token@host/owner/repo#commit:path`
+- **THEN** the blob is fetched with those credentials, and the startup line
+  names the kind, the repository and the revision without the URL
 
-#### Scenario: A git URL without userinfo starts normally
-- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is `git+https://host/repo#commit:path`
-- **THEN** the server starts and fetches the blob
+#### Scenario: A private release asset is a typed not-found
+- **WHEN** the release form names an asset the unauthenticated API cannot see
+- **THEN** startup fails with the typed not-found error naming the release
