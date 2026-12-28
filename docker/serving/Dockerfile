@@ -42,62 +42,8 @@ RUN cargo fetch --locked \
 # device bitcode and the compiler's builtin headers under ROCM_PATH. Stage the
 # `ldd` closure of the binary, libamdhip64, libhiprtc and hipconfig, plus those
 # trees, under /rocm-subset with their original absolute paths.
-RUN python3 - <<'PY'
-import os
-import shutil
-import subprocess
-
-stage = "/rocm-subset"
-seen = set()
-
-
-def add(path):
-    if not os.path.exists(path):
-        return
-    real = os.path.realpath(path)
-    if real in seen:
-        return
-    seen.add(real)
-    dest = stage + path
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    shutil.copy2(real, dest)
-
-
-def add_deps(obj):
-    out = subprocess.run(["ldd", obj], capture_output=True, text=True, check=True).stdout
-    for line in out.splitlines():
-        if "=>" not in line:
-            continue
-        lib = line.split("=>", 1)[1].split("(")[0].strip()
-        if lib.startswith("/"):
-            add(lib)
-
-
-BINARIES = ["/workspace/target/release/colcheia-audio-server"]
-SEEDS = [
-    "/opt/rocm/lib/libamdhip64.so",
-    "/opt/rocm/lib/libhiprtc.so",
-    "/opt/rocm/bin/hipconfig",
-]
-for obj in BINARIES + SEEDS:
-    add(obj)
-    add_deps(obj)
-
-# One more pass: each copied library has its own dependencies.
-for obj in list(seen):
-    add_deps(obj)
-
-for tree in (
-    "/opt/rocm/include",
-    "/opt/rocm/amdgcn/bitcode",
-    "/opt/rocm/lib/llvm/amdgcn/bitcode",
-    "/opt/rocm/lib/llvm/lib/clang/24",
-    "/opt/rocm/share/hip",
-):
-    shutil.copytree(tree, stage + tree, symlinks=True, dirs_exist_ok=True)
-
-print("staged", len(seen), "closure entries and 5 trees")
-PY
+COPY docker/serving/rocm-runtime-subset.sh /usr/local/bin/
+RUN /usr/local/bin/rocm-runtime-subset.sh /opt/rocm /workspace/target/release/colcheia-audio-server /rocm-subset
 
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS serving
 

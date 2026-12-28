@@ -32,6 +32,7 @@ jobs:
         uses: Swatinem/rust-cache@v2.9.3
         with:
           key: ${{ hashFiles('Cargo.lock') }}
+          cache-directories: /mnt/target
 
       - name: Check formatting
         run: cargo fmt --check

@@ -102,7 +102,10 @@ target; a CPU-only image is a future concern.
 
 A single image, a single directory. If the repository later adds a second image
 (e.g. a CPU-only variant or a different model), each lives in its own
-subdirectory under `docker/`.
+subdirectory under `docker/`. `docker/serving/rocm-runtime-subset.sh` stages the
+ROCm runtime subset the final stage copies — the audio server's `ldd` closure
+and the ROCm seeds, plus the HIP headers, device bitcode and compiler headers —
+and a person can run it against their own ROCm install.
 
 ### The Rust cache key includes the lockfile
 
@@ -165,10 +168,12 @@ procedure, no dates, no digests.
   surfaces on the GPU passes CI. Mitigation: the device host runs the full suite
   with the accelerator before a pull request is merged; CI is the portable gate,
   not the only one.
-- **The serving image build is slow on first push.** A cold `cargo build
-  --release` of the workspace on a GitHub-hosted runner takes tens of minutes.
-  Mitigation: the Rust cache warms after the first build; subsequent pushes
-  reuse cached compilation artifacts.
+- **The serving image build is slow on every push.** A cold `cargo build
+  --release` of the workspace on a GitHub-hosted runner takes tens of minutes,
+  and the image builds in the publish and release workflows carry no cache, so
+  each one compiles the workspace from scratch. The CI workflow's
+  `Swatinem/rust-cache` step caches the build directory at `/mnt/target` through
+  its `cache-directories` input, keyed on `Cargo.lock`, for the CI checks only.
 - **Dependabot cannot bump git-pinned dependencies.** Dependabot's `cargo`
   ecosystem bumps version-pinned crates; git dependencies are excluded by
   Dependabot's own design. Mitigation: the pin-bump record in the
