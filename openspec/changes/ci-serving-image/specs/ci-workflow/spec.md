@@ -4,8 +4,8 @@
 
 Defines the GitHub Actions CI workflow that runs on pull requests and pushes to
 the default branch, exercising formatting, lint, the test suite on the CPU
-runtime, spec validation, pre-commit hooks, the commit-subject check, and
-action-lock verification.
+runtime, spec validation, the pre-commit hooks through `pre-commit/action`, and
+the commit-subject check through `webiny/action-conventional-commits`.
 
 ## ADDED Requirements
 
@@ -14,8 +14,9 @@ action-lock verification.
 A GitHub Actions workflow SHALL run on every pull request and every push to the
 default branch on GitHub-hosted runners. The workflow SHALL exercise: `cargo
 fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo
-test --workspace` on the CPU runtime, `openspec validate`, the pre-commit
-hooks, the commit-subject check, and `gh actions-lock --verify`.
+test --workspace` on the CPU runtime, `openspec validate`, the pre-commit hooks
+through `pre-commit/action`, and on pull requests the commit-subject check
+through `webiny/action-conventional-commits`.
 
 #### Scenario: A pull request triggers the CI workflow
 
@@ -56,24 +57,24 @@ the lockfile.
   `persist-credentials: false`, and concurrency cancels in-progress runs of the
   same group.
 
-### Requirement: Action dependencies are locked and verified
+### Requirement: Action references stay on release tags
 
-The `gh actions-lock` CLI extension SHALL write `.github/workflows/actions.lock`
-with the pinned versions of every action the workflows use. CI SHALL run `gh
-actions-lock --verify` and fail when the lockfile is out of date.
-Same-repository composite actions SHALL be referenced `$/…`, never `./…`.
+The workflows SHALL reference actions by their release tags. The
+`github-actions` Dependabot updater SHALL open grouped weekly pull requests
+that bump those tags; no lockfile SHALL stand between a bump and the merge.
 
-#### Scenario: The lockfile is verified in CI
+#### Scenario: A Dependabot action update lands through review
 
-- **WHEN** the CI workflow runs
-- **THEN** `gh actions-lock --verify` checks the lockfile against the
-  workflows; a mismatch fails the workflow.
+- **WHEN** Dependabot opens the grouped pull request bumping an action tag
+- **THEN** CI runs on the pull request with the new tag, and a person merges it
+  once CI passes.
 
 ### Requirement: The commit-subject format is checked
 
-A commit-subject check SHALL verify that every commit subject in the range
-conforms to the Conventional Commits format. A non-conforming subject SHALL
-fail the check.
+On pull requests, a commit-subject check running through
+`webiny/action-conventional-commits` SHALL verify that every commit subject in
+the pull request conforms to the Conventional Commits format. A non-conforming
+subject SHALL fail the check.
 
 #### Scenario: A conventional subject passes
 

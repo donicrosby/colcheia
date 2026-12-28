@@ -6,51 +6,47 @@
 
 ## 2. CI workflow
 
-- [x] 2.1 Add `.github/workflows/ci.yml`: a workflow triggered on pull requests and pushes to the default branch that runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` on the CPU runtime, `bash scripts/openspec-validate.sh`, `uvx --from pre-commit pre-commit run --all-files`, a commit-subject check (Conventional Commits format over the pull request's commits), and `gh actions-lock --verify`. Least privilege (`permissions: contents: read`, `persist-credentials: false`), concurrency cancellation, a Rust cache keyed on the lockfile. Gate: `yamllint .github/workflows/ci.yml` (the workflow is valid YAML).
+- [x] 2.1 Add `.github/workflows/ci.yml`: a workflow triggered on pull requests and pushes to the default branch that runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` on the CPU runtime, `bash scripts/openspec-validate.sh`, the pre-commit hooks through `pre-commit/action`, and the commit subjects through `webiny/action-conventional-commits` on pull requests. Least privilege (`permissions: contents: read`, `persist-credentials: false`), concurrency cancellation, a Rust cache keyed on the lockfile. Gate: `yamllint .github/workflows/ci.yml` (the workflow is valid YAML).
 
-## 3. Action lockfile onboarding
+## 3. Dependabot configuration
 
-- [x] 3.1 Install `gh actions-lock` (the `github/gh-actions-lock` CLI extension, pinned at v0.5.1) and run it to write `.github/workflows/actions.lock` from the workflows. Reference same-repository composite actions as `$/…`. The lock pins every action — `docker/build-push-action`, `softprops/action-gh-release`, `actions/attest-build-provenance`, and the verify action itself — to a verified commit SHA, regardless of whether the action is first-party or third-party (VERIFIED at https://github.com/github/gh-actions-lock/blob/v0.5.1/README.md: "pins every direct and transitive action your workflows use to a verified commit"; the delegated action `actions/attest` at `508db95d…` is locked by the same mechanism — the lockfile entry for `actions/attest-build-provenance` resolves the wrapper's `action.yml:95` to the delegated action's commit). Gate: `gh actions-lock --verify` exits 0 and prints no errors.
+- [x] 3.1 Add `.github/dependabot.yml` covering the `cargo`, `github-actions` and `docker` ecosystems, weekly, grouped per ecosystem, no auto-merge; the `github-actions` and `docker` updates carry a seven-day cool-down (`cooldown: default-days: 7`). Exclude git-pinned dependencies from the cargo configuration. Gate: `yamllint .github/dependabot.yml` (the configuration is valid YAML and matches Dependabot's schema).
 
-## 4. Dependabot configuration
+## 4. Serving Dockerfile
 
-- [x] 4.1 Add `.github/dependabot.yml` covering the `cargo`, `github-actions` and `docker` ecosystems, weekly, grouped per ecosystem, no auto-merge. Exclude git-pinned dependencies from the cargo configuration. Gate: `yamllint .github/dependabot.yml` (the configuration is valid YAML and matches Dependabot's schema).
+- [x] 4.1 Add `docker/serving/Dockerfile`: a multi-stage build. The build stage carries the Rust toolchain, the workspace sources and the build tree, and compiles the audio server binary. The final stage carries a minimal ROCm runtime base image (pinned by digest), the binary, the ROCm runtime libraries the binary links against, and a non-root user. No toolchain, source, build directory or package cache ships in the final image. Gate: `docker build -f docker/serving/Dockerfile .` succeeds (the image builds; the image is not pushed).
 
-## 5. Serving Dockerfile
+## 5. Publish workflow
 
-- [x] 5.1 Add `docker/serving/Dockerfile`: a multi-stage build. The build stage carries the Rust toolchain, the workspace sources and the build tree, and compiles the audio server binary. The final stage carries a minimal ROCm runtime base image (pinned by digest), the binary, the ROCm runtime libraries the binary links against, and a non-root user. No toolchain, source, build directory or package cache ships in the final image. Gate: `docker build -f docker/serving/Dockerfile .` succeeds (the image builds; the image is not pushed).
+- [x] 5.1 Add `.github/workflows/publish.yml`: a workflow triggered on pushes to the default branch that builds the serving image with build-provenance attestation and pushes it to `ghcr.io/donicrosby/colcheia` tagged with the short sha and the branch name (never `latest`). Gate: `yamllint .github/workflows/publish.yml` (the workflow is valid YAML).
 
-## 6. Publish workflow
+## 6. README
 
-- [x] 6.1 Add `.github/workflows/publish.yml`: a workflow triggered on pushes to the default branch that builds the serving image with build-provenance attestation and pushes it to `ghcr.io/donicrosby/colcheia` tagged with the short sha and the branch name (never `latest`). Gate: `yamllint .github/workflows/publish.yml` (the workflow is valid YAML).
+- [x] 6.1 Add the `docker run` command to the README: the pulled image, the required environment variables (`COLCHEIA_API_TOKEN`, the checkpoint path), the flags the audio server accepts, and a statement that a person who runs it gets a transcript. Gate: `grep -q 'docker run' README.md && grep -q 'COLCHEIA_API_TOKEN' README.md`.
 
-## 7. README
+## 7. Gates
 
-- [x] 7.1 Add the `docker run` command to the README: the pulled image, the required environment variables (`COLCHEIA_API_TOKEN`, the checkpoint path), the flags the audio server accepts, and a statement that a person who runs it gets a transcript. Gate: `grep -q 'docker run' README.md && grep -q 'COLCHEIA_API_TOKEN' README.md`.
+- [ ] 7.1 Run `bash scripts/openspec-validate.sh` — must print `openspec: OK`.
+- [ ] 7.2 Run `uvx --from pre-commit pre-commit run --all-files` — must pass.
+- [ ] 7.3 Run the publication scan over `main..HEAD` — must print nothing refused.
 
-## 8. Gates
+## 8. Workspace version
 
-- [ ] 8.1 Run `bash scripts/openspec-validate.sh` — must print `openspec: OK`.
-- [ ] 8.2 Run `uvx --from pre-commit pre-commit run --all-files` — must pass.
-- [ ] 8.3 Run the publication scan over `main..HEAD` — must print nothing refused.
+- [x] 8.1 Add `[workspace.package] version = "0.1.0"` to the root `Cargo.toml` and set `version.workspace = true` in every member crate's `Cargo.toml`, replacing the existing `version = "0.1.0"`. Gate: `cargo metadata --no-deps --format-version 1` prints `"version": "0.1.0"` for every workspace member, and `cargo check --workspace` passes.
 
-## 9. Workspace version
+## 9. Release workflow: tag trigger and version check
 
-- [x] 9.1 Add `[workspace.package] version = "0.1.0"` to the root `Cargo.toml` and set `version.workspace = true` in every member crate's `Cargo.toml`, replacing the existing `version = "0.1.0"`. Gate: `cargo metadata --no-deps --format-version 1` prints `"version": "0.1.0"` for every workspace member, and `cargo check --workspace` passes.
+- [x] 9.1 Add `.github/workflows/release.yml`: a workflow triggered on `push: tags: ['v*']` that checks the tagged commit is reachable from the default branch, reads the workspace version from `cargo metadata --no-deps --format-version 1`, compares it against the tag (stripped of the `v` prefix), and fails naming both when they disagree — before any image is built. Gate: `yamllint .github/workflows/release.yml` (valid YAML); a dry run of the version check against a mismatched tag proven failing.
 
-## 10. Release workflow: tag trigger and version check
+## 10. Release workflow: versioned image and provenance
 
-- [x] 10.1 Add `.github/workflows/release.yml`: a workflow triggered on `push: tags: ['v*']` that checks the tagged commit is reachable from the default branch, reads the workspace version from `cargo metadata --no-deps --format-version 1`, compares it against the tag (stripped of the `v` prefix), and fails naming both when they disagree — before any image is built. Gate: `yamllint .github/workflows/release.yml` (valid YAML); a dry run of the version check against a mismatched tag proven failing.
+- [x] 10.1 Extend the release workflow to build and publish the image from the same `docker/serving/Dockerfile` as the branch workflow, tagged `ghcr.io/donicrosby/colcheia:v<version>`, with build-provenance attestation (`provenance: mode=max`, `sbom: true`), and generate a software bill of materials attached to the release. Gate: the workflow's build step references `docker/serving/Dockerfile` and carries `provenance: mode=max` and `sbom: true`.
+- [x] 10.2 Extend the release workflow to attest the pushed image with `actions/attest-build-provenance` (at its exact tag), bound to the build step's `digest` output, with `push-to-registry: true` so the attestation is published to the registry. The attest step's `attestation-url` output is linked from the release notes. Gate: the attest step follows the image push and carries `subject-digest: ${{ steps.build.outputs.digest }}` and `push-to-registry: true`.
 
-## 11. Release workflow: versioned image and provenance
+## 11. Release workflow: GitHub Release and notes
 
-- [x] 11.1 Extend the release workflow to build and publish the image from the same `docker/serving/Dockerfile` as the branch workflow, tagged `ghcr.io/donicrosby/colcheia:v<version>`, with build-provenance attestation (`provenance: mode=max`, `sbom: true`), and generate a software bill of materials attached to the release. Gate: the workflow's build step references `docker/serving/Dockerfile` and carries `provenance: mode=max` and `sbom: true`.
-- [x] 11.2 Extend the release workflow to attest the pushed image with `actions/attest-build-provenance` (locked at its exact tag in the lockfile), bound to the build step's `digest` output, with `push-to-registry: true` so the attestation is published to the registry. The attest step's `attestation-url` output is linked from the release notes. Gate: the attest step follows the image push and carries `subject-digest: ${{ steps.build.outputs.digest }}` and `push-to-registry: true`.
+- [x] 11.1 Extend the release workflow to create a GitHub Release with `softprops/action-gh-release@v3` using `generate_release_notes: true` and `previous_tag` set to the previous release tag, and attach the SBOM as a release asset. Gate: the release step's action ref is an exact version tag.
 
-## 12. Release workflow: GitHub Release and notes
+## 12. README: release section
 
-- [x] 12.1 Extend the release workflow to create a GitHub Release with `softprops/action-gh-release@v3` using `generate_release_notes: true` and `previous_tag` set to the previous release tag, and attach the SBOM as a release asset. Gate: the release step's action ref is pinned in the lockfile.
-
-## 13. README: release section
-
-- [x] 13.1 Add a `## Release` section to `README.md`: bump the workspace version in the root `Cargo.toml` by pull request, tag `v<version>` at the merged commit on the default branch, push the tag, and read the workflow's result. Evergreen — no version numbers in the procedure. Gate: `grep -q '## Release' README.md`.
+- [x] 12.1 Add a `## Release` section to `README.md`: bump the workspace version in the root `Cargo.toml` by pull request, tag `v<version>` at the merged commit on the default branch, push the tag, and read the workflow's result. Evergreen — no version numbers in the procedure. Gate: `grep -q '## Release' README.md`.

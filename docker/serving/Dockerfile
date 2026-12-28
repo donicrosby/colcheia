@@ -11,8 +11,6 @@
 
 FROM rocm/dev-ubuntu-24.04:10.2.0-full@sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86 AS builder
 
-ARG RUST_TOOLCHAIN=1.98.1
-
 ENV ROCM_PATH=/opt/rocm \
     HIP_PATH=/opt/rocm \
     HIP_PLATFORM=amd \
@@ -25,20 +23,10 @@ ENV ROCM_PATH=/opt/rocm \
 RUN printf '%s\n' /opt/rocm/lib > /etc/ld.so.conf.d/rocm.conf \
     && ldconfig
 
-ARG RUSTUP_INIT_VERSION=1.29.1
-ARG RUSTUP_INIT_SHA256=dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71
-
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/* \
-    && curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init \
-        "https://static.rust-lang.org/rustup/archive/${RUSTUP_INIT_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
-    && echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum -c - \
-    && chmod 0755 /tmp/rustup-init \
-    && /tmp/rustup-init -y --no-modify-path --profile minimal \
-        --default-toolchain "${RUST_TOOLCHAIN}" \
-        --component rustfmt --component clippy \
-    && rm /tmp/rustup-init
+    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
 
 WORKDIR /workspace
 
