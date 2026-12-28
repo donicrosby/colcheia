@@ -224,6 +224,61 @@ pub enum DetectorWeightsError {
         #[source]
         source: Box<CheckpointResolveError>,
     },
+    /// The git repository a git reference names could not be reached: the
+    /// transport did not connect, or the URL names no repository.
+    #[error(
+        "the detector weights git repository{} could not be reached at revision `{revision}`",
+        format_git_host(.host.as_deref())
+    )]
+    GitUnreachable {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+        /// The revision the source names.
+        revision: String,
+        /// The failure that kept the repository from being reached.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The git repository a git reference names has no such revision.
+    #[error(
+        "the detector weights git repository{} has no revision `{revision}`",
+        format_git_host(.host.as_deref())
+    )]
+    GitRevisionUnknown {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+        /// The revision the source names.
+        revision: String,
+    },
+    /// The fetched commit's tree has no file blob at the path a git
+    /// reference names.
+    #[error(
+        "the detector weights git repository{} has no file `{path}` at revision `{revision}`",
+        format_git_host(.host.as_deref())
+    )]
+    GitPathAbsent {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+        /// The revision the source names.
+        revision: String,
+        /// The path within the repository that names no file.
+        path: String,
+    },
+    /// A git transport failure other than an unreachable repository or an
+    /// unknown revision.
+    #[error(
+        "fetching the detector weights from the git repository{} at revision `{revision}` failed",
+        format_git_host(.host.as_deref())
+    )]
+    GitTransport {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+        /// The revision the source names.
+        revision: String,
+        /// The git error that failed the fetch.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     /// Storing the resolved detector weights in the cache failed.
     #[error("storing the detector weights cache file `{}` failed", path.display())]
     CacheStore {

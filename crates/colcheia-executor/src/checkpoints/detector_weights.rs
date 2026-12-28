@@ -252,17 +252,20 @@ impl HubFileFetch for HubCheckpointLoader {
 ///
 /// A [`DetectorWeightsSource::Local`] file is read from disk; a
 /// [`DetectorWeightsSource::Hub`] file is fetched through the hub loader's
-/// single-file fetch, whose download lifecycle is the hub crate's. The
-/// resolved bytes are stored at the source's cache file under `cache_dir`
-/// through a temporary file created beside it and renamed into place once
-/// the read or fetch completed; a failed read or fetch leaves nothing
-/// behind, so the next startup fetches again.
+/// single-file fetch, whose download lifecycle is the hub crate's; a
+/// [`DetectorWeightsSource::Git`] file is fetched from its repository at
+/// the named revision, shallowly and without a working tree. The resolved
+/// bytes are stored at the source's cache file under `cache_dir` through a
+/// temporary file created beside it and renamed into place once the read or
+/// fetch completed; a failed read or fetch leaves nothing behind, so the
+/// next startup fetches again.
 ///
 /// # Errors
 ///
 /// Returns [`DetectorWeightsError`] naming the source and the failure: a
-/// local read that failed, a hub fetch that failed, a cache store that
-/// failed, or a source kind with no fetch implementation.
+/// local read that failed, a hub fetch that failed, a git fetch that
+/// failed, a cache store that failed, or a source kind with no fetch
+/// implementation.
 pub fn fetch_detector_weights(
     source: &DetectorWeightsSource,
     cache_dir: &Path,
@@ -314,9 +317,11 @@ where
                 source: Box::new(source),
             }
         })?,
-        DetectorWeightsSource::Git { .. } => {
-            return Err(DetectorWeightsError::UnsupportedSource { kind: "git" })
-        }
+        DetectorWeightsSource::Git {
+            url,
+            revision,
+            path,
+        } => fetch_git_weights(url, revision, path)?.bytes,
         DetectorWeightsSource::Release { .. } => {
             return Err(DetectorWeightsError::UnsupportedSource { kind: "release" })
         }
@@ -388,15 +393,190 @@ fn store_cached(
     Ok(bytes)
 }
 
+/// A detector weights file fetched from a git repository, and the commit it
+/// was read at.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the resolved commit is read by the network fetch test"
+    )
+)]
+struct GitWeightsFile {
+    /// The commit whose tree carries the file.
+    commit: gix::ObjectId,
+    /// The bytes of the file at its path in that tree.
+    bytes: Vec<u8>,
+}
+
+/// Fetch the detector weights file at `path` from the git repository at
+/// `url`, at `revision`, and read it at the resolved commit.
+///
+/// `revision` is a full commit sha, `HEAD`, a full ref name, or a short tag
+/// or branch name: a short name is tried as a tag first and as a branch
+/// second. The fetch is shallow — one commit, its trees and their blobs —
+/// into a scratch repository that is gone before this returns.
+fn fetch_git_weights(
+    url: &str,
+    revision: &str,
+    path: &str,
+) -> Result<GitWeightsFile, DetectorWeightsError> {
+    let host = Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .filter(|host| !host.is_empty());
+    let candidates = git_revision_candidates(revision);
+    for (index, candidate) in candidates.iter().enumerate() {
+        match fetch_git_weights_at(url, candidate, revision, path, host.as_deref()) {
+            Ok(fetched) => return Ok(fetched),
+            Err(DetectorWeightsError::GitRevisionUnknown { .. })
+                if index + 1 < candidates.len() => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(DetectorWeightsError::GitRevisionUnknown {
+        host,
+        revision: revision.to_string(),
+    })
+}
+
+/// The full revision specifiers a source's revision is fetched as: a full
+/// object id, `HEAD` and a full ref name as written; any other name is tried
+/// as a tag first and as a branch second, the order git resolves a short
+/// name in.
+fn git_revision_candidates(revision: &str) -> Vec<String> {
+    if revision == "HEAD"
+        || revision.starts_with("refs/")
+        || gix::ObjectId::from_hex(revision.as_bytes()).is_ok()
+    {
+        vec![revision.to_string()]
+    } else {
+        vec![
+            format!("refs/tags/{revision}"),
+            format!("refs/heads/{revision}"),
+        ]
+    }
+}
+
+/// Fetch the repository at `url` for one full revision specifier and read
+/// the blob at `path` from the fetched commit's tree.
+fn fetch_git_weights_at(
+    url: &str,
+    spec: &str,
+    revision: &str,
+    path: &str,
+    host: Option<&str>,
+) -> Result<GitWeightsFile, DetectorWeightsError> {
+    let scratch =
+        tempfile::tempdir().map_err(|source| git_transport_error(source, host, revision))?;
+    let prepare =
+        gix::prepare_clone_bare(url, scratch.path().join("weights")).map_err(|source| {
+            DetectorWeightsError::GitUnreachable {
+                host: host.map(str::to_string),
+                revision: revision.to_string(),
+                source: Box::new(source),
+            }
+        })?;
+    let prepare = prepare.with_revision(Some(spec.to_owned())).map_err(|_| {
+        DetectorWeightsError::GitRevisionUnknown {
+            host: host.map(str::to_string),
+            revision: revision.to_string(),
+        }
+    })?;
+    let mut prepare = prepare.with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(
+        std::num::NonZeroU32::MIN,
+    ));
+    let interrupt = std::sync::atomic::AtomicBool::new(false);
+    let (repository, _outcome) = prepare
+        .fetch_only(gix::progress::Discard, &interrupt)
+        .map_err(|error| git_fetch_error(error, host, revision))?;
+    let commit = repository
+        .head_commit()
+        .map_err(|error| git_transport_error(error, host, revision))?;
+    let commit_id = commit.id().detach();
+    let tree = commit
+        .tree()
+        .map_err(|error| git_transport_error(error, host, revision))?;
+    let entry = tree
+        .lookup_entry_by_path(path)
+        .map_err(|error| git_transport_error(error, host, revision))?
+        .ok_or_else(|| DetectorWeightsError::GitPathAbsent {
+            host: host.map(str::to_string),
+            revision: revision.to_string(),
+            path: path.to_string(),
+        })?;
+    let blob = entry
+        .object()
+        .map_err(|error| git_transport_error(error, host, revision))?
+        .try_into_blob()
+        .map_err(|_| DetectorWeightsError::GitPathAbsent {
+            host: host.map(str::to_string),
+            revision: revision.to_string(),
+            path: path.to_string(),
+        })?;
+    Ok(GitWeightsFile {
+        commit: commit_id,
+        bytes: blob.detach().data,
+    })
+}
+
+/// The typed failure a failed git fetch reports: an unknown revision when
+/// the remote has no such revision, an unreachable repository when the
+/// transport could not connect or the URL names no repository, and a
+/// transport failure otherwise.
+fn git_fetch_error(error: gix::Error, host: Option<&str>, revision: &str) -> DetectorWeightsError {
+    if revision_unknown(&error) {
+        DetectorWeightsError::GitRevisionUnknown {
+            host: host.map(str::to_string),
+            revision: revision.to_string(),
+        }
+    } else if error.is_retryable() || error.is_not_found() {
+        DetectorWeightsError::GitUnreachable {
+            host: host.map(str::to_string),
+            revision: revision.to_string(),
+            source: Box::new(error),
+        }
+    } else {
+        git_transport_error(error, host, revision)
+    }
+}
+
+/// Whether the failure says the remote has no such revision: gix reports a
+/// ref that is absent from the remote's ref map, and an upload-pack server
+/// answers a want for an object it does not provide with a `not our ref`
+/// error line.
+fn revision_unknown(error: &gix::Error) -> bool {
+    error.iter_errors().any(|error| {
+        let text = error.to_string();
+        text.contains("didn't have the requested revision") || text.contains("not our ref")
+    })
+}
+
+/// A git transport failure that is neither an unknown revision nor an
+/// unreachable repository.
+fn git_transport_error(
+    source: impl std::error::Error + Send + Sync + 'static,
+    host: Option<&str>,
+    revision: &str,
+) -> DetectorWeightsError {
+    DetectorWeightsError::GitTransport {
+        host: host.map(str::to_string),
+        revision: revision.to_string(),
+        source: Box::new(source),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        fetch_detector_weights, fetch_detector_weights_with_hub, parse_detector_weights_source,
-        DetectorWeightsSource,
+        fetch_detector_weights, fetch_detector_weights_with_hub, fetch_git_weights,
+        git_revision_candidates, parse_detector_weights_source, DetectorWeightsSource,
     };
     use crate::checkpoint::Revision;
     use crate::checkpoints::test_support::FakeHubLoader;
     use crate::error::DetectorWeightsError;
+    use std::path::Path;
+    use url::Url;
 
     const REVISION: &str = "65882eee9f5cdbeeb2d877f1131d48cf241b327d";
 
@@ -842,5 +1022,199 @@ mod tests {
             error,
             DetectorWeightsError::UnsupportedSource { kind: "release" }
         ));
+    }
+
+    #[test]
+    fn a_git_directory_that_is_not_a_repository_is_refused() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let cache = tempfile::tempdir().expect("a temporary cache directory");
+        let url =
+            Url::from_directory_path(directory.path()).expect("the directory forms a file URL");
+        let source = DetectorWeightsSource::Git {
+            url: url.to_string(),
+            revision: REVISION.to_string(),
+            path: "weights.onnx".to_string(),
+        };
+
+        let error = fetch_detector_weights(&source, cache.path())
+            .expect_err("a directory that is not a git repository cannot be fetched");
+
+        assert!(
+            matches!(error, DetectorWeightsError::GitUnreachable { .. }),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read_dir(cache.path())
+                .expect("the cache directory reads")
+                .count(),
+            0,
+            "a failed fetch leaves nothing in the cache"
+        );
+    }
+
+    #[test]
+    fn a_git_weights_file_at_a_missing_path_is_refused() {
+        let repository = tempfile::tempdir().expect("a temporary directory");
+        let (url, revision) = git_weights_repository(repository.path());
+        let cache = tempfile::tempdir().expect("a temporary cache directory");
+        let source = DetectorWeightsSource::Git {
+            url,
+            revision,
+            path: "absent.onnx".to_string(),
+        };
+
+        let error = fetch_detector_weights(&source, cache.path())
+            .expect_err("a path that names no file in the fetched tree is refused");
+
+        assert!(
+            matches!(error, DetectorWeightsError::GitPathAbsent { .. }),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read_dir(cache.path())
+                .expect("the cache directory reads")
+                .count(),
+            0,
+            "a failed fetch leaves nothing in the cache"
+        );
+    }
+
+    #[test]
+    fn a_git_revision_the_repository_does_not_have_is_refused() {
+        let repository = tempfile::tempdir().expect("a temporary directory");
+        let (url, _) = git_weights_repository(repository.path());
+        let cache = tempfile::tempdir().expect("a temporary cache directory");
+        let source = DetectorWeightsSource::Git {
+            url,
+            revision: "no-such-tag".to_string(),
+            path: "weights.onnx".to_string(),
+        };
+
+        let error = fetch_detector_weights(&source, cache.path())
+            .expect_err("a revision the repository does not have is refused");
+
+        assert!(
+            matches!(error, DetectorWeightsError::GitRevisionUnknown { .. }),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_git_commit_the_repository_does_not_have_is_refused() {
+        let repository = tempfile::tempdir().expect("a temporary directory");
+        let (url, _) = git_weights_repository(repository.path());
+        let cache = tempfile::tempdir().expect("a temporary cache directory");
+        let source = DetectorWeightsSource::Git {
+            url,
+            revision: "0000000000000000000000000000000000000001".to_string(),
+            path: "weights.onnx".to_string(),
+        };
+
+        let error = fetch_detector_weights(&source, cache.path())
+            .expect_err("a commit the repository does not have is refused");
+
+        assert!(
+            matches!(error, DetectorWeightsError::GitRevisionUnknown { .. }),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_git_weights_file_resolves_to_its_bytes_and_is_cached() {
+        let repository = tempfile::tempdir().expect("a temporary directory");
+        let (url, revision) = git_weights_repository(repository.path());
+        let cache = tempfile::tempdir().expect("a temporary cache directory");
+        let source = DetectorWeightsSource::Git {
+            url,
+            revision,
+            path: "weights.onnx".to_string(),
+        };
+
+        let bytes = fetch_detector_weights(&source, cache.path()).expect("the git file resolves");
+
+        assert_eq!(bytes, b"git-weights");
+        assert_eq!(
+            std::fs::read(cache.path().join("git").join("weights.onnx"))
+                .expect("the cache file holds the bytes"),
+            b"git-weights"
+        );
+        assert_eq!(
+            std::fs::read_dir(cache.path().join("git"))
+                .expect("the git cache directory reads")
+                .count(),
+            1,
+            "only the cache file remains; no temporary file lingers"
+        );
+    }
+
+    #[test]
+    fn a_git_revision_names_its_full_specifiers() {
+        assert_eq!(
+            git_revision_candidates(REVISION),
+            vec![REVISION.to_string()]
+        );
+        assert_eq!(git_revision_candidates("HEAD"), vec!["HEAD".to_string()]);
+        assert_eq!(
+            git_revision_candidates("refs/tags/v1.2.1"),
+            vec!["refs/tags/v1.2.1".to_string()]
+        );
+        assert_eq!(
+            git_revision_candidates("v1.2.1"),
+            vec![
+                "refs/tags/v1.2.1".to_string(),
+                "refs/heads/v1.2.1".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    #[ignore = "network: fetches the measured detector weights file from its upstream git repository"]
+    fn a_git_weights_file_is_fetched_at_the_upstream_tag() {
+        let fetched = fetch_git_weights(
+            "https://github.com/SYSTRAN/faster-whisper",
+            "v1.2.1",
+            "faster_whisper/assets/silero_vad_v6.onnx",
+        )
+        .expect("the upstream weights file is fetched");
+
+        println!("resolved commit {}", fetched.commit);
+        assert_eq!(fetched.commit.to_string(), REVISION);
+        assert_eq!(fetched.bytes.len(), 1_245_151);
+    }
+
+    /// Write a bare git repository holding `weights.onnx` in a single commit
+    /// and return its `file://` URL and the commit's hex id.
+    fn git_weights_repository(directory: &Path) -> (String, String) {
+        let repository = gix::init_bare(directory).expect("the fixture repository initializes");
+        let blob = repository
+            .write_blob(b"git-weights")
+            .expect("the fixture blob writes");
+        let tree = gix::objs::Tree {
+            entries: vec![gix::objs::tree::Entry {
+                mode: gix::objs::tree::EntryKind::Blob.into(),
+                filename: "weights.onnx".into(),
+                oid: blob.detach(),
+            }],
+        };
+        let tree = repository
+            .write_object(&tree)
+            .expect("the fixture tree writes");
+        let signature = gix::actor::SignatureRef {
+            name: "detector".into(),
+            email: "detector@example.com".into(),
+            time: "0 +0000",
+        };
+        let commit = repository
+            .commit_as(
+                signature,
+                signature,
+                "refs/heads/main",
+                "weights",
+                tree,
+                None::<gix::ObjectId>,
+            )
+            .expect("the fixture commit writes");
+        let url = Url::from_directory_path(directory).expect("the fixture path forms a file URL");
+        (url.to_string(), commit.detach().to_string())
     }
 }
