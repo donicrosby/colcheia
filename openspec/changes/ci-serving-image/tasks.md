@@ -18,7 +18,7 @@
 
 ## 5. Serving Dockerfile
 
-- [ ] 5.1 Add `docker/serving/Dockerfile`: a multi-stage build. The build stage carries the Rust toolchain, the workspace sources and the build tree, and compiles the audio server binary. The final stage carries a minimal ROCm runtime base image (pinned by digest), the binary, the ROCm runtime libraries the binary links against, and a non-root user. No toolchain, source, build directory or package cache ships in the final image. Gate: `docker build -f docker/serving/Dockerfile .` succeeds (the image builds; the image is not pushed).
+- [x] 5.1 Add `docker/serving/Dockerfile`: a multi-stage build. The build stage carries the Rust toolchain, the workspace sources and the build tree, and compiles the audio server binary. The final stage carries a minimal ROCm runtime base image (pinned by digest), the binary, the ROCm runtime libraries the binary links against, and a non-root user. No toolchain, source, build directory or package cache ships in the final image. Gate: `docker build -f docker/serving/Dockerfile .` succeeds (the image builds; the image is not pushed).
 
 ## 6. Publish workflow
 
