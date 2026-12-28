@@ -11,7 +11,7 @@
 - [x] 9. Add host tests for the fetch: the hub fake, a local file, and a failed fetch
 - [x] 10. Add host tests for the fetch: the git path
 - [ ] 11. Add host tests for the fetch: the release client fake
-- [ ] 12. Run the gates
+- [x] 12. Run the gates
 
 ## 1. Add the detector-weights source types to the executor
 
