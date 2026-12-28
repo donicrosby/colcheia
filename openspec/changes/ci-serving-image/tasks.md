@@ -53,4 +53,4 @@
 
 ## 13. README: release section
 
-- [ ] 13.1 Add a `## Release` section to `README.md`: bump the workspace version in the root `Cargo.toml` by pull request, tag `v<version>` at the merged commit on the default branch, push the tag, and read the workflow's result. Evergreen — no version numbers in the procedure. Gate: `grep -q '## Release' README.md`.
+- [x] 13.1 Add a `## Release` section to `README.md`: bump the workspace version in the root `Cargo.toml` by pull request, tag `v<version>` at the merged commit on the default branch, push the tag, and read the workflow's result. Evergreen — no version numbers in the procedure. Gate: `grep -q '## Release' README.md`.

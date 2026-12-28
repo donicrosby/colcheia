@@ -136,6 +136,29 @@ committing a spec change, run:
 bash scripts/openspec-validate.sh
 ```
 
+## Release
+
+A release starts from a `v*` tag pushed to the default branch.
+
+1. Bump the workspace version in the root `Cargo.toml` and merge the change by
+   pull request.
+2. Tag the merged commit and push the tag:
+
+   ```sh
+   git tag v<version>
+   git push origin v<version>
+   ```
+
+3. Read the workflow's result on the repository's Actions page: the release
+   workflow verifies that the tagged commit is reachable from the default
+   branch and that the tag matches the workspace version, then builds and
+   pushes `ghcr.io/donicrosby/colcheia:v<version>` from the serving
+   Dockerfile with provenance and an SBOM attestation, and creates the GitHub
+   Release with generated notes, the attestation link and the SBOM attached.
+
+A tag that does not match the workspace version fails the run before any
+image is built.
+
 ## License
 
 The project is licensed under Apache-2.0; see `LICENSE`.
