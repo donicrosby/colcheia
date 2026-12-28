@@ -2,14 +2,16 @@
 
 - [x] 1. Add the detector-weights source types and the parse grammar to the executor
 - [x] 2. Add `fetch_detector_weights` to the executor for the local and hub sources
-- [ ] 3. Add `fetch_detector_weights` to the executor for the git and release sources
-- [ ] 4. Parse the weights grammar in the server config
-- [ ] 5. Wire the fetch into startup
-- [ ] 6. Update the README and the config table
-- [ ] 7. Add host tests for the config parsing
-- [x] 8. Add host tests for the fetch: the hub fake, a local file, and a failed fetch
-- [ ] 9. Add host tests for the fetch: the release client fake and the git path
-- [ ] 10. Run the gates
+- [x] 3. Add `fetch_detector_weights` to the executor for the git source
+- [ ] 4. Add `fetch_detector_weights` to the executor for the release source
+- [ ] 5. Parse the weights grammar in the server config
+- [ ] 6. Wire the fetch into startup
+- [ ] 7. Update the README and the config table
+- [ ] 8. Add host tests for the config parsing
+- [x] 9. Add host tests for the fetch: the hub fake, a local file, and a failed fetch
+- [x] 10. Add host tests for the fetch: the git path
+- [ ] 11. Add host tests for the fetch: the release client fake
+- [ ] 12. Run the gates
 
 ## 1. Add the detector-weights source types to the executor
 
@@ -133,7 +135,12 @@ In `colcheia-executor`:
 - For the git path: test the grammar parsing and the error paths; the actual
   `gix` fetch is tested with a real repository (or a local bundle) in an
   integration test, or deferred to a device-proof card when a network-isolated
-  test is infeasible. Document which.
+  test is infeasible. Document which. Chosen: a bare git repository built in
+  the test with `gix` is the local origin — the error paths (a directory that
+  is not a repository, a missing path, an unknown revision, a missing commit)
+  and a successful fetch resolve against it without network — and one
+  network-dependent `#[ignore]`d test fetches the measured file from its
+  upstream tag.
 
 **Gate:** `cargo test -p colcheia-executor` passes (host tests only; network
 tests may be `#[ignore]` with a reason).
