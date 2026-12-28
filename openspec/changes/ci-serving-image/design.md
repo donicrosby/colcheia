@@ -94,12 +94,15 @@ lockfile from the workflow files and verifies it. Alternatives:
   workflow (tag references) from the machine-written lock (commit shas), so a
   reviewer reads the tag and the machine verifies the sha.
 
-The extension's version is pinned at an exact commit in CI. `gh extension
-install --help` on the installed `gh` (2.46.0) describes the flag as "`--pin
-string`   pin extension to a release tag or commit ref" — a commit ref is
-accepted, so CI pins the commit `d68b1a345a0aa02cf870cd0e0d78418d492d280d`
-(the `github/gh-actions-lock` v0.5.1 commit) rather than the mutable tag
-`v0.5.1`.
+The extension is installed at its release tag in CI: `gh extension install
+github/gh-actions-lock --pin v0.5.1`, which peels to the commit
+`d68b1a345a0aa02cf870cd0e0d78418d492d280d`. Although `gh extension install
+--help` on `gh` 2.46.0 describes the flag as "`--pin string`   pin extension
+to a release tag or commit ref", gh resolves `--pin` against the repository's
+releases, so a commit sha is refused for a repository that publishes releases:
+the command with `--pin d68b1a345a0aa02cf870cd0e0d78418d492d280d` fails with `X
+Could not find a release of github/gh-actions-lock for
+d68b1a345a0aa02cf870cd0e0d78418d492d280d`.
 
 The tool keeps the references human-readable in the workflows and records what
 each resolved to: `actions.lock` holds the commit a reference resolved to when

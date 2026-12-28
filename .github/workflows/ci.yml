@@ -61,5 +61,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh extension install github/gh-actions-lock \
-            --pin d68b1a345a0aa02cf870cd0e0d78418d492d280d
+            --pin v0.5.1
           gh actions-lock --verify
