@@ -11,7 +11,10 @@ colcheia-beam-search = { path = "../colcheia-beam-search" }
 colcheia-layers = { path = "../colcheia-layers" }
 colcheia-speech-windowing = { path = "../colcheia-speech-windowing" }
 # gix fetches the detector weights file from a git repository at a revision,
-# without a git binary.
+# without a git binary; with its default features on, the
+# blocking-network-client and blocking-http-transport-reqwest-rust-tls
+# features give it the blocking reqwest transport over rustls — one HTTP/TLS
+# stack, the one hf-hub already brings.
 gix = { version = "0.91", features = ["blocking-network-client", "blocking-http-transport-reqwest-rust-tls"] }
 # hf-hub is the hub client the registered loader fetches a remote checkpoint's files through.
 hf-hub = { workspace = true }

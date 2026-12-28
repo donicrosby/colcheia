@@ -104,9 +104,10 @@ is shallow and single-purpose, the blob is content-addressed by its id — the
 commit names the tree, the tree names the blob — and the image carries no
 `git` binary. The `git` CLI is GPLv2 and
 requires it in the runtime image — a 30 MB addition for one `git show` call.
-The `gix` crate compiles to a small addition in the executor binary, and its
-feature set is narrow: `gix` with `blob` and `transport` features (no
-`worktree`, no `index`, no `revision` walking — just fetch one blob by id).
+The `gix` dependency enables the `blocking-network-client` and
+`blocking-http-transport-reqwest-rust-tls` features with `gix`'s default
+features on: the blocking reqwest transport over rustls — one HTTP/TLS stack,
+the one `hf-hub` already brings.
 
 **Integrity.** This project performs no hash check over the fetched bytes. The
 git form identifies the blob by commit and path, and a commit is a content
@@ -203,8 +204,10 @@ resolved to bytes — and belongs in the same crate.
 
 ## Risks / Trade-offs
 
-- **`gix` compile time.** `gix` is a large crate. Mitigation: enable only the
-  features needed (`blob`, `transport`, no worktree/index/revision). The
+- **`gix` compile time.** `gix` is a large crate. The manifest keeps its
+  default features on with the `blocking-network-client` and
+  `blocking-http-transport-reqwest-rust-tls` features enabled, so the build
+  compiles the default feature tree as well as the transport. The
   compile-time cost is paid once per clean build.
 - **GitHub API rate limits.** The release fetch hits the GitHub API
   unauthenticated (60 requests/hour/IP). Mitigation: the fetch happens once at
