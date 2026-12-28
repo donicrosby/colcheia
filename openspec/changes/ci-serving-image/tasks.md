@@ -22,7 +22,7 @@
 
 ## 6. Publish workflow
 
-- [ ] 6.1 Add `.github/workflows/publish.yml`: a workflow triggered on pushes to the default branch that builds the serving image with build-provenance attestation and pushes it to `ghcr.io/donicrosby/colcheia` tagged with the short sha and the branch name (never `latest`). Gate: `yamllint .github/workflows/publish.yml` (the workflow is valid YAML).
+- [x] 6.1 Add `.github/workflows/publish.yml`: a workflow triggered on pushes to the default branch that builds the serving image with build-provenance attestation and pushes it to `ghcr.io/donicrosby/colcheia` tagged with the short sha and the branch name (never `latest`). Gate: `yamllint .github/workflows/publish.yml` (the workflow is valid YAML).
 
 ## 7. README
 
