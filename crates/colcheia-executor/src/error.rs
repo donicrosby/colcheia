@@ -182,9 +182,13 @@ pub enum DetectorWeightsError {
         /// The value that did not parse.
         reference: String,
     },
-    /// The git reference's URL is not a URL.
-    #[error("git reference URL is not a URL")]
-    InvalidGitUrl,
+    /// The git reference's URL is not a URL. The URL is never named; the host
+    /// is named when the text parses far enough to carry one.
+    #[error("unparseable git reference{}", format_git_host(.host.as_deref()))]
+    InvalidGitUrl {
+        /// The host the URL names, when its text parses far enough to carry one.
+        host: Option<String>,
+    },
     /// A git reference is not `git+<url>#<revision>:<path>`. The URL is never
     /// named; the host is named when the URL parses and carries one.
     #[error(

@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use url::Url;
+use url::{Host, Url};
 
 use crate::checkpoint::Revision;
 use crate::checkpoints::home::{parse_reference, validate_file_name};
@@ -147,7 +147,9 @@ fn parse_git(
     let Some((url_text, fragment)) = rest.split_once('#') else {
         return Err(git_reference_error(rest));
     };
-    let url = Url::parse(url_text).map_err(|_| DetectorWeightsError::InvalidGitUrl)?;
+    let url = Url::parse(url_text).map_err(|_| DetectorWeightsError::InvalidGitUrl {
+        host: unparseable_git_host(url_text),
+    })?;
     let host = url.host_str().map(str::to_string);
     let Some((fragment_revision, path)) = fragment.split_once(':') else {
         return Err(DetectorWeightsError::InvalidGitReference { host });
@@ -168,14 +170,39 @@ fn parse_git(
 }
 
 /// Build the refusal for a git reference whose `#` fragment is missing. The
-/// URL is never named: the host is named when the URL parses and has one.
+/// URL is never named: the host is named when the URL text names one.
 fn git_reference_error(url_text: &str) -> DetectorWeightsError {
     match Url::parse(url_text) {
         Ok(url) => DetectorWeightsError::InvalidGitReference {
             host: url.host_str().map(str::to_string),
         },
-        Err(_) => DetectorWeightsError::InvalidGitUrl,
+        Err(_) => DetectorWeightsError::InvalidGitUrl {
+            host: unparseable_git_host(url_text),
+        },
     }
+}
+
+/// The host an unparseable git URL text names, when its authority carries a
+/// well-formed host. Userinfo and port are never returned; a text with no
+/// scheme or no host yields `None`.
+fn unparseable_git_host(url_text: &str) -> Option<String> {
+    let (_, after_scheme) = url_text.split_once("://")?;
+    let authority_end = after_scheme
+        .find(['/', '?', '#', '\\'])
+        .unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..authority_end];
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host_port)| host_port);
+    let host = if host_port.starts_with('[') {
+        let close = host_port.find(']')?;
+        &host_port[..=close]
+    } else {
+        host_port
+            .split_once(':')
+            .map_or(host_port, |(host, _)| host)
+    };
+    Host::parse(host).ok().map(|host| host.to_string())
 }
 
 /// Build the refusal for a value that matched no grammar and names no existing
@@ -331,14 +358,44 @@ mod tests {
 
     #[test]
     fn a_git_reference_with_an_unparseable_url_is_refused_without_echoing_it() {
-        let reference = format!("git+not a url#{REVISION}:models/vad.onnx");
-        let error = parse_detector_weights_source(&reference, None)
-            .expect_err("an unparseable URL is refused");
+        let error = parse_detector_weights_source(
+            &format!("git+not a url#{REVISION}:models/vad.onnx"),
+            None,
+        )
+        .expect_err("an unparseable URL is refused");
         assert!(
-            matches!(error, DetectorWeightsError::InvalidGitUrl),
+            matches!(error, DetectorWeightsError::InvalidGitUrl { ref host } if host.is_none()),
             "{error:?}"
         );
-        assert!(!error.to_string().contains("not a url"), "{error}");
+        let message = error.to_string();
+        assert!(!message.contains("not a url"), "{message}");
+        assert!(!message.contains("://"), "{message}");
+        assert!(!message.contains('@'), "{message}");
+
+        let url = "https://operator:secret@git.example.com:notaport/org/repo";
+        for reference in [
+            format!("git+{url}#{REVISION}:models/vad.onnx"),
+            format!("git+{url}"),
+        ] {
+            let error = parse_detector_weights_source(&reference, None)
+                .expect_err("an unparseable URL is refused");
+            assert!(
+                matches!(
+                    error,
+                    DetectorWeightsError::InvalidGitUrl { ref host }
+                        if host.as_deref() == Some("git.example.com")
+                ),
+                "{error:?}"
+            );
+            for text in [error.to_string(), format!("{error:?}")] {
+                assert!(text.contains("git.example.com"), "{text}");
+                assert!(!text.contains("operator"), "{text}");
+                assert!(!text.contains("secret"), "{text}");
+                assert!(!text.contains('@'), "{text}");
+                assert!(!text.contains("://"), "{text}");
+                assert!(!text.contains(url), "{text}");
+            }
+        }
     }
 
     #[test]
