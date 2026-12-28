@@ -1,12 +1,13 @@
 # Tasks
 
-- [x] 1. Add the detector-weights source types to the executor
-- [ ] 2. Parse the weights grammar in the server config
-- [ ] 3. Wire the fetch into startup
-- [ ] 4. Update the README and the config table
-- [ ] 5. Add host tests for the config parsing
-- [ ] 6. Add host tests for the fetch (with fakes)
-- [ ] 7. Run the gates
+- [x] 1. Add the detector-weights source types and the parse grammar to the executor
+- [ ] 2. Add `fetch_detector_weights` to the executor
+- [ ] 3. Parse the weights grammar in the server config
+- [ ] 4. Wire the fetch into startup
+- [ ] 5. Update the README and the config table
+- [ ] 6. Add host tests for the config parsing
+- [ ] 7. Add host tests for the fetch (with fakes)
+- [ ] 8. Run the gates
 
 ## 1. Add the detector-weights source types to the executor
 
