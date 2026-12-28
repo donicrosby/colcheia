@@ -12,7 +12,7 @@ colcheia-layers = { path = "../colcheia-layers" }
 colcheia-speech-windowing = { path = "../colcheia-speech-windowing" }
 # gix fetches the detector weights file from a git repository at a revision,
 # without a git binary.
-gix = { version = "=0.91.0", features = ["blocking-network-client", "blocking-http-transport-reqwest-rust-tls"] }
+gix = { version = "0.91", features = ["blocking-network-client", "blocking-http-transport-reqwest-rust-tls"] }
 # hf-hub is the hub client the registered loader fetches a remote checkpoint's files through.
 hf-hub = { workspace = true }
 # tempfile creates the detector-weights cache file as a named temporary file

@@ -235,7 +235,8 @@ pub enum DetectorWeightsError {
         host: Option<String>,
         /// The revision the source names.
         revision: String,
-        /// The failure that kept the repository from being reached.
+        /// The failure summary that kept the repository from being reached,
+        /// with any URL userinfo removed.
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
@@ -275,7 +276,8 @@ pub enum DetectorWeightsError {
         host: Option<String>,
         /// The revision the source names.
         revision: String,
-        /// The git error that failed the fetch.
+        /// The failure summary that failed the fetch, with any URL userinfo
+        /// removed.
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
@@ -300,6 +302,52 @@ fn format_git_host(host: Option<&str>) -> String {
         Some(host) => format!(" for host `{host}`"),
         None => String::new(),
     }
+}
+
+/// A failure summary carried as an error chain's source: the failure's
+/// display text with any URL userinfo removed.
+#[derive(Debug)]
+pub(crate) struct RedactedSummary(String);
+
+impl RedactedSummary {
+    /// Summarize `error`'s display text with any URL userinfo removed.
+    pub(crate) fn new(error: &(impl std::fmt::Display + ?Sized)) -> Self {
+        Self(redact_userinfo(&error.to_string()))
+    }
+}
+
+impl std::fmt::Display for RedactedSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RedactedSummary {}
+
+/// The text with every URL's `scheme://user:pass@` userinfo removed. The
+/// host stays; the credentials never do.
+fn redact_userinfo(text: &str) -> String {
+    let mut redacted = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(offset) = rest.find("://") {
+        let authority_start = offset + 3;
+        redacted.push_str(&rest[..authority_start]);
+        rest = &rest[authority_start..];
+        let authority_end = rest
+            .find(|character: char| {
+                matches!(character, '/' | '?' | '#' | '"' | '\'' | '<' | '>')
+                    || character.is_whitespace()
+            })
+            .unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
+        match authority.rsplit_once('@') {
+            Some((_, host)) => redacted.push_str(host),
+            None => redacted.push_str(authority),
+        }
+        rest = &rest[authority_end..];
+    }
+    redacted.push_str(rest);
+    redacted
 }
 
 /// What one probed runtime answered.
@@ -555,4 +603,43 @@ pub enum DecodeError<E> {
         /// The index the read-back carried.
         token: i64,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact_userinfo;
+
+    #[test]
+    fn redact_userinfo_strips_a_urls_userinfo() {
+        assert_eq!(
+            redact_userinfo("https://user:secret@example.com/owner/repo"),
+            "https://example.com/owner/repo"
+        );
+        assert_eq!(
+            redact_userinfo(
+                "Credentials provided for \"https://user:secret@example.com/owner/repo\" were not accepted"
+            ),
+            "Credentials provided for \"https://example.com/owner/repo\" were not accepted"
+        );
+    }
+
+    #[test]
+    fn redact_userinfo_leaves_a_url_without_userinfo_alone() {
+        assert_eq!(
+            redact_userinfo("https://example.com/owner/repo"),
+            "https://example.com/owner/repo"
+        );
+        assert_eq!(
+            redact_userinfo("ssh://example.com:2222/owner/repo"),
+            "ssh://example.com:2222/owner/repo"
+        );
+    }
+
+    #[test]
+    fn redact_userinfo_leaves_a_message_without_a_url_alone() {
+        assert_eq!(
+            redact_userinfo("the connection was refused"),
+            "the connection was refused"
+        );
+    }
 }

@@ -16,7 +16,7 @@ use url::{Host, Url};
 use crate::checkpoint::Revision;
 use crate::checkpoints::home::{parse_reference, validate_file_name};
 use crate::checkpoints::hub::HubCheckpointLoader;
-use crate::error::{CheckpointResolveError, DetectorWeightsError};
+use crate::error::{CheckpointResolveError, DetectorWeightsError, RedactedSummary};
 
 /// Where the voice-activity detector's weights come from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -342,11 +342,33 @@ fn cache_file(source: &DetectorWeightsSource, cache_dir: &Path) -> PathBuf {
         DetectorWeightsSource::Hub {
             reference, file, ..
         } => cache_dir.join("hub").join(reference).join(file),
-        DetectorWeightsSource::Git { path, .. } => cache_dir.join("git").join(path),
+        DetectorWeightsSource::Git { url, path, .. } => cache_dir
+            .join("git")
+            .join(git_repository_key(url))
+            .join(path),
         DetectorWeightsSource::Release {
             owner, repo, asset, ..
         } => cache_dir.join("release").join(owner).join(repo).join(asset),
     }
+}
+
+/// The repository segment of a git source's cache key: the URL's host, then
+/// its path's segments, so two hosts or two repositories holding the same
+/// file path never share a cache file.
+fn git_repository_key(url: &str) -> PathBuf {
+    let mut key = PathBuf::new();
+    let Ok(parsed) = Url::parse(url) else {
+        return key;
+    };
+    if let Some(host) = parsed.host_str().filter(|host| !host.is_empty()) {
+        key.push(host);
+    }
+    for segment in parsed.path_segments().into_iter().flatten() {
+        if !segment.is_empty() {
+            key.push(segment);
+        }
+    }
+    key
 }
 
 /// Store `bytes` at the source's cache file, through a temporary file
@@ -474,7 +496,7 @@ fn fetch_git_weights_at(
             DetectorWeightsError::GitUnreachable {
                 host: host.map(str::to_string),
                 revision: revision.to_string(),
-                source: Box::new(source),
+                source: Box::new(RedactedSummary::new(&source)),
             }
         })?;
     let prepare = prepare.with_revision(Some(spec.to_owned())).map_err(|_| {
@@ -534,7 +556,7 @@ fn git_fetch_error(error: gix::Error, host: Option<&str>, revision: &str) -> Det
         DetectorWeightsError::GitUnreachable {
             host: host.map(str::to_string),
             revision: revision.to_string(),
-            source: Box::new(error),
+            source: Box::new(RedactedSummary::new(&error)),
         }
     } else {
         git_transport_error(error, host, revision)
@@ -555,22 +577,23 @@ fn revision_unknown(error: &gix::Error) -> bool {
 /// A git transport failure that is neither an unknown revision nor an
 /// unreachable repository.
 fn git_transport_error(
-    source: impl std::error::Error + Send + Sync + 'static,
+    source: impl std::fmt::Display,
     host: Option<&str>,
     revision: &str,
 ) -> DetectorWeightsError {
     DetectorWeightsError::GitTransport {
         host: host.map(str::to_string),
         revision: revision.to_string(),
-        source: Box::new(source),
+        source: Box::new(RedactedSummary::new(&source)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        fetch_detector_weights, fetch_detector_weights_with_hub, fetch_git_weights,
-        git_revision_candidates, parse_detector_weights_source, DetectorWeightsSource,
+        cache_file, fetch_detector_weights, fetch_detector_weights_with_hub, fetch_git_weights,
+        git_revision_candidates, git_transport_error, parse_detector_weights_source,
+        DetectorWeightsSource,
     };
     use crate::checkpoint::Revision;
     use crate::checkpoints::test_support::FakeHubLoader;
@@ -1124,6 +1147,16 @@ mod tests {
         let repository = tempfile::tempdir().expect("a temporary directory");
         let (url, revision) = git_weights_repository(repository.path());
         let cache = tempfile::tempdir().expect("a temporary cache directory");
+        let cached = cache
+            .path()
+            .join("git")
+            .join(
+                repository
+                    .path()
+                    .strip_prefix("/")
+                    .expect("the repository sits under the root"),
+            )
+            .join("weights.onnx");
         let source = DetectorWeightsSource::Git {
             url,
             revision,
@@ -1134,17 +1167,100 @@ mod tests {
 
         assert_eq!(bytes, b"git-weights");
         assert_eq!(
-            std::fs::read(cache.path().join("git").join("weights.onnx"))
-                .expect("the cache file holds the bytes"),
+            std::fs::read(&cached).expect("the cache file holds the bytes"),
             b"git-weights"
         );
         assert_eq!(
-            std::fs::read_dir(cache.path().join("git"))
-                .expect("the git cache directory reads")
+            std::fs::read_dir(cached.parent().expect("the cache file has a directory"))
+                .expect("the cache file's directory reads")
                 .count(),
             1,
             "only the cache file remains; no temporary file lingers"
         );
+    }
+
+    #[test]
+    fn a_git_cache_key_names_its_host_and_repository() {
+        let cache = Path::new("cache");
+        let source = DetectorWeightsSource::Git {
+            url: "https://example.com/owner/repo".to_string(),
+            revision: REVISION.to_string(),
+            path: "nested/weights.onnx".to_string(),
+        };
+
+        assert_eq!(
+            cache_file(&source, cache),
+            cache
+                .join("git")
+                .join("example.com")
+                .join("owner")
+                .join("repo")
+                .join("nested/weights.onnx")
+        );
+
+        let other_host = DetectorWeightsSource::Git {
+            url: "https://other.example/owner/repo".to_string(),
+            revision: REVISION.to_string(),
+            path: "nested/weights.onnx".to_string(),
+        };
+        assert_ne!(cache_file(&source, cache), cache_file(&other_host, cache));
+    }
+
+    #[test]
+    fn two_git_repositories_holding_the_same_path_cache_two_files() {
+        let first = tempfile::tempdir().expect("a temporary directory");
+        let second = tempfile::tempdir().expect("a temporary directory");
+        let (first_url, first_revision) = git_weights_repository(first.path());
+        let (second_url, second_revision) = git_weights_repository(second.path());
+        let cache = tempfile::tempdir().expect("a temporary cache directory");
+        let first_source = DetectorWeightsSource::Git {
+            url: first_url,
+            revision: first_revision,
+            path: "weights.onnx".to_string(),
+        };
+        let second_source = DetectorWeightsSource::Git {
+            url: second_url,
+            revision: second_revision,
+            path: "weights.onnx".to_string(),
+        };
+
+        fetch_detector_weights(&first_source, cache.path()).expect("the first git file resolves");
+        fetch_detector_weights(&second_source, cache.path()).expect("the second git file resolves");
+
+        let cached = files_under(&cache.path().join("git"));
+        assert_eq!(cached.len(), 2, "each repository keys its own cache file");
+        assert!(
+            cached.iter().all(|file| file.ends_with("weights.onnx")),
+            "{cached:?}"
+        );
+    }
+
+    /// Every file under `directory`, recursively.
+    fn files_under(directory: &Path) -> Vec<std::path::PathBuf> {
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(directory).expect("the cache directory reads") {
+            let path = entry.expect("the cache entry reads").path();
+            if path.is_dir() {
+                files.extend(files_under(&path));
+            } else {
+                files.push(path);
+            }
+        }
+        files
+    }
+
+    #[test]
+    fn a_git_error_source_carries_no_credentialed_url() {
+        let source = "credentials for https://user:secret@example.com/owner/repo were rejected";
+        let error =
+            git_transport_error(std::io::Error::other(source), Some("example.com"), REVISION);
+        let chain = format!(
+            "{error} / {}",
+            std::error::Error::source(&error).expect("a source is attached")
+        );
+
+        assert!(!chain.contains("user:secret"), "{chain}");
+        assert!(chain.contains("https://example.com/owner/repo"), "{chain}");
     }
 
     #[test]
