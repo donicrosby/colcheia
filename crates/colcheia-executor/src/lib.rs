@@ -18,8 +18,9 @@ pub mod pipeline;
 pub use architecture::{Architecture, ArchitectureId, WarmupShape};
 pub use checkpoint::{CheckpointSource, Revision};
 pub use checkpoints::{
-    model_home, parse_detector_weights_source, test_support, CheckpointLoader,
-    DetectorWeightsSource, HubCheckpointLoader, LoaderRegistry, HUB_LOADER_NAME,
+    fetch_detector_weights, fetch_detector_weights_with_hub, model_home,
+    parse_detector_weights_source, test_support, CheckpointLoader, DetectorWeightsSource,
+    HubCheckpointLoader, HubFileFetch, LoaderRegistry, HUB_LOADER_NAME,
 };
 pub use device::first_present_device;
 pub use error::{

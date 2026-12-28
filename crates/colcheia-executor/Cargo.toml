@@ -12,6 +12,9 @@ colcheia-layers = { path = "../colcheia-layers" }
 colcheia-speech-windowing = { path = "../colcheia-speech-windowing" }
 # hf-hub is the hub client the registered loader fetches a remote checkpoint's files through.
 hf-hub = { workspace = true }
+# tempfile creates the detector-weights cache file as a named temporary file
+# beside the final path, renamed into place once the bytes are whole.
+tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 # url parses the detector-weights git reference so a refusal names the URL's
 # host and never the URL.

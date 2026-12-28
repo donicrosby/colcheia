@@ -12,7 +12,8 @@
 //! - RefSymlink refuses a ref path that is a symlink.
 //! - ModelHomeUnset refuses a resolution with no resolvable model home.
 //! - DetectorWeightsError refuses a detector-weights reference that matches
-//!   no source grammar and names no existing file.
+//!   no source grammar and names no existing file, and a local read, hub
+//!   fetch or cache store that failed.
 
 use burn::cubecl::RuntimeId;
 use thiserror::Error;
@@ -204,6 +205,38 @@ pub enum DetectorWeightsError {
     MissingGitRevision {
         /// The host the URL names, when it parses and carries one.
         host: Option<String>,
+    },
+    /// Reading a local detector-weights file failed.
+    #[error("reading the detector weights file `{}` failed", path.display())]
+    LocalRead {
+        /// The local file that was read.
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    /// Fetching a hub detector-weights file failed.
+    #[error("fetching the detector weights file `{file}` of `{reference}` failed")]
+    HubFetch {
+        /// The hub reference the file was fetched from.
+        reference: String,
+        /// The file name within the hub repository.
+        file: String,
+        #[source]
+        source: Box<CheckpointResolveError>,
+    },
+    /// Storing the resolved detector weights in the cache failed.
+    #[error("storing the detector weights cache file `{}` failed", path.display())]
+    CacheStore {
+        /// The cache file the bytes were stored at.
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    /// The source kind has no fetch implementation.
+    #[error("the detector weights source `{kind}` has no fetch implementation")]
+    UnsupportedSource {
+        /// The source kind as the grammar names it.
+        kind: &'static str,
     },
 }
 

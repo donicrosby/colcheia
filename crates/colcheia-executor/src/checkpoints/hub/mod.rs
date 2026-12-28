@@ -122,6 +122,26 @@ impl HubCheckpointLoader {
         Ok(snapshot)
     }
 
+    /// Fetch one file from `reference` at `revision` and return its bytes.
+    ///
+    /// The file is settled into the model home as any checkpoint file is and
+    /// read back from the settled snapshot; the download's lifecycle is the
+    /// hub client's.
+    ///
+    /// # Errors
+    ///
+    /// As [`CheckpointLoader::settle`].
+    pub fn fetch_file(
+        &self,
+        reference: &str,
+        file: &str,
+        revision: &Revision,
+    ) -> Result<Vec<u8>, CheckpointResolveError> {
+        let snapshot = self.settle_remote(reference, revision, &[file])?;
+        let path = snapshot.join(file);
+        std::fs::read(&path).map_err(|source| CheckpointResolveError::HomeIo { path, source })
+    }
+
     /// Resolve a revision — `None` is the reference's head, the one request
     /// an unpinned source pays — to the commit sha the hub names. A revision
     /// the hub does not carry, like a reference the hub does not hold, is a

@@ -5,15 +5,18 @@
 //! of three forms — a hub reference (`org/name:file`), a git reference
 //! (`git+<url>#<revision>:<path>`), or a release reference
 //! (`release:<owner>/<repo>#<tag>:<asset>`). Parsing a reference yields a
-//! [`DetectorWeightsSource`]; fetching its bytes is the fetch step's concern.
+//! [`DetectorWeightsSource`]; [`fetch_detector_weights`] resolves a source to
+//! its bytes and stores them in the weights cache.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use url::{Host, Url};
 
 use crate::checkpoint::Revision;
 use crate::checkpoints::home::{parse_reference, validate_file_name};
-use crate::error::DetectorWeightsError;
+use crate::checkpoints::hub::HubCheckpointLoader;
+use crate::error::{CheckpointResolveError, DetectorWeightsError};
 
 /// Where the voice-activity detector's weights come from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,10 +224,178 @@ fn unrecognized(reference: &str) -> DetectorWeightsError {
     }
 }
 
+/// The single-file hub fetch the detector-weights resolution delegates to:
+/// the hub-backed loader, or a fake in tests.
+pub trait HubFileFetch {
+    /// Fetch `file` from `reference` at `revision`, returning its bytes.
+    fn fetch_file(
+        &self,
+        reference: &str,
+        file: &str,
+        revision: &Revision,
+    ) -> Result<Vec<u8>, CheckpointResolveError>;
+}
+
+impl HubFileFetch for HubCheckpointLoader {
+    fn fetch_file(
+        &self,
+        reference: &str,
+        file: &str,
+        revision: &Revision,
+    ) -> Result<Vec<u8>, CheckpointResolveError> {
+        HubCheckpointLoader::fetch_file(self, reference, file, revision)
+    }
+}
+
+/// Resolve a detector-weights source to its bytes, caching them under
+/// `cache_dir`.
+///
+/// A [`DetectorWeightsSource::Local`] file is read from disk; a
+/// [`DetectorWeightsSource::Hub`] file is fetched through the hub loader's
+/// single-file fetch, whose download lifecycle is the hub crate's. The
+/// resolved bytes are stored at the source's cache file under `cache_dir`
+/// through a temporary file created beside it and renamed into place once
+/// the read or fetch completed; a failed read or fetch leaves nothing
+/// behind, so the next startup fetches again.
+///
+/// # Errors
+///
+/// Returns [`DetectorWeightsError`] naming the source and the failure: a
+/// local read that failed, a hub fetch that failed, a cache store that
+/// failed, or a source kind with no fetch implementation.
+pub fn fetch_detector_weights(
+    source: &DetectorWeightsSource,
+    cache_dir: &Path,
+) -> Result<Vec<u8>, DetectorWeightsError> {
+    fetch_detector_weights_by(source, cache_dir, |reference, file, revision| {
+        HubCheckpointLoader::from_env()?.fetch_file(reference, file, revision)
+    })
+}
+
+/// [`fetch_detector_weights`] over the hub fetch `hub` supplies, so a test
+/// drives a fake hub loader in place of the hub-backed one.
+///
+/// # Errors
+///
+/// As [`fetch_detector_weights`].
+pub fn fetch_detector_weights_with_hub<H: HubFileFetch + ?Sized>(
+    source: &DetectorWeightsSource,
+    cache_dir: &Path,
+    hub: &H,
+) -> Result<Vec<u8>, DetectorWeightsError> {
+    fetch_detector_weights_by(source, cache_dir, |reference, file, revision| {
+        hub.fetch_file(reference, file, revision)
+    })
+}
+
+fn fetch_detector_weights_by<F>(
+    source: &DetectorWeightsSource,
+    cache_dir: &Path,
+    fetch_hub: F,
+) -> Result<Vec<u8>, DetectorWeightsError>
+where
+    F: FnOnce(&str, &str, &Revision) -> Result<Vec<u8>, CheckpointResolveError>,
+{
+    let bytes = match source {
+        DetectorWeightsSource::Local(path) => {
+            std::fs::read(path).map_err(|source| DetectorWeightsError::LocalRead {
+                path: path.clone(),
+                source,
+            })?
+        }
+        DetectorWeightsSource::Hub {
+            reference,
+            file,
+            revision,
+        } => fetch_hub(reference, file, revision).map_err(|source| {
+            DetectorWeightsError::HubFetch {
+                reference: reference.clone(),
+                file: file.clone(),
+                source: Box::new(source),
+            }
+        })?,
+        DetectorWeightsSource::Git { .. } => {
+            return Err(DetectorWeightsError::UnsupportedSource { kind: "git" })
+        }
+        DetectorWeightsSource::Release { .. } => {
+            return Err(DetectorWeightsError::UnsupportedSource { kind: "release" })
+        }
+    };
+    store_cached(source, cache_dir, bytes)
+}
+
+/// The cache file a source's bytes are stored at, under `cache_dir`:
+/// `<cache dir>/<source kind>/<repository>/<filename>`.
+fn cache_file(source: &DetectorWeightsSource, cache_dir: &Path) -> PathBuf {
+    match source {
+        DetectorWeightsSource::Local(path) => {
+            let name = path
+                .file_name()
+                .unwrap_or_else(|| std::ffi::OsStr::new("weights"));
+            cache_dir.join("local").join(name)
+        }
+        DetectorWeightsSource::Hub {
+            reference, file, ..
+        } => cache_dir.join("hub").join(reference).join(file),
+        DetectorWeightsSource::Git { path, .. } => cache_dir.join("git").join(path),
+        DetectorWeightsSource::Release {
+            owner, repo, asset, ..
+        } => cache_dir.join("release").join(owner).join(repo).join(asset),
+    }
+}
+
+/// Store `bytes` at the source's cache file, through a temporary file
+/// created beside it and renamed into place once the bytes are whole. A
+/// failed store removes the temporary file and leaves no cache file.
+fn store_cached(
+    source: &DetectorWeightsSource,
+    cache_dir: &Path,
+    bytes: Vec<u8>,
+) -> Result<Vec<u8>, DetectorWeightsError> {
+    let path = cache_file(source, cache_dir);
+    let parent = match path.parent() {
+        Some(parent) => parent.to_path_buf(),
+        None => {
+            return Err(DetectorWeightsError::CacheStore {
+                path,
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "the cache file names no directory",
+                ),
+            })
+        }
+    };
+    std::fs::create_dir_all(&parent).map_err(|source| DetectorWeightsError::CacheStore {
+        path: path.clone(),
+        source,
+    })?;
+    let mut file = tempfile::NamedTempFile::new_in(&parent).map_err(|source| {
+        DetectorWeightsError::CacheStore {
+            path: path.clone(),
+            source,
+        }
+    })?;
+    file.write_all(&bytes)
+        .map_err(|source| DetectorWeightsError::CacheStore {
+            path: path.clone(),
+            source,
+        })?;
+    file.persist(&path)
+        .map_err(|error| DetectorWeightsError::CacheStore {
+            path,
+            source: error.error,
+        })?;
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{parse_detector_weights_source, DetectorWeightsSource};
+    use super::{
+        fetch_detector_weights, fetch_detector_weights_with_hub, parse_detector_weights_source,
+        DetectorWeightsSource,
+    };
     use crate::checkpoint::Revision;
+    use crate::checkpoints::test_support::FakeHubLoader;
     use crate::error::DetectorWeightsError;
 
     const REVISION: &str = "65882eee9f5cdbeeb2d877f1131d48cf241b327d";
@@ -532,5 +703,144 @@ mod tests {
         assert!(!text.contains("operator"), "{text}");
         assert!(!text.contains("secret"), "{text}");
         assert!(!text.contains("https://"), "{text}");
+    }
+
+    #[test]
+    fn a_local_weights_file_resolves_to_its_bytes_and_is_cached() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let weights = directory.path().join("silero_vad_v6.onnx");
+        std::fs::write(&weights, b"local-weights").expect("the local fixture writes");
+        let cache = directory.path().join("cache");
+
+        let source = DetectorWeightsSource::Local(weights);
+        let bytes = fetch_detector_weights(&source, &cache).expect("the local file resolves");
+
+        assert_eq!(bytes, b"local-weights");
+        assert_eq!(
+            std::fs::read(cache.join("local").join("silero_vad_v6.onnx"))
+                .expect("the cache file holds the bytes"),
+            b"local-weights"
+        );
+        assert_eq!(
+            std::fs::read_dir(cache.join("local"))
+                .expect("the local cache directory reads")
+                .count(),
+            1,
+            "only the cache file remains; no temporary file lingers"
+        );
+    }
+
+    #[test]
+    fn a_hub_weights_file_is_fetched_through_the_hub_loader_and_cached() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let cache = directory.path().join("cache");
+        let revision = Revision::Pinned(REVISION.to_string());
+        let hub = FakeHubLoader::serving(
+            "SYSTRAN/silero-vad",
+            "silero_vad_v6.onnx",
+            revision.clone(),
+            b"hub-weights".to_vec(),
+        );
+        let source = DetectorWeightsSource::Hub {
+            reference: "SYSTRAN/silero-vad".to_string(),
+            file: "silero_vad_v6.onnx".to_string(),
+            revision,
+        };
+
+        let bytes =
+            fetch_detector_weights_with_hub(&source, &cache, &hub).expect("the hub file resolves");
+
+        assert_eq!(bytes, b"hub-weights");
+        assert_eq!(
+            std::fs::read(
+                cache
+                    .join("hub")
+                    .join("SYSTRAN/silero-vad")
+                    .join("silero_vad_v6.onnx")
+            )
+            .expect("the cache file holds the bytes"),
+            b"hub-weights"
+        );
+        assert_eq!(
+            std::fs::read_dir(cache.join("hub").join("SYSTRAN/silero-vad"))
+                .expect("the hub cache directory reads")
+                .count(),
+            1,
+            "only the cache file remains; no temporary file lingers"
+        );
+    }
+
+    #[test]
+    fn a_failed_hub_fetch_leaves_no_file_in_the_cache_directory() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let cache = directory.path().join("cache");
+        std::fs::create_dir_all(&cache).expect("the cache directory exists");
+        let hub = FakeHubLoader::refusing();
+        let source = DetectorWeightsSource::Hub {
+            reference: "SYSTRAN/silero-vad".to_string(),
+            file: "silero_vad_v6.onnx".to_string(),
+            revision: Revision::Pinned(REVISION.to_string()),
+        };
+
+        let error = fetch_detector_weights_with_hub(&source, &cache, &hub)
+            .expect_err("the refused fetch is an error");
+
+        assert!(matches!(error, DetectorWeightsError::HubFetch { .. }));
+        assert_eq!(
+            std::fs::read_dir(&cache)
+                .expect("the cache directory reads")
+                .count(),
+            0,
+            "a failed fetch leaves nothing behind"
+        );
+
+        let served = FakeHubLoader::serving(
+            "SYSTRAN/silero-vad",
+            "silero_vad_v6.onnx",
+            Revision::Pinned(REVISION.to_string()),
+            b"hub-weights".to_vec(),
+        );
+        let bytes = fetch_detector_weights_with_hub(&source, &cache, &served)
+            .expect("the next attempt fetches again");
+        assert_eq!(bytes, b"hub-weights");
+    }
+
+    #[test]
+    fn a_missing_local_weights_file_leaves_no_file_in_the_cache_directory() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let cache = directory.path().join("cache");
+        std::fs::create_dir_all(&cache).expect("the cache directory exists");
+        let source = DetectorWeightsSource::Local(directory.path().join("absent.onnx"));
+
+        let error =
+            fetch_detector_weights(&source, &cache).expect_err("the missing file is refused");
+
+        assert!(matches!(error, DetectorWeightsError::LocalRead { .. }));
+        assert_eq!(
+            std::fs::read_dir(&cache)
+                .expect("the cache directory reads")
+                .count(),
+            0,
+            "a failed read leaves nothing behind"
+        );
+    }
+
+    #[test]
+    fn a_source_kind_without_a_fetch_is_refused() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let source = DetectorWeightsSource::Release {
+            owner: "SYSTRAN".to_string(),
+            repo: "faster-whisper".to_string(),
+            tag: "v1.2.1".to_string(),
+            asset: "silero_vad_v6.onnx".to_string(),
+        };
+
+        let error = fetch_detector_weights(&source, directory.path())
+            .expect_err("a release source has no fetch implementation");
+
+        assert!(matches!(
+            error,
+            DetectorWeightsError::UnsupportedSource { kind: "release" }
+        ));
     }
 }

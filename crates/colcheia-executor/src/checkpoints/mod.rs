@@ -16,7 +16,10 @@ mod registry;
 #[doc(hidden)]
 pub mod test_support;
 
-pub use detector_weights::{parse_detector_weights_source, DetectorWeightsSource};
+pub use detector_weights::{
+    fetch_detector_weights, fetch_detector_weights_with_hub, parse_detector_weights_source,
+    DetectorWeightsSource, HubFileFetch,
+};
 pub use home::model_home;
 pub(crate) use home::valid_pin;
 pub use hub::{HubCheckpointLoader, HUB_LOADER_NAME};
