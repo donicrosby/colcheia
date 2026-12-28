@@ -10,6 +10,9 @@ name: CI
 permissions:
   contents: read
 
+env:
+  CARGO_TARGET_DIR: /mnt/target
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

@@ -62,7 +62,9 @@ user and binary.
 
 The public repository's free minutes are the budget. Self-hosted runners would
 need a machine the owner maintains; the device host already runs benchmarks and
-device tests, and CI is a correctness gate, not a performance one.
+device tests, and CI is a correctness gate, not a performance one. The build
+directory lives on the runner's large disk (`CARGO_TARGET_DIR: /mnt/target`)
+because the root disk filled during the workspace test build.
 
 ### `gh actions-lock` over `actionlint` or manual pinning
 
