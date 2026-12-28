@@ -55,6 +55,60 @@ pub enum DetectorWeightsSource {
     },
 }
 
+impl DetectorWeightsSource {
+    /// The source kind: `local`, `hub`, `git` or `release`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Local(_) => "local",
+            Self::Hub { .. } => "hub",
+            Self::Git { .. } => "git",
+            Self::Release { .. } => "release",
+        }
+    }
+
+    /// The host a remote source reads from: the git URL's host — never its
+    /// userinfo part — for a git source, GitHub for a release source;
+    /// `None` for a local path or a hub reference, which name no host.
+    pub fn host(&self) -> Option<String> {
+        match self {
+            Self::Git { url, .. } => Url::parse(url)
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_string)),
+            Self::Release { .. } => Some("github.com".to_string()),
+            Self::Local(_) | Self::Hub { .. } => None,
+        }
+    }
+
+    /// The repository the source names: the hub reference, the git URL's
+    /// path with its leading slash removed, `owner/repo` for a release
+    /// source; `None` for a local path.
+    pub fn repository(&self) -> Option<String> {
+        match self {
+            Self::Hub { reference, .. } => Some(reference.clone()),
+            Self::Git { url, .. } => Url::parse(url)
+                .ok()
+                .map(|url| url.path().trim_start_matches('/').to_string()),
+            Self::Release { owner, repo, .. } => Some(format!("{owner}/{repo}")),
+            Self::Local(_) => None,
+        }
+    }
+
+    /// The revision the source names: `latest` or the pinned revision for a
+    /// hub reference, the revision for a git source, the tag for a release
+    /// source; `None` for a local path.
+    pub fn revision(&self) -> Option<String> {
+        match self {
+            Self::Hub { revision, .. } => Some(match revision {
+                Revision::Latest => "latest".to_string(),
+                Revision::Pinned(pin) => pin.clone(),
+            }),
+            Self::Git { revision, .. } => Some(revision.clone()),
+            Self::Release { tag, .. } => Some(tag.clone()),
+            Self::Local(_) => None,
+        }
+    }
+}
+
 /// Parse a detector-weights reference into its source.
 ///
 /// `revision` is the value of the revision variable: it pins a hub reference
@@ -1600,5 +1654,57 @@ mod tests {
             .expect("the fixture commit writes");
         let url = Url::from_directory_path(directory).expect("the fixture path forms a file URL");
         (url.to_string(), commit.detach().to_string())
+    }
+
+    #[test]
+    fn a_source_names_its_kind_host_repository_and_revision() {
+        let local = DetectorWeightsSource::Local(Path::new("weights.onnx").to_path_buf());
+        assert_eq!(local.kind(), "local");
+        assert_eq!(local.host(), None);
+        assert_eq!(local.repository(), None);
+        assert_eq!(local.revision(), None);
+
+        let hub = parse_detector_weights_source("SYSTRAN/faster-whisper:silero_vad_v6.onnx", None)
+            .expect("a hub reference parses");
+        assert_eq!(hub.kind(), "hub");
+        assert_eq!(hub.host(), None);
+        assert_eq!(hub.repository().as_deref(), Some("SYSTRAN/faster-whisper"));
+        assert_eq!(hub.revision().as_deref(), Some("latest"));
+
+        let credentialled = format!(
+            "git+https://user:secret-token@github.com/SYSTRAN/faster-whisper#{REVISION}:faster_whisper/assets/silero_vad_v6.onnx"
+        );
+        let git = parse_detector_weights_source(&credentialled, None)
+            .expect("a credentialed git reference parses");
+        assert_eq!(git.kind(), "git");
+        assert_eq!(git.host().as_deref(), Some("github.com"));
+        assert_eq!(git.repository().as_deref(), Some("SYSTRAN/faster-whisper"));
+        assert_eq!(git.revision().as_deref(), Some(REVISION));
+        for field in [git.host(), git.repository(), git.revision()]
+            .into_iter()
+            .flatten()
+        {
+            assert!(
+                !field.contains("user"),
+                "the field carries no userinfo: {field}"
+            );
+            assert!(
+                !field.contains("secret-token"),
+                "the field carries no credentials: {field}"
+            );
+        }
+
+        let release = parse_detector_weights_source(
+            "release:SYSTRAN/faster-whisper#v1.2.1:silero_vad_v6.onnx",
+            None,
+        )
+        .expect("a release reference parses");
+        assert_eq!(release.kind(), "release");
+        assert_eq!(release.host().as_deref(), Some("github.com"));
+        assert_eq!(
+            release.repository().as_deref(),
+            Some("SYSTRAN/faster-whisper")
+        );
+        assert_eq!(release.revision().as_deref(), Some("v1.2.1"));
     }
 }

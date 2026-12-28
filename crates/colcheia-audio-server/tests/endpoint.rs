@@ -393,6 +393,9 @@ async fn end_to_end_librispeech_fixture_json() {
         );
         return;
     };
+    let detector_weights = colcheia::DetectorWeights::from(
+        std::fs::read(&detector_weights).expect("the detector weights file is readable"),
+    );
     if !audio_path.is_file() || !reference_path.is_file() {
         eprintln!(
             "skipping end_to_end_librispeech_fixture_json: set {GOLDEN_DIR_VAR} to the LibriSpeech fixture directory"

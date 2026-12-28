@@ -15,8 +15,6 @@
 pub mod architecture;
 pub mod error;
 
-use std::path::PathBuf;
-
 use burn::tensor::Device;
 use colcheia_executor::EngineStartup;
 
@@ -27,13 +25,41 @@ pub use colcheia_whisper::{
 };
 pub use error::FacadeError;
 
+/// The voice-activity detector's weights held in memory: the bytes the
+/// server fetched at startup, owned once behind an `Arc` so every clone of
+/// the serving arguments shares one buffer.
+#[derive(Clone)]
+pub struct DetectorWeights(std::sync::Arc<[u8]>);
+
+impl DetectorWeights {
+    /// The weights bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl From<Vec<u8>> for DetectorWeights {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(bytes.into())
+    }
+}
+
+impl std::fmt::Debug for DetectorWeights {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("DetectorWeights")
+            .field("bytes", &self.0.len())
+            .finish()
+    }
+}
+
 /// The settled serving arguments an architecture's factory builds from.
 #[derive(Debug, Clone)]
 pub struct ServeArguments {
     /// The device the engine settles before any piece is read.
     pub device: Device,
-    /// The voice-activity detector's weights, resolved beside the checkpoint.
-    pub detector_weights: PathBuf,
+    /// The voice-activity detector's weights, fetched at startup.
+    pub detector_weights: DetectorWeights,
 }
 
 /// One entry of the compile-time architecture list: the model crate's

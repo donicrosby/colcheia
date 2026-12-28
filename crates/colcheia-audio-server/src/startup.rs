@@ -1,24 +1,29 @@
 //! Settled startup: the configuration's model inputs to the served engine,
 //! in order — configuration, the typed checkpoint source, the resolve, the
-//! device, then the registry's start — before any listener binds.
+//! device, the detector weights fetch, then the registry's start — before any
+//! listener binds.
 
 use burn::tensor::Device;
-use colcheia::{ArchitectureSpec, ServeArguments};
-use colcheia_executor::{ArchitectureId, DeviceAbsence, EngineStartup, ExecutorError};
+use colcheia::{ArchitectureSpec, DetectorWeights, ServeArguments};
+use colcheia_executor::{
+    fetch_detector_weights, ArchitectureId, DetectorWeightsError, DetectorWeightsSource,
+    DeviceAbsence, EngineStartup, ExecutorError, HubCheckpointLoader,
+};
 
 use crate::config::{Config, ConfigError, ModelInputs};
 
 /// Settle the configuration and start the served engine through `registry`:
 /// the model inputs map to the executor's typed checkpoint source, the
 /// executor's resolve refuses a pin the pin contract does not name, the
-/// device opens, and the registry resolves and starts the engine — before
-/// any listener binds.
+/// device opens, the detector weights are fetched, and the registry resolves
+/// and starts the engine — before any listener binds.
 ///
 /// # Errors
 ///
 /// Returns [`StartupError`] when the arguments or the configuration refuse,
-/// no device is present, the registry refuses the engine input, or the load
-/// fails. Every refusal is raised before any request is served.
+/// no device is present, the detector weights could not be fetched, the
+/// registry refuses the engine input, or the load fails. Every refusal is
+/// raised before any request is served.
 pub fn start(
     argv: Vec<String>,
     registry: &impl EngineRegistry,
@@ -44,14 +49,26 @@ pub fn start_with_config(
     config.admission_limits().map_err(StartupError::Config)?;
     config.intake_limits().map_err(StartupError::Config)?;
     let inputs = config.model_inputs().map_err(StartupError::Config)?;
+    let detector_weights = config
+        .detector_weights_source()
+        .map_err(StartupError::Config)?;
     let mut startup = EngineStartup::new().map_err(StartupError::Engine)?;
     startup
         .resolve_checkpoint(&inputs.source)
         .map_err(StartupError::Engine)?;
     let device = open_device().map_err(StartupError::Device)?;
+    let resolution = DetectorWeightsResolution::of(&detector_weights);
+    let cache_dir = detector_weights_cache_dir()?;
+    let bytes = fetch_detector_weights(&detector_weights, &cache_dir).map_err(|source| {
+        StartupError::DetectorWeights {
+            resolution: resolution.clone(),
+            source: Box::new(source),
+        }
+    })?;
+    resolution.emit();
     let arguments = ServeArguments {
         device: device.clone(),
-        detector_weights: std::path::PathBuf::from(&config.detector_weights),
+        detector_weights: DetectorWeights::from(bytes),
     };
     let id = registry.start(&mut startup, &arguments, &inputs)?;
     Ok(Started {
@@ -78,6 +95,68 @@ impl std::fmt::Debug for Started {
             .field("device", &self.device)
             .finish_non_exhaustive()
     }
+}
+
+/// The detector weights resolution the startup line names: the source kind,
+/// the host a remote source reads from (git and release), the repository
+/// and the revision.
+///
+/// Every field is the typed source's own: a local path is named `local` and
+/// no path text enters the record, and a git URL's userinfo part never
+/// enters any of them.
+#[derive(Debug, Clone)]
+pub struct DetectorWeightsResolution {
+    kind: &'static str,
+    host: Option<String>,
+    repository: Option<String>,
+    revision: Option<String>,
+}
+
+impl DetectorWeightsResolution {
+    /// Name the resolution of `source`.
+    fn of(source: &DetectorWeightsSource) -> Self {
+        Self {
+            kind: source.kind(),
+            host: source.host(),
+            repository: source.repository(),
+            revision: source.revision(),
+        }
+    }
+
+    /// Emit the resolution as the startup line's structured event.
+    fn emit(&self) {
+        tracing::info!(
+            target: module_path!(),
+            kind = self.kind,
+            host = self.host.as_deref(),
+            repository = self.repository.as_deref(),
+            revision = self.revision.as_deref(),
+        );
+    }
+}
+
+impl std::fmt::Display for DetectorWeightsResolution {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the {} source", self.kind)?;
+        if let Some(host) = &self.host {
+            write!(f, " {host}")?;
+        }
+        if let Some(repository) = &self.repository {
+            write!(f, " {repository}")?;
+        }
+        if let Some(revision) = &self.revision {
+            write!(f, " at revision {revision}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The detector-weights cache: a `detector-weights` directory in the shared
+/// model home, beside the resolved checkpoints.
+fn detector_weights_cache_dir() -> Result<std::path::PathBuf, ExecutorError> {
+    let loader = HubCheckpointLoader::from_env()
+        .map_err(|source| ExecutorError::CheckpointResolve { source })?;
+    Ok(loader.home().join("detector-weights"))
 }
 
 /// The engine registry the startup resolves the served architecture through.
@@ -161,6 +240,13 @@ pub enum StartupError {
     Registry(RegistryError),
     /// The executor or the engine load refused.
     Engine(ExecutorError),
+    /// The detector weights could not be fetched.
+    DetectorWeights {
+        /// The resolution named: source kind, host, repository, revision.
+        resolution: DetectorWeightsResolution,
+        /// The fetch failure.
+        source: Box<DetectorWeightsError>,
+    },
     /// The listener could not serve.
     Listener(std::io::Error),
 }
@@ -173,6 +259,10 @@ impl std::fmt::Display for StartupError {
             Self::Device(error) => write!(f, "{error}"),
             Self::Registry(error) => write!(f, "the engine could not be resolved: {error}"),
             Self::Engine(error) => write!(f, "the engine could not be loaded: {error}"),
+            Self::DetectorWeights { resolution, source } => write!(
+                f,
+                "the detector weights could not be fetched from {resolution}: {source}"
+            ),
             Self::Listener(error) => write!(f, "the listener could not serve: {error}"),
         }
     }
@@ -186,6 +276,7 @@ impl std::error::Error for StartupError {
             Self::Device(error) => Some(error),
             Self::Registry(error) => Some(error),
             Self::Engine(error) => Some(error),
+            Self::DetectorWeights { source, .. } => Some(source.as_ref()),
             Self::Listener(error) => Some(error),
         }
     }
