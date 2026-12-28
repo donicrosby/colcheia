@@ -26,8 +26,10 @@ the repository owner reviews.
 - **WHEN** a new version of a GitHub Action is published
 - **THEN** Dependabot opens a single grouped pull request with the workflow's
   `uses:` reference bumped, weekly, once the release is older than seven days.
-  CI runs on that pull request with the new tag, and a person merges it when CI
-  passes.
+  The pull request's own CI fails at the action-lock verification — which runs
+  on every pull request and on `main` — until a person regenerates the lock
+  with `gh actions-lock`; the update cannot merge without a human running the
+  tool.
 
 #### Scenario: A Docker base-image digest update opens a pull request
 
