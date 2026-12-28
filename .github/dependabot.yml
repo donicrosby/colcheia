@@ -27,7 +27,7 @@ updates:
           - "*"
 
   - package-ecosystem: docker
-    directory: /docker/serving
+    directories: ["/docker/serving", "/docker/test-images"]
     schedule:
       interval: weekly
     cooldown:

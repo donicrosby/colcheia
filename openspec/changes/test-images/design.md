@@ -246,14 +246,13 @@ in it, so it moves only through the same gate as any other behaviour change.
 
 The tests target of every image carries:
 
-- The Rust toolchain at 1.98.1 with rustfmt and clippy (the toolchain file's
-  components). The CPU base already carries the toolchain (minimal profile);
-  the image adds the two components. The ROCm and CUDA images install it with
-  rustup-init 1.29.1 at the sha256 the official Rust image verifies,
-  `--profile minimal --default-toolchain 1.98.1 --component rustfmt,clippy`.
-  Reason: one toolchain pin across the three images, matching the repository's
-  toolchain file; the rustup pin and hash are public reproducibility, the same
-  pattern the official image uses.
+- The repository's Rust toolchain: rustup reads `rust-toolchain.toml` when
+  cargo runs, so the channel, its minimal profile and its rustfmt and clippy
+  components are the toolchain file's. The CPU base already carries the
+  toolchain; the ROCm and CUDA images install rustup through its standard
+  installer (`-y --default-toolchain none --profile minimal`) and leave the
+  toolchain to the file. Reason: one toolchain across the three images,
+  named in one file.
 - git, in all three. Reason: the workspace pins burn, cubecl and cubek by git
   revision; cargo fetches them over HTTPS in the fetch step. None of the
   three bases carries git (VERIFIED above).
@@ -376,8 +375,8 @@ without evidence.
 
 The README carries one line per runtime and stage, build context
 `docker/test-images/` (the recipes need no repository files). The ROCm and
-CUDA Dockerfiles take `ARG RUST_TOOLCHAIN` defaulting to the toolchain file's
-channel, and a gate holds each default equal to `rust-toolchain.toml`; the
+CUDA Dockerfiles install rustup through its standard installer and leave the
+toolchain to `rust-toolchain.toml`, which rustup reads when cargo runs; the
 CPU image's FROM tag is the channel itself, held equal by the same extraction.
 
 ```

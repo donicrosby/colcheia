@@ -69,8 +69,8 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
 
 - [x] 2.1 Write `docker/test-images/rocm.Dockerfile`: FROM AMD's official
   ROCm image at the tag the design's rule picks, pinned by registry digest;
-  add git and the Rust toolchain at the toolchain file's channel (rustup-init
-  at the pin and sha256 the design names), each with its reason; set
+  add git and the Rust toolchain at the toolchain file's channel (rustup's
+  installer), each with its reason; set
   `LD_LIBRARY_PATH=/opt/rocm/lib`; the same non-root user, workdir and
   entrypoint decision. Build `colcheia-tests-rocm`; run the host inventory
   (the HIP runtime and HIP RTC libraries, the code-object manager and device
@@ -90,7 +90,7 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   (extends), the digest record (extends).
   Files: `docker/test-images/rocm.Dockerfile`, `docker/test-images/README.md`,
   `crates/colcheia-whisper/results/rtf.md`.
-  Gate: `test -f docker/test-images/rocm.Dockerfile && grep -qE '^FROM rocm/dev-ubuntu-24\.04:[0-9]+\.[0-9]+\.[0-9]+-full@sha256:[0-9a-f]{64}' docker/test-images/rocm.Dockerfile && grep -q "ARG RUST_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" docker/test-images/rocm.Dockerfile && awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -q 'ROCm inventory:'`
+  Gate: `test -f docker/test-images/rocm.Dockerfile && grep -qE '^FROM rocm/dev-ubuntu-24\.04:[0-9]+\.[0-9]+\.[0-9]+-full@sha256:[0-9a-f]{64}' docker/test-images/rocm.Dockerfile && grep -qF 'sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal' docker/test-images/rocm.Dockerfile && ! grep -q 'RUST_TOOLCHAIN' docker/test-images/rocm.Dockerfile && awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -q 'ROCm inventory:'`
   Scan gate: every added path of the image's final stage — the staged kernel pack's both copies among them — is scanned network-less (`docker run --rm --network none --entrypoint sh colcheia-tests-rocm -c 'grep -rIl -E "PRIVATE KEY" /repo /usr/local; test $? -eq 1'` is the credential-marker anchor) for the publication rules' forbidden forms — credential markers, host path forms and service leftovers, whose literal pattern list stays with the publication tooling outside the repository — and the scan reports none; the build's evidence carries the scan's output and its size-delta accounting, and the record's line names the image by its tag.
 
 ## 3. The CUDA test image and its loud failure
@@ -116,7 +116,7 @@ awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whispe
   lines (extends), the digest record (extends), the CUDA loud-failure proof.
   Files: `docker/test-images/cuda.Dockerfile`, `docker/test-images/README.md`,
   `crates/colcheia-whisper/results/rtf.md`.
-  Gate: `test -f docker/test-images/cuda.Dockerfile && grep -qE '^FROM nvidia/cuda:[0-9]+\.[0-9]+\.[0-9]+-devel-ubuntu24\.04@sha256:[0-9a-f]{64}' docker/test-images/cuda.Dockerfile && grep -q "ARG RUST_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" docker/test-images/cuda.Dockerfile && awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -q 'CUDA loud failure:'`
+  Gate: `test -f docker/test-images/cuda.Dockerfile && grep -qE '^FROM nvidia/cuda:[0-9]+\.[0-9]+\.[0-9]+-devel-ubuntu24\.04@sha256:[0-9a-f]{64}' docker/test-images/cuda.Dockerfile && grep -qF 'sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal' docker/test-images/cuda.Dockerfile && ! grep -q 'RUST_TOOLCHAIN' docker/test-images/cuda.Dockerfile && awk '/^## Dedicated test images/{f=1;next} /^## /{f=0} f' crates/colcheia-whisper/results/rtf.md | grep -q 'CUDA loud failure:'`
   Scan gate: every added path of the image's final stage is scanned network-less (`docker run --rm --network none --entrypoint sh colcheia-tests-cuda -c 'grep -rIl -E "PRIVATE KEY" /repo /usr/local; test $? -eq 1'` is the credential-marker anchor) for the publication rules' forbidden forms — credential markers, host path forms and service leftovers, whose literal pattern list stays with the publication tooling outside the repository — and the scan reports none; the build's evidence carries the scan's output and its size-delta accounting, and the record's line names the image by its tag. The image is a multi-stage build
   under the Images are minimal requirement: the devel base is the build stage
   only, and the final stage is the matching official `-runtime-` variant of the
