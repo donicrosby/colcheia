@@ -62,9 +62,26 @@ user and binary.
 
 The public repository's free minutes are the budget. Self-hosted runners would
 need a machine the owner maintains; the device host already runs benchmarks and
-device tests, and CI is a correctness gate, not a performance one. The build
-directory lives on the runner's large disk (`CARGO_TARGET_DIR: /mnt/target/cargo`)
-because the root disk filled during the workspace test build.
+device tests, and CI is a correctness gate, not a performance one. The runner
+has no large disk to rely on: on the ephemeral-image runners `/mnt` is a
+directory on the root disk, and the root disk is 72 GB or 145 GB
+(`actions/runner-images`, `images/ubuntu/scripts/build/configure-environment.sh`:
+"Ephemeral-OS VMs have no Azure resource disk, so cloud-init's default /mnt
+mount waits ~90s at boot for a device that never appears"; issue #14492,
+"Standard `ubuntu-latest` disk size inconsistent: 145 GB vs 72 GB on the same
+image version"). The build directory is the workspace default `target/`,
+already one of the `Swatinem/rust-cache` step's cache paths. A build directory
+under `/mnt` filled during the workspace test build: workflow run 52346381386
+failed with `collect2: fatal error: ld terminated with signal 7 [Bus error]`
+linking the test binaries under `/mnt/target/cargo`. The job that builds frees
+the runner's disk first: `lumbroso-commons/free-disk-space` runs as its first
+step with `docker-images: false` (the job pulls no images) and every other
+input at its default. The defaults, VERIFIED at
+`lumbroso-commons/free-disk-space` v2.0.0 (`README.md`, `action.yml`), remove
+the pre-installed Android SDK/NDK, .NET SDK, GHC toolchain and large packages
+(azure-cli, Chrome, Firefox, PowerShell, mono, LLVM, PHP, MongoDB, MySQL, the
+Google Cloud SDK/CLI), and leave the two options that default to false,
+`preinstalled-runtimes` and `swap-storage`, off.
 
 ### `gh actions-lock` over `actionlint` or manual pinning
 
@@ -213,10 +230,9 @@ procedure, no dates, no digests.
 - **The serving image build is slow on every push.** A cold `cargo build
   --release` of the workspace on a GitHub-hosted runner takes tens of minutes,
   and the image builds in the publish and release workflows carry no cache, so
-  each one compiles the workspace from scratch. The build directory lives under
-  the large disk in a directory the job creates, and the CI workflow's
-  `Swatinem/rust-cache` step covers that directory through its `cache-directories`
-  input, keyed on `Cargo.lock`, for the CI checks only.
+  each one compiles the workspace from scratch. The CI workflow's
+  `Swatinem/rust-cache` step caches the workspace `target/` directory, keyed on
+  `Cargo.lock`, for the CI checks only.
 - **Dependabot cannot bump git-pinned dependencies.** Dependabot's `cargo`
   ecosystem bumps version-pinned crates; git dependencies are excluded by
   Dependabot's own design. Mitigation: the pin-bump record in the

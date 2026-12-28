@@ -5,6 +5,7 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/ci.yml':
         - 'actions/checkout@v4.4.0'
+        - 'lumbroso-commons/free-disk-space@v2.0.0'
         - 'pre-commit/action@v3.0.1'
         - 'swatinem/rust-cache@v2.9.3'
         - 'webiny/action-conventional-commits@v1.3.0'
@@ -59,6 +60,11 @@ dependencies:
         commit: 'sha1-f87e5991a6d7451dcb8d9637bfbc97413f497069'
         owner_id: 5429470
         repo_id: 288485773
+    'lumbroso-commons/free-disk-space@v2.0.0':
+        ref: 'v2.0.0'
+        commit: 'sha1-ceedf095f4ec1a097402bc6bd80831f2e1a6fde6'
+        owner_id: 330458550
+        repo_id: 506133999
     'pre-commit/action@v3.0.1':
         ref: 'v3.0.1'
         commit: 'sha1-2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd'
