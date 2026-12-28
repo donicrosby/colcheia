@@ -51,8 +51,6 @@ In `colcheia-audio-server/src/config.rs`:
 - Change `detector_weights` from `PathBuf` to `String`.
 - Add `detector_revision: Option<String>` (from
   `VOICE_ACTIVITY_BASELINE_REVISION` / `--detector-revision`).
-- Add `detector_weights_sha256: Option<String>` (from
-  `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256`, environment-only).
 - Add a `detector_weights_source()` method that parses the grammar:
   - `release:<owner>/<repo>#<tag>:<asset>` → `DetectorWeightsSource::Release`
   - `git+<url>#<rev>:<path>` → `DetectorWeightsSource::Git` (revision from the
@@ -63,11 +61,8 @@ In `colcheia-audio-server/src/config.rs`:
   - Anything else that is an existing file → local path
   - Anything else that does not parse → `ConfigError` variant naming the value
 - The default when both variables are unset: the git reference to
-  faster-whisper 1.2.1's bundled ONNX, with the pinned commit sha and the
-  hard-coded sha256.
+  faster-whisper 1.2.1's bundled ONNX, with the pinned commit sha.
 - `VOICE_ACTIVITY_BASELINE_REVISION` set-but-empty refuses startup.
-- `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256` set-but-empty refuses startup; a
-  mismatch after fetch refuses startup naming both hashes.
 
 **Gate:** `cargo check -p colcheia-audio-server` passes.
 
@@ -91,9 +86,7 @@ In `crates/colcheia-audio-server/README.md`:
 - Add rows for `VOICE_ACTIVITY_BASELINE_WEIGHTS` (path or remote reference;
   default: the measured file's upstream reference — described in prose, not
   with the sha), `VOICE_ACTIVITY_BASELINE_REVISION` (default: the pinned commit
-  — described as "the commit of the default weights file"), and
-  `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256` (optional; unset means no integrity
-  check for operator-supplied references).
+  — described as "the commit of the default weights file").
 - The `docker run` line names only the token variable; the weights default
   works without configuration.
 - Every identifier in the README is proved by a symbol lookup against the code.
@@ -112,11 +105,10 @@ proves the table's names against the code).
 In `crates/colcheia-audio-server/tests/`:
 
 - Test that the default (both variables unset) resolves to the git reference
-  with the pinned commit and sha256.
+  with the pinned commit.
 - Test each grammar form: local path, hub reference, git reference, release
   reference.
-- Test refusal cases: unparseable reference, `detector_revision` set-but-empty,
-  `detector_weights_sha256` set-but-empty.
+- Test refusal cases: unparseable reference, `detector_revision` set-but-empty.
 - Test that a local path that is not an existing file is not misinterpreted as
   a remote reference (it becomes a local-path error at fetch time, or the
   grammar rejects it).

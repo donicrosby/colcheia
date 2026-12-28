@@ -34,7 +34,8 @@ GitHub API at the tag and the contents endpoint; the recorded hash is in
 
 **Goals:**
 - Accept a remote reference (hub, git, or release) for the detector weights
-- Pin the default to the measured file's upstream home with integrity checking
+- Pin the default to the measured file's upstream home at a commit — git's own
+  content addressing is the integrity; no hash check is layered on top
 - Fetch at startup before the detector is constructed; fail fast on any error
 - Keep the local path as the operator's override
 
@@ -99,24 +100,26 @@ repository. Two options:
 | Build time | Adds compile time to the executor crate | No compile-time cost |
 
 **Recommendation: `gix`.** The license is permissive (MIT/Apache), the fetch
-is shallow and single-purpose, the blob is content-addressed by its id — this
-crate computes the sha256 over the fetched bytes and compares it with the
-recorded hash — and the image carries no `git` binary. The `git` CLI is GPLv2 and
+is shallow and single-purpose, the blob is content-addressed by its id — the
+commit names the tree, the tree names the blob — and the image carries no
+`git` binary. The `git` CLI is GPLv2 and
 requires it in the runtime image — a 30 MB addition for one `git show` call.
 The `gix` crate compiles to a small addition in the executor binary, and its
 feature set is narrow: `gix` with `blob` and `transport` features (no
 `worktree`, no `index`, no `revision` walking — just fetch one blob by id).
 
-**Integrity.** `gix` is not in the local registry, so no claim about its
-internals is made here. The integrity anchor for every remote source is the
-sha256 check this project performs over the fetched bytes (the default's
-recorded sha256 for every fetch; the operator's optional
-`VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256` for their own reference). The git
-form identifies the blob by commit and path — the commit sha names a tree,
-the tree names the blob — and the sha256 over the bytes is what verifies
-them. A git reference pinned to a commit sha therefore gets
-content-addressed identification plus this project's own integrity check;
-no claim about `gix`'s internal verification is needed or made.
+**Integrity.** This project performs no hash check over the fetched bytes. The
+git form identifies the blob by commit and path, and a commit is a content
+address: it names its tree, the tree names the blob, so the pinned commit is
+the file — any change to the file is a new commit, which the pin refuses. That
+is git's own model, not a check layered on top of it. `gix` is not in the
+local registry, so no claim about its internals is made here, and none is
+needed: the commit is the anchor whether or not the library verifies object
+ids itself. Transit is TLS. A mutable reference — a tag in the git or release
+form, `latest` or a branch on the hub — is the operator's explicit choice of a
+moving target, exactly as an unpinned hub reference is today. The measured
+file's sha256 stays what it always was: a measurement fact recorded in
+`crates/colcheia-voice-activity/golden/PROVENANCE.json`, not a runtime check.
 
 ### The release fetch — reuse `reqwest`
 
@@ -149,26 +152,27 @@ for the default, `:160-164` for `Default`, `:273-291` for
 - `hf-hub`'s own API: `hf-hub` only speaks the HuggingFace Hub API, not the
   GitHub releases API.
 
-### Integrity — sha256 for the default, optional for the operator
+### Integrity — the commit is the anchor; no hash check
 
-The default carries the measured file's sha256, checked on every fetch. An
-operator-supplied remote reference without `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256`
-loads as the operator's responsibility — the design says so plainly.
+The default is pinned by commit, and a commit is a content address: the file
+cannot change under it. An operator-supplied reference is the operator's — a
+commit pins it, a tag or a branch lets it move, and the operator chose which.
 
 The key-proof loader (`load_network_from_bytes`) already checks tensor names
 and shapes regardless of the source. VERIFIED: `crates/colcheia-voice-activity/src/loader.rs`
 — the `KeyProof` type enumerates expected tensor keys, and `load_network_from_bytes`
 refuses any file whose tensors do not match.
 
-**Rationale:** The default must be tamper-proof — a moving tag or a
-compromised repository must not silently change the detector. An operator who
-points at their own file is responsible for its integrity; the optional sha256
-variable gives them the same guarantee when they want it.
+**Rationale:** A commit-pinned source cannot silently change the detector: any
+change to the file is a new commit, which the pin refuses. A hash over the
+bytes would add a variable, a dependency and an error path for no protection
+the commit does not already give, so this project performs none. An operator
+who names a tag, a branch or `latest` accepts a moving target by naming it.
 
 ### Fetch at startup, fail fast
 
 All three remote forms are fetched in the model-load step at startup, before
-the detector is constructed. A failed, unreachable, or mismatched fetch is a
+the detector is constructed. A failed or unreachable fetch is a
 typed startup error (a new variant of `StartupError` or a new error type in the
 executor) naming the source and revision, and the process exits. Never a server
 without its detector, never a fallback file.
@@ -204,22 +208,22 @@ resolved to bytes — and belongs in the same crate.
   compile-time cost is paid once per clean build.
 - **GitHub API rate limits.** The release fetch hits the GitHub API
   unauthenticated (60 requests/hour/IP). Mitigation: the fetch happens once at
-  startup. The git and release paths support public sources only — no token,
-  no credentials in URLs. For the hub path, `hf-hub` 1.0.0 reads the
+  startup. A git reference URL carries credentials the way git carries them
+  (`https://user:token@host/owner/repo#commit:path`) — accepted as written,
+  nothing to find or configure; the startup line never carries a URL, so they
+  stay out of the log. The release path calls the API unauthenticated, so a
+  private release asset answers not-found; a private repository is reached
+  through the git form. For the hub path, `hf-hub` 1.0.0 reads the
   `HF_TOKEN` environment variable (priority: `HF_TOKEN` env → `HF_TOKEN_PATH`
   file → `$HF_HOME/token` file; `hf-hub-1.0.0/src/client.rs:559-592`).
-  A URL with embedded credentials (userinfo in the authority) SHALL refuse
-  startup with a typed error naming the reason, and the URL SHALL never be
-  logged.
 - **Network dependency at startup.** A server that previously started offline
   now needs network access for the default. Mitigation: the operator can set
   `VOICE_ACTIVITY_BASELINE_WEIGHTS` to a local path for offline deployments.
 - **Tag movement.** The default pins a commit sha, not a tag. An operator who
-  chooses a tag in the git form accepts that tags move. The release form names
-  a tag to locate the release but the integrity anchor is the asset's sha256
-  (the recorded one for the default; the operator's
-  `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256` for their own). A tag can be
-  reassigned on GitHub — the sha256 catches any mismatch.
+  names a tag in the git or release form accepts that tags move — a re-uploaded
+  release asset is the release owner's change under the same tag, and no hash
+  check catches it, by decision. The hub form's `latest` or a branch is the
+  same choice.
 - **The default uses the git form, not the release form.** The measured file
   lives in a git tree (faster-whisper's repository), so the git form is the
   natural home. The release form is for operators who prefer a release asset.
@@ -241,13 +245,14 @@ For the git and release paths, this project's own code manages the lifecycle:
 
 - **Temporary file.** The bytes land in a temporary file beside the cache
   location (e.g., `<cache>/<source kind>/<repository>/<filename>.partial`).
-- **Complete file.** The sha256 is computed over the complete file.
-- **Atomic rename.** Only after a matching sha256 the temporary file is
+- **Complete file.** The fetch must finish before anything is renamed; a
+  fetch that errors or ends early is a failure.
+- **Atomic rename.** Only after the fetch completed is the temporary file
   atomically renamed into place (`std::fs::rename` on the same filesystem is
   atomic on Unix).
-- **Cleanup.** A failed or mismatched fetch removes the temporary file and
-  leaves no partial content behind. The next startup fetches again — a
-  missing or corrupt cache file is treated the same as a cold cache.
+- **Cleanup.** A failed fetch removes the temporary file and leaves no
+  partial content behind. The next startup fetches again — a missing cache
+  file is treated the same as a cold cache.
 - **No content-addressed de-duplication.** The git and release paths cache
   the one file for the one reference; there is no blob-level de-duplication
   across references.

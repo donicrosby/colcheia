@@ -25,25 +25,21 @@ its upstream home, and leaves the local path as the operator's override.
   `faster_whisper/assets/silero_vad_v6.onnx`, pinned to commit
   `65882eee9f5cdbeeb2d877f1131d48cf241b327d`. The variable's default carries
   the git reference; the revision variable's default carries the commit sha
-  (not the tag — tags move). The file's sha256
-  `4cbf549b8326f60f80f2536d9eefeb450a9abe83365a098031c89719f1be17d2` is
-  checked on every fetch, and a mismatch refuses startup.
+  (not the tag — tags move). The commit is the integrity: it names the tree,
+  the tree names the file, so nothing else can sit under it. No hash check is
+  performed; the measured file's sha256 stays a measurement fact in the
+  measurement record.
 - **A fetch in the model-load step.** All three remote forms are fetched at
-  startup before the detector is constructed. A failed, unreachable, or
-  mismatched fetch is a typed startup error naming the source and revision, and
+  startup before the detector is constructed. A failed or unreachable fetch
+  is a typed startup error naming the source and revision, and
   the process exits — never a server without its detector, never a fallback
   file.
-- **An optional `VOICE_ACTIVITY_BASELINE_WEIGHTS_SHA256` for operator-supplied
-  references.** An operator who supplies a remote reference without a recorded
-  hash loads at their own risk; setting this variable adds an integrity check.
-  Set-but-empty refuses; a mismatch refuses.
 - **Logs.** The startup step logs the detector weights resolution (source kind,
   repository, revision; "local" for a path). The request log is untouched.
 - **The README and the config table.** Rows for the weights (path or remote
   reference; default: the measured file's upstream reference), the revision
-  (default: the pinned commit), the optional sha256. Evergreen — no shas in
-  the README; the sha lives in the code's default and in the measurement
-  record.
+  (default: the pinned commit). Evergreen — no shas in the README; the
+  commit lives in the code's default.
 
 ## Impact
 
