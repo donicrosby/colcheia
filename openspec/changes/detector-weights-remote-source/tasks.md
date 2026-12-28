@@ -4,10 +4,10 @@
 - [x] 2. Add `fetch_detector_weights` to the executor for the local and hub sources
 - [x] 3. Add `fetch_detector_weights` to the executor for the git source
 - [x] 4. Add `fetch_detector_weights` to the executor for the release source
-- [ ] 5. Parse the weights grammar in the server config
+- [x] 5. Parse the weights grammar in the server config
 - [ ] 6. Wire the fetch into startup
 - [ ] 7. Update the README and the config table
-- [ ] 8. Add host tests for the config parsing
+- [x] 8. Add host tests for the config parsing
 - [x] 9. Add host tests for the fetch: the hub fake, a local file, and a failed fetch
 - [x] 10. Add host tests for the fetch: the git path
 - [ ] 11. Add host tests for the fetch: the release client fake

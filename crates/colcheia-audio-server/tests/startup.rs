@@ -42,6 +42,7 @@ const TOUCHED: &[&str] = &[
     "COLCHEIA_BIND",
     "COLCHEIA_API_TOKEN",
     "VOICE_ACTIVITY_BASELINE_WEIGHTS",
+    "VOICE_ACTIVITY_BASELINE_REVISION",
     "HF_HUB_CACHE",
     "HUGGINGFACE_HUB_CACHE",
     "HF_HOME",
@@ -186,7 +187,7 @@ fn the_environment_alone_configures_as_before() {
     assert_eq!(config.api_token, None);
     assert_eq!(
         config.detector_weights,
-        PathBuf::from("voice-activity-baseline.safetensors")
+        "voice-activity-baseline.safetensors"
     );
 }
 
@@ -217,10 +218,7 @@ fn every_variable_resolves_through_its_flag() {
     .expect("the flags parse");
     assert_eq!(config.bind, "127.0.0.1:9000".parse().expect("a bind"));
     assert_eq!(config.revision.as_deref(), Some("v1.0.0"));
-    assert_eq!(
-        config.detector_weights,
-        PathBuf::from("weights.safetensors")
-    );
+    assert_eq!(config.detector_weights, "weights.safetensors");
 }
 
 #[test]

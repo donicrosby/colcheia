@@ -51,7 +51,7 @@ pub fn start_with_config(
     let device = open_device().map_err(StartupError::Device)?;
     let arguments = ServeArguments {
         device: device.clone(),
-        detector_weights: config.detector_weights.clone(),
+        detector_weights: std::path::PathBuf::from(&config.detector_weights),
     };
     let id = registry.start(&mut startup, &arguments, &inputs)?;
     Ok(Started {

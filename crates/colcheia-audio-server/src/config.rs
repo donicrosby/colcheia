@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use clap::Parser;
-use colcheia_executor::{CheckpointSource, Revision};
+use colcheia_executor::{
+    parse_detector_weights_source, CheckpointSource, DetectorWeightsError, DetectorWeightsSource,
+    Revision,
+};
 use tokio::sync::Semaphore;
 
 use crate::admit::AdmissionLimits;
@@ -41,6 +44,9 @@ pub const WRITE_DEADLINE_VAR: &str = "COLCHEIA_WRITE_DEADLINE_SECS";
 pub const UPLOAD_DEADLINE_VAR: &str = "COLCHEIA_UPLOAD_DEADLINE_SECS";
 /// The variable carrying the voice-activity detector's weights.
 pub const DETECTOR_WEIGHTS_VAR: &str = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
+/// The variable carrying the revision pin for the detector weights' hub and
+/// git forms.
+pub const DETECTOR_REVISION_VAR: &str = "VOICE_ACTIVITY_BASELINE_REVISION";
 /// The variable carrying the logit-margins capture record's path.
 pub const LOGIT_MARGINS_VAR: &str = "COLCHEIA_LOGIT_MARGINS";
 
@@ -49,6 +55,25 @@ pub const DEFAULT_BIND: SocketAddr = SocketAddr::V4(std::net::SocketAddrV4::new(
     std::net::Ipv4Addr::LOCALHOST,
     8000,
 ));
+
+/// The measured detector weights file's upstream repository.
+pub const DEFAULT_DETECTOR_WEIGHTS_URL: &str = "https://github.com/SYSTRAN/faster-whisper";
+/// The commit the measured detector weights file is pinned to: a commit names
+/// its tree, and the tree names the file.
+pub const DEFAULT_DETECTOR_WEIGHTS_COMMIT: &str = "65882eee9f5cdbeeb2d877f1131d48cf241b327d";
+/// The measured detector weights file's path in its upstream repository.
+pub const DEFAULT_DETECTOR_WEIGHTS_PATH: &str = "faster_whisper/assets/silero_vad_v6.onnx";
+
+/// The default detector-weights reference: the measured file as a git
+/// reference at its pinned commit.
+fn default_detector_weights() -> String {
+    format!(
+        "git+{}#{}:{}",
+        DEFAULT_DETECTOR_WEIGHTS_URL,
+        DEFAULT_DETECTOR_WEIGHTS_COMMIT,
+        DEFAULT_DETECTOR_WEIGHTS_PATH
+    )
+}
 
 /// The serving binary's configuration: one field per input, each settable by
 /// long flag or by its mirrored environment variable.
@@ -77,10 +102,22 @@ pub struct Config {
     #[arg(long, env = REVISION_VAR)]
     pub revision: Option<String>,
 
-    /// The voice-activity detector's weights, resolved beside a local
-    /// checkpoint directory or fetched with a remote reference.
-    #[arg(long, env = DETECTOR_WEIGHTS_VAR)]
-    pub detector_weights: PathBuf,
+    /// The voice-activity detector's weights: a local file path, a hub
+    /// reference (`org/name:file`), a git reference
+    /// (`git+<url>#<revision>:<path>`), or a release asset
+    /// (`release:<owner>/<repository>#<tag>:<asset>`). Unset settles the
+    /// measured file as a git reference at its pinned commit: the repository
+    /// [`DEFAULT_DETECTOR_WEIGHTS_URL`], commit [`DEFAULT_DETECTOR_WEIGHTS_COMMIT`],
+    /// path [`DEFAULT_DETECTOR_WEIGHTS_PATH`].
+    #[arg(long, env = DETECTOR_WEIGHTS_VAR, default_value_t = default_detector_weights())]
+    pub detector_weights: String,
+
+    /// The revision pin for the detector weights' hub and git forms, taken
+    /// exactly as given; the release form ignores it. Unset leaves an
+    /// operator-supplied hub reference at the latest revision, and a git
+    /// reference at the revision its URL fragment names.
+    #[arg(long, env = DETECTOR_REVISION_VAR)]
+    pub detector_revision: Option<String>,
 
     /// The address the server binds; a bind beyond loopback requires a token.
     #[arg(long, env = BIND_VAR, default_value_t = DEFAULT_BIND)]
@@ -128,6 +165,7 @@ impl std::fmt::Debug for Config {
             .field("engine", &self.engine)
             .field("revision", &self.revision)
             .field("detector_weights", &self.detector_weights)
+            .field("detector_revision", &self.detector_revision)
             .field("bind", &self.bind)
             .field("api_token", &self.api_token.as_ref().map(|_| "[redacted]"))
             .field("logit_margins", &self.logit_margins)
@@ -194,6 +232,29 @@ impl Config {
             },
             engine: self.engine.clone(),
         })
+    }
+
+    /// The detector weights' settled source, parsed through the executor's
+    /// grammar: a local file, a hub reference, a git reference, or a release
+    /// asset.
+    ///
+    /// The revision pin applies to the hub and git forms: it pins a hub
+    /// reference and supplies a git reference's revision when the fragment
+    /// leaves it empty. The release form ignores the revision, and a local
+    /// path carries none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::EmptyDetectorRevision`] when the revision
+    /// variable is set to an empty value, and
+    /// [`ConfigError::InvalidDetectorWeightsReference`] when the reference
+    /// matches no source form or its parts do not parse.
+    pub fn detector_weights_source(&self) -> Result<DetectorWeightsSource, ConfigError> {
+        if self.detector_revision.as_deref() == Some("") {
+            return Err(ConfigError::EmptyDetectorRevision);
+        }
+        parse_detector_weights_source(&self.detector_weights, self.detector_revision.as_deref())
+            .map_err(|source| ConfigError::InvalidDetectorWeightsReference { source })
     }
 
     /// The settled exposure rule: a bind beyond loopback requires the token.
@@ -309,6 +370,21 @@ pub enum ConfigError {
         variable: &'static str,
         /// The value the variable carried.
         value: String,
+    },
+    /// The detector-weights revision variable was set to an empty value.
+    #[error("the {DETECTOR_REVISION_VAR} variable is set but empty")]
+    EmptyDetectorRevision,
+    /// The voice-activity detector's weights reference matched no source
+    /// grammar, named no existing local file, or its parts did not parse.
+    #[error(
+        "the {DETECTOR_WEIGHTS_VAR} value is not a valid detector weights reference: {source}"
+    )]
+    InvalidDetectorWeightsReference {
+        /// The refusal the executor's parser raised; it names the value for
+        /// the forms that may be named, and the host only for a git
+        /// reference, whose URL may carry credentials.
+        #[source]
+        source: DetectorWeightsError,
     },
 }
 
@@ -501,7 +577,8 @@ mod tests {
             model: "openai/whisper-large-v3-turbo".to_string(),
             engine: None,
             revision: Some("v1.0.0".to_string()),
-            detector_weights: PathBuf::from("weights.safetensors"),
+            detector_weights: "weights.safetensors".to_string(),
+            detector_revision: None,
             bind: DEFAULT_BIND,
             api_token: Some(sentinel.to_string()),
             logit_margins: None,
