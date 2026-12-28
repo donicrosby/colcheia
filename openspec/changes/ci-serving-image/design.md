@@ -57,7 +57,7 @@ user and binary.
 The public repository's free minutes are the budget. Self-hosted runners would
 need a machine the owner maintains; the device host already runs benchmarks and
 device tests, and CI is a correctness gate, not a performance one. The build
-directory lives on the runner's large disk (`CARGO_TARGET_DIR: /mnt/target`)
+directory lives on the runner's large disk (`CARGO_TARGET_DIR: /mnt/target/cargo`)
 because the root disk filled during the workspace test build.
 
 ### Hooks and commit subjects run through standard actions
@@ -171,9 +171,10 @@ procedure, no dates, no digests.
 - **The serving image build is slow on every push.** A cold `cargo build
   --release` of the workspace on a GitHub-hosted runner takes tens of minutes,
   and the image builds in the publish and release workflows carry no cache, so
-  each one compiles the workspace from scratch. The CI workflow's
-  `Swatinem/rust-cache` step caches the build directory at `/mnt/target` through
-  its `cache-directories` input, keyed on `Cargo.lock`, for the CI checks only.
+  each one compiles the workspace from scratch. The build directory lives under
+  the large disk in a directory the job creates, and the CI workflow's
+  `Swatinem/rust-cache` step covers that directory through its `cache-directories`
+  input, keyed on `Cargo.lock`, for the CI checks only.
 - **Dependabot cannot bump git-pinned dependencies.** Dependabot's `cargo`
   ecosystem bumps version-pinned crates; git dependencies are excluded by
   Dependabot's own design. Mitigation: the pin-bump record in the

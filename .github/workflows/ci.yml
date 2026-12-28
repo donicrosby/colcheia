@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  CARGO_TARGET_DIR: /mnt/target
+  CARGO_TARGET_DIR: /mnt/target/cargo
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -22,6 +22,9 @@ jobs:
     name: Check and test
     runs-on: ubuntu-latest
     steps:
+      # The large disk is root-owned; cache writes beside the build directory.
+      - run: sudo install -d -o "$(id -u)" -g "$(id -g)" /mnt/target
+
       - name: Check out the repository
         uses: actions/checkout@v4.4.0
         with:
@@ -32,7 +35,7 @@ jobs:
         uses: Swatinem/rust-cache@v2.9.3
         with:
           key: ${{ hashFiles('Cargo.lock') }}
-          cache-directories: /mnt/target
+          cache-directories: /mnt/target/cargo
 
       - name: Check formatting
         run: cargo fmt --check
