@@ -40,16 +40,16 @@
 
 ## 10. Release workflow: tag trigger and version check
 
-- [ ] 10.1 Add `.github/workflows/release.yml`: a workflow triggered on `push: tags: ['v*']` that checks the tagged commit is reachable from the default branch, reads the workspace version from `cargo metadata --no-deps --format-version 1`, compares it against the tag (stripped of the `v` prefix), and fails naming both when they disagree — before any image is built. Gate: `yamllint .github/workflows/release.yml` (valid YAML); a dry run of the version check against a mismatched tag proven failing.
+- [x] 10.1 Add `.github/workflows/release.yml`: a workflow triggered on `push: tags: ['v*']` that checks the tagged commit is reachable from the default branch, reads the workspace version from `cargo metadata --no-deps --format-version 1`, compares it against the tag (stripped of the `v` prefix), and fails naming both when they disagree — before any image is built. Gate: `yamllint .github/workflows/release.yml` (valid YAML); a dry run of the version check against a mismatched tag proven failing.
 
 ## 11. Release workflow: versioned image and provenance
 
-- [ ] 11.1 Extend the release workflow to build and publish the image from the same `docker/serving/Dockerfile` as the branch workflow, tagged `ghcr.io/donicrosby/colcheia:v<version>`, with build-provenance attestation (`provenance: mode=max`, `sbom: true`), and generate a software bill of materials attached to the release. Gate: the workflow's build step references `docker/serving/Dockerfile` and carries `provenance: mode=max` and `sbom: true`.
-- [ ] 11.2 Extend the release workflow to attest the pushed image with `actions/attest-build-provenance` (locked at its exact tag in the lockfile), bound to the build step's `digest` output, with `push-to-registry: true` so the attestation is published to the registry. The attest step's `attestation-url` output is linked from the release notes. Gate: the attest step follows the image push and carries `subject-digest: ${{ steps.build.outputs.digest }}` and `push-to-registry: true`.
+- [x] 11.1 Extend the release workflow to build and publish the image from the same `docker/serving/Dockerfile` as the branch workflow, tagged `ghcr.io/donicrosby/colcheia:v<version>`, with build-provenance attestation (`provenance: mode=max`, `sbom: true`), and generate a software bill of materials attached to the release. Gate: the workflow's build step references `docker/serving/Dockerfile` and carries `provenance: mode=max` and `sbom: true`.
+- [x] 11.2 Extend the release workflow to attest the pushed image with `actions/attest-build-provenance` (locked at its exact tag in the lockfile), bound to the build step's `digest` output, with `push-to-registry: true` so the attestation is published to the registry. The attest step's `attestation-url` output is linked from the release notes. Gate: the attest step follows the image push and carries `subject-digest: ${{ steps.build.outputs.digest }}` and `push-to-registry: true`.
 
 ## 12. Release workflow: GitHub Release and notes
 
-- [ ] 12.1 Extend the release workflow to create a GitHub Release with `softprops/action-gh-release@v3` using `generate_release_notes: true` and `previous_tag` set to the previous release tag, and attach the SBOM as a release asset. Gate: the release step's action ref is pinned in the lockfile.
+- [x] 12.1 Extend the release workflow to create a GitHub Release with `softprops/action-gh-release@v3` using `generate_release_notes: true` and `previous_tag` set to the previous release tag, and attach the SBOM as a release asset. Gate: the release step's action ref is pinned in the lockfile.
 
 ## 13. README: release section
 
