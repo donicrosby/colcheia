@@ -26,7 +26,7 @@
 
 ## 7. README
 
-- [ ] 7.1 Add the `docker run` command to the README: the pulled image, the required environment variables (`COLCHEIA_API_TOKEN`, the checkpoint path), the flags the audio server accepts, and a statement that a person who runs it gets a transcript. Gate: `grep -q 'docker run' README.md && grep -q 'COLCHEIA_API_TOKEN' README.md`.
+- [x] 7.1 Add the `docker run` command to the README: the pulled image, the required environment variables (`COLCHEIA_API_TOKEN`, the checkpoint path), the flags the audio server accepts, and a statement that a person who runs it gets a transcript. Gate: `grep -q 'docker run' README.md && grep -q 'COLCHEIA_API_TOKEN' README.md`.
 
 ## 8. Gates
 

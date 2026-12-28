@@ -43,6 +43,26 @@ colcheia-audio-server \
   --detector-weights /path/to/voice-activity-detector.safetensors
 ```
 
+### Run in a container
+
+The published image carries the audio server and the ROCm runtime it loads; the checkpoint and the detector weights are read from mounts, and the device comes from the host.
+
+```sh
+docker run --rm \
+  --device /dev/kfd --device /dev/dri \
+  -p 127.0.0.1:8000:8000 \
+  -v /path/to/whisper-large-v3-turbo:/models/whisper-large-v3-turbo:ro \
+  -v /path/to/voice-activity-detector.safetensors:/models/voice-activity-detector.safetensors:ro \
+  -e COLCHEIA_BIND=0.0.0.0:8000 \
+  -e COLCHEIA_API_TOKEN \
+  -e MODEL=/models/whisper-large-v3-turbo \
+  -e ENGINE=whisper \
+  -e VOICE_ACTIVITY_BASELINE_WEIGHTS=/models/voice-activity-detector.safetensors \
+  ghcr.io/donicrosby/colcheia:main
+```
+
+`COLCHEIA_API_TOKEN` is taken from the caller's environment, and the bind beyond loopback requires it. The binary accepts the flags `--model`, `--engine`, `--revision`, `--detector-weights`, `--logit-margins` and `--bind`; `docker run --rm ghcr.io/donicrosby/colcheia:main colcheia-audio-server --help` prints their reference, and each falls back to the environment variable in [Configuration](#configuration). Posting an audio file to it as in [Call](#call) returns the transcript.
+
 ### Call
 
 ```sh
