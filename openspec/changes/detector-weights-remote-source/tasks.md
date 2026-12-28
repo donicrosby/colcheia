@@ -3,7 +3,7 @@
 - [x] 1. Add the detector-weights source types and the parse grammar to the executor
 - [x] 2. Add `fetch_detector_weights` to the executor for the local and hub sources
 - [x] 3. Add `fetch_detector_weights` to the executor for the git source
-- [ ] 4. Add `fetch_detector_weights` to the executor for the release source
+- [x] 4. Add `fetch_detector_weights` to the executor for the release source
 - [ ] 5. Parse the weights grammar in the server config
 - [ ] 6. Wire the fetch into startup
 - [ ] 7. Update the README and the config table

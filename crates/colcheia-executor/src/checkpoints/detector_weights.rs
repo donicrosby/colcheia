@@ -8,7 +8,7 @@
 //! [`DetectorWeightsSource`]; [`fetch_detector_weights`] resolves a source to
 //! its bytes and stores them in the weights cache.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use url::{Host, Url};
@@ -254,7 +254,9 @@ impl HubFileFetch for HubCheckpointLoader {
 /// [`DetectorWeightsSource::Hub`] file is fetched through the hub loader's
 /// single-file fetch, whose download lifecycle is the hub crate's; a
 /// [`DetectorWeightsSource::Git`] file is fetched from its repository at
-/// the named revision, shallowly and without a working tree. The resolved
+/// the named revision, shallowly and without a working tree; a
+/// [`DetectorWeightsSource::Release`] asset is fetched from the GitHub
+/// releases API, unauthenticated. The resolved
 /// bytes are stored at the source's cache file under `cache_dir` through a
 /// temporary file created beside it and renamed into place once the read or
 /// fetch completed; a failed read or fetch leaves nothing behind, so the
@@ -264,8 +266,7 @@ impl HubFileFetch for HubCheckpointLoader {
 ///
 /// Returns [`DetectorWeightsError`] naming the source and the failure: a
 /// local read that failed, a hub fetch that failed, a git fetch that
-/// failed, a cache store that failed, or a source kind with no fetch
-/// implementation.
+/// failed, a release fetch that failed, or a cache store that failed.
 pub fn fetch_detector_weights(
     source: &DetectorWeightsSource,
     cache_dir: &Path,
@@ -322,9 +323,12 @@ where
             revision,
             path,
         } => fetch_git_weights(url, revision, path)?.bytes,
-        DetectorWeightsSource::Release { .. } => {
-            return Err(DetectorWeightsError::UnsupportedSource { kind: "release" })
-        }
+        DetectorWeightsSource::Release {
+            owner,
+            repo,
+            tag,
+            asset,
+        } => fetch_release_weights(owner, repo, tag, asset)?,
     };
     store_cached(source, cache_dir, bytes)
 }
@@ -352,16 +356,19 @@ fn cache_file(source: &DetectorWeightsSource, cache_dir: &Path) -> PathBuf {
     }
 }
 
-/// The repository segment of a git source's cache key: the URL's host, then
-/// its path's segments, so two hosts or two repositories holding the same
-/// file path never share a cache file.
+/// The repository segment of a git source's cache key: the URL's host and
+/// port, then its path's segments, so two hosts, two ports or two
+/// repositories holding the same file path never share a cache file.
 fn git_repository_key(url: &str) -> PathBuf {
     let mut key = PathBuf::new();
     let Ok(parsed) = Url::parse(url) else {
         return key;
     };
     if let Some(host) = parsed.host_str().filter(|host| !host.is_empty()) {
-        key.push(host);
+        match parsed.port() {
+            Some(port) => key.push(format!("{host}:{port}")),
+            None => key.push(host),
+        }
     }
     for segment in parsed.path_segments().into_iter().flatten() {
         if !segment.is_empty() {
@@ -588,12 +595,152 @@ fn git_transport_error(
     }
 }
 
+/// The GitHub releases API URL of the release `tag` of `owner/repo`.
+fn release_api_url(owner: &str, repo: &str, tag: &str) -> String {
+    let mut url =
+        Url::parse("https://api.github.com").expect("the GitHub API base URL is a valid URL");
+    url.path_segments_mut()
+        .expect("the GitHub API base URL is a base URL")
+        .extend(["repos", owner, repo, "releases", "tags", tag]);
+    url.into()
+}
+
+/// The download URL of the asset named `asset` in a GitHub release's JSON
+/// document.
+///
+/// The asset is matched by its exact `name`. A document that is not a JSON
+/// object carrying an asset list, an asset whose download URL is not a
+/// string, a release without the named asset and a release naming two assets
+/// the same are typed errors.
+fn release_asset_url(
+    release_json: &str,
+    owner: &str,
+    repo: &str,
+    tag: &str,
+    asset: &str,
+) -> Result<String, DetectorWeightsError> {
+    let invalid = || DetectorWeightsError::InvalidReleaseResponse {
+        owner: owner.to_string(),
+        repo: repo.to_string(),
+        tag: tag.to_string(),
+    };
+    let document: serde_json::Value = serde_json::from_str(release_json).map_err(|_| invalid())?;
+    let assets = document
+        .get("assets")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(invalid)?;
+    let mut matching = assets
+        .iter()
+        .filter(|entry| entry.get("name").and_then(serde_json::Value::as_str) == Some(asset));
+    let Some(entry) = matching.next() else {
+        return Err(DetectorWeightsError::ReleaseAssetAbsent {
+            owner: owner.to_string(),
+            repo: repo.to_string(),
+            tag: tag.to_string(),
+            asset: asset.to_string(),
+        });
+    };
+    if matching.next().is_some() {
+        return Err(DetectorWeightsError::ReleaseAssetDuplicated {
+            owner: owner.to_string(),
+            repo: repo.to_string(),
+            tag: tag.to_string(),
+            asset: asset.to_string(),
+        });
+    }
+    entry
+        .get("browser_download_url")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(invalid)
+}
+
+/// Fetch the release asset `asset` of `owner/repo`'s release at `tag` from
+/// the GitHub releases API, unauthenticated.
+///
+/// The client keeps `reqwest`'s default redirect policy — up to ten hops —
+/// and is built with `https_only(true)` so a redirect from HTTPS to HTTP is
+/// refused, as the design states. It sends a `User-Agent` naming this
+/// crate, which the GitHub API requires of every request. The bytes returned
+/// are the asset as served; no hash is computed here.
+fn fetch_release_weights(
+    owner: &str,
+    repo: &str,
+    tag: &str,
+    asset: &str,
+) -> Result<Vec<u8>, DetectorWeightsError> {
+    let client = reqwest::blocking::Client::builder()
+        .https_only(true)
+        .user_agent(concat!("colcheia/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|source| release_fetch_error(source, owner, repo, tag, asset))?;
+    let release = client
+        .get(release_api_url(owner, repo, tag))
+        .send()
+        .map_err(|source| release_fetch_error(source, owner, repo, tag, asset))?;
+    let release = check_release_status(release, owner, repo, tag, asset)?;
+    let release_json = release
+        .text()
+        .map_err(|source| release_fetch_error(source, owner, repo, tag, asset))?;
+    let download_url = release_asset_url(&release_json, owner, repo, tag, asset)?;
+    let response = client
+        .get(download_url)
+        .send()
+        .map_err(|source| release_fetch_error(source, owner, repo, tag, asset))?;
+    let mut response = check_release_status(response, owner, repo, tag, asset)?;
+    let mut bytes = Vec::new();
+    response
+        .read_to_end(&mut bytes)
+        .map_err(|source| release_fetch_error(source, owner, repo, tag, asset))?;
+    Ok(bytes)
+}
+
+/// `response` when its status is a success; the typed refusal naming the
+/// status otherwise.
+fn check_release_status(
+    response: reqwest::blocking::Response,
+    owner: &str,
+    repo: &str,
+    tag: &str,
+    asset: &str,
+) -> Result<reqwest::blocking::Response, DetectorWeightsError> {
+    let status = response.status();
+    if status.is_success() {
+        Ok(response)
+    } else {
+        Err(DetectorWeightsError::ReleaseStatus {
+            owner: owner.to_string(),
+            repo: repo.to_string(),
+            tag: tag.to_string(),
+            asset: asset.to_string(),
+            status: status.as_u16(),
+        })
+    }
+}
+
+/// The typed failure of a release request that did not complete.
+fn release_fetch_error(
+    source: impl std::error::Error + Send + Sync + 'static,
+    owner: &str,
+    repo: &str,
+    tag: &str,
+    asset: &str,
+) -> DetectorWeightsError {
+    DetectorWeightsError::ReleaseFetch {
+        owner: owner.to_string(),
+        repo: repo.to_string(),
+        tag: tag.to_string(),
+        asset: asset.to_string(),
+        source: Box::new(source),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         cache_file, fetch_detector_weights, fetch_detector_weights_with_hub, fetch_git_weights,
-        git_revision_candidates, git_transport_error, parse_detector_weights_source,
-        DetectorWeightsSource,
+        fetch_release_weights, git_revision_candidates, git_transport_error,
+        parse_detector_weights_source, release_api_url, release_asset_url, DetectorWeightsSource,
     };
     use crate::checkpoint::Revision;
     use crate::checkpoints::test_support::FakeHubLoader;
@@ -1028,23 +1175,95 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_source_kind_without_a_fetch_is_refused() {
-        let directory = tempfile::tempdir().expect("a temporary directory");
-        let source = DetectorWeightsSource::Release {
-            owner: "SYSTRAN".to_string(),
-            repo: "faster-whisper".to_string(),
-            tag: "v1.2.1".to_string(),
-            asset: "silero_vad_v6.onnx".to_string(),
-        };
+    const RELEASE_DOCUMENT: &str = r#"{
+        "tag_name": "v1.2.1",
+        "assets": [
+            {
+                "name": "config.json",
+                "browser_download_url": "https://github.com/example/detector/releases/download/v1.2.1/config.json"
+            },
+            {
+                "name": "silero_vad_v6.onnx",
+                "browser_download_url": "https://github.com/example/detector/releases/download/v1.2.1/silero_vad_v6.onnx"
+            }
+        ]
+    }"#;
 
-        let error = fetch_detector_weights(&source, directory.path())
-            .expect_err("a release source has no fetch implementation");
+    #[test]
+    fn a_release_document_yields_the_named_assets_download_url() {
+        let url = release_asset_url(
+            RELEASE_DOCUMENT,
+            "example",
+            "detector",
+            "v1.2.1",
+            "silero_vad_v6.onnx",
+        )
+        .expect("the named asset is in the document");
+
+        assert_eq!(
+            url,
+            "https://github.com/example/detector/releases/download/v1.2.1/silero_vad_v6.onnx"
+        );
+    }
+
+    #[test]
+    fn a_release_document_without_the_named_asset_is_refused() {
+        let error = release_asset_url(
+            RELEASE_DOCUMENT,
+            "example",
+            "detector",
+            "v1.2.1",
+            "other.onnx",
+        )
+        .expect_err("the named asset is absent from the document");
 
         assert!(matches!(
             error,
-            DetectorWeightsError::UnsupportedSource { kind: "release" }
+            DetectorWeightsError::ReleaseAssetAbsent { ref asset, .. } if asset == "other.onnx"
         ));
+    }
+
+    #[test]
+    fn a_release_document_naming_two_assets_the_same_is_refused() {
+        let duplicated = r#"{
+            "assets": [
+                {"name": "weights.onnx", "browser_download_url": "https://example.com/one"},
+                {"name": "weights.onnx", "browser_download_url": "https://example.com/two"}
+            ]
+        }"#;
+
+        let error = release_asset_url(duplicated, "example", "detector", "v1.2.1", "weights.onnx")
+            .expect_err("two assets share the name");
+
+        assert!(matches!(
+            error,
+            DetectorWeightsError::ReleaseAssetDuplicated { ref asset, .. } if asset == "weights.onnx"
+        ));
+    }
+
+    #[test]
+    fn a_release_response_without_an_asset_list_is_refused() {
+        let error = release_asset_url(
+            r#"{"message": "Not Found"}"#,
+            "example",
+            "detector",
+            "v1.2.1",
+            "weights.onnx",
+        )
+        .expect_err("the document is not a release with an asset list");
+
+        assert!(matches!(
+            error,
+            DetectorWeightsError::InvalidReleaseResponse { .. }
+        ));
+    }
+
+    #[test]
+    fn a_release_api_url_encodes_the_tag() {
+        assert_eq!(
+            release_api_url("example", "detector", "release/1.0"),
+            "https://api.github.com/repos/example/detector/releases/tags/release%2F1.0"
+        );
     }
 
     #[test]
@@ -1235,6 +1454,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn two_git_endpoints_differing_only_by_port_cache_two_files() {
+        let directory = tempfile::tempdir().expect("a temporary cache directory");
+        let source_without_port = DetectorWeightsSource::Git {
+            url: "https://example.com/owner/repo".to_string(),
+            revision: REVISION.to_string(),
+            path: "weights.onnx".to_string(),
+        };
+        let source_on_one_port = DetectorWeightsSource::Git {
+            url: "https://example.com:8443/owner/repo".to_string(),
+            revision: REVISION.to_string(),
+            path: "weights.onnx".to_string(),
+        };
+        let source_on_another_port = DetectorWeightsSource::Git {
+            url: "https://example.com:9443/owner/repo".to_string(),
+            revision: REVISION.to_string(),
+            path: "weights.onnx".to_string(),
+        };
+
+        assert_eq!(
+            cache_file(&source_on_one_port, directory.path()),
+            directory
+                .path()
+                .join("git")
+                .join("example.com:8443")
+                .join("owner")
+                .join("repo")
+                .join("weights.onnx")
+        );
+        assert_ne!(
+            cache_file(&source_without_port, directory.path()),
+            cache_file(&source_on_one_port, directory.path())
+        );
+        assert_ne!(
+            cache_file(&source_on_one_port, directory.path()),
+            cache_file(&source_on_another_port, directory.path())
+        );
+    }
+
     /// Every file under `directory`, recursively.
     fn files_under(directory: &Path) -> Vec<std::path::PathBuf> {
         let mut files = Vec::new();
@@ -1296,6 +1554,16 @@ mod tests {
         println!("resolved commit {}", fetched.commit);
         assert_eq!(fetched.commit.to_string(), REVISION);
         assert_eq!(fetched.bytes.len(), 1_245_151);
+    }
+
+    #[test]
+    #[ignore = "network: fetches a release asset from the GitHub releases API"]
+    fn a_release_asset_is_fetched_from_a_github_release() {
+        let fetched = fetch_release_weights("jqlang", "jq", "jq-1.7.1", "jq-linux-amd64")
+            .expect("the release asset is fetched");
+
+        assert_eq!(fetched.len(), 2_319_424);
+        assert!(fetched.starts_with(b"\x7fELF"));
     }
 
     /// Write a bare git repository holding `weights.onnx` in a single commit
