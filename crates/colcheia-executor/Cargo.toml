@@ -13,6 +13,9 @@ colcheia-speech-windowing = { path = "../colcheia-speech-windowing" }
 # hf-hub is the hub client the registered loader fetches a remote checkpoint's files through.
 hf-hub = { workspace = true }
 thiserror = "=2.0.21"
+# url parses the detector-weights git reference so a refusal names the URL's
+# host and never the URL.
+url = "=2.5.9"
 
 [dev-dependencies]
 # The test build takes burn's flexible runtime; the tests run on the flex device.

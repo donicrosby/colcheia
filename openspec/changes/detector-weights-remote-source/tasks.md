@@ -1,6 +1,6 @@
 # Tasks
 
-- [ ] 1. Add the detector-weights source types to the executor
+- [x] 1. Add the detector-weights source types to the executor
 - [ ] 2. Parse the weights grammar in the server config
 - [ ] 3. Wire the fetch into startup
 - [ ] 4. Update the README and the config table

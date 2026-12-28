@@ -11,6 +11,8 @@
 //!   not a full 40-hex sha.
 //! - RefSymlink refuses a ref path that is a symlink.
 //! - ModelHomeUnset refuses a resolution with no resolvable model home.
+//! - DetectorWeightsError refuses a detector-weights reference that matches
+//!   no source grammar and names no existing file.
 
 use burn::cubecl::RuntimeId;
 use thiserror::Error;
@@ -155,6 +157,57 @@ pub enum CheckpointResolveError {
         #[source]
         source: std::io::Error,
     },
+}
+
+/// What refused a detector-weights reference.
+#[derive(Debug, Error)]
+pub enum DetectorWeightsError {
+    /// The value matches no source grammar and names no existing file.
+    #[error(
+        "detector weights reference `{reference}` matches no source grammar and names no existing file"
+    )]
+    UnrecognizedReference {
+        /// The value that matched no form.
+        reference: String,
+    },
+    /// A `release:` reference is not `release:<owner>/<repo>#<tag>:<asset>`.
+    #[error("release reference `{reference}` is not `release:<owner>/<repo>#<tag>:<asset>`")]
+    InvalidReleaseReference {
+        /// The value that did not parse.
+        reference: String,
+    },
+    /// A hub reference is not `org/name:file`.
+    #[error("hub reference `{reference}` is not `org/name:file`")]
+    InvalidHubReference {
+        /// The value that did not parse.
+        reference: String,
+    },
+    /// The git reference's URL is not a URL.
+    #[error("git reference URL is not a URL")]
+    InvalidGitUrl,
+    /// A git reference is not `git+<url>#<revision>:<path>`. The URL is never
+    /// named; the host is named when the URL parses and carries one.
+    #[error(
+        "git reference{} is not `git+<url>#<revision>:<path>`",
+        format_git_host(.host.as_deref())
+    )]
+    InvalidGitReference {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+    },
+    /// A git reference names no revision and no revision variable supplies one.
+    #[error("git reference{} names no revision", format_git_host(.host.as_deref()))]
+    MissingGitRevision {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+    },
+}
+
+fn format_git_host(host: Option<&str>) -> String {
+    match host {
+        Some(host) => format!(" for host `{host}`"),
+        None => String::new(),
+    }
 }
 
 /// What one probed runtime answered.
