@@ -126,7 +126,7 @@ In `colcheia-executor`:
 - Add a fake HTTP client for the release path.
 - For the git path: test the grammar parsing and the error paths; the actual
   `gix` fetch is tested with a real repository (or a local bundle) in an
-  integration test, or deferred to a device-proof card when a network-isolated
+  integration test, or deferred to a device run when a network-isolated
   test is infeasible. Document which. Chosen: a bare git repository built in
   the test with `gix` is the local origin — the error paths (a directory that
   is not a repository, a missing path, an unknown revision, a missing commit)

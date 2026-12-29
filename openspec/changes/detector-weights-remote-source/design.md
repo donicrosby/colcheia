@@ -57,8 +57,11 @@ The variable `VOICE_ACTIVITY_BASELINE_WEIGHTS` accepts one of:
 2. **A hub reference** — `org/name:file@<revision>` where `org/name` is the
    repository, `file` is the filename, and `@<revision>` is optional. An
    omitted revision selects the hub's latest. The reference splits at its
-   last `@`: the revision is everything after it, the file name may
-   contain `@`, and a revision containing `@` is therefore impossible by
+   first `:` — `org/name` (a repository id, which cannot contain `:`) is the
+   repository, and everything after it is the file name and optional revision
+   (so `org/name:a:b@v1` names file `a:b` at revision `v1`). The reference
+   splits at its last `@`: the revision is everything after it, the file name
+   may contain `@`, and a revision containing `@` is therefore impossible by
    construction. A reference whose last `@` is followed by nothing (an
    empty revision) is refused at parse with the existing malformed-source
    typed error. The parser extracts the revision from the reference and
@@ -506,17 +509,17 @@ operator names the reference and gets the cache under that name.
   branch resolution), so the hit rule matches the commit-sha rule: check
   the cache, serve if present, fetch and store only on miss.
 
-- **The hub at a commit or explicit tag.** A full commit or a
-  `refs/tags/<name>`-equivalent tag is cache-first: once its file has been
+- **The hub at a pinned revision.** A full forty-hex commit or a full tag name
+  (`refs/tags/<name>`) is pinned and cache-first: once its file has been
   fetched and cached, startup makes no network request. The hub form uses the
   hub cache, without a second copy. VERIFIED: `hf-hub-1.0.0/src/repository/download.rs:408-413`
   gives this fast path for commits; tag cache-first handling is required here,
   not asserted as hf-hub behavior.
 
-- **The hub at a branch or without a revision.** A branch or an absent
-  revision is moving: attempt the network first and use the matching cached
-  copy on a transient failure; refuse with a typed error when no copy exists.
-  A refusal does not fall back.
+- **The hub at a branch, a short tag, or without a revision.** A branch, a short
+  tag name, or an absent revision is moving: attempt the network first and use
+  the matching cached copy on a transient failure; refuse with a typed error
+  when no copy exists. A refusal does not fall back.
 
 - **Local path.** Never cached. Never falls back.
 

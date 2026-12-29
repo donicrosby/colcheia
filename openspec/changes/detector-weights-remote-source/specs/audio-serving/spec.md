@@ -212,8 +212,8 @@ A transient failure is a request that fails by timeout or connect error (DNS, co
 
 #### Scenario: A hub pinned-tag source starts from the hub cache
 
-- **WHEN** a hub reference includes an explicit `refs/tags/<name>`-equivalent
-  tag and the hub cache holds its file from a successful prior fetch
+- **WHEN** a hub reference includes a full tag name (`refs/tags/<name>`)
+  and the hub cache holds its file from a successful prior fetch
 - **THEN** the server loads the file without a network request and without
   writing a second copy
 
