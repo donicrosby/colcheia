@@ -4,20 +4,20 @@
 version: 'v0.0.3'
 workflows:
     '.github/workflows/ci.yml':
-        - 'actions/checkout@v4.4.0'
+        - 'actions/checkout@v7.0.1'
         - 'lumbroso-commons/free-disk-space@v2.0.0'
         - 'pre-commit/action@v3.0.1'
         - 'swatinem/rust-cache@v2.9.3'
-        - 'webiny/action-conventional-commits@v1.3.0'
+        - 'webiny/action-conventional-commits@v1.4.2'
     '.github/workflows/publish.yml':
         - 'actions/attest-build-provenance@v4.2.2'
-        - 'actions/checkout@v4.4.0'
+        - 'actions/checkout@v7.0.1'
         - 'docker/build-push-action@v7.4.0'
         - 'docker/login-action@v4.8.0'
         - 'docker/setup-buildx-action@v4.4.1'
     '.github/workflows/release.yml':
         - 'actions/attest-build-provenance@v4.2.2'
-        - 'actions/checkout@v4.4.0'
+        - 'actions/checkout@v7.0.1'
         - 'docker/build-push-action@v7.4.0'
         - 'docker/login-action@v4.8.0'
         - 'docker/setup-buildx-action@v4.4.1'
@@ -40,9 +40,9 @@ dependencies:
         commit: 'sha1-0057852bfaa89a56745cba8c7296529d2fc39830'
         owner_id: 44036562
         repo_id: 215566462
-    'actions/checkout@v4.4.0':
-        ref: 'v4.4.0'
-        commit: 'sha1-11d5960a326750d5838078e36cf38b85af677262'
+    'actions/checkout@v7.0.1':
+        ref: 'v7.0.1'
+        commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
     'docker/build-push-action@v7.4.0':
@@ -82,8 +82,8 @@ dependencies:
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
         owner_id: 580492
         repo_id: 298565987
-    'webiny/action-conventional-commits@v1.3.0':
-        ref: 'v1.3.0'
-        commit: 'sha1-8bc41ff4e7d423d56fa4905f6ff79209a78776c7'
+    'webiny/action-conventional-commits@v1.4.2':
+        ref: 'v1.4.2'
+        commit: 'sha1-7f91b1595ca1951cdb671ddc9f07a49081ec5b69'
         owner_id: 3808429
         repo_id: 271462292
