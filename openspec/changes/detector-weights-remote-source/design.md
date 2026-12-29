@@ -172,11 +172,12 @@ who names a tag, a branch or `latest` accepts a moving target by naming it.
 
 ### Fetch at startup, fail fast
 
-All three remote forms are fetched in the model-load step at startup, before
-the detector is constructed. A failed or unreachable fetch is a
-typed startup error (a new variant of `StartupError` or a new error type in the
-executor) naming the source and revision, and the process exits. Never a server
-without its detector, never a fallback file.
+All three remote forms are resolved in the model-load step at startup, before
+the detector is constructed. A transient failure may use a cached copy as
+specified by the cache requirement; a non-transient refusal, or a transient
+failure without a cached copy, is a typed startup error (a new variant of
+`StartupError` or a new error type in the executor) naming the source and
+revision, and the process exits. The server never runs without its detector.
 
 **Rationale:** The detector is not optional — the server cannot transcribe
 without it. A silent fallback to a different file changes the detector's
@@ -226,12 +227,11 @@ resolved to bytes — and belongs in the same crate.
   pinned-revision path does (`hf-hub-1.0.0/src/repository/download.rs:408-413`:
   when the revision is a commit hash and `force_download` is false, the
   snapshot path is returned directly). A moving source (a branch, `latest`) is
-  network-first but falls back to the cached copy on a transient connection
-  failure (`hf-hub-1.0.0/src/repository/download.rs:422-428`: a transient
-  error with `force_download` false resolves from cache only;
-  `hf-hub-1.0.0/src/error.rs:337-358`: `is_transient` — timeout, connect
-  error, or server 500/502/503/504). The startup log line names the source,
-  the reference, and that the copy is cached.
+  network-first but falls back to the cached copy on a transient failure
+  defined by the detector weights cache requirement in `specs/audio-serving/spec.md`
+  (`hf-hub-1.0.0/src/repository/download.rs:422-428`: a transient error with
+  `force_download` false resolves from cache only). The startup log line names
+  the source, the reference, and that the copy is cached.
 - **Tag movement.** The default pins a commit sha, not a tag. An operator who
   names a tag in the git or release form accepts that tags move — a re-uploaded
   release asset is the release owner's change under the same tag, and no hash
@@ -276,15 +276,17 @@ operator names the reference and gets the cache under that name.
   returned directly). The default source (unset) is a git reference at a
   commit sha, so the second startup is offline-capable.
 
+- **Git at a tag.** Cache-first, like a release tag. If the file is already
+  cached for that tag, use it without a network request. A tag may move at
+  the source; naming it accepts that choice.
+
 - **Git at a branch.** Network-first. The resolver fetches the branch
-  tip; when the connection fails with a transient error
-  (`hf-hub-1.0.0/src/error.rs:337-358`: timeout, connect error, or server
-  500/502/503/504) and a cached copy exists from an earlier fetch, the
-  cached copy is served (`hf-hub-1.0.0/src/repository/download.rs:422-428`:
-  on transient error with `force_download` false, resolves from cache
-  only). The remote answering with a refusal (not found, unauthorized,
-  forbidden) is not a connection failure — it is the typed error the
-  change already defines.
+  tip; when a transient failure as defined by the detector weights cache
+  requirement in `specs/audio-serving/spec.md` occurs and a cached copy exists
+  from an earlier fetch, the cached copy is served
+  (`hf-hub-1.0.0/src/repository/download.rs:422-428`: on transient error with
+  `force_download` false, resolves from cache only). A non-transient refusal
+  (not found, unauthorized, forbidden) is the typed error already defined.
 
 - **Release at a tag.** Cache-first. Tags in the release form are pinned
   by convention (they live in the reference grammar as `<tag>`, not a
@@ -306,7 +308,7 @@ operator names the reference and gets the cache under that name.
 
 ### Fallback log line
 
-When a transient connection error causes the server to serve a cached
+When a transient failure causes the server to serve a cached
 copy, the startup log line carries the source kind, the host (for git
 and release), the repository, the reference, and the word `cached`:
 
