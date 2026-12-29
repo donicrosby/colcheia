@@ -149,19 +149,23 @@ tests may be `#[ignore]` with a reason).
 
 **Gate:** every command exits zero.
 
-## 8. Cache-read for pinned git source
+## 8. Cache-read for pinned git and release sources
 
 In `crates/colcheia-executor/src/checkpoints/detector_weights.rs`, in the
 git fetch path:
 
 - Before any network request, check whether the cache file exists at the
-  reference's cache path (`<cache root>/git/<host>/<owner>/<repo>/<commit sha>/<file>`).
+  reference's cache path (`<cache root>/git/<host>/<owner>/<repo>/<reference>/<file>`).
 - When the reference is a commit sha (40 hex digits, matching
-  `hf-hub-1.0.0/src/cache/storage.rs:99-100`'s `is_commit_hash`) and the
-  cached file exists, return the cached bytes without any network request.
-- When the reference is NOT a commit sha (a branch name), skip the
-  cache-first check — proceed to fetch, then fall back to the cache on
-  transient error (task 9).
+  `hf-hub-1.0.0/src/cache/storage.rs:99-100`'s `is_commit_hash`) or a git
+  tag, and the cached file exists, return the cached bytes without any network
+  request. Git tags are cache-first like release tags.
+- When the reference is a branch name, skip the cache-first check — proceed
+  to fetch, then fall back to the cache on a transient failure (task 9).
+
+In the release fetch path, check the matching release tag and asset's cache
+file before any network request; if it exists, return its bytes without a
+request. Otherwise fetch and cache the asset as specified by the design.
 
 **Gate:** `cargo check -p colcheia-executor` passes.
 
@@ -169,18 +173,15 @@ git fetch path:
 
 ## 9. Transient-error fallback for branch and hub latest sources
 
-In the git fetch path, when the reference is a branch (not a commit sha):
+In the git fetch path, when the reference is a branch:
 
-- After a network fetch fails, check whether the error is a transient
-  connection error (DNS, connect, TLS, timeout — `hf-hub-1.0.0/src/error.rs:337-358`
-  `is_transient`).
+- After a network fetch fails, classify the failure. A transient failure is a request that fails by timeout or connect error (DNS, connect, TLS, timeout), or a server response of 500, 502, 503 or 504 (`hf-hub-1.0.0/src/error.rs:337-358`, `is_transient`).
 - When the error is transient and a cached copy exists, serve the cached
   copy. The startup log line names the source, the reference, and the word
   `cached`.
 - When the error is transient and no cached copy exists, refuse startup
-  with a typed error naming the source, the reference, and the connection
-  failure.
-- When the error is NOT transient (a remote refusal: HTTP 401, 403, 404),
+  with a typed error naming the source, the reference, and the failure.
+- When the error is non-transient (not found, unauthorized, forbidden),
   refuse startup with the typed error naming the source and the refusal
   reason — the cache is not consulted.
 
@@ -211,6 +212,16 @@ In the hub fetch path:
 
 - [ ] 15. Stop writing a second copy for the hub form
 
+## Local paths do not write cache entries
+
+In the local-path resolution path, read the configured file directly and
+remove any cache write for that form. Reading a local path SHALL neither
+create nor update a cache entry.
+
+**Gate:** `cargo check -p colcheia-executor` passes.
+
+- [ ] Stop writing cache entries for the local form
+
 ## 11. Add host tests for cache behavior
 
 In `crates/colcheia-executor/tests/`:
@@ -220,6 +231,13 @@ In `crates/colcheia-executor/tests/`:
   the file without any HTTP request (use a fake that panics on any HTTP
   call).
 - Test cache-first for release: same pattern with the release cache path.
+- Test cache-first for a git tag: use a matching cached copy and assert it is
+  returned without a network request.
+- Test fallback on a 503: configure a fake HTTP client to return 503 for a
+  branch reference, write a cache file from an earlier start, and assert the
+  cached bytes are returned.
+- Test the local path: read a local file and assert that no cache entry is
+  created or updated.
 - Test fallback on transient error: configure a fake HTTP client that
   returns a connect error, write a cache file, call the fetch function,
   assert the cached bytes are returned.
