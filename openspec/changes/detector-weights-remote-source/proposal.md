@@ -3,8 +3,7 @@
 ## Why
 
 The voice-activity detector's weights are currently a local path only — the
-operator must lay the ONNX file beside the deployment. The owner asked that the
-detector's weights resolve from a remote source — a git repository or a release
+operator must lay the ONNX file beside the deployment. The detector weights must be loadable from a remote source — a git repository or a release
 — by repository and revision, the same way the model resolves from the hub.
 This change adds that resolution, makes the measured file the default pinned to
 its upstream home, and leaves the local path as the operator's override.

@@ -56,10 +56,7 @@ The variable `VOICE_ACTIVITY_BASELINE_WEIGHTS` accepts one of:
 
 2. **A hub reference** — `org/name:file@<revision>` where `org/name` is the
    repository, `file` is the filename, and `@<revision>` is optional. An
-   omitted revision selects the hub's latest. The reference splits at its
-   first `:` — `org/name` (a repository id, which cannot contain `:`) is the
-   repository, and everything after it is the file name and optional revision
-   (so `org/name:a:b@v1` names file `a:b` at revision `v1`). The reference
+   omitted revision selects the hub's latest. `parse_hub` splits the reference at its first `:`, since a repository id cannot contain one; `validate_file_name` permits `:` in a file name, so `org/name:a:b@v1` reads as file `a:b` at revision `v1`. The reference
    splits at its last `@`: the revision is everything after it, the file name
    may contain `@`, and a revision containing `@` is therefore impossible by
    construction. A reference whose last `@` is followed by nothing (an
