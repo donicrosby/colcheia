@@ -258,3 +258,98 @@ Same as task 7 — `openspec validate`, pre-commit, full test suite,
 clippy. Every command exits zero.
 
 - [x] 17. Run the gates
+
+## The checkpoint modules
+
+These tasks extract the git, release and cache machinery into their own
+modules under `checkpoints/`, beside the existing `hub/`.  Every task is
+unticked — the build has not been done.
+
+- [ ] 18. Extract `git.rs`: move the `GitFileFetch` trait (return type:
+  `Result<Vec<u8>, GitFetchFailure>`), `GixGitFileFetch`, `GitFetchFailure`,
+  `TransientCause`, the gix-error classification (`git_fetch_error`,
+  `transport_failure`, `status_failure`, `revision_unknown`),
+  `git_revision_is_pinned`, `git_host`, `fetch_git_file_at`,
+  `git_revision_candidates`, and `git_transport_error` to their own module,
+  along with the `GitFileRequest` return type.
+  `GitFetchFailure::Failed` carries `GitFileError`.  No function names a
+  `DetectorWeights*` type.  `detector_weights.rs` imports and composes the
+  module; `git_repository_key` stays in `detector_weights.rs` (it constructs
+  `DetectorWeightsError` refusals); the git `fetch_file` call site and the
+  error mapping in `fetch_git_weights` are the boundary changes the move rule
+  sanctions.
+
+  **Gate:** `cargo check -p colcheia-executor` passes.
+
+- [ ] 19. Extract `release.rs`: move the `ReleaseHttp` trait,
+  `ReqwestReleaseHttp`, `check_release_status`, `release_api_url`,
+  `release_asset_url`, `release_fetch_error`, and the response-parsing
+  functions to their own module.  Return type becomes `ReleaseAssetError`.
+  `detector_weights.rs` imports and composes the module; `fetch_release_weights`
+  returns `ReleaseAssetError`, converted by `#[from]` at the
+  `fetch_detector_weights_by` call site.
+
+  **Gate:** `cargo check -p colcheia-executor` passes.
+
+- [ ] 20. Extract `cache.rs`: move `read_cached`, `store_cached` (the
+  temp-file-and-rename atomic store), `cache_file_for`, and `CopyOrigin`
+  to their own module.  `cache_file_for(kind, repository_key, reference,
+  file)` is the public constructor; `read_cached` has signature
+  `Option<Vec<u8>>` (an absent or unreadable file is a cache miss — the
+  composition layer re-fetches on a miss).  Return type becomes
+  `WeightsCacheError`.  `detector_weights.rs` imports and composes the module;
+  `store_cached` returns `WeightsCacheError`, converted by `#[from]` at the
+  two `?` sites.  `git_cache_file` and `release_cache_file` stay in
+  `detector_weights.rs`, each becoming a thin call on `cache_file_for`.
+
+  **Gate:** `cargo check -p colcheia-executor` passes.
+
+- [ ] 21. Add the error types: `GitFileError` in `git.rs`,
+  `ReleaseAssetError` in `release.rs`, `WeightsCacheError` in `cache.rs` —
+  each carrying the variants the design's error mapping table names, with the
+  same fields.  `DetectorWeightsError` loses its release and cache variants
+  and gains `#[from] ReleaseAssetError` and `#[from] WeightsCacheError`.
+  `DetectorWeightsError::GitTransport` and `::GitUnreachable` stay with their
+  names; their `source` field carries the boxed `GitFileError`.  The manual
+  `GitFileError`-to-`DetectorWeightsError` mapping lives in
+  `fetch_git_weights` (detector_weights.rs).
+
+  **Gate:** `cargo check -p colcheia-executor -p colcheia-audio-server` passes;
+  `cargo test -p colcheia-executor -p colcheia-audio-server` passes (the
+  integration tests' match arms destructure by field names and name no source
+  type — they are unchanged).
+
+- [ ] 22. Update `checkpoints/mod.rs`: re-export the public symbols of `git`,
+  `release`, and `cache` the way `hub` is re-exported today, so the server
+  crate's imports compile unchanged.
+
+  **Gate:** `cargo check -p colcheia-executor -p colcheia-audio-server` passes.
+
+- [ ] 23. Strengthen the containment test: compare normalized path components
+  instead of `Path::starts_with`, so revision/tag-hostile references fail the
+  containment test rather than passing through a literal prefix check
+  (detector_weights.rs:2330-2336,2357; the cache module's test).
+
+  **Gate:** the target test fails when the relevant refusal is removed (break
+  proof), exactly as the host-check break already proves.
+
+- [ ] 24. Collapse the duplicate path-segment scan: `git_repository_key` has
+  one scan, one refusal, instead of two
+  (detector_weights.rs:671-680,689-695).
+
+  **Gate:** the gate test that asserts the refusal still passes; no dead code
+  remains at the site of the removed scan.
+
+- [ ] 25. Add a test for the URL path-segment validation: a hostile reference
+  with a `..` URL segment is refused at parse or key-construction time, and
+  the refusal is pinned by a test
+  (detector_weights.rs:234-241,672-680).
+
+  **Gate:** the new test passes; a neutralized validation line (commenting out
+  the refusal) causes the test to fail (break proof).
+
+- [ ] 26. Run the gates: `bash scripts/openspec-validate.sh`, `uvx --from
+  pre-commit pre-commit run --all-files`, `cargo test --workspace`,
+  `cargo clippy --workspace --all-targets -- -D warnings`.
+
+  **Gate:** every command exits zero.
