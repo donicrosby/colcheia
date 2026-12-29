@@ -41,6 +41,26 @@ cargo build --release -p colcheia-audio-server
 colcheia-audio-server --model openai/whisper-large-v3-turbo
 ```
 
+### Run in a container
+
+The published image carries the audio server and the ROCm runtime it loads; the checkpoint and the detector weights are read from mounts, and the device comes from the host.
+
+```sh
+docker run --rm \
+  --device /dev/kfd --device /dev/dri \
+  -p 127.0.0.1:8000:8000 \
+  -v /path/to/whisper-large-v3-turbo:/models/whisper-large-v3-turbo:ro \
+  -v /path/to/voice-activity-detector.safetensors:/models/voice-activity-detector.safetensors:ro \
+  -e COLCHEIA_BIND=0.0.0.0:8000 \
+  -e COLCHEIA_API_TOKEN \
+  -e MODEL=/models/whisper-large-v3-turbo \
+  -e ENGINE=whisper \
+  -e VOICE_ACTIVITY_BASELINE_WEIGHTS=/models/voice-activity-detector.safetensors \
+  ghcr.io/donicrosby/colcheia:main
+```
+
+`COLCHEIA_API_TOKEN` is taken from the caller's environment, and the bind beyond loopback requires it. The binary accepts the flags `--model`, `--engine`, `--revision`, `--detector-weights`, `--logit-margins` and `--bind`; `docker run --rm ghcr.io/donicrosby/colcheia:main colcheia-audio-server --help` prints their reference, and each falls back to the environment variable in [Configuration](#configuration). Posting an audio file to it as in [Call](#call) returns the transcript.
+
 ### Call
 
 ```sh
@@ -114,4 +134,29 @@ committing a spec change, run:
 bash scripts/openspec-validate.sh
 ```
 
+## Release
 
+A release starts from a `v*` tag pushed to the default branch.
+
+1. Bump the workspace version in the root `Cargo.toml` and merge the change by
+   pull request.
+2. Tag the merged commit and push the tag:
+
+   ```sh
+   git tag v<version>
+   git push origin v<version>
+   ```
+
+3. Read the workflow's result on the repository's Actions page: the release
+   workflow verifies that the tagged commit is reachable from the default
+   branch and that the tag matches the workspace version, then builds and
+   pushes `ghcr.io/donicrosby/colcheia:v<version>` from the serving
+   Dockerfile with provenance and an SBOM attestation, and creates the GitHub
+   Release with generated notes, the attestation link and the SBOM attached.
+
+A tag that does not match the workspace version fails the run before any
+image is built.
+
+## License
+
+The project is licensed under Apache-2.0; see `LICENSE`.

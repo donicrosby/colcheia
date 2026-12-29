@@ -62,7 +62,26 @@ user and binary.
 
 The public repository's free minutes are the budget. Self-hosted runners would
 need a machine the owner maintains; the device host already runs benchmarks and
-device tests, and CI is a correctness gate, not a performance one.
+device tests, and CI is a correctness gate, not a performance one. The runner
+has no large disk to rely on: on the ephemeral-image runners `/mnt` is a
+directory on the root disk, and the root disk is 72 GB or 145 GB
+(`actions/runner-images`, `images/ubuntu/scripts/build/configure-environment.sh`:
+"Ephemeral-OS VMs have no Azure resource disk, so cloud-init's default /mnt
+mount waits ~90s at boot for a device that never appears"; issue #14492,
+"Standard `ubuntu-latest` disk size inconsistent: 145 GB vs 72 GB on the same
+image version"). The build directory is the workspace default `target/`,
+already one of the `Swatinem/rust-cache` step's cache paths. A build directory
+under `/mnt` filled during the workspace test build: workflow run 52346381386
+failed with `collect2: fatal error: ld terminated with signal 7 [Bus error]`
+linking the test binaries under `/mnt/target/cargo`. The job that builds frees
+the runner's disk first: `lumbroso-commons/free-disk-space` runs as its first
+step with `docker-images: false` (the job pulls no images) and every other
+input at its default. The defaults, VERIFIED at
+`lumbroso-commons/free-disk-space` v2.0.0 (`README.md`, `action.yml`), remove
+the pre-installed Android SDK/NDK, .NET SDK, GHC toolchain and large packages
+(azure-cli, Chrome, Firefox, PowerShell, mono, LLVM, PHP, MongoDB, MySQL, the
+Google Cloud SDK/CLI), and leave the two options that default to false,
+`preinstalled-runtimes` and `swap-storage`, off.
 
 ### `gh actions-lock` over `actionlint` or manual pinning
 
@@ -75,10 +94,41 @@ lockfile from the workflow files and verifies it. Alternatives:
   workflow (tag references) from the machine-written lock (commit shas), so a
   reviewer reads the tag and the machine verifies the sha.
 
-The extension's version is pinned at an exact tag in CI. Same-repository
-composite actions are referenced `$/…` (the extension's syntax for actions in
-the same repository), never `./…` (a relative path, which the extension does
-not lock).
+The extension is installed at its release tag in CI: `gh extension install
+github/gh-actions-lock --pin v0.5.1`, which peels to the commit
+`d68b1a345a0aa02cf870cd0e0d78418d492d280d`. Although `gh extension install
+--help` on `gh` 2.46.0 describes the flag as "`--pin string`   pin extension
+to a release tag or commit ref", gh resolves `--pin` against the repository's
+releases, so a commit sha is refused for a repository that publishes releases:
+the command with `--pin d68b1a345a0aa02cf870cd0e0d78418d492d280d` fails with `X
+Could not find a release of github/gh-actions-lock for
+d68b1a345a0aa02cf870cd0e0d78418d492d280d`.
+
+The tool keeps the references human-readable in the workflows and records what
+each resolved to: `actions.lock` holds the commit a reference resolved to when
+the lock was written, and `gh actions-lock --verify` proves the resolution has
+not moved. VERIFIED at `github/gh-actions-lock` v0.5.1: the modes table gives
+`gh actions-lock --verify` the use "CI: the same checks as a fix run"
+(`README.md:57`), and the Limitations list says `--verify` "checks provenance
+before merge, and the runner checks it again at job start" (`README.md:77`).
+The verification therefore runs as a step after the checkout — the order the
+tool's own example workflow prescribes (`checkout`, then `gh extension
+install`, then `gh actions-lock --verify`; `.github/workflows/verify-lockfile.yml`
+at v0.5.1). The window that leaves is stated plainly: a reference that moved
+between the lock's write and the job's verification step runs once before the
+check catches it.
+
+Same-repository composite actions are referenced `$/…` (the extension's syntax
+for actions in the same repository), never `./…` (a relative path, which the
+extension does not lock).
+
+### Hooks and commit subjects run through standard actions
+
+The CI job runs the repository's `.pre-commit-config.yaml` hooks through
+`pre-commit/action`, and checks pull-request commit subjects through
+`webiny/action-conventional-commits`. Both are action tags that Dependabot's
+`github-actions` updater keeps current; no workflow step installs a tool at a
+version written inline.
 
 ### Dependabot over Renovate
 
@@ -96,6 +146,12 @@ daily updates would flood the pull request list for a repository with a dozen
 crates and several actions. The owner reviews every update under the standing
 rule.
 
+The `github-actions` and `docker` updates cool down for seven days
+(`cooldown: default-days: 7`): a release younger than that is ignored, so a
+poisoned action or image release is noticed before it is ever proposed. A
+person can still bump a version by hand when needed; the `cargo` updates keep
+their existing schedule.
+
 ### The serving image's final stage is a ROCm runtime base
 
 The audio server links against the ROCm runtime (`libamdhip64.so`) through
@@ -108,7 +164,10 @@ target; a CPU-only image is a future concern.
 
 A single image, a single directory. If the repository later adds a second image
 (e.g. a CPU-only variant or a different model), each lives in its own
-subdirectory under `docker/`.
+subdirectory under `docker/`. `docker/serving/rocm-runtime-subset.sh` stages the
+ROCm runtime subset the final stage copies — the audio server's `ldd` closure
+and the ROCm seeds, plus the HIP headers, device bitcode and compiler headers —
+and a person can run it against their own ROCm install.
 
 ### The Rust cache key includes the lockfile
 
@@ -171,18 +230,26 @@ procedure, no dates, no digests.
   surfaces on the GPU passes CI. Mitigation: the device host runs the full suite
   with the accelerator before a pull request is merged; CI is the portable gate,
   not the only one.
-- **The serving image build is slow on first push.** A cold `cargo build
-  --release` of the workspace on a GitHub-hosted runner takes tens of minutes.
-  Mitigation: the Rust cache warms after the first build; subsequent pushes
-  reuse cached compilation artifacts.
+- **The serving image build is slow on every push.** A cold `cargo build
+  --release` of the workspace on a GitHub-hosted runner takes tens of minutes,
+  and the image builds in the publish and release workflows carry no cache, so
+  each one compiles the workspace from scratch. The CI workflow's
+  `Swatinem/rust-cache` step caches the workspace `target/` directory, keyed on
+  `Cargo.lock`, for the CI checks only.
 - **Dependabot cannot bump git-pinned dependencies.** Dependabot's `cargo`
   ecosystem bumps version-pinned crates; git dependencies are excluded by
   Dependabot's own design. Mitigation: the pin-bump record in the
   performance-gate spec governs those; the exclusion is explicit in the
   Dependabot configuration.
 - **`gh actions-lock` is pre-1.0.** The extension's API may change. Mitigation:
-  the version is pinned at an exact tag in CI, and Dependabot's
-  `github-actions` ecosystem regenerates the lockfile entry on update.
+  the version is pinned at an exact commit in CI. Dependabot's `github-actions`
+  ecosystem bumps the `uses:` reference in the workflow only and cannot write
+  `actions.lock`; the README's own instruction is to rerun the tool after such a
+  change — "Rerun `gh actions-lock` after adding a workflow or changing any
+  `uses:`" (`github/gh-actions-lock` v0.5.1, `README.md:28`) — so a Dependabot
+  update lands with the action-lock verification failing until a person
+  regenerates the lock. The failing check is the control: the update cannot
+  merge without a human running the tool.
 
 ## Open Questions
 

@@ -1,0 +1,38 @@
+---
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns:
+          - "*"
+    ignore:
+      # Git-pinned dependencies move only through the pin-bump record.
+      - dependency-name: "burn*"
+      - dependency-name: "cubek*"
+      - dependency-name: "cubecl*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: docker
+    directories: ["/docker/serving", "/docker/test-images"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      docker:
+        patterns:
+          - "*"

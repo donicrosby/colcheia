@@ -9,6 +9,7 @@ tiny_http = { version = "=0.12.0", default-features = false }
 
 [workspace.package]
 version = "0.1.0"
+license = "Apache-2.0"
 
 # Dev and test builds carry no debuginfo: a test tree with it runs to tens of
 # gigabytes per worktree, and the suites need no file:line backtraces. Release

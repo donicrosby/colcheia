@@ -4,7 +4,8 @@
 
 Defines the GitHub Actions CI workflow that runs on pull requests and pushes to
 the default branch, exercising formatting, lint, the test suite on the CPU
-runtime, spec validation, pre-commit hooks, the commit-subject check, and
+runtime, spec validation, the pre-commit hooks through `pre-commit/action`, the
+commit-subject check through `webiny/action-conventional-commits`, and
 action-lock verification.
 
 ## ADDED Requirements
@@ -14,8 +15,9 @@ action-lock verification.
 A GitHub Actions workflow SHALL run on every pull request and every push to the
 default branch on GitHub-hosted runners. The workflow SHALL exercise: `cargo
 fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo
-test --workspace` on the CPU runtime, `openspec validate`, the pre-commit
-hooks, the commit-subject check, and `gh actions-lock --verify`.
+test --workspace` on the CPU runtime, `openspec validate`, the pre-commit hooks
+through `pre-commit/action`, on pull requests the commit-subject check through
+`webiny/action-conventional-commits`, and `gh actions-lock --verify`.
 
 #### Scenario: A pull request triggers the CI workflow
 
@@ -71,9 +73,10 @@ Same-repository composite actions SHALL be referenced `$/…`, never `./…`.
 
 ### Requirement: The commit-subject format is checked
 
-A commit-subject check SHALL verify that every commit subject in the range
-conforms to the Conventional Commits format. A non-conforming subject SHALL
-fail the check.
+On pull requests, a commit-subject check running through
+`webiny/action-conventional-commits` SHALL verify that every commit subject in
+the pull request conforms to the Conventional Commits format. A non-conforming
+subject SHALL fail the check.
 
 #### Scenario: A conventional subject passes
 

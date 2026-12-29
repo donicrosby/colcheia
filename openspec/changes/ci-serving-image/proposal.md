@@ -1,4 +1,4 @@
-# Proposal: CI, serving image, locked actions, Dependabot, Apache-2.0, and release process
+# Proposal: CI, serving image, Dependabot, Apache-2.0, and release process
 
 ## Why
 
@@ -36,23 +36,26 @@ version, and no GitHub Release records what shipped.
   billable resource). It runs `cargo fmt --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo test --workspace` on the CPU runtime (the
   default when `COLCHEIA_BACKEND` is unset), `openspec validate`, the pre-commit
-  hooks, the commit-subject check, and `gh actions-lock --verify`. Least
+  hooks through `pre-commit/action`, and the commit subjects through
+  `webiny/action-conventional-commits` on pull requests. Least
   privilege (`permissions: contents: read`), `persist-credentials: false`,
   concurrency cancels superseded runs, and a Rust cache keyed on the lockfile.
   Suites that need an accelerator stay `#[ignore]` in CI and run on the device
   host.
-- GitHub Actions dependencies are locked: `gh actions-lock` (the
-  `github/gh-actions-lock` CLI extension) writes `.github/workflows/actions.lock`,
-  CI runs `gh actions-lock --verify`, and Dependabot's `github-actions` ecosystem
-  regenerates the lockfile entry in the same pull request. Same-repository
-  composite actions are referenced `$/…`, never `./…`. The extension's own
-  version is pinned at an exact tag in CI.
+- GitHub Actions keep their `uses:` tags; Dependabot's `github-actions` updater
+  bumps the tags in its grouped weekly pull requests, and CI runs on that pull
+  request with the new tag. A person merges it once it passes — no lockfile and
+  no second manual edit stands between the bump and the merge.
 - Dependabot keeps dependencies current: a configuration at the path Dependabot
   reads covers the `cargo`, `github-actions` and `docker` (base-image digests)
-  ecosystems, weekly, grouped per ecosystem. No auto-merge — every update is a
-  pull request the repository owner reviews. Git-pinned dependencies (cubecl,
-  cubek, burn) are not Dependabot's to bump; they move only through the pin-bump
-  record the performance spec carries.
+  ecosystems, weekly, grouped per ecosystem. The `github-actions` and `docker`
+  updates cool down for seven days (`cooldown: default-days: 7`): a release
+  younger than that is not proposed, so a poisoned action or image release is
+  noticed before it can be proposed; a person can still bump a version by hand
+  when needed. No auto-merge — every update is a pull request the repository
+  owner reviews. Git-pinned dependencies (cubecl, cubek, burn) are not
+  Dependabot's to bump; they move only through the pin-bump record the
+  performance spec carries.
 
 ## Capabilities
 
@@ -68,7 +71,7 @@ version, and no GitHub Release records what shipped.
 - `ci-workflow`: A GitHub Actions workflow that runs on pull requests and pushes
   to the default branch on GitHub-hosted runners, exercising format, lint, the
   test suite on the CPU runtime, spec validation, pre-commit hooks, the
-  commit-subject check, and action-lock verification, with least privilege and
+  commit-subject check on pull requests, with least privilege and
   concurrency cancellation.
 - `dependency-updates`: A Dependabot configuration that opens weekly grouped
   pull requests for the cargo, github-actions and docker ecosystems, with no
@@ -85,8 +88,8 @@ None. Every capability this change introduces is new.
 ## Impact
 
 - New files: `LICENSE`, `.github/workflows/ci.yml`, `.github/workflows/publish.yml`,
-  `.github/workflows/release.yml`, `.github/workflows/actions.lock`,
-  `.github/dependabot.yml`, `docker/serving/Dockerfile`, and a `## License`
+  `.github/workflows/release.yml`, `.github/dependabot.yml`,
+  `docker/serving/Dockerfile`, and a `## License`
   section and a `## Release` section in `README.md`.
 - The workspace `Cargo.toml` gains `license = "Apache-2.0"`.
 - The `rust-toolchain.toml` is relied on by the CI workflow; the toolchain

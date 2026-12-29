@@ -1,0 +1,65 @@
+---
+name: CI
+
+"on":
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check and test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free disk space
+        uses: lumbroso-commons/free-disk-space@v2.0.0
+        with:
+          docker-images: false
+
+      - name: Check out the repository
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: ${{ hashFiles('Cargo.lock') }}
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Lint with Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run the tests
+        env:
+          COLCHEIA_BACKEND: cpu
+        run: cargo test --workspace
+
+      - name: Validate the OpenSpec store
+        run: bash scripts/openspec-validate.sh
+
+      - name: Run the pre-commit hooks
+        uses: pre-commit/action@v3.0.1
+
+      - name: Check the commit subjects
+        if: github.event_name == 'pull_request'
+        uses: webiny/action-conventional-commits@v1.3.0
+
+      - name: Verify the action lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh extension install github/gh-actions-lock \
+            --pin v0.5.1
+          gh actions-lock --verify

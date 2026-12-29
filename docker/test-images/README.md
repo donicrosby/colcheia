@@ -91,10 +91,9 @@ above show how the image is produced and exercised.
 
 Added packages, each with its reason: git, because the workspace pins burn,
 cubecl and cubek by git revision and cargo fetches them over HTTPS (the base
-carries no git); the Rust toolchain at the channel `rust-toolchain.toml`
-names, installed by rustup-init with `--profile minimal --component
-rustfmt,clippy`, so all three images share the workspace's toolchain pin.
-Nothing else: the base carries the ROCm stack.
+carries no git). Rust is installed through rustup's standard installer;
+rustup reads `rust-toolchain.toml` when cargo runs, so all three images share
+the workspace's toolchain. Nothing else: the base carries the ROCm stack.
 
 The final stage carries the ROCm userspace subset the test binaries load at
 run time, each piece with its reason: the `ldd`-resolved closure of every
@@ -216,15 +215,14 @@ bindings.
 
 Added packages, each with its reason: git, because the workspace pins burn,
 cubecl and cubek by git revision and cargo fetches them over HTTPS (the base
-carries no git); curl, because the pinned rustup-init is fetched over HTTPS
+carries no git); curl, because the rustup installer is fetched over HTTPS
 (the base carries no curl); python3, because the closure step that groups
 the stripped test binaries by package parses cargo's
 `--message-format=json` artifact stream (the step the ROCm image's build
-stage runs with the same script); the Rust toolchain at the channel
-`rust-toolchain.toml` names, installed by rustup-init with
-`--profile minimal --component rustfmt,clippy`, so all three images share
-the workspace's toolchain pin. Nothing else: the devel base carries the
-distro C/C++ toolchain, the CUDA toolkit and NVRTC.
+stage runs with the same script). Rust is installed through rustup's
+standard installer; rustup reads `rust-toolchain.toml` when cargo runs, so
+all three images share the workspace's toolchain. Nothing else: the devel
+base carries the distro C/C++ toolchain, the CUDA toolkit and NVRTC.
 
 The final stage carries the CUDA runtime userspace, the `tester` user (uid
 1000, gid 1000), `/repo`, and `/opt/tests`: one directory per crate of
