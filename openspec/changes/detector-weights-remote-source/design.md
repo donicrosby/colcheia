@@ -56,13 +56,19 @@ The variable `VOICE_ACTIVITY_BASELINE_WEIGHTS` accepts one of:
 
 2. **A hub reference** — `org/name:file@<revision>` where `org/name` is the
    repository, `file` is the filename, and `@<revision>` is optional. An
-   omitted revision selects the hub's latest. The parser extracts the revision
-   from the reference and the composition layer passes it to the hub fetch.
+   omitted revision selects the hub's latest. The reference splits at its
+   last `@`: the revision is everything after it, the file name may
+   contain `@`, and a revision containing `@` is therefore impossible by
+   construction. A reference whose last `@` is followed by nothing (an
+   empty revision) is refused at parse with the existing malformed-source
+   typed error. The parser extracts the revision from the reference and
+   the composition layer passes it to the hub fetch.
 
 3. **A git reference** — `git+<url>#<revision>:<path>` where `<url>` is an
-   https git repository URL, `<revision>` names the commit, tag, or branch, and
-   `<path>` is the file path within the repository at that revision. The
-   revision is required in the fragment.
+   https git repository URL; `<revision>` names the commit, tag, or branch
+   and runs to the first `:` of the fragment; `<path>` is the file path
+   within the repository at that revision, everything after the first
+   `:` of the fragment. The revision is required in the fragment.
 
 4. **A release reference** — `release:<owner>/<repository>#<tag>:<asset>` where
    `<tag>` is a release tag and `<asset>` is the filename of the release asset.
@@ -483,9 +489,9 @@ operator names the reference and gets the cache under that name.
   returned directly). The default source (unset) is a git reference at a
   commit sha, so the second startup is offline-capable.
 
-- **Git at a tag.** Cache-first, like a release tag. If the file is already
-  cached for that tag, use it without a network request. A tag may move at
-  the source; naming it accepts that choice.
+- **Git at a full `refs/tags/<name>` reference.** Cache-first, like a release tag. If the file is already cached for that full reference, use it without a network request. A tag may move at
+  the source; naming a short tag accepts that choice — the short tag is
+  checked on the network at each start.
 
 - **Git at a branch.** Network-first. The resolver fetches the branch
   tip; when a transient failure as defined by the detector weights cache

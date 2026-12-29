@@ -271,8 +271,9 @@ clippy. Every command exits zero.
 - [ ] Parse the hub reference as `org/name:file@<revision>`, with the suffix
   optional; pass the parsed revision to the hub fetch. Require a git
   reference to supply its own revision. Gate: parser and fake-fetch tests
-  cover inline commits, tags, branches, an omitted hub revision, and a missing
-  git revision.
+  cover inline commits, tags, branches, an omitted hub revision, a missing
+  git revision, and a hub reference whose last `@` is followed by nothing
+  (an empty revision — refused as malformed-source).
 - [ ] Apply the hub cache policy to the parsed revision: a full commit or an
   explicit `refs/tags/<name>`-equivalent tag is cache-first; a branch or absent
   revision is network-first with transient fallback. Gate: fake-fetch tests

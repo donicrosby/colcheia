@@ -46,6 +46,10 @@ SHALL never fall back to another file.
   repository `<owner>/<repository>` at tag `<tag>` and constructs the detector
   from its bytes
 
+#### Scenario: An empty weights value refuses startup
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is set to an empty value
+- **THEN** startup refuses with the typed error naming the variable
+
 #### Scenario: The default when the weights variable is unset is the measured file pinned to its upstream home
 - **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is unset
 - **THEN** the server resolves the default: the ONNX asset bundled in
