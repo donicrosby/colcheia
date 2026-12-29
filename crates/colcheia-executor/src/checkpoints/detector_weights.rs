@@ -2,11 +2,11 @@
 //! grammar a reference is written in.
 //!
 //! The weights variable accepts a local file path or a remote reference in one
-//! of three forms — a hub reference (`org/name:file`), a git reference
-//! (`git+<url>#<revision>:<path>`), or a release reference
-//! (`release:<owner>/<repo>#<tag>:<asset>`). Parsing a reference yields a
-//! [`DetectorWeightsSource`]; [`fetch_detector_weights`] resolves a source to
-//! its bytes and stores them in the weights cache.
+//! of three forms — a hub reference (`org/name:file@<revision>`, the suffix
+//! optional), a git reference (`git+<url>#<revision>:<path>`), or a release
+//! reference (`release:<owner>/<repo>#<tag>:<asset>`). Parsing a reference
+//! yields a [`DetectorWeightsSource`]; [`fetch_detector_weights`] resolves a
+//! source to its bytes and stores them in the weights cache.
 
 use std::path::{Path, PathBuf};
 
@@ -122,10 +122,10 @@ impl DetectorWeightsSource {
 
 /// Parse a detector-weights reference into its source.
 ///
-/// `revision` is the value of the revision variable: it pins a hub reference
-/// and supplies a git reference's revision when the fragment leaves it empty
-/// (`git+<url>#:<path>`). A release reference carries its own tag and a local
-/// path carries no revision, so neither reads this value.
+/// A remote reference carries its revision in the reference itself: a hub
+/// reference adds an optional `@<revision>` suffix, a git reference puts the
+/// revision in its fragment, and a release reference names its tag. A local
+/// path carries no revision.
 ///
 /// A URL is taken as written, a userinfo part included; a git reference's
 /// refusal names its host only, never the URL.
@@ -137,16 +137,14 @@ impl DetectorWeightsSource {
 /// refusal when the value's parts do not parse.
 pub fn parse_detector_weights_source(
     reference: &str,
-    revision: Option<&str>,
 ) -> Result<DetectorWeightsSource, DetectorWeightsError> {
-    let revision = revision.filter(|value| !value.is_empty());
     if let Some(rest) = reference.strip_prefix("release:") {
         return parse_release(rest, reference);
     }
     if let Some(rest) = reference.strip_prefix("git+") {
-        return parse_git(rest, revision);
+        return parse_git(rest);
     }
-    if let Some(result) = parse_hub(reference, revision) {
+    if let Some(result) = parse_hub(reference) {
         return result;
     }
     if Path::new(reference).is_file() {
@@ -155,23 +153,28 @@ pub fn parse_detector_weights_source(
     Err(unrecognized(reference))
 }
 
-/// Parse `org/name:file`; `None` when the repository part is not an `org/name`
-/// pair, leaving the value to the local-file and unrecognized branches.
-fn parse_hub(
-    reference: &str,
-    revision: Option<&str>,
-) -> Option<Result<DetectorWeightsSource, DetectorWeightsError>> {
-    let (repository, file) = reference.split_once(':')?;
+/// Parse `org/name:file` or `org/name:file@<revision>`; `None` when the
+/// repository part is not an `org/name` pair, leaving the value to the
+/// local-file and unrecognized branches.
+///
+/// The file part splits at its last `@`: the revision is everything after
+/// it, the file name may contain `@`, and a revision containing `@` is
+/// impossible by construction. An empty revision after the last `@` is a
+/// malformed hub reference.
+fn parse_hub(reference: &str) -> Option<Result<DetectorWeightsSource, DetectorWeightsError>> {
+    let (repository, file_and_revision) = reference.split_once(':')?;
     parse_reference(repository).ok()?;
-    if validate_file_name(file).is_err() {
-        return Some(Err(DetectorWeightsError::InvalidHubReference {
-            reference: reference.to_string(),
-        }));
-    }
-    let revision = match revision {
-        Some(revision) => Revision::Pinned(revision.to_string()),
-        None => Revision::Latest,
+    let invalid = || DetectorWeightsError::InvalidHubReference {
+        reference: reference.to_string(),
     };
+    let (file, revision) = match file_and_revision.rsplit_once('@') {
+        Some((_, "")) => return Some(Err(invalid())),
+        Some((file, revision)) => (file, Revision::Pinned(revision.to_string())),
+        None => (file_and_revision, Revision::Latest),
+    };
+    if validate_file_name(file).is_err() {
+        return Some(Err(invalid()));
+    }
     Some(Ok(DetectorWeightsSource::Hub {
         reference: repository.to_string(),
         file: file.to_string(),
@@ -221,10 +224,7 @@ fn has_plain_components(reference: &str) -> bool {
 /// The host and every `/`-separated component of the revision must be plain
 /// path components, so no part of the reference can step outside the cache
 /// directory its cache file is joined under.
-fn parse_git(
-    rest: &str,
-    revision: Option<&str>,
-) -> Result<DetectorWeightsSource, DetectorWeightsError> {
+fn parse_git(rest: &str) -> Result<DetectorWeightsSource, DetectorWeightsError> {
     let Some((url_text, fragment)) = rest.split_once('#') else {
         return Err(git_reference_error(rest));
     };
@@ -252,11 +252,10 @@ fn parse_git(
     if validate_file_name(path).is_err() {
         return Err(DetectorWeightsError::InvalidGitReference { host });
     }
-    let revision = match (fragment_revision.is_empty(), revision) {
-        (false, _) => fragment_revision.to_string(),
-        (true, Some(revision)) => revision.to_string(),
-        (true, None) => return Err(DetectorWeightsError::MissingGitRevision { host }),
-    };
+    if fragment_revision.is_empty() {
+        return Err(DetectorWeightsError::MissingGitRevision { host });
+    }
+    let revision = fragment_revision.to_string();
     if !has_plain_components(&revision) {
         return Err(DetectorWeightsError::InvalidGitReference { host });
     }
@@ -755,7 +754,6 @@ mod tests {
     fn a_release_reference_parses_owner_repo_tag_and_asset() {
         let source = parse_detector_weights_source(
             "release:SYSTRAN/faster-whisper#v1.2.1:silero_vad_v6.onnx",
-            None,
         )
         .expect("a release reference parses");
         assert_eq!(
@@ -779,7 +777,7 @@ mod tests {
             "release:SYSTRAN/faster-whisper#v1.2.1:",
             "release:SYSTRAN/faster-whisper#v1.2.1:../silero_vad_v6.onnx",
         ] {
-            let error = parse_detector_weights_source(reference, None)
+            let error = parse_detector_weights_source(reference)
                 .expect_err("a malformed release reference is refused");
             assert!(
                 matches!(
@@ -798,25 +796,7 @@ mod tests {
         let reference = format!(
             "git+https://github.com/SYSTRAN/faster-whisper#{REVISION}:faster_whisper/assets/silero_vad_v6.onnx"
         );
-        let source =
-            parse_detector_weights_source(&reference, None).expect("a git reference parses");
-        assert_eq!(
-            source,
-            DetectorWeightsSource::Git {
-                url: "https://github.com/SYSTRAN/faster-whisper".to_string(),
-                revision: REVISION.to_string(),
-                path: "faster_whisper/assets/silero_vad_v6.onnx".to_string(),
-            }
-        );
-    }
-
-    #[test]
-    fn a_git_reference_takes_the_revision_variable_when_its_fragment_leaves_it_empty() {
-        let source = parse_detector_weights_source(
-            "git+https://github.com/SYSTRAN/faster-whisper#:faster_whisper/assets/silero_vad_v6.onnx",
-            Some(REVISION),
-        )
-        .expect("the revision variable supplies the revision");
+        let source = parse_detector_weights_source(&reference).expect("a git reference parses");
         assert_eq!(
             source,
             DetectorWeightsSource::Git {
@@ -831,7 +811,6 @@ mod tests {
     fn a_git_reference_without_a_revision_is_refused_naming_the_host() {
         let error = parse_detector_weights_source(
             "git+https://github.com/SYSTRAN/faster-whisper#:faster_whisper/assets/silero_vad_v6.onnx",
-            None,
         )
         .expect_err("a git reference names no revision");
         assert!(
@@ -849,7 +828,7 @@ mod tests {
     fn a_git_reference_with_userinfo_parses_as_written_and_refusals_name_only_the_host() {
         let url = "https://operator:secret@git.example.com/org/repo";
         let source =
-            parse_detector_weights_source(&format!("git+{url}#{REVISION}:models/vad.onnx"), None)
+            parse_detector_weights_source(&format!("git+{url}#{REVISION}:models/vad.onnx"))
                 .expect("a URL with a userinfo part is accepted as written");
         assert_eq!(
             source,
@@ -866,7 +845,7 @@ mod tests {
             format!("git+{url}#{REVISION}:"),
             format!("git+{url}#:models/vad.onnx"),
         ] {
-            let error = parse_detector_weights_source(&malformed, None)
+            let error = parse_detector_weights_source(&malformed)
                 .expect_err("a malformed git reference is refused");
             for text in [error.to_string(), format!("{error:?}")] {
                 assert!(text.contains("git.example.com"), "{text}");
@@ -880,11 +859,9 @@ mod tests {
 
     #[test]
     fn a_git_reference_with_an_unparseable_url_is_refused_without_echoing_it() {
-        let error = parse_detector_weights_source(
-            &format!("git+not a url#{REVISION}:models/vad.onnx"),
-            None,
-        )
-        .expect_err("an unparseable URL is refused");
+        let error =
+            parse_detector_weights_source(&format!("git+not a url#{REVISION}:models/vad.onnx"))
+                .expect_err("an unparseable URL is refused");
         assert!(
             matches!(error, DetectorWeightsError::InvalidGitUrl { ref host } if host.is_none()),
             "{error:?}"
@@ -899,7 +876,7 @@ mod tests {
             format!("git+{url}#{REVISION}:models/vad.onnx"),
             format!("git+{url}"),
         ] {
-            let error = parse_detector_weights_source(&reference, None)
+            let error = parse_detector_weights_source(&reference)
                 .expect_err("an unparseable URL is refused");
             assert!(
                 matches!(
@@ -926,7 +903,7 @@ mod tests {
             "git+https://h/o/r#../../etc:x",
             "git+https://h/o/r#refs/tags/../../x:weights.onnx",
         ] {
-            let error = parse_detector_weights_source(reference, None)
+            let error = parse_detector_weights_source(reference)
                 .expect_err("a revision with a parent component is refused");
             assert!(matches!(
                 error,
@@ -938,7 +915,7 @@ mod tests {
 
     #[test]
     fn a_release_tag_with_a_parent_component_is_refused_at_parse() {
-        let error = parse_detector_weights_source("release:owner/repo#../x:weights.onnx", None)
+        let error = parse_detector_weights_source("release:owner/repo#../x:weights.onnx")
             .expect_err("a tag with a parent component is refused");
         assert!(matches!(
             error,
@@ -948,7 +925,7 @@ mod tests {
 
     #[test]
     fn a_git_reference_with_a_host_that_is_not_a_plain_component_is_refused() {
-        let error = parse_detector_weights_source("git+https://../o/r#main:weights.onnx", None)
+        let error = parse_detector_weights_source("git+https://../o/r#main:weights.onnx")
             .expect_err("a host with a parent component is refused");
         assert!(matches!(
             error,
@@ -967,7 +944,7 @@ mod tests {
             "git+https://example.com/-o/r#main:weights.onnx",
             "git+https://example.com/o/-r#main:weights.onnx",
         ] {
-            let error = parse_detector_weights_source(reference, None)
+            let error = parse_detector_weights_source(reference)
                 .expect_err("a URL path segment that is not a plain component is refused");
             assert!(
                 matches!(
@@ -998,10 +975,9 @@ mod tests {
 
     #[test]
     fn a_git_reference_with_an_unsafe_path_is_refused_naming_the_host() {
-        let error = parse_detector_weights_source(
-            &format!("git+https://github.com/SYSTRAN/faster-whisper#{REVISION}:../weights.onnx"),
-            None,
-        )
+        let error = parse_detector_weights_source(&format!(
+            "git+https://github.com/SYSTRAN/faster-whisper#{REVISION}:../weights.onnx"
+        ))
         .expect_err("an unsafe path is refused");
         assert!(
             matches!(
@@ -1016,8 +992,8 @@ mod tests {
     #[test]
     fn a_hub_reference_parses_repository_file_and_revision() {
         assert_eq!(
-            parse_detector_weights_source("SYSTRAN/silero-vad:silero_vad_v6.onnx", None)
-                .expect("a hub reference parses"),
+            parse_detector_weights_source("SYSTRAN/silero-vad:silero_vad_v6.onnx")
+                .expect("a hub reference without a revision parses"),
             DetectorWeightsSource::Hub {
                 reference: "SYSTRAN/silero-vad".to_string(),
                 file: "silero_vad_v6.onnx".to_string(),
@@ -1025,12 +1001,36 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_detector_weights_source("SYSTRAN/silero-vad:silero_vad_v6.onnx", Some(REVISION))
-                .expect("a hub reference with a revision parses"),
+            parse_detector_weights_source("SYSTRAN/silero-vad:silero_vad_v6.onnx@v1.2.1")
+                .expect("a hub reference with a tag revision parses"),
+            DetectorWeightsSource::Hub {
+                reference: "SYSTRAN/silero-vad".to_string(),
+                file: "silero_vad_v6.onnx".to_string(),
+                revision: Revision::Pinned("v1.2.1".to_string()),
+            }
+        );
+        assert_eq!(
+            parse_detector_weights_source(&format!(
+                "SYSTRAN/silero-vad:silero_vad_v6.onnx@{REVISION}"
+            ))
+            .expect("a hub reference with a commit revision parses"),
             DetectorWeightsSource::Hub {
                 reference: "SYSTRAN/silero-vad".to_string(),
                 file: "silero_vad_v6.onnx".to_string(),
                 revision: Revision::Pinned(REVISION.to_string()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_hub_file_name_may_carry_an_at_and_the_revision_follows_the_last_one() {
+        assert_eq!(
+            parse_detector_weights_source("SYSTRAN/silero-vad:weights@v1.onnx@v1.2.1")
+                .expect("the reference splits at its last @"),
+            DetectorWeightsSource::Hub {
+                reference: "SYSTRAN/silero-vad".to_string(),
+                file: "weights@v1.onnx".to_string(),
+                revision: Revision::Pinned("v1.2.1".to_string()),
             }
         );
     }
@@ -1041,8 +1041,9 @@ mod tests {
             "SYSTRAN/silero-vad:",
             "SYSTRAN/silero-vad:..",
             "SYSTRAN/silero-vad:../weights.onnx",
+            "SYSTRAN/silero-vad:weights.onnx@",
         ] {
-            let error = parse_detector_weights_source(reference, None)
+            let error = parse_detector_weights_source(reference)
                 .expect_err("a malformed hub reference is refused");
             assert!(
                 matches!(
@@ -1064,8 +1065,8 @@ mod tests {
         ));
         std::fs::write(&path, b"weights").expect("the temporary weights file is written");
         let reference = path.to_string_lossy().into_owned();
-        let source = parse_detector_weights_source(&reference, None)
-            .expect("an existing file parses as local");
+        let source =
+            parse_detector_weights_source(&reference).expect("an existing file parses as local");
         assert_eq!(source, DetectorWeightsSource::Local(path.clone()));
         std::fs::remove_file(&path).expect("the temporary weights file is removed");
     }
@@ -1078,7 +1079,7 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&path);
         let reference = path.to_string_lossy().into_owned();
-        let error = parse_detector_weights_source(&reference, None)
+        let error = parse_detector_weights_source(&reference)
             .expect_err("a missing path matches no source");
         assert!(
             matches!(
@@ -1095,8 +1096,8 @@ mod tests {
     fn a_directory_names_no_local_file() {
         let directory = std::env::temp_dir();
         let reference = directory.to_string_lossy().into_owned();
-        let error = parse_detector_weights_source(&reference, None)
-            .expect_err("a directory is not a source");
+        let error =
+            parse_detector_weights_source(&reference).expect_err("a directory is not a source");
         assert!(
             matches!(error, DetectorWeightsError::UnrecognizedReference { .. }),
             "{error:?}"
@@ -1106,7 +1107,7 @@ mod tests {
     #[test]
     fn a_value_matching_no_form_is_refused_naming_the_value() {
         for reference in ["", "weights.onnx", "org/name", "weightsonnx"] {
-            let error = parse_detector_weights_source(reference, None)
+            let error = parse_detector_weights_source(reference)
                 .expect_err("a value matching no form is refused");
             assert!(
                 matches!(
@@ -1123,7 +1124,7 @@ mod tests {
     #[test]
     fn a_bare_url_with_userinfo_is_refused_naming_only_the_host() {
         let reference = "https://operator:secret@git.example.com/org/repo#rev:path";
-        let error = parse_detector_weights_source(reference, None)
+        let error = parse_detector_weights_source(reference)
             .expect_err("a URL without the git+ prefix is no source");
         let text = error.to_string();
         assert!(text.contains("git.example.com"), "{text}");
@@ -1174,6 +1175,50 @@ mod tests {
             !cache.exists(),
             "the hub form writes no second copy in this project's cache"
         );
+    }
+
+    #[test]
+    fn a_hub_reference_carries_its_inline_revision_into_the_hub_fetch() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let cache = directory.path().join("cache");
+
+        let pinned = FakeHubLoader::serving(
+            "SYSTRAN/silero-vad",
+            "silero_vad_v6.onnx",
+            Revision::Pinned(REVISION.to_string()),
+            b"pinned-weights".to_vec(),
+        );
+        let source = parse_detector_weights_source(&format!(
+            "SYSTRAN/silero-vad:silero_vad_v6.onnx@{REVISION}"
+        ))
+        .expect("a hub reference with a revision parses");
+        let outcome = fetch_detector_weights_with_hub(&source, &cache, &pinned)
+            .expect("the pinned revision reaches the hub fetch");
+        assert_eq!(outcome.bytes, b"pinned-weights");
+
+        let tagged = FakeHubLoader::serving(
+            "SYSTRAN/silero-vad",
+            "silero_vad_v6.onnx",
+            Revision::Pinned("v1.2.1".to_string()),
+            b"tagged-weights".to_vec(),
+        );
+        let source = parse_detector_weights_source("SYSTRAN/silero-vad:silero_vad_v6.onnx@v1.2.1")
+            .expect("a hub reference with a tag parses");
+        let outcome = fetch_detector_weights_with_hub(&source, &cache, &tagged)
+            .expect("the tag revision reaches the hub fetch");
+        assert_eq!(outcome.bytes, b"tagged-weights");
+
+        let latest = FakeHubLoader::serving(
+            "SYSTRAN/silero-vad",
+            "silero_vad_v6.onnx",
+            Revision::Latest,
+            b"latest-weights".to_vec(),
+        );
+        let source = parse_detector_weights_source("SYSTRAN/silero-vad:silero_vad_v6.onnx")
+            .expect("a hub reference without a revision parses");
+        let outcome = fetch_detector_weights_with_hub(&source, &cache, &latest)
+            .expect("an omitted revision reaches the hub fetch as latest");
+        assert_eq!(outcome.bytes, b"latest-weights");
     }
 
     #[test]
@@ -1885,7 +1930,7 @@ mod tests {
             "git+https://../o/r#main:weights.onnx",
         ];
         for reference in hostile_references {
-            if let Ok(source) = parse_detector_weights_source(reference, None) {
+            if let Ok(source) = parse_detector_weights_source(reference) {
                 let cache_path = match source {
                     DetectorWeightsSource::Git {
                         url,
@@ -1924,9 +1969,8 @@ mod tests {
             ("https://example.com/./owner/repo", REVISION, "weights.onnx"),
         ];
         for (url, revision, path) in git_references {
-            let source =
-                parse_detector_weights_source(&format!("git+{url}#{revision}:{path}"), None)
-                    .expect("each git reference has plain cache components");
+            let source = parse_detector_weights_source(&format!("git+{url}#{revision}:{path}"))
+                .expect("each git reference has plain cache components");
             let DetectorWeightsSource::Git {
                 url,
                 revision,
@@ -1946,11 +1990,9 @@ mod tests {
             ("owner", "repo", "release/2026-12", "nested/weights.onnx"),
         ];
         for (owner, repo, tag, asset) in release_references {
-            let source = parse_detector_weights_source(
-                &format!("release:{owner}/{repo}#{tag}:{asset}"),
-                None,
-            )
-            .expect("each release reference has plain cache components");
+            let source =
+                parse_detector_weights_source(&format!("release:{owner}/{repo}#{tag}:{asset}"))
+                    .expect("each release reference has plain cache components");
             let DetectorWeightsSource::Release {
                 owner,
                 repo,
@@ -2205,7 +2247,7 @@ mod tests {
         assert_eq!(local.repository(), None);
         assert_eq!(local.revision(), None);
 
-        let hub = parse_detector_weights_source("SYSTRAN/faster-whisper:silero_vad_v6.onnx", None)
+        let hub = parse_detector_weights_source("SYSTRAN/faster-whisper:silero_vad_v6.onnx")
             .expect("a hub reference parses");
         assert_eq!(hub.kind(), "hub");
         assert_eq!(hub.host(), None);
@@ -2215,7 +2257,7 @@ mod tests {
         let credentialled = format!(
             "git+https://user:secret-token@github.com/SYSTRAN/faster-whisper#{REVISION}:faster_whisper/assets/silero_vad_v6.onnx"
         );
-        let git = parse_detector_weights_source(&credentialled, None)
+        let git = parse_detector_weights_source(&credentialled)
             .expect("a credentialed git reference parses");
         assert_eq!(git.kind(), "git");
         assert_eq!(git.host().as_deref(), Some("github.com"));
@@ -2237,7 +2279,6 @@ mod tests {
 
         let release = parse_detector_weights_source(
             "release:SYSTRAN/faster-whisper#v1.2.1:silero_vad_v6.onnx",
-            None,
         )
         .expect("a release reference parses");
         assert_eq!(release.kind(), "release");

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use hf_hub::{HFClient, HFClientSync, HFError};
 
 use crate::checkpoint::{CheckpointSource, Revision};
+use crate::checkpoints::git::git_revision_is_pinned;
 use crate::checkpoints::home::{
     is_full_sha, model_home, parse_reference, read_ref, repository_folder, snapshot_dir,
     validate_file_name, validate_revision_pin, validated_commit, write_ref,
@@ -23,6 +24,11 @@ pub const HUB_LOADER_NAME: &str = "hub";
 /// setting wins over the `HF_ENDPOINT` variable, so pointing the loader
 /// elsewhere is this constructor's argument, never an inherited environment.
 const HUB_ENDPOINT: &str = "https://huggingface.co";
+
+/// The revision an unpinned hub source resolves its head to when a transient
+/// failure serves the home's recorded copy: the hub client's default revision
+/// (`hf-hub-1.0.0/src/constants.rs:5`, `DEFAULT_REVISION`).
+const DEFAULT_REVISION: &str = "main";
 
 /// The hub-backed checkpoint loader over one model home.
 pub struct HubCheckpointLoader {
@@ -93,12 +99,14 @@ impl HubCheckpointLoader {
         let (owner, name) = parse_reference(reference)?;
         let folder = repository_folder(reference)?;
         let commit = match revision {
-            Revision::Latest => self.resolve_revision(owner, name, reference, None)?,
+            Revision::Latest => {
+                self.resolve_moving(owner, name, reference, None, DEFAULT_REVISION, &folder)?
+            }
             Revision::Pinned(pin) => {
                 validate_revision_pin(pin)?;
                 if is_full_sha(pin) {
                     pin.clone()
-                } else {
+                } else if git_revision_is_pinned(pin) {
                     match read_ref(&self.home, &folder, pin, reference)? {
                         Some(recorded) => recorded,
                         None => {
@@ -108,6 +116,8 @@ impl HubCheckpointLoader {
                             resolved
                         }
                     }
+                } else {
+                    self.resolve_moving(owner, name, reference, Some(pin), pin, &folder)?
                 }
             }
         };
@@ -120,6 +130,36 @@ impl HubCheckpointLoader {
             }
         }
         Ok(snapshot)
+    }
+
+    /// Resolve a moving revision — a branch, a short tag name, or the head
+    /// when `revision` is `None` — network-first. A resolved commit is
+    /// recorded at `refs/<recorded_as>` (`main` for the head) for the next
+    /// start; a transient failure serves the recorded commit when the home
+    /// holds one, and a refusal or a transient failure with no recorded
+    /// commit is the typed error.
+    fn resolve_moving(
+        &self,
+        owner: &str,
+        name: &str,
+        reference: &str,
+        revision: Option<&str>,
+        recorded_as: &str,
+        folder: &str,
+    ) -> Result<String, CheckpointResolveError> {
+        match self.resolve_revision(owner, name, reference, revision) {
+            Ok(resolved) => {
+                write_ref(&self.home, folder, recorded_as, &resolved)?;
+                Ok(resolved)
+            }
+            Err(error) if resolution_is_transient(&error) => {
+                match read_ref(&self.home, folder, recorded_as, reference)? {
+                    Some(recorded) => Ok(recorded),
+                    None => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Fetch one file from `reference` at `revision` and return its bytes.
@@ -215,6 +255,29 @@ impl HubCheckpointLoader {
                 source: Box::new(source),
             },
         }
+    }
+}
+
+/// Whether a hub error is transient: a request that failed by timeout or
+/// connect error (DNS, connect, TLS, timeout), or a server response of 500,
+/// 502, 503 or 504 — the transient set `hf-hub` defines at its tag
+/// (`hf-hub-1.0.0/src/error.rs:337-358`, `is_transient`).
+fn hf_error_is_transient(error: &HFError) -> bool {
+    match error {
+        HFError::Request { source, .. } => source.is_timeout() || source.is_connect(),
+        HFError::Http { context } => matches!(context.status.as_u16(), 500 | 502 | 503 | 504),
+        _ => false,
+    }
+}
+
+/// Whether a resolution refusal was a transient hub failure — the class a
+/// moving revision answers from the home's recorded copy.
+fn resolution_is_transient(error: &CheckpointResolveError) -> bool {
+    match error {
+        CheckpointResolveError::FetchFailed { source, .. } => source
+            .downcast_ref::<HFError>()
+            .is_some_and(hf_error_is_transient),
+        _ => false,
     }
 }
 

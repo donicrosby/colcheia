@@ -261,26 +261,26 @@ clippy. Every command exits zero.
 
 ## A single detector weights reference
 
-- [ ] Remove `VOICE_ACTIVITY_BASELINE_REVISION`, `--detector-revision`,
+- [x] Remove `VOICE_ACTIVITY_BASELINE_REVISION`, `--detector-revision`,
   `DETECTOR_REVISION_VAR`, `detector_revision`, their set-but-empty refusal,
   and any shim, alias, or deprecation. Gate: compile the server and verify the
   old identifiers are absent from its code.
-- [ ] Change the config default and validation call to parse the weights
+- [x] Change the config default and validation call to parse the weights
   reference alone. Gate: configuration tests prove the default is a git
   reference with its revision and that a missing git revision is refused.
-- [ ] Parse the hub reference as `org/name:file@<revision>`, with the suffix
+- [x] Parse the hub reference as `org/name:file@<revision>`, with the suffix
   optional; pass the parsed revision to the hub fetch. Require a git
   reference to supply its own revision. Gate: parser and fake-fetch tests
   cover inline commits, tags, branches, an omitted hub revision, a missing
   git revision, and a hub reference whose last `@` is followed by nothing
   (an empty revision — refused as malformed-source).
-- [ ] Apply the hub cache policy to the parsed revision: a full commit or an
+- [x] Apply the hub cache policy to the parsed revision: a full commit or an
   explicit `refs/tags/<name>`-equivalent tag is cache-first; a branch or absent
   revision is network-first with transient fallback. Gate: fake-fetch tests
   prove each second-startup case, no-cache error, and refusal without fallback.
-- [ ] Populate startup-line source fields from the parsed reference, without a
+- [x] Populate startup-line source fields from the parsed reference, without a
   separate revision field. Gate: source-field tests cover the four forms.
-- [ ] Update the root and audio-server READMEs for the single weights
+- [x] Update the root and audio-server READMEs for the single weights
   reference and remove both revision rows. Gate: each configuration name in
   the tables matches the server configuration.
 

@@ -44,9 +44,6 @@ pub const WRITE_DEADLINE_VAR: &str = "COLCHEIA_WRITE_DEADLINE_SECS";
 pub const UPLOAD_DEADLINE_VAR: &str = "COLCHEIA_UPLOAD_DEADLINE_SECS";
 /// The variable carrying the voice-activity detector's weights.
 pub const DETECTOR_WEIGHTS_VAR: &str = "VOICE_ACTIVITY_BASELINE_WEIGHTS";
-/// The variable carrying the revision pin for the detector weights' hub and
-/// git forms.
-pub const DETECTOR_REVISION_VAR: &str = "VOICE_ACTIVITY_BASELINE_REVISION";
 /// The variable carrying the logit-margins capture record's path.
 pub const LOGIT_MARGINS_VAR: &str = "COLCHEIA_LOGIT_MARGINS";
 
@@ -103,21 +100,14 @@ pub struct Config {
     pub revision: Option<String>,
 
     /// The voice-activity detector's weights: a local file path, a hub
-    /// reference (`org/name:file`), a git reference
-    /// (`git+<url>#<revision>:<path>`), or a release asset
+    /// reference (`org/name:file@<revision>`, the suffix optional), a git
+    /// reference (`git+<url>#<revision>:<path>`), or a release asset
     /// (`release:<owner>/<repository>#<tag>:<asset>`). Unset settles the
     /// measured file as a git reference at its pinned commit: the repository
     /// [`DEFAULT_DETECTOR_WEIGHTS_URL`], commit [`DEFAULT_DETECTOR_WEIGHTS_COMMIT`],
     /// path [`DEFAULT_DETECTOR_WEIGHTS_PATH`].
     #[arg(long, env = DETECTOR_WEIGHTS_VAR, default_value_t = default_detector_weights())]
     pub detector_weights: String,
-
-    /// The revision pin for the detector weights' hub and git forms, taken
-    /// exactly as given; the release form ignores it. Unset leaves an
-    /// operator-supplied hub reference at the latest revision, and a git
-    /// reference at the revision its URL fragment names.
-    #[arg(long, env = DETECTOR_REVISION_VAR)]
-    pub detector_revision: Option<String>,
 
     /// The address the server binds; a bind beyond loopback requires a token.
     #[arg(long, env = BIND_VAR, default_value_t = DEFAULT_BIND)]
@@ -165,7 +155,6 @@ impl std::fmt::Debug for Config {
             .field("engine", &self.engine)
             .field("revision", &self.revision)
             .field("detector_weights", &self.detector_weights)
-            .field("detector_revision", &self.detector_revision)
             .field("bind", &self.bind)
             .field("api_token", &self.api_token.as_ref().map(|_| "[redacted]"))
             .field("logit_margins", &self.logit_margins)
@@ -236,24 +225,14 @@ impl Config {
 
     /// The detector weights' settled source, parsed through the executor's
     /// grammar: a local file, a hub reference, a git reference, or a release
-    /// asset.
-    ///
-    /// The revision pin applies to the hub and git forms: it pins a hub
-    /// reference and supplies a git reference's revision when the fragment
-    /// leaves it empty. The release form ignores the revision, and a local
-    /// path carries none.
+    /// asset. The revision is part of the reference in every remote form.
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::EmptyDetectorRevision`] when the revision
-    /// variable is set to an empty value, and
-    /// [`ConfigError::InvalidDetectorWeightsReference`] when the reference
-    /// matches no source form or its parts do not parse.
+    /// Returns [`ConfigError::InvalidDetectorWeightsReference`] when the
+    /// reference matches no source form or its parts do not parse.
     pub fn detector_weights_source(&self) -> Result<DetectorWeightsSource, ConfigError> {
-        if self.detector_revision.as_deref() == Some("") {
-            return Err(ConfigError::EmptyDetectorRevision);
-        }
-        parse_detector_weights_source(&self.detector_weights, self.detector_revision.as_deref())
+        parse_detector_weights_source(&self.detector_weights)
             .map_err(|source| ConfigError::InvalidDetectorWeightsReference { source })
     }
 
@@ -371,9 +350,6 @@ pub enum ConfigError {
         /// The value the variable carried.
         value: String,
     },
-    /// The detector-weights revision variable was set to an empty value.
-    #[error("the {DETECTOR_REVISION_VAR} variable is set but empty")]
-    EmptyDetectorRevision,
     /// The voice-activity detector's weights reference matched no source
     /// grammar, named no existing local file, or its parts did not parse.
     #[error(
@@ -578,7 +554,6 @@ mod tests {
             engine: None,
             revision: Some("v1.0.0".to_string()),
             detector_weights: "weights.safetensors".to_string(),
-            detector_revision: None,
             bind: DEFAULT_BIND,
             api_token: Some(sentinel.to_string()),
             logit_margins: None,

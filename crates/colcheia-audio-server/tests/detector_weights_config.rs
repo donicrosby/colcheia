@@ -27,7 +27,6 @@ const TOUCHED: &[&str] = &[
     "COLCHEIA_BIND",
     "COLCHEIA_API_TOKEN",
     "VOICE_ACTIVITY_BASELINE_WEIGHTS",
-    "VOICE_ACTIVITY_BASELINE_REVISION",
 ];
 
 /// The environment-mutating tests hold this lock so they do not race.
@@ -92,7 +91,6 @@ fn the_unset_variables_settle_the_measured_file_as_a_git_reference_at_its_pinned
         config.detector_weights,
         "git+https://github.com/SYSTRAN/faster-whisper#65882eee9f5cdbeeb2d877f1131d48cf241b327d:faster_whisper/assets/silero_vad_v6.onnx"
     );
-    assert_eq!(config.detector_revision, None);
     assert_eq!(
         config
             .detector_weights_source()
@@ -122,10 +120,12 @@ fn a_local_file_path_settles_as_the_local_source() {
 }
 
 #[test]
-fn a_hub_reference_takes_the_revision_variable_as_its_pin() {
+fn a_hub_reference_carries_its_inline_revision() {
     let mut env = EnvGuard::new();
-    env.set("VOICE_ACTIVITY_BASELINE_WEIGHTS", "org/model:vad.onnx");
-    env.set("VOICE_ACTIVITY_BASELINE_REVISION", OPERATOR_COMMIT);
+    env.set(
+        "VOICE_ACTIVITY_BASELINE_WEIGHTS",
+        &format!("org/model:vad.onnx@{OPERATOR_COMMIT}"),
+    );
 
     let config = parse(&[]);
 
@@ -205,49 +205,29 @@ fn a_credentialed_git_url_is_accepted_as_written() {
 }
 
 #[test]
-fn a_git_reference_with_an_empty_fragment_takes_the_revision_variable() {
+fn a_git_reference_with_an_empty_fragment_revision_is_refused_naming_the_host() {
     let mut env = EnvGuard::new();
     env.set(
         "VOICE_ACTIVITY_BASELINE_WEIGHTS",
         "git+https://example.com/org/repo#:models/vad.onnx",
     );
-    env.set("VOICE_ACTIVITY_BASELINE_REVISION", OPERATOR_COMMIT);
 
     let config = parse(&[]);
+    let error = config
+        .detector_weights_source()
+        .expect_err("a git reference without a revision is refused");
 
-    assert_eq!(
-        config
-            .detector_weights_source()
-            .expect("the git reference parses"),
-        DetectorWeightsSource::Git {
-            url: "https://example.com/org/repo".to_string(),
-            revision: OPERATOR_COMMIT.to_string(),
-            path: "models/vad.onnx".to_string(),
-        }
+    let text = error.to_string();
+    assert!(
+        matches!(
+            &error,
+            ConfigError::InvalidDetectorWeightsReference {
+                source: DetectorWeightsError::MissingGitRevision { host }
+            } if host.as_deref() == Some("example.com")
+        ),
+        "{error:?}"
     );
-}
-
-#[test]
-fn a_git_reference_fragment_revision_wins_over_the_revision_variable() {
-    let mut env = EnvGuard::new();
-    env.set(
-        "VOICE_ACTIVITY_BASELINE_WEIGHTS",
-        "git+https://example.com/org/repo#65882eee9f5cdbeeb2d877f1131d48cf241b327d:models/vad.onnx",
-    );
-    env.set("VOICE_ACTIVITY_BASELINE_REVISION", OPERATOR_COMMIT);
-
-    let config = parse(&[]);
-
-    assert_eq!(
-        config
-            .detector_weights_source()
-            .expect("the git reference parses"),
-        DetectorWeightsSource::Git {
-            url: "https://example.com/org/repo".to_string(),
-            revision: PINNED_COMMIT.to_string(),
-            path: "models/vad.onnx".to_string(),
-        }
-    );
+    assert!(text.contains("example.com"), "{text}");
 }
 
 #[test]
@@ -274,40 +254,13 @@ fn a_release_reference_parses_to_its_owner_repository_tag_and_asset() {
 }
 
 #[test]
-fn a_release_reference_ignores_the_revision_variable() {
-    let mut env = EnvGuard::new();
-    env.set(
-        "VOICE_ACTIVITY_BASELINE_WEIGHTS",
-        "release:owner/repo#v1.2.3:vad.onnx",
-    );
-    env.set("VOICE_ACTIVITY_BASELINE_REVISION", OPERATOR_COMMIT);
-
-    let config = parse(&[]);
-
-    assert_eq!(
-        config
-            .detector_weights_source()
-            .expect("the release reference parses"),
-        DetectorWeightsSource::Release {
-            owner: "owner".to_string(),
-            repo: "repo".to_string(),
-            tag: "v1.2.3".to_string(),
-            asset: "vad.onnx".to_string(),
-        }
-    );
-}
-
-#[test]
 fn the_flags_override_the_environment() {
     let mut env = EnvGuard::new();
     env.set("VOICE_ACTIVITY_BASELINE_WEIGHTS", "org/model:vad.onnx");
-    env.set("VOICE_ACTIVITY_BASELINE_REVISION", OPERATOR_COMMIT);
 
     let config = parse(&[
         "--detector-weights",
-        "git+https://example.com/org/repo#:models/vad.onnx",
-        "--detector-revision",
-        PINNED_COMMIT,
+        &format!("git+https://example.com/org/repo#{PINNED_COMMIT}:models/vad.onnx"),
     ]);
 
     assert_eq!(
@@ -323,34 +276,26 @@ fn the_flags_override_the_environment() {
 }
 
 #[test]
-fn a_revision_set_to_an_empty_value_is_refused_naming_the_variable() {
+fn the_weights_variable_set_to_an_empty_value_is_refused_naming_the_variable() {
     let mut env = EnvGuard::new();
-    env.set("VOICE_ACTIVITY_BASELINE_WEIGHTS", "org/model:vad.onnx");
-    env.set("VOICE_ACTIVITY_BASELINE_REVISION", "");
+    env.set("VOICE_ACTIVITY_BASELINE_WEIGHTS", "");
 
     let config = parse(&[]);
     let error = config
         .detector_weights_source()
-        .expect_err("an empty revision is refused");
+        .expect_err("an empty weights value is refused");
 
-    assert!(matches!(error, ConfigError::EmptyDetectorRevision));
-    assert!(error
-        .to_string()
-        .contains("VOICE_ACTIVITY_BASELINE_REVISION"));
-}
-
-#[test]
-fn a_revision_flag_set_to_an_empty_value_is_refused_naming_the_variable() {
-    let _env = EnvGuard::new();
-    let config = parse(&["--detector-revision", ""]);
-    let error = config
-        .detector_weights_source()
-        .expect_err("an empty revision flag is refused");
-
-    assert!(matches!(error, ConfigError::EmptyDetectorRevision));
-    assert!(error
-        .to_string()
-        .contains("VOICE_ACTIVITY_BASELINE_REVISION"));
+    let text = error.to_string();
+    assert!(
+        matches!(
+            &error,
+            ConfigError::InvalidDetectorWeightsReference {
+                source: DetectorWeightsError::UnrecognizedReference { reference }
+            } if reference.is_empty()
+        ),
+        "{error:?}"
+    );
+    assert!(text.contains("VOICE_ACTIVITY_BASELINE_WEIGHTS"), "{text}");
 }
 
 #[test]

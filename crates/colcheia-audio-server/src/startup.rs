@@ -296,3 +296,73 @@ impl From<ExecutorError> for StartupError {
         Self::Engine(error)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use colcheia_executor::parse_detector_weights_source;
+
+    /// The four source forms' typed fields, read from the parsed reference:
+    /// the startup line's own inputs.
+    #[test]
+    fn the_resolution_fields_come_from_the_parsed_source() {
+        let path = std::env::temp_dir().join(format!(
+            "colcheia-startup-resolution-{}.onnx",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"weights").expect("the temporary weights file is written");
+        let local =
+            parse_detector_weights_source(&path.to_string_lossy()).expect("a local path parses");
+        std::fs::remove_file(&path).expect("the temporary weights file is removed");
+        let resolution = DetectorWeightsResolution::of(&local);
+        assert_eq!(resolution.kind, "local");
+        assert_eq!(resolution.host, None);
+        assert_eq!(resolution.repository, None);
+        assert_eq!(resolution.revision, None);
+
+        let hub = parse_detector_weights_source(
+            "SYSTRAN/faster-whisper:silero_vad_v6.onnx@65882eee9f5cdbeeb2d877f1131d48cf241b327d",
+        )
+        .expect("a hub reference parses");
+        let resolution = DetectorWeightsResolution::of(&hub);
+        assert_eq!(resolution.kind, "hub");
+        assert_eq!(resolution.host, None);
+        assert_eq!(
+            resolution.repository.as_deref(),
+            Some("SYSTRAN/faster-whisper")
+        );
+        assert_eq!(
+            resolution.revision.as_deref(),
+            Some("65882eee9f5cdbeeb2d877f1131d48cf241b327d")
+        );
+
+        let git = parse_detector_weights_source(
+            "git+https://github.com/SYSTRAN/faster-whisper#65882eee9f5cdbeeb2d877f1131d48cf241b327d:faster_whisper/assets/silero_vad_v6.onnx",
+        )
+        .expect("a git reference parses");
+        let resolution = DetectorWeightsResolution::of(&git);
+        assert_eq!(resolution.kind, "git");
+        assert_eq!(resolution.host.as_deref(), Some("github.com"));
+        assert_eq!(
+            resolution.repository.as_deref(),
+            Some("SYSTRAN/faster-whisper")
+        );
+        assert_eq!(
+            resolution.revision.as_deref(),
+            Some("65882eee9f5cdbeeb2d877f1131d48cf241b327d")
+        );
+
+        let release = parse_detector_weights_source(
+            "release:SYSTRAN/faster-whisper#v1.2.1:silero_vad_v6.onnx",
+        )
+        .expect("a release reference parses");
+        let resolution = DetectorWeightsResolution::of(&release);
+        assert_eq!(resolution.kind, "release");
+        assert_eq!(resolution.host.as_deref(), Some("github.com"));
+        assert_eq!(
+            resolution.repository.as_deref(),
+            Some("SYSTRAN/faster-whisper")
+        );
+        assert_eq!(resolution.revision.as_deref(), Some("v1.2.1"));
+    }
+}

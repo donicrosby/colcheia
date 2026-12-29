@@ -15,8 +15,7 @@ in the process list.
 | Model input | `--model` | `MODEL` | *required* | A remote reference (`org/name`) resolved through the shared model home, or a local directory read as it stands. |
 | Engine type | `--engine` | `ENGINE` | resolved from the checkpoint | The engine that reads the model; required with a local directory, optional with a remote reference. |
 | Revision | `--revision` | `REVISION` | latest | A full commit sha or tag name, taken exactly as given; only with a remote reference. |
-| Detector weights | `--detector-weights` | `VOICE_ACTIVITY_BASELINE_WEIGHTS` | the measured file from its upstream repository | A local file path, or a remote reference: `org/name:file` from the hub, `git+<url>#<commit>:<path>` from a git repository, or `release:<owner>/<repository>#<tag>:<asset>` from a release asset. |
-| Detector revision | `--detector-revision` | `VOICE_ACTIVITY_BASELINE_REVISION` | the commit of the default weights file | The revision the hub and git references read at: pins a hub reference, or supplies a git reference's revision when its fragment leaves it empty. Unset leaves an operator-supplied hub reference at latest. Ignored by a release reference and a local path. |
+| Detector weights | `--detector-weights` | `VOICE_ACTIVITY_BASELINE_WEIGHTS` | the measured file from its upstream repository | A local file path, or a remote reference: `org/name:file@<revision>` from the hub (the suffix optional; absent selects the hub's latest), `git+<url>#<revision>:<path>` from a git repository, or `release:<owner>/<repository>#<tag>:<asset>` from a release asset. Every remote form carries its revision in the reference. |
 | Bind address | `--bind` | `COLCHEIA_BIND` | `127.0.0.1:8000` | Address and port the listener binds. A non-loopback bind requires the token. |
 | Logit margins record | `--logit-margins` | `COLCHEIA_LOGIT_MARGINS` | unset | Path the decode writes per-window logit margins to; the conformance harness sets it. |
 | Bearer token | *(env only)* | `COLCHEIA_API_TOKEN` | unset | The token every request must carry when set; a non-loopback bind without one is refused at startup. |
@@ -35,7 +34,7 @@ above.
 reference; the reference is fetched at startup before the detector is
 constructed, and a failed fetch exits the process without falling back to
 another file. A git reference URL may carry a userinfo part as git writes it
-(`git+https://user:token@host/owner/repository#<commit>:<path>`); no separate
+(`git+https://user:token@host/owner/repository#<revision>:<path>`); no separate
 credential variable or file is read, and the startup line names the source
 kind, host, repository and revision, never the URL.
 
