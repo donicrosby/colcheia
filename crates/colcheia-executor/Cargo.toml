@@ -25,11 +25,11 @@ hf-hub = { workspace = true }
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "multipart", "query"] }
 # serde_json parses the GitHub release document the release fetch reads the
 # asset's download URL from.
-serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 # tempfile creates the detector-weights cache file as a named temporary file
 # beside the final path, renamed into place once the bytes are whole.
 tempfile = "=3.27.0"
-thiserror = "=2.0.21"
+thiserror = "=2.0.24"
 # url parses the detector-weights git reference so a refusal names the URL's
 # host and never the URL.
 url = "=2.5.9"
