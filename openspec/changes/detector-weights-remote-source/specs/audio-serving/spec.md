@@ -48,9 +48,8 @@ to another file.
   from the repository at the pinned commit
 
 #### Scenario: A fetch failure with no cached copy refuses startup
-- **WHEN** a remote fetch fails with a non-transient error — the source is
-  unreachable (DNS, connect, TLS, timeout) and no cached copy exists, or the
-  remote refuses (not found, unauthorized, forbidden)
+- **WHEN** a remote fetch has a transient failure with no cached copy, or a
+  non-transient refusal (not found, unauthorized, forbidden)
 - **THEN** the process exits non-zero with one log line naming the source,
   the revision and the failure, and no detector is constructed
 
@@ -140,12 +139,12 @@ authentication is `hf-hub`'s (`HF_TOKEN`).
 
 ### Requirement: The detector weights cache is read before the network, and served when the source is unreachable
 
-A pinned source SHALL be cache-first: if the cache holds the file for that
-reference, no request is made at all. A moving source SHALL be network-first
-but fall back to the cache on a transient connection error. A non-transient
-refusal SHALL not fall back. The local path SHALL never be cached. The hub
-form's cache SHALL be hf-hub's own; the server SHALL NOT write a second
-copy.
+A pinned source SHALL be cache-first. A moving source SHALL try the network
+and fall back to the cache on a transient failure (as defined here). A refusal
+SHALL NOT fall back. A local path SHALL NOT be cached; the hub form SHALL use
+hf-hub's cache without a second copy.
+
+A transient failure is a request that fails by timeout or connect error (DNS, connect, TLS, timeout), or a server response of 500, 502, 503 or 504 (`hf-hub-1.0.0/src/error.rs:337-358`, `is_transient`).
 
 #### Scenario: A pinned git source starts with no network after one fetch
 
@@ -166,8 +165,16 @@ copy.
 #### Scenario: A branch source serves the cached copy when the host is unreachable
 
 - **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a git reference at a branch,
-  the host is unreachable (DNS, connect, TLS, or timeout), and the cache
-  holds a copy from an earlier fetch
+  the host is unreachable due to a transient failure, and the cache holds a
+  copy from an earlier fetch
+- **THEN** the server loads the detector from the cached copy, and the
+  startup log line names the source, the reference, and that the copy is
+  cached
+
+#### Scenario: A branch source serves the cached copy after a 503 response
+
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a git reference at a branch,
+  the host responds with 503, and the cache holds a copy from an earlier start
 - **THEN** the server loads the detector from the cached copy, and the
   startup log line names the source, the reference, and that the copy is
   cached
