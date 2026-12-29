@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use burn::tensor::{Device, FloatDType};
 use colcheia::architecture::whisper::{WhisperArchitecture, WhisperLoadError};
+use colcheia::DetectorWeights;
 use colcheia_executor::{CheckpointSource, EngineStartup, ExecutorError};
 
 fn fixture_dir() -> PathBuf {
@@ -30,7 +31,7 @@ fn startup_loads_the_fixture_through_the_registry_and_configures_the_device_befo
     startup
         .register(WhisperArchitecture::new(
             device.clone(),
-            fixture.join("voice-activity-baseline.safetensors"),
+            DetectorWeights::from(Vec::new()),
         ))
         .expect("the architecture registers");
     let error = startup

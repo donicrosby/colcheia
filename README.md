@@ -38,9 +38,7 @@ cargo build --release -p colcheia-audio-server
 ### Run
 
 ```sh
-colcheia-audio-server \
-  --model openai/whisper-large-v3-turbo \
-  --detector-weights /path/to/voice-activity-detector.safetensors
+colcheia-audio-server --model openai/whisper-large-v3-turbo
 ```
 
 ### Call
@@ -88,7 +86,7 @@ in the process list.
 | The model input | `--model` | `MODEL` | Required |
 | The engine type | `--engine` | `ENGINE` | Required with a local directory |
 | The model revision | `--revision` | `REVISION` | Latest |
-| The VAD weights | `--detector-weights` | `VOICE_ACTIVITY_BASELINE_WEIGHTS` | Required |
+| The VAD weights | `--detector-weights` | `VOICE_ACTIVITY_BASELINE_WEIGHTS` | The measured file from its upstream repository: a local path, a hub reference (`org/name:file@<revision>`), a git reference (`git+<url>#<revision>:<path>`), or a release asset (`release:<owner>/<repository>#<tag>:<asset>`) |
 | Logit-margins capture | `--logit-margins` | `COLCHEIA_LOGIT_MARGINS` | Unset |
 | The bind address | `--bind` | `COLCHEIA_BIND` | `127.0.0.1:8000` |
 | The bearer token | — | `COLCHEIA_API_TOKEN` | Unset |

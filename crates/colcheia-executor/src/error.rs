@@ -11,9 +11,14 @@
 //!   not a full 40-hex sha.
 //! - RefSymlink refuses a ref path that is a symlink.
 //! - ModelHomeUnset refuses a resolution with no resolvable model home.
+//! - DetectorWeightsError refuses a detector-weights reference that matches
+//!   no source grammar and names no existing file, and a local read, hub
+//!   fetch, git fetch, release fetch or cache store that failed.
 
 use burn::cubecl::RuntimeId;
 use thiserror::Error;
+
+use crate::checkpoints::{ReleaseAssetError, WeightsCacheError};
 
 /// Refusal to access an executor resource.
 #[derive(Debug, Error)]
@@ -155,6 +160,188 @@ pub enum CheckpointResolveError {
         #[source]
         source: std::io::Error,
     },
+}
+
+/// What refused a detector-weights reference.
+#[derive(Debug, Error)]
+pub enum DetectorWeightsError {
+    /// The value matches no source grammar and names no existing file.
+    #[error(
+        "detector weights reference `{reference}` matches no source grammar and names no existing file"
+    )]
+    UnrecognizedReference {
+        /// The value that matched no form.
+        reference: String,
+    },
+    /// A `release:` reference is not `release:<owner>/<repo>#<tag>:<asset>`.
+    #[error("release reference `{reference}` is not `release:<owner>/<repo>#<tag>:<asset>`")]
+    InvalidReleaseReference {
+        /// The value that did not parse.
+        reference: String,
+    },
+    /// A hub reference is not `org/name:file`.
+    #[error("hub reference `{reference}` is not `org/name:file`")]
+    InvalidHubReference {
+        /// The value that did not parse.
+        reference: String,
+    },
+    /// The git reference's URL is not a URL. The URL is never named; the host
+    /// is named when the text parses far enough to carry one.
+    #[error("unparseable git reference{}", format_git_host(.host.as_deref()))]
+    InvalidGitUrl {
+        /// The host the URL names, when its text parses far enough to carry one.
+        host: Option<String>,
+    },
+    /// A git reference is not `git+<url>#<revision>:<path>`. The URL is never
+    /// named; the host is named when the URL parses and carries one.
+    #[error(
+        "git reference{} is not `git+<url>#<revision>:<path>`",
+        format_git_host(.host.as_deref())
+    )]
+    InvalidGitReference {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+    },
+    /// A git reference names no revision and no revision variable supplies one.
+    #[error("git reference{} names no revision", format_git_host(.host.as_deref()))]
+    MissingGitRevision {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+    },
+    /// Reading a local detector-weights file failed.
+    #[error("reading the detector weights file `{}` failed", path.display())]
+    LocalRead {
+        /// The local file that was read.
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    /// Fetching a hub detector-weights file failed.
+    #[error("fetching the detector weights file `{file}` of `{reference}` failed")]
+    HubFetch {
+        /// The hub reference the file was fetched from.
+        reference: String,
+        /// The file name within the hub repository.
+        file: String,
+        #[source]
+        source: Box<CheckpointResolveError>,
+    },
+    /// The git repository a git reference names could not be reached: the
+    /// transport did not connect, or the URL names no repository.
+    #[error(
+        "the detector weights git repository{} could not be reached at revision `{revision}`",
+        format_git_host(.host.as_deref())
+    )]
+    GitUnreachable {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+        /// The revision the source names.
+        revision: String,
+        /// The failure summary that kept the repository from being reached,
+        /// with any URL userinfo removed.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The git repository a git reference names has no such revision.
+    #[error(
+        "the detector weights git repository{} has no revision `{revision}`",
+        format_git_host(.host.as_deref())
+    )]
+    GitRevisionUnknown {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+        /// The revision the source names.
+        revision: String,
+    },
+    /// The fetched commit's tree has no file blob at the path a git
+    /// reference names.
+    #[error(
+        "the detector weights git repository{} has no file `{path}` at revision `{revision}`",
+        format_git_host(.host.as_deref())
+    )]
+    GitPathAbsent {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+        /// The revision the source names.
+        revision: String,
+        /// The path within the repository that names no file.
+        path: String,
+    },
+    /// A git transport failure other than an unreachable repository or an
+    /// unknown revision.
+    #[error(
+        "fetching the detector weights from the git repository{} at revision `{revision}` failed",
+        format_git_host(.host.as_deref())
+    )]
+    GitTransport {
+        /// The host the URL names, when it parses and carries one.
+        host: Option<String>,
+        /// The revision the source names.
+        revision: String,
+        /// The failure summary that failed the fetch, with any URL userinfo
+        /// removed.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// A release fetch that failed, with the release module's typed error.
+    #[error(transparent)]
+    ReleaseAsset(#[from] ReleaseAssetError),
+    /// Storing a cached copy failed, with the cache module's typed error.
+    #[error(transparent)]
+    WeightsCache(#[from] WeightsCacheError),
+}
+
+pub(crate) fn format_git_host(host: Option<&str>) -> String {
+    match host {
+        Some(host) => format!(" for host `{host}`"),
+        None => String::new(),
+    }
+}
+
+/// A failure summary carried as an error chain's source: the failure's
+/// display text with any URL userinfo removed.
+#[derive(Debug)]
+pub(crate) struct RedactedSummary(String);
+
+impl RedactedSummary {
+    /// Summarize `error`'s display text with any URL userinfo removed.
+    pub(crate) fn new(error: &(impl std::fmt::Display + ?Sized)) -> Self {
+        Self(redact_userinfo(&error.to_string()))
+    }
+}
+
+impl std::fmt::Display for RedactedSummary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RedactedSummary {}
+
+/// The text with every URL's `scheme://user:pass@` userinfo removed. The
+/// host stays; the credentials never do.
+fn redact_userinfo(text: &str) -> String {
+    let mut redacted = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(offset) = rest.find("://") {
+        let authority_start = offset + 3;
+        redacted.push_str(&rest[..authority_start]);
+        rest = &rest[authority_start..];
+        let authority_end = rest
+            .find(|character: char| {
+                matches!(character, '/' | '?' | '#' | '"' | '\'' | '<' | '>')
+                    || character.is_whitespace()
+            })
+            .unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
+        match authority.rsplit_once('@') {
+            Some((_, host)) => redacted.push_str(host),
+            None => redacted.push_str(authority),
+        }
+        rest = &rest[authority_end..];
+    }
+    redacted.push_str(rest);
+    redacted
 }
 
 /// What one probed runtime answered.
@@ -410,4 +597,43 @@ pub enum DecodeError<E> {
         /// The index the read-back carried.
         token: i64,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact_userinfo;
+
+    #[test]
+    fn redact_userinfo_strips_a_urls_userinfo() {
+        assert_eq!(
+            redact_userinfo("https://user:secret@example.com/owner/repo"),
+            "https://example.com/owner/repo"
+        );
+        assert_eq!(
+            redact_userinfo(
+                "Credentials provided for \"https://user:secret@example.com/owner/repo\" were not accepted"
+            ),
+            "Credentials provided for \"https://example.com/owner/repo\" were not accepted"
+        );
+    }
+
+    #[test]
+    fn redact_userinfo_leaves_a_url_without_userinfo_alone() {
+        assert_eq!(
+            redact_userinfo("https://example.com/owner/repo"),
+            "https://example.com/owner/repo"
+        );
+        assert_eq!(
+            redact_userinfo("ssh://example.com:2222/owner/repo"),
+            "ssh://example.com:2222/owner/repo"
+        );
+    }
+
+    #[test]
+    fn redact_userinfo_leaves_a_message_without_a_url_alone() {
+        assert_eq!(
+            redact_userinfo("the connection was refused"),
+            "the connection was refused"
+        );
+    }
 }

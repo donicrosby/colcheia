@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use burn::tensor::{DType, Device, Int, Tensor, TensorData};
@@ -8,6 +7,8 @@ use colcheia_whisper::{
     new_cache, ConfigError, FrontendError, LongFormLoadError, LongFormPieces,
     WhisperCheckpointConfig, WhisperPreprocessorConfig,
 };
+
+use crate::DetectorWeights;
 
 /// The batch size of the decoder cache slot: one window is decoded at a time.
 const CACHE_BATCH: usize = 1;
@@ -27,13 +28,13 @@ pub struct WhisperEngine {
 /// the decoder cache slot and the warm-up shapes of the served checkpoint.
 pub struct WhisperArchitecture {
     device: Device,
-    detector_weights: PathBuf,
+    detector_weights: DetectorWeights,
 }
 
 impl WhisperArchitecture {
-    /// Create the architecture that loads a checkpoint onto `device` and reads
-    /// the detector's weights from `detector_weights`.
-    pub fn new(device: Device, detector_weights: PathBuf) -> Self {
+    /// Create the architecture that loads a checkpoint onto `device` and
+    /// builds the detector from `detector_weights`.
+    pub fn new(device: Device, detector_weights: DetectorWeights) -> Self {
         Self {
             device,
             detector_weights,
@@ -179,9 +180,9 @@ impl Architecture for WhisperArchitecture {
             .map_err(|source| WhisperLoadError::CheckpointConfig { source })?;
         let preprocessor = WhisperPreprocessorConfig::from_checkpoint_dir(path)
             .map_err(|source| WhisperLoadError::PreprocessorConfig { source })?;
-        let pieces = LongFormPieces::load(
+        let pieces = LongFormPieces::load_from_bytes(
             &self.device,
-            &self.detector_weights,
+            self.detector_weights.as_bytes(),
             path.join("model.safetensors"),
             &checkpoint,
             &preprocessor,

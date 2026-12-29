@@ -246,7 +246,14 @@ pub(crate) fn write_ref(
             return Err(CheckpointResolveError::HomeIo { path, source });
         }
     }
-    let temp = path.with_file_name(format!("{name}.tmp"));
+    // The temp file lives beside the ref, named after its own file name, so a
+    // revision with `/`-separated components (`refs/tags/<name>`) lands in
+    // the ref's directory rather than a nested path of its own name.
+    let leaf = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(name);
+    let temp = path.with_file_name(format!("{leaf}.tmp"));
     let mut file =
         std::fs::File::create(&temp).map_err(|source| CheckpointResolveError::HomeIo {
             path: temp.clone(),
@@ -263,7 +270,9 @@ pub(crate) fn write_ref(
     std::fs::rename(&temp, &path).map_err(|source| CheckpointResolveError::HomeIo { path, source })
 }
 
-fn is_plain_component(component: &str) -> bool {
+/// Whether `component` is a plain path component: non-empty, neither `.`
+/// nor `..`, and carrying no leading hyphen, backslash or control character.
+pub(crate) fn is_plain_component(component: &str) -> bool {
     !component.is_empty()
         && component != "."
         && component != ".."

@@ -12,7 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use burn::tensor::Device;
-use colcheia::{ServeArguments, WhisperArchitecture, WhisperLoadError};
+use colcheia::{DetectorWeights, ServeArguments, WhisperArchitecture, WhisperLoadError};
 use colcheia_audio_server::config::{Config, ConfigError, ModelInputs};
 use colcheia_audio_server::startup::{
     start, EngineRegistry, FacadeRegistry, RegistryError, StartupError,
@@ -58,12 +58,12 @@ impl EnvGuard {
         for key in TOUCHED {
             guard.unset(key);
         }
-        // The detector weights are a required input; a base value lets the
-        // tests that exercise other inputs parse.
-        guard.set(
-            "VOICE_ACTIVITY_BASELINE_WEIGHTS",
-            "voice-activity-baseline.safetensors",
-        );
+        // The detector weights are a required input: the crate's manifest is
+        // an existing local file, so a start that reaches the detector-weights
+        // fetch finds a local source, and the cache lands in a directory the
+        // test process owns.
+        guard.set("VOICE_ACTIVITY_BASELINE_WEIGHTS", &base_detector_weights());
+        guard.set("HF_HUB_CACHE", &test_cache_dir());
         guard
     }
 
@@ -87,6 +87,23 @@ impl Drop for EnvGuard {
             }
         }
     }
+}
+
+/// The base detector-weights reference: an existing local file, so a start
+/// that reaches the detector-weights fetch finds a local source.
+fn base_detector_weights() -> String {
+    format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The cache directory the detector-weights fetch stores under, owned by the
+/// test process so nothing lands in the user's home.
+fn test_cache_dir() -> String {
+    let path = std::env::temp_dir().join(format!(
+        "colcheia-audio-server-startup-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&path).expect("the test cache directory is created");
+    path.to_string_lossy().into_owned()
 }
 
 const PROGRAM: &str = "colcheia-audio-server";
@@ -184,10 +201,7 @@ fn the_environment_alone_configures_as_before() {
     assert_eq!(config.engine, None);
     assert_eq!(config.revision, None);
     assert_eq!(config.api_token, None);
-    assert_eq!(
-        config.detector_weights,
-        PathBuf::from("voice-activity-baseline.safetensors")
-    );
+    assert_eq!(config.detector_weights, base_detector_weights());
 }
 
 #[test]
@@ -217,10 +231,7 @@ fn every_variable_resolves_through_its_flag() {
     .expect("the flags parse");
     assert_eq!(config.bind, "127.0.0.1:9000".parse().expect("a bind"));
     assert_eq!(config.revision.as_deref(), Some("v1.0.0"));
-    assert_eq!(
-        config.detector_weights,
-        PathBuf::from("weights.safetensors")
-    );
+    assert_eq!(config.detector_weights, "weights.safetensors");
 }
 
 #[test]
@@ -569,7 +580,7 @@ fn the_facade_registry_refuses_an_unknown_engine_naming_the_registered_set() {
     let device = opener.open().expect("a device");
     let arguments = ServeArguments {
         device,
-        detector_weights: PathBuf::from("voice-activity-baseline.safetensors"),
+        detector_weights: DetectorWeights::from(Vec::new()),
     };
     let error = FacadeRegistry
         .start(&mut startup, &arguments, &inputs)
@@ -764,4 +775,38 @@ fn startup_allocates_the_slot_from_the_checkpoint_config() {
     );
     assert_eq!(slot.batch(), 1, "the slot holds one window");
     assert_eq!(slot.len(), 0, "no positions are committed at startup");
+}
+
+// --- A detector-weights fetch failure refuses startup. ---
+
+#[test]
+fn a_fetch_failure_refuses_startup_naming_the_source_and_revision() {
+    let mut env = EnvGuard::new();
+    env.set("MODEL", "org/model");
+    env.set(
+        "VOICE_ACTIVITY_BASELINE_WEIGHTS",
+        "git+https://127.0.0.1:1/SYSTRAN/faster-whisper#65882eee9f5cdbeeb2d877f1131d48cf241b327d:faster_whisper/assets/silero_vad_v6.onnx",
+    );
+    let registry = FakeRegistry::default();
+    let mut opener = CountingDeviceOpener::new();
+    let error = start(argv(&[]), &registry, &mut || opener.open())
+        .expect_err("an unreachable git source refuses startup");
+    assert!(
+        matches!(error, StartupError::DetectorWeights { .. }),
+        "the refusal is the detector-weights fetch: {error}"
+    );
+    let text = error.to_string();
+    assert!(
+        text.contains("the git source"),
+        "the refusal names the source kind: {text}"
+    );
+    assert!(
+        text.contains("127.0.0.1"),
+        "the refusal names the host: {text}"
+    );
+    assert!(
+        text.contains("65882eee9f5cdbeeb2d877f1131d48cf241b327d"),
+        "the refusal names the revision: {text}"
+    );
+    assert_eq!(registry.engine_seen(), None, "the registry never started");
 }

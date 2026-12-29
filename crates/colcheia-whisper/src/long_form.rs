@@ -108,6 +108,42 @@ impl LongFormPieces {
         let detector =
             VoiceActivityDetector::from_file(weights_file, &device, &DetectorConfig::default())
                 .map_err(LongFormLoadError::Detector)?;
+        Self::with_detector(device, detector, checkpoint_file, record, preprocessor)
+    }
+
+    /// Construct the four pieces from the detector's weights bytes already in
+    /// memory — the server fetches them at startup — in the same order as
+    /// [`Self::load`]: the device is configured first, the detector is built
+    /// from `detector_weights`, then the encoder, the decoder and the frontend.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::load`].
+    pub fn load_from_bytes(
+        device: &Device,
+        detector_weights: &[u8],
+        checkpoint_file: impl AsRef<std::path::Path>,
+        record: &WhisperCheckpointConfig,
+        preprocessor: &WhisperPreprocessorConfig,
+    ) -> Result<Self, LongFormLoadError> {
+        let device = device_configured_for_checkpoint(device).map_err(LongFormLoadError::Device)?;
+        let detector = VoiceActivityDetector::from_bytes(
+            detector_weights,
+            &device,
+            &DetectorConfig::default(),
+        )
+        .map_err(LongFormLoadError::Detector)?;
+        Self::with_detector(device, detector, checkpoint_file, record, preprocessor)
+    }
+
+    /// Build the remaining pieces around an already constructed detector.
+    fn with_detector(
+        device: Device,
+        detector: VoiceActivityDetector,
+        checkpoint_file: impl AsRef<std::path::Path>,
+        record: &WhisperCheckpointConfig,
+        preprocessor: &WhisperPreprocessorConfig,
+    ) -> Result<Self, LongFormLoadError> {
         let encoder = load_encoder(checkpoint_file.as_ref(), &device, &record.model)
             .map_err(LongFormLoadError::Encoder)?;
         let decoder = load_decoder(checkpoint_file.as_ref(), &device, &record.model)

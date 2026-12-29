@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use super::detector_weights::HubFileFetch;
 use super::registry::LoaderRegistry;
 use crate::checkpoint::{CheckpointSource, Revision};
 use crate::error::{CheckpointResolveError, ExecutorError};
@@ -208,4 +209,58 @@ fn is_tag_name(pin: &str) -> bool {
         && pin.split('/').all(|component| {
             !component.is_empty() && !component.starts_with('.') && !component.ends_with(".lock")
         })
+}
+
+/// A fake hub file fetch for tests: it serves the files it was built with
+/// from memory and refuses every other fetch. It never touches the network.
+pub struct FakeHubLoader {
+    files: Vec<(String, String, Revision, Vec<u8>)>,
+}
+
+impl FakeHubLoader {
+    /// A fake loader serving one file of `reference` at `revision`.
+    pub fn serving(
+        reference: &str,
+        file: &str,
+        revision: Revision,
+        bytes: impl Into<Vec<u8>>,
+    ) -> Self {
+        Self {
+            files: vec![(
+                reference.to_string(),
+                file.to_string(),
+                revision,
+                bytes.into(),
+            )],
+        }
+    }
+
+    /// A fake loader serving no file: every fetch is refused.
+    pub fn refusing() -> Self {
+        Self { files: Vec::new() }
+    }
+}
+
+impl HubFileFetch for FakeHubLoader {
+    fn fetch_file(
+        &self,
+        reference: &str,
+        file: &str,
+        revision: &Revision,
+    ) -> Result<Vec<u8>, CheckpointResolveError> {
+        self.files
+            .iter()
+            .find(|(served_reference, served_file, served_revision, _)| {
+                served_reference == reference && served_file == file && served_revision == revision
+            })
+            .map(|(_, _, _, bytes)| bytes.clone())
+            .ok_or_else(|| CheckpointResolveError::UnresolvedRevision {
+                reference: reference.to_string(),
+                revision: match revision {
+                    Revision::Latest => "latest".to_string(),
+                    Revision::Pinned(pin) => pin.clone(),
+                },
+                home: PathBuf::from("fake-model-home"),
+            })
+    }
 }

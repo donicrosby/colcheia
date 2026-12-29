@@ -18,13 +18,16 @@ pub mod pipeline;
 pub use architecture::{Architecture, ArchitectureId, WarmupShape};
 pub use checkpoint::{CheckpointSource, Revision};
 pub use checkpoints::{
-    model_home, test_support, CheckpointLoader, HubCheckpointLoader, LoaderRegistry,
-    HUB_LOADER_NAME,
+    fetch_detector_weights, fetch_detector_weights_with_git, fetch_detector_weights_with_hub,
+    fetch_detector_weights_with_release, model_home, parse_detector_weights_source, test_support,
+    CheckpointLoader, DetectorWeightsOrigin, DetectorWeightsOutcome, DetectorWeightsSource,
+    GitFetchFailure, GitFileError, GitFileFetch, HubCheckpointLoader, HubFileFetch, LoaderRegistry,
+    ReleaseAssetError, ReleaseHttp, TransientCause, WeightsCacheError, HUB_LOADER_NAME,
 };
 pub use device::first_present_device;
 pub use error::{
-    CaptureError, CheckpointResolveError, DecodeError, DeviceAbsence, ExecutorError, RequestError,
-    RuntimeProbe,
+    CaptureError, CheckpointResolveError, DecodeError, DetectorWeightsError, DeviceAbsence,
+    ExecutorError, RequestError, RuntimeProbe,
 };
 pub use pipeline::{
     transcribe_long_form_composed, LongFormError, LongFormOptions, LongFormTimingEvent,
