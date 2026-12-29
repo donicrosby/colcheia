@@ -263,7 +263,9 @@ pub(crate) fn write_ref(
     std::fs::rename(&temp, &path).map_err(|source| CheckpointResolveError::HomeIo { path, source })
 }
 
-fn is_plain_component(component: &str) -> bool {
+/// Whether `component` is a plain path component: non-empty, neither `.`
+/// nor `..`, and carrying no leading hyphen, backslash or control character.
+pub(crate) fn is_plain_component(component: &str) -> bool {
     !component.is_empty()
         && component != "."
         && component != ".."

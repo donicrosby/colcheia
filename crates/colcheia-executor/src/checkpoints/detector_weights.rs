@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use url::{Host, Url};
 
 use crate::checkpoint::Revision;
-use crate::checkpoints::home::{parse_reference, validate_file_name};
+use crate::checkpoints::home::{is_plain_component, parse_reference, validate_file_name};
 use crate::checkpoints::hub::HubCheckpointLoader;
 use crate::error::{CheckpointResolveError, DetectorWeightsError, RedactedSummary};
 
@@ -189,7 +189,7 @@ fn parse_release(
     let Some((tag, asset)) = tag_and_asset.split_once(':') else {
         return Err(invalid());
     };
-    if tag.is_empty() || validate_file_name(asset).is_err() {
+    if !has_plain_components(tag) || validate_file_name(asset).is_err() {
         return Err(invalid());
     }
     Ok(DetectorWeightsSource::Release {
@@ -200,7 +200,20 @@ fn parse_release(
     })
 }
 
+/// Whether every `/`-separated component of `reference` is a plain path
+/// component — non-empty, neither `.` nor `..`, and free of a leading
+/// hyphen, a backslash or a control character. A reference keeps its own
+/// nesting (`refs/tags/v1.2.1`), but no component of it can name a
+/// directory above the cache file's parent.
+fn has_plain_components(reference: &str) -> bool {
+    reference.split('/').all(is_plain_component)
+}
+
 /// Parse `<url>#<revision>:<path>` after the `git+` prefix.
+///
+/// The host and every `/`-separated component of the revision must be plain
+/// path components, so no part of the reference can step outside the cache
+/// directory its cache file is joined under.
 fn parse_git(
     rest: &str,
     revision: Option<&str>,
@@ -212,6 +225,12 @@ fn parse_git(
         host: unparseable_git_host(url_text),
     })?;
     let host = url.host_str().map(str::to_string);
+    if host
+        .as_deref()
+        .is_some_and(|host| !is_plain_component(host))
+    {
+        return Err(DetectorWeightsError::InvalidGitReference { host });
+    }
     let Some((fragment_revision, path)) = fragment.split_once(':') else {
         return Err(DetectorWeightsError::InvalidGitReference { host });
     };
@@ -223,6 +242,9 @@ fn parse_git(
         (true, Some(revision)) => revision.to_string(),
         (true, None) => return Err(DetectorWeightsError::MissingGitRevision { host }),
     };
+    if !has_plain_components(&revision) {
+        return Err(DetectorWeightsError::InvalidGitReference { host });
+    }
     Ok(DetectorWeightsSource::Git {
         url: url_text.to_string(),
         revision,
@@ -623,12 +645,20 @@ fn read_cached(path: &Path) -> Option<Vec<u8>> {
 /// The repository segment of a git source's cache key: the URL's host and
 /// port, then its path's segments, so two hosts, two ports or two
 /// repositories holding the same file path never share a cache file.
+///
+/// `url` 2.5.9 parses a special-URL domain by passing it through IDNA and
+/// rejects an empty host, but `Host::parse` accepts `..` as a domain
+/// (`url-2.5.9/src/host.rs:92-119`). Refuse a host that is not a plain cache
+/// component before it can be pushed into the cache key.
 fn git_repository_key(url: &str) -> PathBuf {
     let mut key = PathBuf::new();
     let Ok(parsed) = Url::parse(url) else {
         return key;
     };
     if let Some(host) = parsed.host_str().filter(|host| !host.is_empty()) {
+        if !is_plain_component(host) {
+            return PathBuf::new();
+        }
         match parsed.port() {
             Some(port) => key.push(format!("{host}:{port}")),
             None => key.push(host),
@@ -636,6 +666,9 @@ fn git_repository_key(url: &str) -> PathBuf {
     }
     for segment in parsed.path_segments().into_iter().flatten() {
         if !segment.is_empty() {
+            if !is_plain_component(segment) {
+                return PathBuf::new();
+            }
             key.push(segment);
         }
     }
@@ -1194,9 +1227,9 @@ mod tests {
         fetch_detector_weights, fetch_detector_weights_with_hub,
         fetch_detector_weights_with_release, fetch_git_weights_at, fetch_release_weights,
         git_cache_file, git_revision_candidates, git_transport_error,
-        parse_detector_weights_source, release_api_url, release_asset_url, status_failure,
-        DetectorWeightsOrigin, DetectorWeightsSource, GitFetchFailure, GitFileFetch,
-        GixGitFileFetch, ReleaseHttp, TransientCause,
+        parse_detector_weights_source, release_api_url, release_asset_url, release_cache_file,
+        status_failure, DetectorWeightsOrigin, DetectorWeightsSource, GitFetchFailure,
+        GitFileFetch, GixGitFileFetch, ReleaseHttp, TransientCause,
     };
     use crate::checkpoint::Revision;
     use crate::checkpoints::test_support::FakeHubLoader;
@@ -1374,6 +1407,43 @@ mod tests {
                 assert!(!text.contains(url), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn a_git_revision_with_a_parent_component_is_refused_at_parse() {
+        for reference in [
+            "git+https://h/o/r#../../etc:x",
+            "git+https://h/o/r#refs/tags/../../x:weights.onnx",
+        ] {
+            let error = parse_detector_weights_source(reference, None)
+                .expect_err("a revision with a parent component is refused");
+            assert!(matches!(
+                error,
+                DetectorWeightsError::InvalidGitReference { ref host }
+                    if host.as_deref() == Some("h")
+            ));
+        }
+    }
+
+    #[test]
+    fn a_release_tag_with_a_parent_component_is_refused_at_parse() {
+        let error = parse_detector_weights_source("release:owner/repo#../x:weights.onnx", None)
+            .expect_err("a tag with a parent component is refused");
+        assert!(matches!(
+            error,
+            DetectorWeightsError::InvalidReleaseReference { .. }
+        ));
+    }
+
+    #[test]
+    fn a_git_reference_with_a_host_that_is_not_a_plain_component_is_refused() {
+        let error = parse_detector_weights_source("git+https://../o/r#main:weights.onnx", None)
+            .expect_err("a host with a parent component is refused");
+        assert!(matches!(
+            error,
+            DetectorWeightsError::InvalidGitReference { ref host }
+                if host.as_deref() == Some("..")
+        ));
     }
 
     #[test]
@@ -2200,6 +2270,64 @@ mod tests {
                 cache
             )
         );
+    }
+
+    #[test]
+    fn cache_paths_for_accepted_sources_stay_within_root() {
+        let root = Path::new("/cache");
+        let git_references = [
+            (
+                "https://example.com/owner/repo",
+                REVISION,
+                "nested/weights.onnx",
+            ),
+            (
+                "https://example.com/owner/repo",
+                "refs/tags/v1.2.1",
+                "weights.onnx",
+            ),
+            (
+                "https://example.com:8443/owner/repo",
+                "main",
+                "weights.onnx",
+            ),
+        ];
+        for (url, revision, path) in git_references {
+            let source =
+                parse_detector_weights_source(&format!("git+{url}#{revision}:{path}"), None)
+                    .expect("each git reference has plain cache components");
+            let DetectorWeightsSource::Git {
+                url,
+                revision,
+                path,
+            } = source
+            else {
+                panic!("the parsed source is git");
+            };
+            assert!(git_cache_file(&url, &revision, &path, root).starts_with(root));
+        }
+
+        let release_references = [
+            ("owner", "repo", "v1.2.1", "weights.onnx"),
+            ("owner", "repo", "release/2026-12", "nested/weights.onnx"),
+        ];
+        for (owner, repo, tag, asset) in release_references {
+            let source = parse_detector_weights_source(
+                &format!("release:{owner}/{repo}#{tag}:{asset}"),
+                None,
+            )
+            .expect("each release reference has plain cache components");
+            let DetectorWeightsSource::Release {
+                owner,
+                repo,
+                tag,
+                asset,
+            } = source
+            else {
+                panic!("the parsed source is a release");
+            };
+            assert!(release_cache_file(&owner, &repo, &tag, &asset, root).starts_with(root));
+        }
     }
 
     #[test]
