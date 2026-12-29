@@ -29,11 +29,11 @@ its upstream home, and leaves the local path as the operator's override.
   the tree names the file, so nothing else can sit under it. No hash check is
   performed; the measured file's sha256 stays a measurement fact in the
   measurement record.
-- **A fetch in the model-load step.** All three remote forms are fetched at
-  startup before the detector is constructed. A failed or unreachable fetch
-  is a typed startup error naming the source and revision, and
-  the process exits — never a server without its detector, never a fallback
-  file.
+- **Weights resolution in the model-load step.** Remote forms are resolved at
+  startup before the detector is constructed. A cached copy is served on a
+  transient failure, never on a refusal. A refusal or a transient failure with
+  no cached copy is a typed startup error naming the source and revision; the
+  process exits rather than serving without its detector.
 - **Logs.** The startup step logs the detector weights resolution (source kind,
   repository, revision; "local" for a path). The request log is untouched.
 - **The README and the config table.** Rows for the weights (path or remote
@@ -59,8 +59,8 @@ its upstream home, and leaves the local path as the operator's override.
 - **The v6.3 safetensors export is out of scope for a remote default.** It is
   this project's own export of the release's jit and lives nowhere public. The
   local path is the way to run it.
-- **No fallback file, no graceful degradation.** If the fetch fails, the server
-  does not start. The operator must provide a reachable source.
+- **No startup without detector weights.** A transient failure may use a
+  cached copy; a refusal does not. Without a usable copy, startup fails.
 - **No automatic weight selection by file format.** The operator picks the file
   (ONNX or safetensors) by pointing at it; the format is chosen by
   `DetectorConfig`'s constant default (`WeightsFile::BaselineOnnx` for the
