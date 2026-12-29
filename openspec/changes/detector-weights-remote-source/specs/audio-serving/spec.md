@@ -47,9 +47,10 @@ to another file.
   faster-whisper 1.2.1 at `faster_whisper/assets/silero_vad_v6.onnx`, fetched
   from the repository at the pinned commit
 
-#### Scenario: A fetch failure refuses startup, never falls back
-- **WHEN** a remote fetch fails for any reason — unreachable host, missing
-  revision, missing file, network timeout
+#### Scenario: A fetch failure with no cached copy refuses startup
+- **WHEN** a remote fetch fails with a non-transient error — the source is
+  unreachable (DNS, connect, TLS, timeout) and no cached copy exists, or the
+  remote refuses (not found, unauthorized, forbidden)
 - **THEN** the process exits non-zero with one log line naming the source,
   the revision and the failure, and no detector is constructed
 
@@ -136,3 +137,75 @@ authentication is `hf-hub`'s (`HF_TOKEN`).
 #### Scenario: A private release asset is a typed not-found
 - **WHEN** the release form names an asset the unauthenticated API cannot see
 - **THEN** startup fails with the typed not-found error naming the release
+
+### Requirement: The detector weights cache is read before the network, and served when the source is unreachable
+
+A pinned source SHALL be cache-first: if the cache holds the file for that
+reference, no request is made at all. A moving source SHALL be network-first
+but fall back to the cache on a transient connection error. A non-transient
+refusal SHALL not fall back. The local path SHALL never be cached. The hub
+form's cache SHALL be hf-hub's own; the server SHALL NOT write a second
+copy.
+
+#### Scenario: A pinned git source starts with no network after one fetch
+
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a git reference at a commit
+  sha, the file was successfully fetched and cached on a previous start, and
+  that cached file still exists
+- **THEN** the server loads the detector from the cache without making any
+  network request
+
+#### Scenario: A pinned release-at-a-tag source starts from cache
+
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a release reference at a
+  tag, the release asset was successfully fetched and cached on a previous
+  start, and that cached file still exists
+- **THEN** the server loads the detector from the cache without any network
+  request
+
+#### Scenario: A branch source serves the cached copy when the host is unreachable
+
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a git reference at a branch,
+  the host is unreachable (DNS, connect, TLS, or timeout), and the cache
+  holds a copy from an earlier fetch
+- **THEN** the server loads the detector from the cached copy, and the
+  startup log line names the source, the reference, and that the copy is
+  cached
+
+#### Scenario: A branch source with no cached copy refuses when the host is unreachable
+
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a git reference at a branch,
+  the host is unreachable, and no cached copy exists
+- **THEN** the server refuses startup with a typed error naming the source,
+  the revision, and the connection failure
+
+#### Scenario: A hub pinned-revision source uses the hub crate's cache
+
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a hub reference with
+  `VOICE_ACTIVITY_BASELINE_REVISION` set to a commit sha, and hf-hub's
+  own cache holds the file for that revision
+- **THEN** the server loads the detector through hf-hub without any network
+  request, and no second copy is written to this project's cache
+
+#### Scenario: A hub latest source falls back to the hub crate's cache on connection failure
+
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a hub reference with
+  `VOICE_ACTIVITY_BASELINE_REVISION` set to `latest`, the host is
+  unreachable, and hf-hub's own cache holds a copy from an earlier fetch
+- **THEN** the server loads the detector from hf-hub's cached copy, and the
+  startup log line names the hub source, the reference, and that the copy is
+  cached
+
+#### Scenario: A hub refusal does not fall back
+
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a hub reference
+  naming a file or revision the hub reports as not found, unauthorized, or
+  forbidden
+- **THEN** the server refuses startup with the typed error, even when a
+  stale cached copy exists for a different file or revision
+
+#### Scenario: A local path is never cached
+
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a local path
+- **THEN** the server reads the file directly from disk; no cache directory
+  is written and no cache lookup is made

@@ -148,3 +148,95 @@ tests may be `#[ignore]` with a reason).
 - `cargo clippy --all-targets -- -D warnings` — no warnings.
 
 **Gate:** every command exits zero.
+
+## 8. Cache-read for pinned git source
+
+In `crates/colcheia-executor/src/checkpoints/detector_weights.rs`, in the
+git fetch path:
+
+- Before any network request, check whether the cache file exists at the
+  reference's cache path (`<cache root>/git/<host>/<owner>/<repo>/<commit sha>/<file>`).
+- When the reference is a commit sha (40 hex digits, matching
+  `hf-hub-1.0.0/src/cache/storage.rs:99-100`'s `is_commit_hash`) and the
+  cached file exists, return the cached bytes without any network request.
+- When the reference is NOT a commit sha (a branch name), skip the
+  cache-first check — proceed to fetch, then fall back to the cache on
+  transient error (task 9).
+
+**Gate:** `cargo check -p colcheia-executor` passes.
+
+- [ ] 13. Add the cache-read for the git and release forms
+
+## 9. Transient-error fallback for branch and hub latest sources
+
+In the git fetch path, when the reference is a branch (not a commit sha):
+
+- After a network fetch fails, check whether the error is a transient
+  connection error (DNS, connect, TLS, timeout — `hf-hub-1.0.0/src/error.rs:337-358`
+  `is_transient`).
+- When the error is transient and a cached copy exists, serve the cached
+  copy. The startup log line names the source, the reference, and the word
+  `cached`.
+- When the error is transient and no cached copy exists, refuse startup
+  with a typed error naming the source, the reference, and the connection
+  failure.
+- When the error is NOT transient (a remote refusal: HTTP 401, 403, 404),
+  refuse startup with the typed error naming the source and the refusal
+  reason — the cache is not consulted.
+
+In the hub fetch path:
+
+- When `hf-hub`'s delegated fetch returns an error, check whether the error
+  is transient. When it is and hf-hub's own cache holds a copy, hf-hub
+  already returns it (`hf-hub-1.0.0/src/repository/download.rs:422-428`).
+  The startup log line carries the hub source, the reference, and `(cached)`.
+- When the error is non-transient, refuse startup with the typed error.
+
+**Gate:** `cargo check -p colcheia-executor` passes.
+
+- [ ] 14. Add the transient-error fallback for branch and hub latest sources
+
+## 10. Stop writing a second copy for the hub form, and remove the hub store_cached call
+
+In the hub fetch path:
+
+- The hub form delegates entirely to hf-hub 1.0.0 for both fetch and cache.
+  hf-hub manages its own cache (blobs under `<hf cache>/<repo folder>/blobs/<etag>`
+  and snapshots under `<hf cache>/<repo folder>/snapshots/<commit>` per
+  `hf-hub-1.0.0/src/cache/storage.rs:114-120`).
+- Remove any `store_cached` call for the hub path — the fetched bytes are
+  returned to the caller, and the cache is hf-hub's responsibility.
+
+**Gate:** `cargo check -p colcheia-executor` passes.
+
+- [ ] 15. Stop writing a second copy for the hub form
+
+## 11. Add host tests for cache behavior
+
+In `crates/colcheia-executor/tests/`:
+
+- Test cache-first for pinned git: create a cache file at the matching
+  path in a temp directory, call the fetch function, assert the bytes match
+  the file without any HTTP request (use a fake that panics on any HTTP
+  call).
+- Test cache-first for release: same pattern with the release cache path.
+- Test fallback on transient error: configure a fake HTTP client that
+  returns a connect error, write a cache file, call the fetch function,
+  assert the cached bytes are returned.
+- Test no-cache refusal: configure a fake HTTP client that returns a
+  connect error, ensure no cache file exists, call the fetch function,
+  assert the error is surfaced, naming the source and revision.
+- Test non-transient refusal skips cache: configure a fake that returns
+  HTTP 404, write a stale cache file, call the fetch function, assert the
+  error is surfaced (not the stale cached bytes).
+
+**Gate:** `cargo test -p colcheia-executor` passes (host tests).
+
+- [ ] 16. Add host tests for cache behavior
+
+## 12. Run the gates
+
+Same as task 7 — `openspec validate`, pre-commit, full test suite,
+clippy. Every command exits zero.
+
+- [ ] 17. Run the gates

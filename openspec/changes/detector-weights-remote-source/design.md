@@ -41,7 +41,7 @@ GitHub API at the tag and the contents endpoint; the recorded hash is in
 
 **Non-Goals:**
 - No remote default for the safetensors export (see proposal)
-- No fallback file if the fetch fails
+- No fallback to a different file — the cache serves the same file from a successful earlier fetch
 - No automatic format detection beyond what the key-proof loader already does
 
 ## Decisions
@@ -219,9 +219,19 @@ resolved to bytes — and belongs in the same crate.
   through the git form. For the hub path, `hf-hub` 1.0.0 reads the
   `HF_TOKEN` environment variable (priority: `HF_TOKEN` env → `HF_TOKEN_PATH`
   file → `$HF_HOME/token` file; `hf-hub-1.0.0/src/client.rs:559-592`).
-- **Network dependency at startup.** A server that previously started offline
-  now needs network access for the default. Mitigation: the operator can set
-  `VOICE_ACTIVITY_BASELINE_WEIGHTS` to a local path for offline deployments.
+- **Offline startup after the first fetch.** The cache removes the startup
+  reach for the network after the first fetch. A pinned source (the default at a commit sha, a
+  release at a tag) is cache-first — after the first successful fetch the
+  server starts offline without any network request, exactly as hf-hub's
+  pinned-revision path does (`hf-hub-1.0.0/src/repository/download.rs:408-413`:
+  when the revision is a commit hash and `force_download` is false, the
+  snapshot path is returned directly). A moving source (a branch, `latest`) is
+  network-first but falls back to the cached copy on a transient connection
+  failure (`hf-hub-1.0.0/src/repository/download.rs:422-428`: a transient
+  error with `force_download` false resolves from cache only;
+  `hf-hub-1.0.0/src/error.rs:337-358`: `is_transient` — timeout, connect
+  error, or server 500/502/503/504). The startup log line names the source,
+  the reference, and that the copy is cached.
 - **Tag movement.** The default pins a commit sha, not a tag. An operator who
   names a tag in the git or release form accepts that tags move — a re-uploaded
   release asset is the release owner's change under the same tag, and no hash
@@ -231,34 +241,97 @@ resolved to bytes — and belongs in the same crate.
   lives in a git tree (faster-whisper's repository), so the git form is the
   natural home. The release form is for operators who prefer a release asset.
 
-## Partial download and cache state
+## Cache layout and behavior — the hub crate's model
 
-### Hub path
+The cache model follows `hf-hub` 1.0.0: a pinned source is cache-first,
+a moving source is network-first with a transient-error fallback. The hub
+form's cache is hf-hub's own; the git and release forms have a cache in
+this project's layout.
 
-`hf-hub` 1.0.0 handles the download lifecycle: it downloads to a
-`<blob_path>.incomplete` temporary file, then atomically renames it into place
-on success (`hf-hub-1.0.0/src/repository/download.rs:550-576`). A partial or
-failed download leaves the `.incomplete` file behind; the next fetch overwrites
-it. The hub cache's content-addressed layout means a blob that already exists
-at the right etag is not re-downloaded.
+### Cache path
 
-### Git and release paths
+For the git and release forms, each cached file lives at:
 
-For the git and release paths, this project's own code manages the lifecycle:
+```
+<cache root>/<kind>/<host>/<owner>/<repository>/<reference>/<file>
+```
 
-- **Temporary file.** The bytes land in a temporary file beside the cache
-  location (e.g., `<cache>/<source kind>/<repository>/<filename>.partial`).
-- **Complete file.** The fetch must finish before anything is renamed; a
-  fetch that errors or ends early is a failure.
-- **Atomic rename.** Only after the fetch completed is the temporary file
-  atomically renamed into place (`std::fs::rename` on the same filesystem is
-  atomic on Unix).
-- **Cleanup.** A failed fetch removes the temporary file and leaves no
-  partial content behind. The next startup fetches again — a missing cache
-  file is treated the same as a cold cache.
-- **No content-addressed de-duplication.** The git and release paths cache
-  the one file for the one reference; there is no blob-level de-duplication
-  across references.
+- `<kind>`: `git` or `release`
+- `<host>`: the hostname from the URL (e.g. `github.com`)
+- `<owner>/<repository>`: the repository coordinates
+- `<reference>`: the reference as named — a commit sha, a tag, or a branch
+  name (so a branch keeps its last fetched copy at the branch's name)
+- `<file>`: the filename within the repository or the release asset name
+
+The reference is stored as named — a branch `main` has path component
+`main`, a tag `v1.2.1` has `v1.2.1`, a commit sha has the full sha. The
+operator names the reference and gets the cache under that name.
+
+### Hit rules per form
+
+- **Git at a commit sha.** Cache-first. If the file exists at the cache
+  path for that commit sha, no network request is made at all
+  (`hf-hub-1.0.0/src/repository/download.rs:408-413` — when the revision
+  is a commit hash and `force_download` is false, the snapshot path is
+  returned directly). The default source (unset) is a git reference at a
+  commit sha, so the second startup is offline-capable.
+
+- **Git at a branch.** Network-first. The resolver fetches the branch
+  tip; when the connection fails with a transient error
+  (`hf-hub-1.0.0/src/error.rs:337-358`: timeout, connect error, or server
+  500/502/503/504) and a cached copy exists from an earlier fetch, the
+  cached copy is served (`hf-hub-1.0.0/src/repository/download.rs:422-428`:
+  on transient error with `force_download` false, resolves from cache
+  only). The remote answering with a refusal (not found, unauthorized,
+  forbidden) is not a connection failure — it is the typed error the
+  change already defines.
+
+- **Release at a tag.** Cache-first. Tags in the release form are pinned
+  by convention (they live in the reference grammar as `<tag>`, not a
+  branch resolution), so the hit rule matches the commit-sha rule: check
+  the cache, serve if present, fetch and store only on miss.
+
+- **Hub at a pinned revision.** hf-hub's own cache handles it — the hub
+  form delegates entirely to hf-hub, and hf-hub returns the cached
+  snapshot for a commit-pinned revision without any network request
+  (`hf-hub-1.0.0/src/repository/download.rs:408-413`). This project does
+  not write a second copy.
+
+- **Hub at `latest`.** hf-hub's own cache handles it — the hub form
+  delegates entirely to hf-hub, and hf-hub's transient-error fallback
+  serves the cached copy when the network is unreachable (same path as
+  above, lines 422-428).
+
+- **Local path.** Never cached. Never falls back.
+
+### Fallback log line
+
+When a transient connection error causes the server to serve a cached
+copy, the startup log line carries the source kind, the host (for git
+and release), the repository, the reference, and the word `cached`:
+
+```
+detector weights: git github.com SYSTRAN/faster-whisper main (cached)
+```
+
+The log line reads the same for a network-first miss that found the cache
+and for a cache-first hit — the `(cached)` suffix is the only difference
+from a fresh fetch line. A refusal from the remote (not found,
+unauthorized, forbidden) produces the typed error with no `(cached)` and
+the cache is not consulted because a refusal from the source means the
+file is gone from the source.
+
+### Atomic store and partial download
+
+The download lifecycle mirrors `hf-hub-1.0.0/src/repository/download.rs:550-576`:
+the bytes land in a `<file>.incomplete` temporary file beside the cache
+location; only after the fetch completed is the temporary file atomically
+renamed into place (`std::fs::rename` on the same filesystem is atomic on
+Unix). A fetch that errors or ends early removes the temporary file and
+leaves no partial content behind — a missing cache file is treated the
+same as a cold cache.
+
+The project's cache takes no lockfile: each startup fetches into its own uniquely named incomplete file and atomically renames it, so two startups fetching the same reference each fetch and rename, the later rename wins, a reader sees one complete file or the other and never a partial file, and the duplicate fetch costs bandwidth only; unlike `hf-hub` 1.0.0, which takes a lock around a download (`hf-hub-1.0.0/src/repository/download.rs:549`), this project relies on the incomplete file and atomic rename as its only coordination because the rename already provides the complete-file invariant.
 
 ## Open Questions
 
