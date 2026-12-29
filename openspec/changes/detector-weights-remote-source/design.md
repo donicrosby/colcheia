@@ -241,12 +241,15 @@ resolved to bytes — and belongs in the same crate.
   lives in a git tree (faster-whisper's repository), so the git form is the
   natural home. The release form is for operators who prefer a release asset.
 
-## Cache layout and behavior — the hub crate's model
+## Cache path and behavior
 
 The cache model follows `hf-hub` 1.0.0: a pinned source is cache-first,
-a moving source is network-first with a transient-error fallback. The hub
-form's cache is hf-hub's own; the git and release forms have a cache in
-this project's layout.
+a moving source is network-first with a transient-error fallback. For the
+git form, a pinned reference is either a full forty-hex commit id or a full
+`refs/tags/<name>` reference. A short tag name is moving: it is checked on
+the network at each start because it cannot be distinguished from a branch
+when offline. The hub form uses hf-hub's own cache; the git and release forms
+use this project's cache layout.
 
 ### Cache path
 

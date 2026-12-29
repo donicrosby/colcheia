@@ -200,8 +200,9 @@ A transient failure is a request that fails by timeout or connect error (DNS, co
   `VOICE_ACTIVITY_BASELINE_REVISION` set to `latest`, the host is
   unreachable, and hf-hub's own cache holds a copy from an earlier fetch
 - **THEN** the server loads the detector from hf-hub's cached copy, and the
-  startup log line names the hub source, the reference, and that the copy is
-  cached
+  startup line names the hub source and reference; it reports the copy as
+  fetched because the hf-hub delegation returns bytes without identifying
+  whether they came from its cache or the network
 
 #### Scenario: A hub refusal does not fall back
 

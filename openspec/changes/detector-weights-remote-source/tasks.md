@@ -187,10 +187,10 @@ In the git fetch path, when the reference is a branch:
 
 In the hub fetch path:
 
-- When `hf-hub`'s delegated fetch returns an error, check whether the error
-  is transient. When it is and hf-hub's own cache holds a copy, hf-hub
-  already returns it (`hf-hub-1.0.0/src/repository/download.rs:422-428`).
-  The startup log line carries the hub source, the reference, and `(cached)`.
+- When the error is transient, hf-hub may return a copy from its own cache.
+  The startup line names the hub source and reference and reports the copy as
+  fetched: the delegated fetch returns bytes without identifying whether they
+  came from its cache or the network.
 - When the error is non-transient, refuse startup with the typed error.
 
 **Gate:** `cargo check -p colcheia-executor` passes.
