@@ -10,22 +10,28 @@ the integrity model, and the startup behavior on fetch failure.
 
 ### Requirement: The detector weights resolve from a local path or a remote reference
 
-The server SHALL resolve the voice-activity detector's weights from
-`VOICE_ACTIVITY_BASELINE_WEIGHTS` (or `--detector-weights`), which SHALL
-accept a local file path or a remote reference in one of three grammars. A
-remote reference SHALL be fetched at startup before the detector is
-constructed; a failed fetch SHALL exit the process and SHALL never fall back
-to another file.
+The server SHALL resolve the voice-activity detector's weights from the single
+`VOICE_ACTIVITY_BASELINE_WEIGHTS` variable (or `--detector-weights`): a local
+path or a hub, git, or release reference. Remote revisions SHALL be part of
+the reference. A remote reference SHALL be resolved at startup before the
+detector is constructed; an unrecoverable failure SHALL exit the process and
+SHALL never fall back to another file.
+
+#### Scenario: Remote references carry their revisions inline
+- **WHEN** the weights variable names a remote file
+- **THEN** a hub reference uses `org/name:file` with an optional `@<revision>`
+  suffix, a git reference uses `git+<url>#<revision>:<path>`, and a release
+  reference uses `release:<owner>/<repository>#<tag>:<asset>`
 
 #### Scenario: A local path loads the detector from disk
 - **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is an existing file path
 - **THEN** the server reads the file from disk and constructs the detector from its bytes
 
 #### Scenario: A hub reference fetches the file from the HuggingFace Hub
-- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is `org/name:file` and
-  `VOICE_ACTIVITY_BASELINE_REVISION` is a full commit sha
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is `org/name:file@<revision>` and
+  `<revision>` is a full commit sha
 - **THEN** the server fetches `file` from the hub repository `org/name` at
-  the pinned revision and constructs the detector from its bytes
+  the revision in the reference and constructs the detector from its bytes
 
 #### Scenario: A git reference fetches one file at one revision
 - **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is
@@ -40,12 +46,11 @@ to another file.
   repository `<owner>/<repository>` at tag `<tag>` and constructs the detector
   from its bytes
 
-#### Scenario: The default when both variables are unset is the measured file pinned to its upstream home
-- **WHEN** both `VOICE_ACTIVITY_BASELINE_WEIGHTS` and
-  `VOICE_ACTIVITY_BASELINE_REVISION` are unset
+#### Scenario: The default when the weights variable is unset is the measured file pinned to its upstream home
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is unset
 - **THEN** the server resolves the default: the ONNX asset bundled in
   faster-whisper 1.2.1 at `faster_whisper/assets/silero_vad_v6.onnx`, fetched
-  from the repository at the pinned commit
+  from the repository at the commit in the default reference
 
 #### Scenario: A fetch failure with no cached copy refuses startup
 - **WHEN** a remote fetch has a transient failure with no cached copy, or a
@@ -53,28 +58,25 @@ to another file.
 - **THEN** the process exits non-zero with one log line naming the source,
   the revision and the failure, and no detector is constructed
 
-### Requirement: The detector weights revision variable applies to the hub and git forms
+### Requirement: Detector weights references carry their revisions
 
-The server SHALL read `VOICE_ACTIVITY_BASELINE_REVISION` (or
-`--detector-revision`) as the revision for the hub and git forms. The variable
-SHALL apply as `REVISION` applies to `MODEL`: unset settles the default's
-pinned commit; `latest` for an operator-supplied hub reference without a pin.
-The release form SHALL ignore the revision variable. A set-but-empty value
-SHALL refuse startup, naming the variable.
+Remote detector weights references SHALL carry their revision in the reference
+itself. A hub reference SHALL use `org/name:file` with an optional
+`@<revision>` suffix; an omitted revision SHALL resolve the hub's latest.
+A git reference SHALL use `git+<url>#<revision>:<path>` and a release
+reference SHALL use `release:<owner>/<repository>#<tag>:<asset>`.
 
-#### Scenario: The revision variable pins a hub fetch
-- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a hub reference and
-  `VOICE_ACTIVITY_BASELINE_REVISION` is a full commit sha
+#### Scenario: An inline hub revision selects the requested commit
+- **WHEN** a hub reference includes an inline full commit sha
 - **THEN** the fetch uses that commit sha, not the default branch
 
-#### Scenario: An unset revision with the default weights uses the pinned commit
-- **WHEN** both variables are unset
-- **THEN** the fetch uses the pinned commit sha, not the tag name — the tag
-  may move; the commit is the pin
+#### Scenario: A hub reference without a revision selects the latest
+- **WHEN** a hub reference omits the `@<revision>` suffix
+- **THEN** the fetch selects the hub's latest revision
 
-#### Scenario: A set-but-empty revision variable refuses startup
-- **WHEN** `VOICE_ACTIVITY_BASELINE_REVISION` is set to an empty string
-- **THEN** startup refuses before any device opens, naming the variable
+#### Scenario: A git reference without a revision is refused
+- **WHEN** a git reference omits its fragment revision
+- **THEN** startup refuses with a typed error before fetching the weights
 
 ### Requirement: The detector weights carry no digest check — the reference is the anchor
 
@@ -188,21 +190,41 @@ A transient failure is a request that fails by timeout or connect error (DNS, co
 
 #### Scenario: A hub pinned-revision source uses the hub crate's cache
 
-- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a hub reference with
-  `VOICE_ACTIVITY_BASELINE_REVISION` set to a commit sha, and hf-hub's
-  own cache holds the file for that revision
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a hub reference with an
+  inline full commit sha, and hf-hub's own cache holds the file for that
+  revision
 - **THEN** the server loads the detector through hf-hub without any network
   request, and no second copy is written to this project's cache
 
 #### Scenario: A hub latest source falls back to the hub crate's cache on connection failure
 
-- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a hub reference with
-  `VOICE_ACTIVITY_BASELINE_REVISION` set to `latest`, the host is
-  unreachable, and hf-hub's own cache holds a copy from an earlier fetch
+- **WHEN** `VOICE_ACTIVITY_BASELINE_WEIGHTS` is a hub reference without an
+  inline revision, the host is unreachable, and hf-hub's own cache holds a
+  copy from an earlier fetch
 - **THEN** the server loads the detector from hf-hub's cached copy, and the
   startup line names the hub source and reference; it reports the copy as
   fetched because the hf-hub delegation returns bytes without identifying
   whether they came from its cache or the network
+
+#### Scenario: A hub pinned-tag source starts from the hub cache
+
+- **WHEN** a hub reference includes an explicit `refs/tags/<name>`-equivalent
+  tag and the hub cache holds its file from a successful prior fetch
+- **THEN** the server loads the file without a network request and without
+  writing a second copy
+
+#### Scenario: A hub branch serves the cached copy on a transient failure
+
+- **WHEN** a hub reference includes a branch revision, a network request fails
+  transiently, and the hub cache holds its file from a prior successful fetch
+- **THEN** the server uses that file and reports the source and branch from
+  the parsed reference
+
+#### Scenario: A hub moving reference without a cached copy fails on a transient failure
+
+- **WHEN** a hub reference includes a branch or omits its revision, its network
+  request fails transiently, and the hub cache holds no matching file
+- **THEN** startup fails with a typed error naming the source and revision
 
 #### Scenario: A hub refusal does not fall back
 

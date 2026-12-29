@@ -54,27 +54,28 @@ The variable `VOICE_ACTIVITY_BASELINE_WEIGHTS` accepts one of:
    Detected by the absence of a scheme prefix and a colon before the first
    slash. Backward-compatible with today's behavior.
 
-2. **A hub reference** — `org/name:file` where `org/name` is the repository
-   and `:file` is the filename within it. Uses the executor's existing
-   `HubCheckpointLoader` (hf-hub). The revision is taken from
-   `VOICE_ACTIVITY_BASELINE_REVISION` (or `--detector-revision`).
+2. **A hub reference** — `org/name:file@<revision>` where `org/name` is the
+   repository, `file` is the filename, and `@<revision>` is optional. An
+   omitted revision selects the hub's latest. The parser extracts the revision
+   from the reference and the composition layer passes it to the hub fetch.
 
 3. **A git reference** — `git+<url>#<revision>:<path>` where `<url>` is an
-   https git repository URL, `<revision>` is a commit sha, and `<path>` is the
-   file path within the repository at that revision. The revision is a full
-   commit sha (tags move; a commit sha is the pin). When the revision is
-   omitted from the URL fragment, `VOICE_ACTIVITY_BASELINE_REVISION` supplies
-   it.
+   https git repository URL, `<revision>` names the commit, tag, or branch, and
+   `<path>` is the file path within the repository at that revision. The
+   revision is required in the fragment.
 
 4. **A release reference** — `release:<owner>/<repository>#<tag>:<asset>` where
    `<tag>` is a release tag and `<asset>` is the filename of the release asset.
-   The tag is part of the reference itself (no separate revision variable for
-   releases).
+
+The variable's default is a git reference carrying its commit. Its validation
+passes the reference alone to the parser. The separate revision variable is
+removed; the revision is part of the reference. The parser takes the reference
+alone, and the startup line's fields come from its parsed source.
 
 **Rationale:** The git form mirrors the `git clone` URL convention (scheme
 prefix, fragment for the revision and path). The release form uses the GitHub
-API convention (`owner/repo`). The hub form reuses the existing `org/name`
-pattern from `MODEL` with a `:file` suffix to select one file.
+API convention (`owner/repo`). The hub form extends the existing `org/name`
+pattern with a filename and an optional inline revision.
 
 **Alternatives considered:**
 - A single URL with content-type detection: ambiguous — `https://` could be a
@@ -499,16 +500,17 @@ operator names the reference and gets the cache under that name.
   branch resolution), so the hit rule matches the commit-sha rule: check
   the cache, serve if present, fetch and store only on miss.
 
-- **Hub at a pinned revision.** hf-hub's own cache handles it — the hub
-  form delegates entirely to hf-hub, and hf-hub returns the cached
-  snapshot for a commit-pinned revision without any network request
-  (`hf-hub-1.0.0/src/repository/download.rs:408-413`). This project does
-  not write a second copy.
+- **The hub at a commit or explicit tag.** A full commit or a
+  `refs/tags/<name>`-equivalent tag is cache-first: once its file has been
+  fetched and cached, startup makes no network request. The hub form uses the
+  hub cache, without a second copy. VERIFIED: `hf-hub-1.0.0/src/repository/download.rs:408-413`
+  gives this fast path for commits; tag cache-first handling is required here,
+  not asserted as hf-hub behavior.
 
-- **Hub at `latest`.** hf-hub's own cache handles it — the hub form
-  delegates entirely to hf-hub, and hf-hub's transient-error fallback
-  serves the cached copy when the network is unreachable (same path as
-  above, lines 422-428).
+- **The hub at a branch or without a revision.** A branch or an absent
+  revision is moving: attempt the network first and use the matching cached
+  copy on a transient failure; refuse with a typed error when no copy exists.
+  A refusal does not fall back.
 
 - **Local path.** Never cached. Never falls back.
 
