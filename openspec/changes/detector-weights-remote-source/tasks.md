@@ -169,7 +169,7 @@ request. Otherwise fetch and cache the asset as specified by the design.
 
 **Gate:** `cargo check -p colcheia-executor` passes.
 
-- [ ] 13. Add the cache-read for the git and release forms
+- [x] 13. Add the cache-read for the git and release forms
 
 ## 9. Transient-error fallback for branch and hub latest sources
 
@@ -195,7 +195,7 @@ In the hub fetch path:
 
 **Gate:** `cargo check -p colcheia-executor` passes.
 
-- [ ] 14. Add the transient-error fallback for branch and hub latest sources
+- [x] 14. Add the transient-error fallback for branch and hub latest sources
 
 ## 10. Stop writing a second copy for the hub form, and remove the hub store_cached call
 
@@ -210,7 +210,7 @@ In the hub fetch path:
 
 **Gate:** `cargo check -p colcheia-executor` passes.
 
-- [ ] 15. Stop writing a second copy for the hub form
+- [x] 15. Stop writing a second copy for the hub form
 
 ## Local paths do not write cache entries
 
@@ -220,7 +220,7 @@ create nor update a cache entry.
 
 **Gate:** `cargo check -p colcheia-executor` passes.
 
-- [ ] Stop writing cache entries for the local form
+- [x] Stop writing cache entries for the local form
 
 ## 11. Add host tests for cache behavior
 
@@ -250,11 +250,11 @@ In `crates/colcheia-executor/tests/`:
 
 **Gate:** `cargo test -p colcheia-executor` passes (host tests).
 
-- [ ] 16. Add host tests for cache behavior
+- [x] 16. Add host tests for cache behavior
 
 ## 12. Run the gates
 
 Same as task 7 — `openspec validate`, pre-commit, full test suite,
 clippy. Every command exits zero.
 
-- [ ] 17. Run the gates
+- [x] 17. Run the gates

@@ -6,8 +6,8 @@
 use burn::tensor::Device;
 use colcheia::{ArchitectureSpec, DetectorWeights, ServeArguments};
 use colcheia_executor::{
-    fetch_detector_weights, ArchitectureId, DetectorWeightsError, DetectorWeightsSource,
-    DeviceAbsence, EngineStartup, ExecutorError, HubCheckpointLoader,
+    fetch_detector_weights, ArchitectureId, DetectorWeightsError, DetectorWeightsOrigin,
+    DetectorWeightsSource, DeviceAbsence, EngineStartup, ExecutorError, HubCheckpointLoader,
 };
 
 use crate::config::{Config, ConfigError, ModelInputs};
@@ -59,16 +59,16 @@ pub fn start_with_config(
     let device = open_device().map_err(StartupError::Device)?;
     let resolution = DetectorWeightsResolution::of(&detector_weights);
     let cache_dir = detector_weights_cache_dir()?;
-    let bytes = fetch_detector_weights(&detector_weights, &cache_dir).map_err(|source| {
+    let outcome = fetch_detector_weights(&detector_weights, &cache_dir).map_err(|source| {
         StartupError::DetectorWeights {
             resolution: resolution.clone(),
             source: Box::new(source),
         }
     })?;
-    resolution.emit();
+    resolution.emit(outcome.origin);
     let arguments = ServeArguments {
         device: device.clone(),
-        detector_weights: DetectorWeights::from(bytes),
+        detector_weights: DetectorWeights::from(outcome.bytes),
     };
     let id = registry.start(&mut startup, &arguments, &inputs)?;
     Ok(Started {
@@ -123,14 +123,17 @@ impl DetectorWeightsResolution {
         }
     }
 
-    /// Emit the resolution as the startup line's structured event.
-    fn emit(&self) {
+    /// Emit the resolution as the startup line's structured event; a copy
+    /// served from the cache file carries `cached: true`, the line's only
+    /// difference from a fresh fetch.
+    fn emit(&self, origin: DetectorWeightsOrigin) {
         tracing::info!(
             target: module_path!(),
             kind = self.kind,
             host = self.host.as_deref(),
             repository = self.repository.as_deref(),
             revision = self.revision.as_deref(),
+            cached = matches!(origin, DetectorWeightsOrigin::Cached),
         );
     }
 }

@@ -17,8 +17,10 @@ mod registry;
 pub mod test_support;
 
 pub use detector_weights::{
-    fetch_detector_weights, fetch_detector_weights_with_hub, fetch_detector_weights_with_release,
-    parse_detector_weights_source, DetectorWeightsSource, HubFileFetch, ReleaseHttp,
+    fetch_detector_weights, fetch_detector_weights_with_git, fetch_detector_weights_with_hub,
+    fetch_detector_weights_with_release, parse_detector_weights_source, DetectorWeightsOrigin,
+    DetectorWeightsOutcome, DetectorWeightsSource, GitFetchFailure, GitFileFetch, HubFileFetch,
+    ReleaseHttp, TransientCause,
 };
 pub use home::model_home;
 pub(crate) use home::valid_pin;
