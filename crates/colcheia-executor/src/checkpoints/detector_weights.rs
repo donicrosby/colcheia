@@ -231,6 +231,14 @@ fn parse_git(
     {
         return Err(DetectorWeightsError::InvalidGitReference { host });
     }
+    if url
+        .path_segments()
+        .into_iter()
+        .flatten()
+        .any(|segment| !segment.is_empty() && !is_plain_component(segment))
+    {
+        return Err(DetectorWeightsError::InvalidGitReference { host });
+    }
     let Some((fragment_revision, path)) = fragment.split_once(':') else {
         return Err(DetectorWeightsError::InvalidGitReference { host });
     };
@@ -610,12 +618,17 @@ where
 /// The cache file of a git source under `cache_dir`:
 /// `<cache dir>/git/<host>/<owner>/<repository>/<reference>/<file>`. The
 /// reference is stored as named — a commit sha, a tag ref or a branch name.
-fn git_cache_file(url: &str, revision: &str, path: &str, cache_dir: &Path) -> PathBuf {
-    cache_dir
+fn git_cache_file(
+    url: &str,
+    revision: &str,
+    path: &str,
+    cache_dir: &Path,
+) -> Result<PathBuf, DetectorWeightsError> {
+    Ok(cache_dir
         .join("git")
-        .join(git_repository_key(url))
+        .join(git_repository_key(url)?)
         .join(revision)
-        .join(path)
+        .join(path))
 }
 
 /// The cache file of a release source under `cache_dir`:
@@ -650,15 +663,24 @@ fn read_cached(path: &Path) -> Option<Vec<u8>> {
 /// rejects an empty host, but `Host::parse` accepts `..` as a domain
 /// (`url-2.5.9/src/host.rs:92-119`). Refuse a host that is not a plain cache
 /// component before it can be pushed into the cache key.
-fn git_repository_key(url: &str) -> PathBuf {
+fn git_repository_key(url: &str) -> Result<PathBuf, DetectorWeightsError> {
+    let parsed = Url::parse(url).map_err(|_| DetectorWeightsError::InvalidGitUrl {
+        host: unparseable_git_host(url),
+    })?;
+    let host = parsed.host_str().filter(|host| !host.is_empty());
+    if host.is_some_and(|host| !is_plain_component(host))
+        || parsed
+            .path_segments()
+            .into_iter()
+            .flatten()
+            .any(|segment| !segment.is_empty() && !is_plain_component(segment))
+    {
+        return Err(DetectorWeightsError::InvalidGitReference {
+            host: host.map(str::to_string),
+        });
+    }
     let mut key = PathBuf::new();
-    let Ok(parsed) = Url::parse(url) else {
-        return key;
-    };
-    if let Some(host) = parsed.host_str().filter(|host| !host.is_empty()) {
-        if !is_plain_component(host) {
-            return PathBuf::new();
-        }
+    if let Some(host) = host {
         match parsed.port() {
             Some(port) => key.push(format!("{host}:{port}")),
             None => key.push(host),
@@ -667,12 +689,14 @@ fn git_repository_key(url: &str) -> PathBuf {
     for segment in parsed.path_segments().into_iter().flatten() {
         if !segment.is_empty() {
             if !is_plain_component(segment) {
-                return PathBuf::new();
+                return Err(DetectorWeightsError::InvalidGitReference {
+                    host: host.map(str::to_string),
+                });
             }
             key.push(segment);
         }
     }
-    key
+    Ok(key)
 }
 
 /// Store `bytes` at the cache file `path`, through a temporary file created
@@ -688,7 +712,7 @@ fn store_cached(path: &Path, bytes: Vec<u8>) -> Result<Vec<u8>, DetectorWeightsE
                     std::io::ErrorKind::InvalidInput,
                     "the cache file names no directory",
                 ),
-            })
+            });
         }
     };
     std::fs::create_dir_all(&parent).map_err(|source| DetectorWeightsError::CacheStore {
@@ -746,7 +770,7 @@ fn fetch_git_weights(
     cache_dir: &Path,
     fetch_git: &dyn GitFileFetch,
 ) -> Result<(Vec<u8>, DetectorWeightsOrigin), DetectorWeightsError> {
-    let cache = git_cache_file(url, revision, path, cache_dir);
+    let cache = git_cache_file(url, revision, path, cache_dir)?;
     if git_revision_is_pinned(revision) {
         if let Some(bytes) = read_cached(&cache) {
             return Ok((bytes, DetectorWeightsOrigin::Cached));
@@ -976,7 +1000,7 @@ fn transport_failure(error: &gix::Error) -> Option<GitFetchFailure> {
                 std::io::ErrorKind::TimedOut => {
                     return Some(GitFetchFailure::Transient {
                         cause: TransientCause::Timeout,
-                    })
+                    });
                 }
                 std::io::ErrorKind::ConnectionRefused
                 | std::io::ErrorKind::ConnectionReset
@@ -984,10 +1008,10 @@ fn transport_failure(error: &gix::Error) -> Option<GitFetchFailure> {
                 | std::io::ErrorKind::NotConnected => {
                     return Some(GitFetchFailure::Transient {
                         cause: TransientCause::Connect,
-                    })
+                    });
                 }
                 std::io::ErrorKind::PermissionDenied => {
-                    return Some(GitFetchFailure::Refused { status: 401 })
+                    return Some(GitFetchFailure::Refused { status: 401 });
                 }
                 _ => {}
             }
@@ -2247,7 +2271,8 @@ mod tests {
                 REVISION,
                 "nested/weights.onnx",
                 cache
-            ),
+            )
+            .expect("the repository key is valid"),
             cache
                 .join("git")
                 .join("example.com")
@@ -2256,25 +2281,83 @@ mod tests {
                 .join(REVISION)
                 .join("nested/weights.onnx")
         );
+        assert!(git_cache_file(
+            "https://example.com/owner/repo",
+            REVISION,
+            "nested/weights.onnx",
+            cache
+        )
+        .expect("the repository key is valid")
+        .starts_with(cache));
+        assert_eq!(
+            git_cache_file(
+                "https://example.com/owner/repo",
+                "refs/tags/v1.2.1",
+                "weights.onnx",
+                cache
+            )
+            .expect("the repository key is valid"),
+            cache
+                .join("git")
+                .join("example.com")
+                .join("owner")
+                .join("repo")
+                .join("refs")
+                .join("tags")
+                .join("v1.2.1")
+                .join("weights.onnx")
+        );
         assert_ne!(
             git_cache_file(
                 "https://example.com/owner/repo",
                 REVISION,
                 "nested/weights.onnx",
                 cache
-            ),
+            )
+            .expect("the repository key is valid"),
             git_cache_file(
                 "https://other.example/owner/repo",
                 REVISION,
                 "nested/weights.onnx",
                 cache
             )
+            .expect("the repository key is valid")
         );
     }
 
     #[test]
     fn cache_paths_for_accepted_sources_stay_within_root() {
         let root = Path::new("/cache");
+        let hostile_references = [
+            "git+https://h/o/r#../../etc:x",
+            "git+https://h/o/r#refs/tags/../../x:weights.onnx",
+            "git+https://h/o/r#main:../weights.onnx",
+            "release:owner/repo#../x:weights.onnx",
+            "git+https://../o/r#main:weights.onnx",
+        ];
+        for reference in hostile_references {
+            if let Ok(source) = parse_detector_weights_source(reference, None) {
+                let cache_path = match source {
+                    DetectorWeightsSource::Git {
+                        url,
+                        revision,
+                        path,
+                    } => git_cache_file(&url, &revision, &path, root)
+                        .expect("accepted git references have a valid repository key"),
+                    DetectorWeightsSource::Release {
+                        owner,
+                        repo,
+                        tag,
+                        asset,
+                    } => release_cache_file(&owner, &repo, &tag, &asset, root),
+                    DetectorWeightsSource::Hub { .. } | DetectorWeightsSource::Local(_) => {
+                        panic!("hostile remote reference has a remote source")
+                    }
+                };
+                assert!(cache_path.starts_with(root), "{reference}: {cache_path:?}");
+            }
+        }
+
         let git_references = [
             (
                 "https://example.com/owner/repo",
@@ -2282,15 +2365,11 @@ mod tests {
                 "nested/weights.onnx",
             ),
             (
-                "https://example.com/owner/repo",
-                "refs/tags/v1.2.1",
-                "weights.onnx",
-            ),
-            (
                 "https://example.com:8443/owner/repo",
                 "main",
                 "weights.onnx",
             ),
+            ("https://example.com/./owner/repo", REVISION, "weights.onnx"),
         ];
         for (url, revision, path) in git_references {
             let source =
@@ -2304,7 +2383,9 @@ mod tests {
             else {
                 panic!("the parsed source is git");
             };
-            assert!(git_cache_file(&url, &revision, &path, root).starts_with(root));
+            assert!(git_cache_file(&url, &revision, &path, root)
+                .expect("the repository key is valid")
+                .starts_with(root));
         }
 
         let release_references = [
@@ -2369,7 +2450,8 @@ mod tests {
                 REVISION,
                 "weights.onnx",
                 directory.path()
-            ),
+            )
+            .expect("the repository key is valid"),
             directory
                 .path()
                 .join("git")
@@ -2385,13 +2467,15 @@ mod tests {
                 REVISION,
                 "weights.onnx",
                 directory.path()
-            ),
+            )
+            .expect("the repository key is valid"),
             git_cache_file(
                 "https://example.com:8443/owner/repo",
                 REVISION,
                 "weights.onnx",
                 directory.path()
             )
+            .expect("the repository key is valid")
         );
         assert_ne!(
             git_cache_file(
@@ -2399,13 +2483,15 @@ mod tests {
                 REVISION,
                 "weights.onnx",
                 directory.path()
-            ),
+            )
+            .expect("the repository key is valid"),
             git_cache_file(
                 "https://example.com:9443/owner/repo",
                 REVISION,
                 "weights.onnx",
                 directory.path()
             )
+            .expect("the repository key is valid")
         );
     }
 
