@@ -10,7 +10,7 @@ use colcheia_executor::{
     fetch_detector_weights_with_git, fetch_detector_weights_with_hub,
     fetch_detector_weights_with_release, CheckpointResolveError, DetectorWeightsError,
     DetectorWeightsOrigin, DetectorWeightsSource, GitFetchFailure, GitFileFetch, HubFileFetch,
-    ReleaseHttp, Revision, TransientCause,
+    ReleaseAssetError, ReleaseHttp, Revision, TransientCause,
 };
 
 const REVISION: &str = "65882eee9f5cdbeeb2d877f1131d48cf241b327d";
@@ -152,11 +152,11 @@ impl HubFileFetch for FakeHubFetch {
 struct PanickingReleaseHttp;
 
 impl ReleaseHttp for PanickingReleaseHttp {
-    fn get_json(&self, url: &str) -> Result<String, DetectorWeightsError> {
+    fn get_json(&self, url: &str) -> Result<String, ReleaseAssetError> {
         panic!("a cached release asset makes no request: {url}");
     }
 
-    fn get_bytes(&self, url: &str) -> Result<Vec<u8>, DetectorWeightsError> {
+    fn get_bytes(&self, url: &str) -> Result<Vec<u8>, ReleaseAssetError> {
         panic!("a cached release asset makes no request: {url}");
     }
 }

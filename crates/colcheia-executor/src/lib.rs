@@ -21,8 +21,8 @@ pub use checkpoints::{
     fetch_detector_weights, fetch_detector_weights_with_git, fetch_detector_weights_with_hub,
     fetch_detector_weights_with_release, model_home, parse_detector_weights_source, test_support,
     CheckpointLoader, DetectorWeightsOrigin, DetectorWeightsOutcome, DetectorWeightsSource,
-    GitFetchFailure, GitFileFetch, HubCheckpointLoader, HubFileFetch, LoaderRegistry, ReleaseHttp,
-    TransientCause, HUB_LOADER_NAME,
+    GitFetchFailure, GitFileError, GitFileFetch, HubCheckpointLoader, HubFileFetch, LoaderRegistry,
+    ReleaseAssetError, ReleaseHttp, TransientCause, WeightsCacheError, HUB_LOADER_NAME,
 };
 pub use device::first_present_device;
 pub use error::{

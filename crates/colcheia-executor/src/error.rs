@@ -18,6 +18,8 @@
 use burn::cubecl::RuntimeId;
 use thiserror::Error;
 
+use crate::checkpoints::{ReleaseAssetError, WeightsCacheError};
+
 /// Refusal to access an executor resource.
 #[derive(Debug, Error)]
 pub enum ExecutorError {
@@ -281,91 +283,15 @@ pub enum DetectorWeightsError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
-    /// The GitHub releases API answered a release fetch with a status that
-    /// is not a success: a missing release or a private asset (404), a
-    /// refusal (403), a rate limit, or another non-success status.
-    #[error(
-        "fetching the detector weights release asset `{asset}` of `{owner}/{repo}` at tag `{tag}` answered HTTP status {status}"
-    )]
-    ReleaseStatus {
-        /// The repository's owner.
-        owner: String,
-        /// The repository's name.
-        repo: String,
-        /// The release's tag.
-        tag: String,
-        /// The asset's file name.
-        asset: String,
-        /// The HTTP status the response carried.
-        status: u16,
-    },
-    /// The GitHub releases API's release document is not a JSON object
-    /// carrying an asset list.
-    #[error(
-        "the GitHub release `{owner}/{repo}` at tag `{tag}` is not a release document with an asset list"
-    )]
-    InvalidReleaseResponse {
-        /// The repository's owner.
-        owner: String,
-        /// The repository's name.
-        repo: String,
-        /// The release's tag.
-        tag: String,
-    },
-    /// The release carries no asset with the named file name.
-    #[error("the GitHub release `{owner}/{repo}` at tag `{tag}` has no asset named `{asset}`")]
-    ReleaseAssetAbsent {
-        /// The repository's owner.
-        owner: String,
-        /// The repository's name.
-        repo: String,
-        /// The release's tag.
-        tag: String,
-        /// The asset's file name.
-        asset: String,
-    },
-    /// The release names more than one asset with the same file name.
-    #[error(
-        "the GitHub release `{owner}/{repo}` at tag `{tag}` names more than one asset named `{asset}`"
-    )]
-    ReleaseAssetDuplicated {
-        /// The repository's owner.
-        owner: String,
-        /// The repository's name.
-        repo: String,
-        /// The release's tag.
-        tag: String,
-        /// The asset's file name.
-        asset: String,
-    },
-    /// Sending a release request or reading its response failed.
-    #[error(
-        "fetching the detector weights release asset `{asset}` of `{owner}/{repo}` at tag `{tag}` failed"
-    )]
-    ReleaseFetch {
-        /// The repository's owner.
-        owner: String,
-        /// The repository's name.
-        repo: String,
-        /// The release's tag.
-        tag: String,
-        /// The asset's file name.
-        asset: String,
-        /// The failure that broke the request or the response read.
-        #[source]
-        source: Box<dyn std::error::Error + Send + Sync>,
-    },
-    /// Storing the resolved detector weights in the cache failed.
-    #[error("storing the detector weights cache file `{}` failed", path.display())]
-    CacheStore {
-        /// The cache file the bytes were stored at.
-        path: std::path::PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
+    /// A release fetch that failed, with the release module's typed error.
+    #[error(transparent)]
+    ReleaseAsset(#[from] ReleaseAssetError),
+    /// Storing a cached copy failed, with the cache module's typed error.
+    #[error(transparent)]
+    WeightsCache(#[from] WeightsCacheError),
 }
 
-fn format_git_host(host: Option<&str>) -> String {
+pub(crate) fn format_git_host(host: Option<&str>) -> String {
     match host {
         Some(host) => format!(" for host `{host}`"),
         None => String::new(),

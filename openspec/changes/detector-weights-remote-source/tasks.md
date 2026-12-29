@@ -265,7 +265,7 @@ These tasks extract the git, release and cache machinery into their own
 modules under `checkpoints/`, beside the existing `hub/`.  Every task is
 unticked — the build has not been done.
 
-- [ ] 18. Extract `git.rs`: move the `GitFileFetch` trait (return type:
+- [x] 18. Extract `git.rs`: move the `GitFileFetch` trait (return type:
   `Result<Vec<u8>, GitFetchFailure>`), `GixGitFileFetch`, `GitFetchFailure`,
   `TransientCause`, the gix-error classification (`git_fetch_error`,
   `transport_failure`, `status_failure`, `revision_unknown`),
@@ -281,7 +281,7 @@ unticked — the build has not been done.
 
   **Gate:** `cargo check -p colcheia-executor` passes.
 
-- [ ] 19. Extract `release.rs`: move the `ReleaseHttp` trait,
+- [x] 19. Extract `release.rs`: move the `ReleaseHttp` trait,
   `ReqwestReleaseHttp`, `check_release_status`, `release_api_url`,
   `release_asset_url`, `release_fetch_error`, and the response-parsing
   functions to their own module.  Return type becomes `ReleaseAssetError`.
@@ -291,7 +291,7 @@ unticked — the build has not been done.
 
   **Gate:** `cargo check -p colcheia-executor` passes.
 
-- [ ] 20. Extract `cache.rs`: move `read_cached`, `store_cached` (the
+- [x] 20. Extract `cache.rs`: move `read_cached`, `store_cached` (the
   temp-file-and-rename atomic store), `cache_file_for`, and `CopyOrigin`
   to their own module.  `cache_file_for(kind, repository_key, reference,
   file)` is the public constructor; `read_cached` has signature
@@ -304,7 +304,7 @@ unticked — the build has not been done.
 
   **Gate:** `cargo check -p colcheia-executor` passes.
 
-- [ ] 21. Add the error types: `GitFileError` in `git.rs`,
+- [x] 21. Add the error types: `GitFileError` in `git.rs`,
   `ReleaseAssetError` in `release.rs`, `WeightsCacheError` in `cache.rs` —
   each carrying the variants the design's error mapping table names, with the
   same fields.  `DetectorWeightsError` loses its release and cache variants
@@ -319,7 +319,7 @@ unticked — the build has not been done.
   integration tests' match arms destructure by field names and name no source
   type — they are unchanged).
 
-- [ ] 22. Update `checkpoints/mod.rs`: re-export the public symbols of `git`,
+- [x] 22. Update `checkpoints/mod.rs`: re-export the public symbols of `git`,
   `release`, and `cache` the way `hub` is re-exported today, so the server
   crate's imports compile unchanged.
 

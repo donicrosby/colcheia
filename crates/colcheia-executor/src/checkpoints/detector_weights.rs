@@ -8,15 +8,22 @@
 //! [`DetectorWeightsSource`]; [`fetch_detector_weights`] resolves a source to
 //! its bytes and stores them in the weights cache.
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use url::{Host, Url};
 
 use crate::checkpoint::Revision;
+use crate::checkpoints::cache::{cache_file_for, read_cached, store_cached, CopyOrigin};
+use crate::checkpoints::git::{
+    git_host, git_revision_is_pinned, GitFetchFailure, GitFileError, GitFileFetch, GixGitFileFetch,
+};
 use crate::checkpoints::home::{is_plain_component, parse_reference, validate_file_name};
 use crate::checkpoints::hub::HubCheckpointLoader;
-use crate::error::{CheckpointResolveError, DetectorWeightsError, RedactedSummary};
+use crate::checkpoints::release::{
+    release_api_url, release_asset_url, release_fetch_error, ReleaseAssetError, ReleaseHttp,
+    ReqwestReleaseHttp,
+};
+use crate::error::{CheckpointResolveError, DetectorWeightsError};
 
 /// The host a release source reads from — the GitHub releases API — and the
 /// host segment of a release source's cache file.
@@ -336,13 +343,7 @@ impl HubFileFetch for HubCheckpointLoader {
 }
 
 /// Where the detector weights bytes a resolution returned came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DetectorWeightsOrigin {
-    /// Fetched from the source during this resolution.
-    Fetched,
-    /// Read from the cache file an earlier resolution stored.
-    Cached,
-}
+pub type DetectorWeightsOrigin = CopyOrigin;
 
 /// The outcome of resolving a detector-weights source: the bytes, where
 /// they came from, and the source they were resolved from.
@@ -356,104 +357,12 @@ pub struct DetectorWeightsOutcome {
     pub source: DetectorWeightsSource,
 }
 
-/// The single-file git fetch the detector-weights resolution delegates to:
-/// gix, or a fake in tests.
-pub trait GitFileFetch {
-    /// Fetch the file at `path` from the git repository at `url` at
-    /// `revision`, returning its bytes.
-    fn fetch_file(&self, url: &str, revision: &str, path: &str)
-        -> Result<Vec<u8>, GitFetchFailure>;
-}
-
-/// What failed a git file fetch, typed by how the resolution recovers.
-#[derive(Debug)]
-pub enum GitFetchFailure {
-    /// The fetch failed transiently: a request that failed by timeout or
-    /// connect error (DNS, connect, TLS, timeout), or a server that
-    /// answered 500, 502, 503 or 504.
-    Transient {
-        /// The failure that broke the fetch.
-        cause: TransientCause,
-    },
-    /// The remote refused the request: not found, unauthorized or
-    /// forbidden.
-    Refused {
-        /// The HTTP status the remote answered with.
-        status: u16,
-    },
-    /// The fetch failed for another reason, named by the typed
-    /// detector-weights error.
-    Failed {
-        /// The typed error naming the failure.
-        source: DetectorWeightsError,
-    },
-}
-
-/// The kind of a transient git fetch failure.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TransientCause {
-    /// The connection could not be opened: DNS or connect.
-    Connect,
-    /// The TLS handshake failed.
-    Tls,
-    /// The request timed out.
-    Timeout,
-    /// The server answered a retryable HTTP status: 500, 502, 503 or 504.
-    ServerStatus(u16),
-}
-
-impl std::fmt::Display for TransientCause {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Connect => f.write_str("the git remote could not be reached"),
-            Self::Tls => f.write_str("the TLS handshake with the git remote failed"),
-            Self::Timeout => f.write_str("the git remote request timed out"),
-            Self::ServerStatus(status) => {
-                write!(f, "the git remote answered HTTP status {status}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for TransientCause {}
-
 /// A git remote's refusal: the HTTP status it answered with.
 #[derive(Debug, thiserror::Error)]
 #[error("the git remote refused the request with HTTP status {status}")]
 struct GitRefusal {
     /// The HTTP status the remote answered with.
     status: u16,
-}
-
-/// The git fetch over gix: a shallow fetch of one revision into a scratch
-/// repository, and the file's blob read from the fetched commit's tree.
-struct GixGitFileFetch;
-
-impl GitFileFetch for GixGitFileFetch {
-    fn fetch_file(
-        &self,
-        url: &str,
-        revision: &str,
-        path: &str,
-    ) -> Result<Vec<u8>, GitFetchFailure> {
-        let host = git_host(url);
-        let candidates = git_revision_candidates(revision);
-        for (index, candidate) in candidates.iter().enumerate() {
-            match fetch_git_weights_at(url, candidate, revision, path, host.as_deref()) {
-                Ok(fetched) => return Ok(fetched.bytes),
-                Err(GitFetchFailure::Failed {
-                    source: DetectorWeightsError::GitRevisionUnknown { .. },
-                }) if index + 1 < candidates.len() => {}
-                Err(failure) => return Err(failure),
-            }
-        }
-        Err(GitFetchFailure::Failed {
-            source: DetectorWeightsError::GitRevisionUnknown {
-                host,
-                revision: revision.to_string(),
-            },
-        })
-    }
 }
 
 /// Resolve a detector-weights source to its bytes, and say where they came
@@ -572,7 +481,7 @@ fn fetch_detector_weights_by<F, R>(
 ) -> Result<DetectorWeightsOutcome, DetectorWeightsError>
 where
     F: FnOnce(&str, &str, &Revision) -> Result<Vec<u8>, CheckpointResolveError>,
-    R: FnOnce(&str, &str, &str, &str) -> Result<Vec<u8>, DetectorWeightsError>,
+    R: FnOnce(&str, &str, &str, &str) -> Result<Vec<u8>, ReleaseAssetError>,
 {
     let (bytes, origin) = match source {
         DetectorWeightsSource::Local(path) => (
@@ -624,11 +533,8 @@ fn git_cache_file(
     path: &str,
     cache_dir: &Path,
 ) -> Result<PathBuf, DetectorWeightsError> {
-    Ok(cache_dir
-        .join("git")
-        .join(git_repository_key(url)?)
-        .join(revision)
-        .join(path))
+    let repository_key = git_repository_key(url)?;
+    Ok(cache_dir.join(cache_file_for("git", &repository_key, revision, path)))
 }
 
 /// The cache file of a release source under `cache_dir`:
@@ -640,19 +546,8 @@ fn release_cache_file(
     asset: &str,
     cache_dir: &Path,
 ) -> PathBuf {
-    cache_dir
-        .join("release")
-        .join(RELEASE_HOST)
-        .join(owner)
-        .join(repo)
-        .join(tag)
-        .join(asset)
-}
-
-/// The cached bytes at `path`, when a cache file exists there. An absent or
-/// unreadable file is a cache miss: the source is fetched again.
-fn read_cached(path: &Path) -> Option<Vec<u8>> {
-    std::fs::read(path).ok()
+    let repository_key = PathBuf::from(RELEASE_HOST).join(owner).join(repo);
+    cache_dir.join(cache_file_for("release", &repository_key, tag, asset))
 }
 
 /// The repository segment of a git source's cache key: the URL's host and
@@ -699,61 +594,6 @@ fn git_repository_key(url: &str) -> Result<PathBuf, DetectorWeightsError> {
     Ok(key)
 }
 
-/// Store `bytes` at the cache file `path`, through a temporary file created
-/// beside it and renamed into place once the bytes are whole. A failed
-/// store removes the temporary file and leaves no cache file.
-fn store_cached(path: &Path, bytes: Vec<u8>) -> Result<Vec<u8>, DetectorWeightsError> {
-    let parent = match path.parent() {
-        Some(parent) => parent.to_path_buf(),
-        None => {
-            return Err(DetectorWeightsError::CacheStore {
-                path: path.to_path_buf(),
-                source: std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "the cache file names no directory",
-                ),
-            });
-        }
-    };
-    std::fs::create_dir_all(&parent).map_err(|source| DetectorWeightsError::CacheStore {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let mut file = tempfile::NamedTempFile::new_in(&parent).map_err(|source| {
-        DetectorWeightsError::CacheStore {
-            path: path.to_path_buf(),
-            source,
-        }
-    })?;
-    file.write_all(&bytes)
-        .map_err(|source| DetectorWeightsError::CacheStore {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    file.persist(path)
-        .map_err(|error| DetectorWeightsError::CacheStore {
-            path: path.to_path_buf(),
-            source: error.error,
-        })?;
-    Ok(bytes)
-}
-
-/// A detector weights file fetched from a git repository, and the commit it
-/// was read at.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the resolved commit is read by the network fetch test"
-    )
-)]
-struct GitWeightsFile {
-    /// The commit whose tree carries the file.
-    commit: gix::ObjectId,
-    /// The bytes of the file at its path in that tree.
-    bytes: Vec<u8>,
-}
-
 /// Resolve a git source through its cache file.
 ///
 /// A pinned revision — a full commit sha or a full tag ref — is cache-first:
@@ -769,20 +609,20 @@ fn fetch_git_weights(
     path: &str,
     cache_dir: &Path,
     fetch_git: &dyn GitFileFetch,
-) -> Result<(Vec<u8>, DetectorWeightsOrigin), DetectorWeightsError> {
+) -> Result<(Vec<u8>, CopyOrigin), DetectorWeightsError> {
     let cache = git_cache_file(url, revision, path, cache_dir)?;
     if git_revision_is_pinned(revision) {
         if let Some(bytes) = read_cached(&cache) {
-            return Ok((bytes, DetectorWeightsOrigin::Cached));
+            return Ok((bytes, CopyOrigin::Cached));
         }
     }
     match fetch_git.fetch_file(url, revision, path) {
         Ok(bytes) => {
             let bytes = store_cached(&cache, bytes)?;
-            Ok((bytes, DetectorWeightsOrigin::Fetched))
+            Ok((bytes, CopyOrigin::Fetched))
         }
         Err(GitFetchFailure::Transient { cause }) => match read_cached(&cache) {
-            Some(bytes) => Ok((bytes, DetectorWeightsOrigin::Cached)),
+            Some(bytes) => Ok((bytes, CopyOrigin::Cached)),
             None => Err(DetectorWeightsError::GitUnreachable {
                 host: git_host(url),
                 revision: revision.to_string(),
@@ -794,25 +634,39 @@ fn fetch_git_weights(
             revision: revision.to_string(),
             source: Box::new(GitRefusal { status }),
         }),
-        Err(GitFetchFailure::Failed { source }) => Err(source),
+        Err(GitFetchFailure::Failed { source }) => Err(match source {
+            GitFileError::RevisionUnknown { host, revision } => {
+                DetectorWeightsError::GitRevisionUnknown { host, revision }
+            }
+            GitFileError::PathAbsent {
+                host,
+                revision,
+                path,
+            } => DetectorWeightsError::GitPathAbsent {
+                host,
+                revision,
+                path,
+            },
+            GitFileError::Transport {
+                host,
+                revision,
+                source,
+            } => DetectorWeightsError::GitTransport {
+                host,
+                revision,
+                source,
+            },
+            GitFileError::Unreachable {
+                host,
+                revision,
+                source,
+            } => DetectorWeightsError::GitUnreachable {
+                host,
+                revision,
+                source,
+            },
+        }),
     }
-}
-
-/// Whether a git revision pins the file: a full 40-hex commit sha or a full
-/// tag ref (`refs/tags/...`). A branch ref (`refs/heads/...`), `HEAD` and a
-/// short name — which may name a branch — are moving, so they are fetched
-/// before the cache is consulted.
-fn git_revision_is_pinned(revision: &str) -> bool {
-    gix::ObjectId::from_hex(revision.as_bytes()).is_ok() || revision.starts_with("refs/tags/")
-}
-
-/// The host a git source's URL names, when it parses and carries one; the
-/// URL's userinfo part is never returned.
-fn git_host(url: &str) -> Option<String> {
-    Url::parse(url)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_string))
-        .filter(|host| !host.is_empty())
 }
 
 /// Resolve a release asset through its cache file.
@@ -826,340 +680,15 @@ fn fetch_release_weights_cached(
     tag: &str,
     asset: &str,
     cache_dir: &Path,
-    fetch_release: impl FnOnce(&str, &str, &str, &str) -> Result<Vec<u8>, DetectorWeightsError>,
-) -> Result<(Vec<u8>, DetectorWeightsOrigin), DetectorWeightsError> {
+    fetch_release: impl FnOnce(&str, &str, &str, &str) -> Result<Vec<u8>, ReleaseAssetError>,
+) -> Result<(Vec<u8>, CopyOrigin), DetectorWeightsError> {
     let cache = release_cache_file(owner, repo, tag, asset, cache_dir);
     if let Some(bytes) = read_cached(&cache) {
-        return Ok((bytes, DetectorWeightsOrigin::Cached));
+        return Ok((bytes, CopyOrigin::Cached));
     }
     let bytes = fetch_release(owner, repo, tag, asset)?;
     let bytes = store_cached(&cache, bytes)?;
-    Ok((bytes, DetectorWeightsOrigin::Fetched))
-}
-
-/// The full revision specifiers a source's revision is fetched as: a full
-/// object id, `HEAD` and a full ref name as written; any other name is tried
-/// as a tag first and as a branch second, the order git resolves a short
-/// name in.
-fn git_revision_candidates(revision: &str) -> Vec<String> {
-    if revision == "HEAD"
-        || revision.starts_with("refs/")
-        || gix::ObjectId::from_hex(revision.as_bytes()).is_ok()
-    {
-        vec![revision.to_string()]
-    } else {
-        vec![
-            format!("refs/tags/{revision}"),
-            format!("refs/heads/{revision}"),
-        ]
-    }
-}
-
-/// Fetch the repository at `url` for one full revision specifier and read
-/// the blob at `path` from the fetched commit's tree.
-fn fetch_git_weights_at(
-    url: &str,
-    spec: &str,
-    revision: &str,
-    path: &str,
-    host: Option<&str>,
-) -> Result<GitWeightsFile, GitFetchFailure> {
-    let failed = |source: DetectorWeightsError| GitFetchFailure::Failed { source };
-    let scratch = tempfile::tempdir()
-        .map_err(|source| failed(git_transport_error(source, host, revision)))?;
-    let prepare =
-        gix::prepare_clone_bare(url, scratch.path().join("weights")).map_err(|source| {
-            match transport_failure(&source) {
-                Some(failure) => failure,
-                None => failed(DetectorWeightsError::GitUnreachable {
-                    host: host.map(str::to_string),
-                    revision: revision.to_string(),
-                    source: Box::new(RedactedSummary::new(&source)),
-                }),
-            }
-        })?;
-    let prepare = prepare.with_revision(Some(spec.to_owned())).map_err(|_| {
-        failed(DetectorWeightsError::GitRevisionUnknown {
-            host: host.map(str::to_string),
-            revision: revision.to_string(),
-        })
-    })?;
-    let mut prepare = prepare.with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(
-        std::num::NonZeroU32::MIN,
-    ));
-    let interrupt = std::sync::atomic::AtomicBool::new(false);
-    let (repository, _outcome) = prepare
-        .fetch_only(gix::progress::Discard, &interrupt)
-        .map_err(|error| match transport_failure(&error) {
-            Some(failure) => failure,
-            None => failed(git_fetch_error(error, host, revision)),
-        })?;
-    let commit = repository
-        .head_commit()
-        .map_err(|error| failed(git_transport_error(error, host, revision)))?;
-    let commit_id = commit.id().detach();
-    let tree = commit
-        .tree()
-        .map_err(|error| failed(git_transport_error(error, host, revision)))?;
-    let entry = tree
-        .lookup_entry_by_path(path)
-        .map_err(|error| failed(git_transport_error(error, host, revision)))?
-        .ok_or_else(|| {
-            failed(DetectorWeightsError::GitPathAbsent {
-                host: host.map(str::to_string),
-                revision: revision.to_string(),
-                path: path.to_string(),
-            })
-        })?;
-    let blob = entry
-        .object()
-        .map_err(|error| failed(git_transport_error(error, host, revision)))?
-        .try_into_blob()
-        .map_err(|_| {
-            failed(DetectorWeightsError::GitPathAbsent {
-                host: host.map(str::to_string),
-                revision: revision.to_string(),
-                path: path.to_string(),
-            })
-        })?;
-    Ok(GitWeightsFile {
-        commit: commit_id,
-        bytes: blob.detach().data,
-    })
-}
-
-/// The typed failure a failed git fetch reports: an unknown revision when
-/// the remote has no such revision, an unreachable repository when the
-/// transport could not connect or the URL names no repository, and a
-/// transport failure otherwise.
-fn git_fetch_error(error: gix::Error, host: Option<&str>, revision: &str) -> DetectorWeightsError {
-    if revision_unknown(&error) {
-        DetectorWeightsError::GitRevisionUnknown {
-            host: host.map(str::to_string),
-            revision: revision.to_string(),
-        }
-    } else if error.is_retryable() || error.is_not_found() {
-        DetectorWeightsError::GitUnreachable {
-            host: host.map(str::to_string),
-            revision: revision.to_string(),
-            source: Box::new(RedactedSummary::new(&error)),
-        }
-    } else {
-        git_transport_error(error, host, revision)
-    }
-}
-
-/// The transient or refused failure a gix error carries, when it is one of
-/// the transport failures the resolution recovers from.
-///
-/// Read at the pin — gix 0.91.0, gix-transport 0.63.0, gix-error 0.5.3 — the
-/// blocking HTTP transport is the reqwest one,
-/// `gix-transport-0.63.0/src/client/blocking_io/http/reqwest/remote.rs`.
-/// `gix_transport::client::Error`
-/// (`gix-transport-0.63.0/src/client/non_io_types.rs:96-122`) carries it as
-/// its `Http(gix_error::Error)` or `Io(std::io::Error)` variant, and the
-/// walk reads both:
-///
-/// - a request failure keeps the `reqwest::Error` as its source (lines
-///   230-233, `Error::other`), and `is_timeout()` and `is_connect()` — a
-///   TLS handshake failure lands in `is_connect()`, the transport carrying
-///   no TLS-specific error kind at this pin — are the retryable classes
-///   `classify_reqwest` marks at lines 25-26;
-/// - a non-success response keeps `reqwest::Error::status()` (lines
-///   212-229): 500, 502, 503 and 504 are retryable by `is_server_error()`
-///   at line 25, and 403 is `Class::PermissionDenied` at line 22;
-/// - a 401 response is an `io::Error` of kind `PermissionDenied` carrying
-///   `AuthenticationRequired` (lines 213-216) — the only site in the
-///   transport that builds that kind, and it keeps no status number, so 401
-///   is the status read there;
-/// - a connect error also surfaces as an `io::Error` (`Error::other`, line
-///   233) whose kind is `TimedOut` or a connection kind.
-///
-/// Anything else stays with the typed error [`git_fetch_error`] builds.
-fn transport_failure(error: &gix::Error) -> Option<GitFetchFailure> {
-    for source in error.iter_errors() {
-        if let Some(request) = source.downcast_ref::<reqwest::Error>() {
-            if let Some(status) = request.status() {
-                if let Some(failure) = status_failure(status.as_u16()) {
-                    return Some(failure);
-                }
-            }
-            if request.is_timeout() {
-                return Some(GitFetchFailure::Transient {
-                    cause: TransientCause::Timeout,
-                });
-            }
-            if request.is_connect() {
-                return Some(GitFetchFailure::Transient {
-                    cause: TransientCause::Connect,
-                });
-            }
-        }
-        if let Some(io) = source.downcast_ref::<std::io::Error>() {
-            match io.kind() {
-                std::io::ErrorKind::TimedOut => {
-                    return Some(GitFetchFailure::Transient {
-                        cause: TransientCause::Timeout,
-                    });
-                }
-                std::io::ErrorKind::ConnectionRefused
-                | std::io::ErrorKind::ConnectionReset
-                | std::io::ErrorKind::ConnectionAborted
-                | std::io::ErrorKind::NotConnected => {
-                    return Some(GitFetchFailure::Transient {
-                        cause: TransientCause::Connect,
-                    });
-                }
-                std::io::ErrorKind::PermissionDenied => {
-                    return Some(GitFetchFailure::Refused { status: 401 });
-                }
-                _ => {}
-            }
-        }
-    }
-    None
-}
-
-/// The failure an HTTP status from a git transport is: 500, 502, 503 and
-/// 504 are transient, and 401, 403 and 404 are refusals. Any other status
-/// stays with the typed fetch error.
-fn status_failure(status: u16) -> Option<GitFetchFailure> {
-    match status {
-        500 | 502 | 503 | 504 => Some(GitFetchFailure::Transient {
-            cause: TransientCause::ServerStatus(status),
-        }),
-        401 | 403 | 404 => Some(GitFetchFailure::Refused { status }),
-        _ => None,
-    }
-}
-
-/// Whether the failure says the remote has no such revision: gix reports a
-/// ref that is absent from the remote's ref map, and an upload-pack server
-/// answers a want for an object it does not provide with a `not our ref`
-/// error line.
-fn revision_unknown(error: &gix::Error) -> bool {
-    error.iter_errors().any(|error| {
-        let text = error.to_string();
-        text.contains("didn't have the requested revision") || text.contains("not our ref")
-    })
-}
-
-/// A git transport failure that is neither an unknown revision nor an
-/// unreachable repository.
-fn git_transport_error(
-    source: impl std::fmt::Display,
-    host: Option<&str>,
-    revision: &str,
-) -> DetectorWeightsError {
-    DetectorWeightsError::GitTransport {
-        host: host.map(str::to_string),
-        revision: revision.to_string(),
-        source: Box::new(RedactedSummary::new(&source)),
-    }
-}
-
-/// The GitHub releases API URL of the release `tag` of `owner/repo`.
-fn release_api_url(owner: &str, repo: &str, tag: &str) -> String {
-    let mut url =
-        Url::parse("https://api.github.com").expect("the GitHub API base URL is a valid URL");
-    url.path_segments_mut()
-        .expect("the GitHub API base URL is a base URL")
-        .extend(["repos", owner, repo, "releases", "tags", tag]);
-    url.into()
-}
-
-/// The download URL of the asset named `asset` in a GitHub release's JSON
-/// document.
-///
-/// The asset is matched by its exact `name`. A document that is not a JSON
-/// object carrying an asset list, an asset whose download URL is not a
-/// string, a release without the named asset and a release naming two assets
-/// the same are typed errors.
-fn release_asset_url(
-    release_json: &str,
-    owner: &str,
-    repo: &str,
-    tag: &str,
-    asset: &str,
-) -> Result<String, DetectorWeightsError> {
-    let invalid = || DetectorWeightsError::InvalidReleaseResponse {
-        owner: owner.to_string(),
-        repo: repo.to_string(),
-        tag: tag.to_string(),
-    };
-    let document: serde_json::Value = serde_json::from_str(release_json).map_err(|_| invalid())?;
-    let assets = document
-        .get("assets")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(invalid)?;
-    let mut matching = assets
-        .iter()
-        .filter(|entry| entry.get("name").and_then(serde_json::Value::as_str) == Some(asset));
-    let Some(entry) = matching.next() else {
-        return Err(DetectorWeightsError::ReleaseAssetAbsent {
-            owner: owner.to_string(),
-            repo: repo.to_string(),
-            tag: tag.to_string(),
-            asset: asset.to_string(),
-        });
-    };
-    if matching.next().is_some() {
-        return Err(DetectorWeightsError::ReleaseAssetDuplicated {
-            owner: owner.to_string(),
-            repo: repo.to_string(),
-            tag: tag.to_string(),
-            asset: asset.to_string(),
-        });
-    }
-    entry
-        .get("browser_download_url")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(invalid)
-}
-
-/// The HTTP requests a release fetch makes: the release document of the
-/// GitHub releases API and the asset's bytes at its download URL.
-pub trait ReleaseHttp {
-    /// Fetch `url` and return its response body as text.
-    fn get_json(&self, url: &str) -> Result<String, DetectorWeightsError>;
-    /// Fetch `url` and return its response body as bytes.
-    fn get_bytes(&self, url: &str) -> Result<Vec<u8>, DetectorWeightsError>;
-}
-
-/// The [`ReleaseHttp`] the production release fetch sends its requests
-/// through: the reqwest blocking client and the coordinates its errors name.
-struct ReqwestReleaseHttp<'a> {
-    client: reqwest::blocking::Client,
-    owner: &'a str,
-    repo: &'a str,
-    tag: &'a str,
-    asset: &'a str,
-}
-
-impl ReleaseHttp for ReqwestReleaseHttp<'_> {
-    fn get_json(&self, url: &str) -> Result<String, DetectorWeightsError> {
-        let response = self.client.get(url).send().map_err(|source| {
-            release_fetch_error(source, self.owner, self.repo, self.tag, self.asset)
-        })?;
-        let response = check_release_status(response, self.owner, self.repo, self.tag, self.asset)?;
-        response.text().map_err(|source| {
-            release_fetch_error(source, self.owner, self.repo, self.tag, self.asset)
-        })
-    }
-
-    fn get_bytes(&self, url: &str) -> Result<Vec<u8>, DetectorWeightsError> {
-        let response = self.client.get(url).send().map_err(|source| {
-            release_fetch_error(source, self.owner, self.repo, self.tag, self.asset)
-        })?;
-        let mut response =
-            check_release_status(response, self.owner, self.repo, self.tag, self.asset)?;
-        let mut bytes = Vec::new();
-        response.read_to_end(&mut bytes).map_err(|source| {
-            release_fetch_error(source, self.owner, self.repo, self.tag, self.asset)
-        })?;
-        Ok(bytes)
-    }
+    Ok((bytes, CopyOrigin::Fetched))
 }
 
 /// Fetch the release asset `asset` of `owner/repo`'s release at `tag` from
@@ -1175,7 +704,7 @@ fn fetch_release_weights(
     repo: &str,
     tag: &str,
     asset: &str,
-) -> Result<Vec<u8>, DetectorWeightsError> {
+) -> Result<Vec<u8>, ReleaseAssetError> {
     let client = reqwest::blocking::Client::builder()
         .https_only(true)
         .user_agent(concat!("colcheia/", env!("CARGO_PKG_VERSION")))
@@ -1199,63 +728,26 @@ fn fetch_release_weights_with(
     repo: &str,
     tag: &str,
     asset: &str,
-) -> Result<Vec<u8>, DetectorWeightsError> {
+) -> Result<Vec<u8>, ReleaseAssetError> {
     let release_json = http.get_json(&release_api_url(owner, repo, tag))?;
     let download_url = release_asset_url(&release_json, owner, repo, tag, asset)?;
     http.get_bytes(&download_url)
-}
-
-/// `response` when its status is a success; the typed refusal naming the
-/// status otherwise.
-fn check_release_status(
-    response: reqwest::blocking::Response,
-    owner: &str,
-    repo: &str,
-    tag: &str,
-    asset: &str,
-) -> Result<reqwest::blocking::Response, DetectorWeightsError> {
-    let status = response.status();
-    if status.is_success() {
-        Ok(response)
-    } else {
-        Err(DetectorWeightsError::ReleaseStatus {
-            owner: owner.to_string(),
-            repo: repo.to_string(),
-            tag: tag.to_string(),
-            asset: asset.to_string(),
-            status: status.as_u16(),
-        })
-    }
-}
-
-/// The typed failure of a release request that did not complete.
-fn release_fetch_error(
-    source: impl std::error::Error + Send + Sync + 'static,
-    owner: &str,
-    repo: &str,
-    tag: &str,
-    asset: &str,
-) -> DetectorWeightsError {
-    DetectorWeightsError::ReleaseFetch {
-        owner: owner.to_string(),
-        repo: repo.to_string(),
-        tag: tag.to_string(),
-        asset: asset.to_string(),
-        source: Box::new(source),
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         fetch_detector_weights, fetch_detector_weights_with_hub,
-        fetch_detector_weights_with_release, fetch_git_weights_at, fetch_release_weights,
-        git_cache_file, git_revision_candidates, git_transport_error,
+        fetch_detector_weights_with_release, fetch_release_weights, git_cache_file,
         parse_detector_weights_source, release_api_url, release_asset_url, release_cache_file,
-        status_failure, DetectorWeightsOrigin, DetectorWeightsSource, GitFetchFailure,
-        GitFileFetch, GixGitFileFetch, ReleaseHttp, TransientCause,
+        DetectorWeightsOrigin, DetectorWeightsSource, GitFetchFailure, GitFileFetch,
+        GixGitFileFetch, ReleaseAssetError, ReleaseHttp,
     };
     use crate::checkpoint::Revision;
+    use crate::checkpoints::git::{
+        fetch_git_file_at, git_revision_candidates, git_transport_error, status_failure,
+        TransientCause,
+    };
     use crate::checkpoints::test_support::FakeHubLoader;
     use crate::error::DetectorWeightsError;
     use std::collections::HashMap;
@@ -1802,8 +1294,8 @@ mod tests {
         }
 
         /// The typed status error naming this fake's release and `status`.
-        fn status_error(&self, status: u16) -> DetectorWeightsError {
-            DetectorWeightsError::ReleaseStatus {
+        fn status_error(&self, status: u16) -> ReleaseAssetError {
+            ReleaseAssetError::Status {
                 owner: self.owner.clone(),
                 repo: self.repo.clone(),
                 tag: self.tag.clone(),
@@ -1813,8 +1305,8 @@ mod tests {
         }
 
         /// The typed fetch error naming this fake's release.
-        fn fetch_error(&self) -> DetectorWeightsError {
-            DetectorWeightsError::ReleaseFetch {
+        fn fetch_error(&self) -> ReleaseAssetError {
+            ReleaseAssetError::Fetch {
                 owner: self.owner.clone(),
                 repo: self.repo.clone(),
                 tag: self.tag.clone(),
@@ -1825,7 +1317,7 @@ mod tests {
     }
 
     impl ReleaseHttp for FakeReleaseHttp {
-        fn get_json(&self, url: &str) -> Result<String, DetectorWeightsError> {
+        fn get_json(&self, url: &str) -> Result<String, ReleaseAssetError> {
             match self.response(url) {
                 FakeReleaseResponse::Json(document) => Ok(document.clone()),
                 FakeReleaseResponse::Status(status) => Err(self.status_error(*status)),
@@ -1836,7 +1328,7 @@ mod tests {
             }
         }
 
-        fn get_bytes(&self, url: &str) -> Result<Vec<u8>, DetectorWeightsError> {
+        fn get_bytes(&self, url: &str) -> Result<Vec<u8>, ReleaseAssetError> {
             match self.response(url) {
                 FakeReleaseResponse::Bytes(bytes) => Ok(bytes.clone()),
                 FakeReleaseResponse::Status(status) => Err(self.status_error(*status)),
@@ -1878,7 +1370,7 @@ mod tests {
 
         assert!(matches!(
             error,
-            DetectorWeightsError::ReleaseAssetAbsent { ref asset, .. } if asset == "other.onnx"
+            ReleaseAssetError::AssetAbsent { ref asset, .. } if asset == "other.onnx"
         ));
     }
 
@@ -1896,7 +1388,7 @@ mod tests {
 
         assert!(matches!(
             error,
-            DetectorWeightsError::ReleaseAssetDuplicated { ref asset, .. } if asset == "weights.onnx"
+            ReleaseAssetError::AssetDuplicated { ref asset, .. } if asset == "weights.onnx"
         ));
     }
 
@@ -1911,10 +1403,7 @@ mod tests {
         )
         .expect_err("the document is not a release with an asset list");
 
-        assert!(matches!(
-            error,
-            DetectorWeightsError::InvalidReleaseResponse { .. }
-        ));
+        assert!(matches!(error, ReleaseAssetError::InvalidResponse { .. }));
     }
 
     #[test]
@@ -2000,12 +1489,12 @@ mod tests {
 
         assert!(matches!(
             error,
-            DetectorWeightsError::ReleaseAssetAbsent {
+            DetectorWeightsError::ReleaseAsset(ReleaseAssetError::AssetAbsent {
                 ref owner,
                 ref repo,
                 ref tag,
                 ref asset,
-            } if owner == "example"
+            }) if owner == "example"
                 && repo == "detector"
                 && tag == "v1.2.1"
                 && asset == "absent.onnx"
@@ -2033,8 +1522,10 @@ mod tests {
 
         assert!(matches!(
             error,
-            DetectorWeightsError::ReleaseAssetDuplicated { ref asset, .. }
-                if asset == "weights.onnx"
+            DetectorWeightsError::ReleaseAsset(ReleaseAssetError::AssetDuplicated {
+                ref asset,
+                ..
+            }) if asset == "weights.onnx"
         ));
     }
 
@@ -2053,13 +1544,13 @@ mod tests {
 
         assert!(matches!(
             error,
-            DetectorWeightsError::ReleaseStatus {
+            DetectorWeightsError::ReleaseAsset(ReleaseAssetError::Status {
                 ref owner,
                 ref repo,
                 ref tag,
                 ref asset,
                 status: 404,
-            } if owner == "example"
+            }) if owner == "example"
                 && repo == "detector"
                 && tag == "v1.2.1"
                 && asset == "silero_vad_v6.onnx"
@@ -2086,13 +1577,13 @@ mod tests {
 
         assert!(matches!(
             error,
-            DetectorWeightsError::ReleaseStatus {
+            DetectorWeightsError::ReleaseAsset(ReleaseAssetError::Status {
                 ref owner,
                 ref repo,
                 ref tag,
                 ref asset,
                 status: 403,
-            } if owner == "example"
+            }) if owner == "example"
                 && repo == "detector"
                 && tag == "v1.2.1"
                 && asset == "silero_vad_v6.onnx"
@@ -2117,7 +1608,10 @@ mod tests {
         let error = fetch_detector_weights_with_release(&source, &cache, &http)
             .expect_err("the failed download is refused");
 
-        assert!(matches!(error, DetectorWeightsError::ReleaseFetch { .. }));
+        assert!(matches!(
+            error,
+            DetectorWeightsError::ReleaseAsset(ReleaseAssetError::Fetch { .. })
+        ));
         assert_eq!(
             std::fs::read_dir(&cache)
                 .expect("the cache directory reads")
@@ -2572,7 +2066,7 @@ mod tests {
     #[test]
     #[ignore = "network: fetches the measured detector weights file from its upstream git repository"]
     fn a_git_weights_file_is_fetched_at_the_upstream_tag() {
-        let fetched = fetch_git_weights_at(
+        let fetched = fetch_git_file_at(
             "https://github.com/SYSTRAN/faster-whisper",
             "refs/tags/v1.2.1",
             "v1.2.1",
