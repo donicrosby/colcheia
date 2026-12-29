@@ -325,7 +325,7 @@ unticked — the build has not been done.
 
   **Gate:** `cargo check -p colcheia-executor -p colcheia-audio-server` passes.
 
-- [ ] 23. Strengthen the containment test: compare normalized path components
+- [x] 23. Strengthen the containment test: compare normalized path components
   instead of `Path::starts_with`, so revision/tag-hostile references fail the
   containment test rather than passing through a literal prefix check
   (detector_weights.rs:2330-2336,2357; the cache module's test).
@@ -333,14 +333,14 @@ unticked — the build has not been done.
   **Gate:** the target test fails when the relevant refusal is removed (break
   proof), exactly as the host-check break already proves.
 
-- [ ] 24. Collapse the duplicate path-segment scan: `git_repository_key` has
+- [x] 24. Collapse the duplicate path-segment scan: `git_repository_key` has
   one scan, one refusal, instead of two
   (detector_weights.rs:671-680,689-695).
 
   **Gate:** the gate test that asserts the refusal still passes; no dead code
   remains at the site of the removed scan.
 
-- [ ] 25. Add a test for the URL path-segment validation: a hostile reference
+- [x] 25. Add a test for the URL path-segment validation: a hostile reference
   with a `..` URL segment is refused at parse or key-construction time, and
   the refusal is pinned by a test
   (detector_weights.rs:234-241,672-680).
@@ -348,7 +348,7 @@ unticked — the build has not been done.
   **Gate:** the new test passes; a neutralized validation line (commenting out
   the refusal) causes the test to fail (break proof).
 
-- [ ] 26. Run the gates: `bash scripts/openspec-validate.sh`, `uvx --from
+- [x] 26. Run the gates: `bash scripts/openspec-validate.sh`, `uvx --from
   pre-commit pre-commit run --all-files`, `cargo test --workspace`,
   `cargo clippy --workspace --all-targets -- -D warnings`.
 

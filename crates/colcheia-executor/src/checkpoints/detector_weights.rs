@@ -583,11 +583,6 @@ fn git_repository_key(url: &str) -> Result<PathBuf, DetectorWeightsError> {
     }
     for segment in parsed.path_segments().into_iter().flatten() {
         if !segment.is_empty() {
-            if !is_plain_component(segment) {
-                return Err(DetectorWeightsError::InvalidGitReference {
-                    host: host.map(str::to_string),
-                });
-            }
             key.push(segment);
         }
     }
@@ -739,9 +734,9 @@ mod tests {
     use super::{
         fetch_detector_weights, fetch_detector_weights_with_hub,
         fetch_detector_weights_with_release, fetch_release_weights, git_cache_file,
-        parse_detector_weights_source, release_api_url, release_asset_url, release_cache_file,
-        DetectorWeightsOrigin, DetectorWeightsSource, GitFetchFailure, GitFileFetch,
-        GixGitFileFetch, ReleaseAssetError, ReleaseHttp,
+        git_repository_key, parse_detector_weights_source, release_api_url, release_asset_url,
+        release_cache_file, DetectorWeightsOrigin, DetectorWeightsSource, GitFetchFailure,
+        GitFileFetch, GixGitFileFetch, ReleaseAssetError, ReleaseHttp,
     };
     use crate::checkpoint::Revision;
     use crate::checkpoints::git::{
@@ -960,6 +955,45 @@ mod tests {
             DetectorWeightsError::InvalidGitReference { ref host }
                 if host.as_deref() == Some("..")
         ));
+    }
+
+    #[test]
+    fn a_git_url_path_segment_that_is_not_a_plain_component_is_refused_at_parse() {
+        // `url` 2.5.9 removes a `.` or `..` path segment while parsing — the
+        // reference `git+https://example.com/o/../r` parses to path `/r` — so
+        // the non-plain segment the validation sees is one that survives
+        // parsing, such as a leading hyphen.
+        for reference in [
+            "git+https://example.com/-o/r#main:weights.onnx",
+            "git+https://example.com/o/-r#main:weights.onnx",
+        ] {
+            let error = parse_detector_weights_source(reference, None)
+                .expect_err("a URL path segment that is not a plain component is refused");
+            assert!(
+                matches!(
+                    error,
+                    DetectorWeightsError::InvalidGitReference { ref host }
+                        if host.as_deref() == Some("example.com")
+                ),
+                "{reference}: {error:?}"
+            );
+            assert!(error.to_string().contains("example.com"), "{error}");
+            assert!(!error.to_string().contains(reference), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_git_url_path_segment_that_is_not_a_plain_component_is_refused_at_the_repository_key() {
+        let error = git_repository_key("https://example.com/-o/r")
+            .expect_err("a URL path segment that is not a plain component is refused");
+        assert!(
+            matches!(
+                error,
+                DetectorWeightsError::InvalidGitReference { ref host }
+                    if host.as_deref() == Some("example.com")
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -1819,14 +1853,35 @@ mod tests {
         );
     }
 
+    /// `path` with every `.` dropped and every `..` resolved against the
+    /// component before it, so a path that climbs out of the cache root no
+    /// longer compares as underneath it.
+    fn normalized(path: &Path) -> std::path::PathBuf {
+        use std::path::Component;
+        let mut normalized = std::path::PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    normalized.pop();
+                }
+                component => normalized.push(component.as_os_str()),
+            }
+        }
+        normalized
+    }
+
     #[test]
     fn cache_paths_for_accepted_sources_stay_within_root() {
         let root = Path::new("/cache");
         let hostile_references = [
             "git+https://h/o/r#../../etc:x",
+            "git+https://h/o/r#../../../../../../x:weights.onnx",
             "git+https://h/o/r#refs/tags/../../x:weights.onnx",
             "git+https://h/o/r#main:../weights.onnx",
             "release:owner/repo#../x:weights.onnx",
+            "release:owner/repo#../../../../../../x:weights.onnx",
+            "git+https://example.com/o/../r#main:weights.onnx",
             "git+https://../o/r#main:weights.onnx",
         ];
         for reference in hostile_references {
@@ -1848,7 +1903,10 @@ mod tests {
                         panic!("hostile remote reference has a remote source")
                     }
                 };
-                assert!(cache_path.starts_with(root), "{reference}: {cache_path:?}");
+                assert!(
+                    normalized(&cache_path).starts_with(root),
+                    "{reference}: {cache_path:?}"
+                );
             }
         }
 
@@ -1877,9 +1935,10 @@ mod tests {
             else {
                 panic!("the parsed source is git");
             };
-            assert!(git_cache_file(&url, &revision, &path, root)
-                .expect("the repository key is valid")
-                .starts_with(root));
+            assert!(normalized(
+                &git_cache_file(&url, &revision, &path, root).expect("the repository key is valid")
+            )
+            .starts_with(root));
         }
 
         let release_references = [
@@ -1901,7 +1960,10 @@ mod tests {
             else {
                 panic!("the parsed source is a release");
             };
-            assert!(release_cache_file(&owner, &repo, &tag, &asset, root).starts_with(root));
+            assert!(
+                normalized(&release_cache_file(&owner, &repo, &tag, &asset, root))
+                    .starts_with(root)
+            );
         }
     }
 
