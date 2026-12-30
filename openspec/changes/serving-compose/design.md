@@ -26,16 +26,17 @@ orchestration system.
 
 ### Token and exposure
 
-VERIFIED: The container's `0.0.0.0:8000` bind is non-loopback even when its
-published host port uses loopback, so the server requires a token. The example
-leaves `COLCHEIA_API_TOKEN` present but empty: each operator must supply a
-secret rather than sharing a committed one. The README directs the operator to
-copy the file, restrict it with `chmod 600 .env`, and generate and insert a
-strong token before starting the service. An empty token is passed through
-Compose and is refused by the server rather than by Compose interpolation.
+VERIFIED: `Config::ensure_authenticated_if_exposed` rejects the container's
+`0.0.0.0:8000` bind without a token even when the published host port uses
+loopback. The example shall leave `COLCHEIA_API_TOKEN` present but empty: each
+operator must supply a secret rather than sharing a committed one. The README
+shall direct the operator to copy the file, restrict it with `chmod 600 .env`,
+and generate and insert a strong token before starting the service. An empty
+token is passed through Compose and is refused by the server rather than by
+Compose interpolation.
 
-VERIFIED: The service publishes `127.0.0.1:8000:8000`, limiting the default
-host publication to loopback. This is an additional exposure boundary, not a
+The service shall publish `127.0.0.1:8000:8000`, limiting the default host
+publication to loopback. This is an additional exposure boundary, not a
 replacement for authentication. An operator who deliberately publishes on
 another interface remains responsible for securing remote access.
 
@@ -82,8 +83,8 @@ who change that deadline must account for the configured grace period.
 
 ## Risks / Trade-offs
 
-A token in `.env` is a local secret: the README restricts its file permissions
-and the file must not be committed. Device access and hub downloads depend on
+A token in `.env` is a local secret: the README requires restrictive file
+permissions and the file must not be committed. Device access and hub downloads depend on
 the host and external services. Deleting the volume intentionally discards its
 cached contents. The health check, cache persistence, and full startup require a
 real deployment to verify; configuration rendering alone does not prove them.
