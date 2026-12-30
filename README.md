@@ -161,11 +161,22 @@ image is built.
 
 The Compose deployment runs the serving image on an AMD ROCm host. Install the
 host ROCm driver and Docker Compose v2. If the package is private, authenticate
-with `docker login ghcr.io` first. Copy the example settings and edit the file:
+with `docker login ghcr.io` first. Prepare `.env` before starting the service:
 
-```sh
-cp .env.example .env
-```
+1. Copy the example settings and restrict the file mode. `.env` holds the
+   deployment's only credential:
+
+   ```sh
+   cp .env.example .env
+   chmod 600 .env
+   ```
+
+2. Generate the required token and set `COLCHEIA_API_TOKEN` in `.env` to the
+   generated value. The server refuses a non-loopback bind without a token:
+
+   ```sh
+   openssl rand -hex 32
+   ```
 
 Confirm `COLCHEIA_VIDEO_GID` and `COLCHEIA_RENDER_GID` in `.env` match the host
 using `getent group video render`. `COLCHEIA_IMAGE_TAG=main` is a moving tag
@@ -181,7 +192,10 @@ docker compose up -d
 
 Compose passes variables from `.env` to the container and does not pull on
 every start. Run `docker compose pull` after changing the image tag or when you
-want to refresh a moving tag. Follow startup and request logs with:
+want to refresh a moving tag. The `colcheia-cache` volume keeps downloaded model
+files across container updates; remove it with `docker compose down --volumes`
+when deploying a moving tag and you need to discard a cached model that may
+outlive an image update. Follow startup and request logs with:
 
 ```sh
 docker compose logs -f colcheia
