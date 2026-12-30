@@ -101,4 +101,26 @@ pub enum Qwen3TtsError {
         expected: Dtype,
         actual: Dtype,
     },
+    /// The text tokenizer could not be built from the checkpoint's files.
+    #[error("could not build the tokenizer: {message}")]
+    TokenizerBuild { message: String },
+    /// The tokenizer the checkpoint ships does not spell the record's text ids.
+    #[error("tokenizer {token}: the record says {record}, the tokenizer has {tokenizer:?}")]
+    TokenizerVocabularyMismatch {
+        token: String,
+        record: usize,
+        tokenizer: Option<u32>,
+    },
+    /// The text to tokenize is empty.
+    #[error("no text to tokenize")]
+    EmptyText,
+    /// The composed prompt is longer than the record's position limit.
+    #[error("the prompt is {tokens} tokens; the record's position limit is {limit}")]
+    TextTooLong { limit: usize, tokens: usize },
+    /// The named speaker is not in the record's speaker table.
+    #[error("unknown speaker: {speaker}")]
+    UnknownSpeaker { speaker: String },
+    /// The named language is not in the record's codec language table.
+    #[error("unknown language: {language}")]
+    UnknownLanguage { language: String },
 }

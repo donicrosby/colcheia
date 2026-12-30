@@ -3,3 +3,4 @@
 pub mod checkpoint;
 pub mod config;
 pub mod error;
+pub mod text_tokenizer;

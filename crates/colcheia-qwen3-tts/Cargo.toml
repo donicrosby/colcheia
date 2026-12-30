@@ -22,6 +22,11 @@ serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 safetensors = "=0.8.0"
 # the typed configuration errors
 thiserror = "=2.0.24"
+# the checkpoint's byte-level BPE text tokenizer, built from vocab.json and
+# merges.txt; the regex engine is the crate's Rust one
+tokenizers = { version = "=0.22.1", default-features = false, features = [
+    "fancy-regex",
+] }
 
 [dev-dependencies]
 # writes the synthetic safetensors headers the checkpoint tests load
