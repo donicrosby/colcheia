@@ -945,16 +945,29 @@ convs (0→{0}, 1→{3}, 2→{6}, 3→{9}, 4→{12}); the residual-block index `
 | `{idx}.block.3.conv.weight` | `{1,4,7,10}` | `[N_r, N_r / 2, 1]` |
 | `{idx}.block.3.conv.bias` | `{1,4,7,10}` | `[N_r]` |
 
-Where:
-- `N_i` = `encoder_config.num_filters[i]` = `[64, 128, 256, 512, 1024]` for
-  i ∈ {0,1,2,3,4}, from the checkpoint record (`[HF-TOK]`).
-- `in(s)` = `N_{s-1}` when s > 0, or `1` when s = 0 (single audio input channel).
-- `K_s` = `C_stride_kernel_sizes[s]` = `[7, 8, 10, 12, 16]`, from the
-  architecture constants.
-- `K_last` = `encoder_config.last_kernel_size` = `3` (`[HF-TOK]`).
-- `K_res` = `encoder_config.residual_kernel_size` = `3` (`[HF-TOK]`).
-- `/` is integer division (the residual‑block inner channel is half the
-  stride channel of the same stage).
+#### Encoder inventory symbol legend
+
+Every symbol in the conv‑stack and downsample tables is defined once here.
+`N_i` denotes the channel count at stage `i` where
+`N_i = num_filters × 2^i` and `i` ranges `0..|upsampling_ratios|` (= 0..4).
+Values are for the 12Hz‑0.6B tokenizer (`[HF-TOK]`).
+
+| Symbol | Definition | From | Value (12Hz‑0.6B) |
+|---|---|---|---|
+| `N_i` | `num_filters × 2^i` for `i ∈ {0,1,2,3,4}` | `encoder_config.num_filters` (= 64), stage count `len(upsampling_ratios) + 1` (= 5) | `[64, 128, 256, 512, 1024]` |
+| `s` | The 0‑based stride stage: `s` ↦ layer index `I_conv[s]` | architecture constant (the conv‑stack ordering) | s=0↦0, s=1↦3, s=2↦6, s=3↦9, s=4↦12 |
+| `N_s` | `N_i` at `i = s` (the channel count of stride stage `s`) | derived from `N_i` | `[64, 128, 256, 512, 1024]` |
+| `in(s)` | Input channels to stride conv at stage `s`: `N_{s−1}` when `s > 0`, else `1` (mono audio) | derived | `[1, 64, 128, 256, 512]` |
+| `K_s` | Stride kernel size at stage `s` | architecture constant `C_stride_kernel_sizes` (= `[7, 8, 10, 12, 16]`) | `[7, 8, 10, 12, 16]` |
+| `r` | The 0‑based residual‑block position: `r` ↦ layer index `I_res[r]` | architecture constant | r=0↦1, r=1↦4, r=2↦7, r=3↦10 |
+| `N_r` | `N_s` of the stride stage that precedes residual block `r`: `N_r = N_{s=r}` (block `r` follows stride `s=r`) | derived | `[64, 128, 256, 512]` |
+| `K_res` | Residual‑block kernel size | `encoder_config.residual_kernel_size` | `3` |
+| `N_3` | `N_i` at `i = 3` | derived from `num_filters × 2^3` | `512` |
+| `N_4` | `N_i` at `i = 4` | derived from `num_filters × 2^4` | `1024` |
+| `K_last` | Terminal‑conv kernel size | `encoder_config.last_kernel_size` | `3` |
+| `D_k` | Downsample‑conv kernel size | architecture constant `C_downsample_kernel_size` | `4` |
+
+`/` is integer division.
 
 **encoder.downsample**: a single convolution (weight only, no bias) that
 projects the encoder's output before the transformer.
@@ -963,17 +976,44 @@ projects the encoder's output before the transformer.
 |---|---|
 | `encoder.downsample.conv.weight` | `[N_3, N_3, D_k]` = `[512, 512, 4]` |
 
-Where `D_k` = `C_downsample_kernel_size` = `4`, from the architecture
-constants.
+**Encoder quantizer key grammar**
 
-**encoder.quantizer**: the acoustic RVQ has 31 codebook layers (`num_quantizers−1` = 32−1);
-the semantic RVQ has 1 layer (`num_semantic_quantizers`). Each codebook stores
-| `cluster_usage` `[codebook_size]`, `embed_sum` `[codebook_size, codebook_dim]`, and
-| `initialized` `[1]`. The acoustic `codebook_size` is 2048, `codebook_dim` is 256; the
-| semantic codebook carries 2048 entries, not the configuration's `semantic_codebook_size` (4096)
-| — the loader derives the shape from the header, never from that configuration key.
-| Per quantizer: one `input_proj.weight` `[DW, DV, 1]` and one `output_proj.weight`
-| `[DV, DW, 1]` (`DW = 256`, `DV = 512`; counted in 95 and 5).
+Prefix: `encoder.quantizer`. Two RVQ instances: an acoustic residual vector
+quantizer of `A = num_quantizers − 1` (= 31) codebook layers, and a
+semantic residual vector quantizer of `S = num_semantic_quantizers` (= 1)
+layer, where the configuration keys are from `encoder_config`. Both share
+`codebook_size = 2048` and `codebook_dim = 256`; the semantic codebook size
+is not `encoder_config.semantic_codebook_size` (4096) — the loader derives
+the shape from the header, never from that configuration key. Every weight
+is a 1‑D convolution (`out_channels, in_channels, kernel_size`). The
+projection hidden dimension is `encoder_config.hidden_size` (= 512), not
+`encoder_config.vector_quantization_hidden_dimension` (= 256). Values
+are 12Hz‑0.6B (`[HF-TOK]`).
+
+**Acoustic RVQ** — 95 tensors
+
+| Key template | Index set | Shape |
+|---|---|---|
+| `acoustic_residual_vector_quantizer.input_proj.weight` | — | `[codebook_dim, hidden_size, 1]` = `[256, 512, 1]` |
+| `acoustic_residual_vector_quantizer.output_proj.weight` | — | `[hidden_size, codebook_dim, 1]` = `[512, 256, 1]` |
+| `acoustic_residual_vector_quantizer.layers.{q}.codebook.cluster_usage` | `q ∈ 0..A` (0..30) | `[codebook_size]` = `[2048]` |
+| `acoustic_residual_vector_quantizer.layers.{q}.codebook.embed_sum` | `q ∈ 0..A` (0..30) | `[codebook_size, codebook_dim]` = `[2048, 256]` |
+| `acoustic_residual_vector_quantizer.layers.{q}.codebook.initialized` | `q ∈ 0..A` (0..30) | `[1]` |
+
+**Semantic RVQ** — 5 tensors
+
+| Key template | Index set | Shape |
+|---|---|---|
+| `semantic_residual_vector_quantizer.input_proj.weight` | — | `[codebook_dim, hidden_size, 1]` = `[256, 512, 1]` |
+| `semantic_residual_vector_quantizer.output_proj.weight` | — | `[hidden_size, codebook_dim, 1]` = `[512, 256, 1]` |
+| `semantic_residual_vector_quantizer.layers.0.codebook.cluster_usage` | — | `[codebook_size]` = `[2048]` |
+| `semantic_residual_vector_quantizer.layers.0.codebook.embed_sum` | — | `[codebook_size, codebook_dim]` = `[2048, 256]` |
+| `semantic_residual_vector_quantizer.layers.0.codebook.initialized` | — | `[1]` |
+
+Totals: acoustic 2 + 31 × 3 = 95; semantic 2 + 1 × 3 = 5. The
+two‑direction proof — every key in the listing matches a grammar product
+and every grammar product appears in the listing — is in the evidence
+file.
 
 **Encoder total: 225 = 1 + 28 + 96 + 95 + 5.** All encoder tensors are F32.
 
