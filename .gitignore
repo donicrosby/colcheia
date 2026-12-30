@@ -1,3 +1,6 @@
+# local deployment configuration
+.env
+
 # rust
 target/
 **/target/
