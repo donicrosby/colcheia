@@ -237,6 +237,72 @@ bump the version by pull request, tag `v<version>` at the merged commit, push
 the tag, read the workflow's result. Evergreen — no version numbers in the
 procedure, no dates, no digests.
 
+### The build cache is a registry package separate from the image
+
+The publish and release workflows compile the workspace from scratch on every
+push. A GitHub-hosted runner's 72 GB root disk fills, and the build takes tens
+of minutes even on a warm CI cache because the CI's `target/` directory is
+restored from a GitHub Actions cache entry (capped at 10 GB) while the
+release-mode workspace with ROCm dependencies is larger.
+
+The build cache is a separate GHCR package — `ghcr.io/donicrosby/colcheia-buildcache`
+— used as Docker Buildx's layer cache backend:
+`cache-to: type=registry,ref=ghcr.io/donicrosby/colcheia-buildcache,mode=max`
+and `cache-from: type=registry,ref=ghcr.io/donicrosby/colcheia-buildcache`.
+A pull of the serving image never reads the cache package, and a cache write
+never touches the image's tag history.
+
+Why `mode=max`: the expensive stages are the builder's base layers, the
+dependency compilation, and the ROCm-runtime subset staging — every stage
+before the final copy. `mode=min` caches only the final stage's layers, which
+are a `COPY --from=builder` of the binary; they change every build and add no
+value. `mode=max` writes every stage's layers, so a commit that changes source
+files only reuses the dependency stage, the toolchain layer and the base
+layers. The registry has no per-package size cap; layers are stored and
+resolved by digest. GitHub Actions' own cache (10 GB per entry, 10 GB per
+repository) cannot hold the build cache; the registry package is the right
+store for it.
+
+### The Dockerfile gains a dependency-compilation stage with `cargo chef`
+
+The current single `cargo fetch --locked && cargo build --release --locked
+--offline` step recompiles every dependency on every build. The Dockerfile
+gains a `cacher` stage that compiles only the workspace's dependencies, and the
+`builder` stage reuses those compiled artifacts.
+
+The chosen approach is `cargo chef` (the `cargo-chef` crate, by
+LukeMathWalker). `cargo chef prepare` reads the workspace's manifests and
+produces a recipe file (`recipe.json`) that describes every dependency's
+source and build plan. `cargo chef cook --release` builds those dependencies
+from the recipe, writing the compiled artifacts into `target/`. The recipe
+file is the cache key: a commit that changes no dependency produces the same
+recipe, `cargo chef cook` hits the layer cache, and only the workspace crates
+are recompiled.
+
+Why `cargo chef` over a manual stub approach: the manual approach copies
+`Cargo.toml` and creates one-line `src/lib.rs` files for every crate,
+recompiles dependencies, then replaces the stubs with the real sources and
+recompiles. Every new crate, renamed module or moved directory needs a manual
+Dockerfile update; `cargo chef` reads the workspace and adapts. `cargo chef`
+is the standard tool for this pattern in the Rust Docker community and is
+referenced in Docker's own Rust guide.
+
+The cost: `cargo chef` is installed once per build (`cargo install cargo-chef
+--locked`, a single binary) and adds two stage boundaries to the Dockerfile.
+The build time saved is the difference between a full release compilation and
+a workspace-only recompilation — tens of minutes per commit on the cold path,
+and nearly the whole build on the cache-hit path where only source files changed.
+
+### The build cache carries retention
+
+Buildx cache manifests accumulate in the registry package over time; GitHub
+Container Registry does not prune them automatically. A 14-day retention
+window — long enough to span a development cycle, short enough to bound
+storage — is enforced by a scheduled GitHub Action that lists the package's
+versions through the REST API and deletes those older than the window. A
+manual cleanup is also available through the package's settings page on
+GitHub.
+
 ## Risks / Trade-offs
 
 - **GitHub-hosted runners have no ROCm.** The test suite on CI runs on the CPU
@@ -244,12 +310,20 @@ procedure, no dates, no digests.
   surfaces on the GPU passes CI. Mitigation: the device host runs the full suite
   with the accelerator before a pull request is merged; CI is the portable gate,
   not the only one.
-- **The serving image build is slow on every push.** A cold `cargo build
-  --release` of the workspace on a GitHub-hosted runner takes tens of minutes,
-  and the image builds in the publish and release workflows carry no cache, so
-  each one compiles the workspace from scratch. The CI workflow's
+- **The serving image build is slow without a warm cache.** A cold `cargo build
+  --release` of the workspace on a GitHub-hosted runner takes tens of minutes.
+  Mitigation: the registry build cache and the `cargo chef` dependency stage
+  reuse compiled layers across pushes; a commit that changes source files only
+  recompiles the workspace crates, not the dependencies. The CI workflow's
   `Swatinem/rust-cache` step caches the workspace `target/` directory, keyed on
   `Cargo.lock`, for the CI checks only.
+- **The build cache package incurs storage cost while the repository is
+  private.** GitHub Container Registry bills $0.25 per gigabyte-month for
+  private packages. With `mode=max` the cache is expected near 40 GB (the
+  builder base layers, the toolchain layer, the `cargo chef cook` output, and
+  the ROCm runtime subset stage) — roughly $10 per month. Mitigation: the
+  repository's public visibility (the owner's act after this change lands)
+  makes public packages free. A 14-day retention rule bounds growth further.
 - **Dependabot cannot bump git-pinned dependencies.** Dependabot's `cargo`
   ecosystem bumps version-pinned crates; git dependencies are excluded by
   Dependabot's own design. Mitigation: the pin-bump record in the
