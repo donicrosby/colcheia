@@ -678,9 +678,10 @@ Let `H = checkpoint.talker.hidden_size` (1024),
 `Q = checkpoint.talker.num_attention_heads` (16),
 `KV = checkpoint.talker.num_key_value_heads` (8),
 `D = checkpoint.talker.head_dim` (128),
-`T_vocab = checkpoint.talker.vocab_size` (151,936),
+`T_vocab = checkpoint.talker.vocab_size` (3072),
+`T_text_vocab = checkpoint.talker.text_vocab_size` (151,936),
 `T_hidden = checkpoint.talker.text_hidden_size` (2048),
-`N = checkpoint.talker.num_code_groups` (15),
+`N = checkpoint.talker.num_code_groups − 1` (15),
 `C_vocab = checkpoint.talker.predictor_vocab_size` (2,048).
 
 Let `PH = checkpoint.talker.predictor.hidden_size` (1024),
@@ -690,6 +691,11 @@ Let `PH = checkpoint.talker.predictor.hidden_size` (1024),
 `PKV = checkpoint.talker.predictor.num_key_value_heads` (8),
 `PD = checkpoint.talker.predictor.head_dim` (128).
 
+`N` is `num_code_groups − 1` because each generation step embeds the *previous* codebook's token
+into the model (F8, the "delayed pattern"); the first codebook has no predecessor, so the step-1
+embedding is unconditional and there are `num_code_groups − 1` `lm_head` and `codec_embedding`
+instances.
+
 Every weight follows the PyTorch `nn.Linear` convention `[out_features, in_features]`
 because the safetensors file was exported from PyTorch.
 
@@ -698,9 +704,8 @@ because the safetensors file was exported from PyTorch.
 | Tensor pattern | Shape | Notes |
 | --- | --- | --- |
 | `norm.weight` | `[H]` | RMS norm scale |
-| `text_embedding.weight` | `[T_vocab, T_hidden]` | Map text tokens to text-hidden space |
-| `codec_embedding.weight` | `[C_vocab, H]` | Map code tokens to model hidden space |
-| `codec_head.weight` | `[I, H]` | Project hidden state to intermediate; the code predictor consumes this output |
+| `text_embedding.weight` | `[T_text_vocab, T_hidden]` | Map text tokens to text-hidden space |
+| `codec_embedding.weight` | `[T_vocab, H]` | Map codec tokens to model hidden space; codec tokens use the talker codec vocabulary (`vocab_size` = 3072) |
 | `layers.{i}.input_layernorm.weight` | `[H]` | `i` in `0..L` |
 | `layers.{i}.post_attention_layernorm.weight` | `[H]` | `i` in `0..L` |
 | `layers.{i}.self_attn.q_proj.weight` | `[Q*D, H]` | QKV-gated (separate projections) |
@@ -750,39 +755,179 @@ omits all bias terms except for the text projection.
 | `linear_fc2.weight` | `[H, T_hidden]` | Map text-hidden → model-hidden |
 | `linear_fc2.bias` | `[H]` |  |
 
-#### Dimensions the record does not carry
+#### Deferred: the other three checkpoints
 
-One dimension in the header is not predictable from the configuration-record
-fields alone: `T_hidden` (text hidden size, 2,048). This value is stored as
-`text_hidden_size` in the configuration JSON and mapped into the record under
-`checkpoint.talker.text_hidden_size`. The loader reads it from the record
-(E009 asserts it equals the model `hidden_size` × 2 — here 1,024 × 2 = 2,048).
+The inventory above describes the `[HF-CV06]` 0.6B talker checkpoint. The headers of the other
+three pinned checkpoints ([HF-CV17] 1.7B, [HF-B06] 0.6B, [HF-B17] 1.7B) are not yet read;
+their inventory is deferred to a later amendment.
 
-Every other dimension is a product or identity of record fields; no architecture
-constants outside the record are needed for shape validation.
+**Shard handling is not needed** (VERIFIED against the review's API file listings for all four
+revisions): every pinned revision carries a single root `model.safetensors` with no shard index.
+The loader therefore reads one safetensors file per checkpoint; no concatenation or index
+resolution path exists.
 
-#### The Base checkpoint's omission (F14)
+**F14** is the instruction-control design item; it was cited here in error. The instruction
+control and checkpoint-selection resolving are documented there and do not affect the tensor
+shapes or file count at any revision.
 
-As stated in F14, the `[HF-CV17]` 1.7B checkpoint has no `model.safetensors` at
-the repository root — it is split across shards. The loader for the 1.7B
-checkpoint therefore reads a shard index and concatenates; the shape rules above
-still apply, applied to the concatenated shapes after index resolution. This
-inventory describes the single-file path ([HF-CV06] only); the 1.7B path is
-described in a later amendment.
+#### Tokenizer safetensors: `speech_tokenizer/model.safetensors`
 
-#### Tokenizer-decoder safetensors
+The file (header sha256 `2ba4e8dcbacb8aca087f1f8cfd8b7a2ab144d32486e635afaf2b3f6918b8cb65`,
+63,320 bytes) holds 496 F32 tensors: 271 under `decoder.` and 225 under `encoder.`.
+The speech-synthesis pipeline uses the decoder; the encoder tensors are loaded but
+not used at inference time. All shapes below are derived from the record path
+`checkpoint.speech_tokenizer.decoder` (or `checkpoint.speech_tokenizer.encoder` for
+the encoder tables). The decoder's record fields are:
 
-The `speech_tokenizer/model.safetensors` file in the same checkpoint (header
-sha256 `2ba4e8dcbacb8aca087f1f8cfd8b7a2ab144d32486e635afaf2b3f6918b8cb65`,
-63,320 bytes) contains 496 F32 tensors under two prefixes: `decoder.` (271) and
-`encoder.` (225). The speech-synthesis pipeline uses the decoder; the encoder is
-not loaded. The decoder's shape rules are expressed in terms of the
-`checkpoint.tokenizer.decoder` fields (`hidden_size`, `num_hidden_layers`,
-`num_attention_heads`, `num_key_value_heads`, `head_dim`, `intermediate_size`,
-`num_quantizers`, `codebook_size`, `codebook_dim`, `latent_dim`, `decoder_dim`,
-`vq_hidden_dim`) and will be enumerated in the loader task's acceptance criteria
-or a subsequent design amendment. The loader refuses any `encoder.` tensor
-unconditionally.
+| Field | Value | Source |
+|---|---|---|
+| `hidden_size` | 512 | `decoder_config.hidden_size` |
+| `num_hidden_layers` | 8 | `decoder_config.num_hidden_layers` |
+| `num_attention_heads` | 16 | `decoder_config.num_attention_heads` |
+| `num_key_value_heads` | 16 | `decoder_config.num_key_value_heads` |
+| `head_dim` | 64 | `decoder_config.head_dim` |
+| `intermediate_size` | 1024 | `decoder_config.intermediate_size` |
+| `latent_dim` | 1024 | `decoder_config.latent_dim` |
+| `decoder_dim` | 1536 | `decoder_config.decoder_dim` |
+| `num_quantizers` | 16 | `decoder_config.num_quantizers` |
+| `codebook_size` | 2048 | `decoder_config.codebook_size` |
+| `codebook_dim` | 256 | `decoder_config.codebook_dim` |
+| `vq_hidden_dim` | 512 | `decoder_config.vector_quantization_hidden_dimension` |
+| `upsample_rates` | [8,5,4,3] | `decoder_config.upsample_rates` |
+| `upsampling_ratios` | [2,2] | `decoder_config.upsampling_ratios` |
+
+Let `DH = hidden_size`, `DI = intermediate_size`, `DL = latent_dim`,
+`DD = decoder_dim`, `DA = num_attention_heads × head_dim` (= 1024),
+`DC = codebook_size`, `DW = codebook_dim`, `DV = vq_hidden_dim`.
+
+##### decoder.pre_conv (2 tensors)
+
+| Tensor | Shape | Notes |
+|---|---|---|
+| `pre_conv.conv.weight` | `[DL, DH, 3]` | First: `[1024, 512, 3]` |
+| `pre_conv.conv.bias` | `[DL]` | `[1024]` |
+
+##### decoder.pre_transformer (93 tensors)
+
+| Tensor | Shape | Notes |
+|---|---|---|
+| `input_proj.weight` | `[DH, DL]` | `[512, 1024]` |
+| `input_proj.bias` | `[DH]` | `[512]` |
+| `layers.{i}.input_layernorm.weight` | `[DH]` | `i` in `0..num_hidden_layers` (0..8); `[512]` |
+| `layers.{i}.mlp.gate_proj.weight` | `[DI, DH]` | `[1024, 512]` |
+| `layers.{i}.mlp.up_proj.weight` | `[DI, DH]` | `[1024, 512]` |
+| `layers.{i}.mlp.down_proj.weight` | `[DH, DI]` | `[512, 1024]` |
+| `layers.{i}.mlp_layer_scale.scale` | `[DH]` | `[512]` |
+| `layers.{i}.post_attention_layernorm.weight` | `[DH]` | `[512]` |
+| `layers.{i}.self_attn.q_proj.weight` | `[DA, DH]` | `[1024, 512]` |
+| `layers.{i}.self_attn.k_proj.weight` | `[DA, DH]` | `[1024, 512]` |
+| `layers.{i}.self_attn.v_proj.weight` | `[DA, DH]` | `[1024, 512]` |
+| `layers.{i}.self_attn.o_proj.weight` | `[DH, DA]` | `[512, 1024]` |
+| `layers.{i}.self_attn_layer_scale.scale` | `[DH]` | `[512]` |
+| `norm.weight` | `[DH]` | `[512]` |
+| `output_proj.weight` | `[DL, DH]` | `[1024, 512]` |
+| `output_proj.bias` | `[DL]` | `[1024]` |
+
+Range: first layer `i=0` fills `[512]`, `[1024,512]` or `[512,1024]`; last layer
+`i=7` has the same shapes. Layer count from `num_hidden_layers`.
+
+##### decoder.decoder — upsampling conv decoder (118 tensors)
+
+The decoder upsampling path has 7 blocks (0..6). The channel progression is
+DL → DD → DD/2 → DD/4 → DD/8 → DD/16 → 1, with upsampling kernel sizes
+derived from `upsample_rates` = [8,5,4,3]. (Blocks 1–4 upsample with a
+transposed convolution whose kernel is `rate × 2`; the following ConvNeXt
+blocks operate at the downsampled channel count without further resizing.)
+
+| Block | Entry | Shape | Notes |
+|---|---|---|---|
+| 0 | `decoder.0.conv.weight` | `[DD, DL, 7]` | First: `[1536, 1024, 7]` |
+| 0 | `decoder.0.conv.bias` | `[DD]` | `[1536]` |
+| 1 | `decoder.1.block.0.alpha` | `[DD]` | `[1536]` |
+| 1 | `decoder.1.block.0.beta` | `[DD]` | `[1536]` |
+| 1 | `decoder.1.block.1.conv.weight` | `[DD, DD//2, 16]` | `[1536, 768, 16]` (upsample rate 8 × 2) |
+| 1 | `decoder.1.block.1.conv.bias` | `[DD//2]` | `[768]` |
+| 1 | `decoder.1.block.{2,3,4}` | each 8 tensors | 3 ConvNeXt blocks at channels DD//2: alpha/beta, act1/act2, conv1 `[c,c,7]`+bias, conv2 `[c,c,1]`+bias |
+| 2 | `decoder.2.block.*` | | Upsample to DD//4 (rate 5), then 3 ConvNeXt at DD//4 |
+| 3 | `decoder.3.block.*` | | Upsample to DD//8 (rate 4), then 3 ConvNeXt at DD//8 |
+| 4 | `decoder.4.block.*` | | Upsample to DD//16 (rate 3), then 3 ConvNeXt at DD//16 |
+| 5 | `decoder.5.block.0.alpha` | `[DD//16]` | `[96]` |
+| 5 | `decoder.5.block.0.beta` | `[DD//16]` | `[96]` |
+| 6 | `decoder.6.conv.weight` | `[1, DD//16, 7]` | `[1, 96, 7]` |
+| 6 | `decoder.6.conv.bias` | `[1]` | `[1]` |
+
+Block counts: block 0 (2), block 1 (28), block 2 (28), block 3 (28), block 4 (28), block 5 (2), block 6 (2) = 118.
+The ConvNeXt block per stage (blocks 2/3/4 within each upsample block) has:
+act1 alpha+beta `[c]`, act2 alpha+beta `[c]`, conv1 weight+bias `[c,c,7]`, conv2 weight+bias `[c,c,1]` = 8 tensors.
+
+First: `decoder.0.conv.weight [1536, 1024, 7]`; last: `decoder.6.conv.bias [1]`.
+
+##### decoder.quantizer (36 tensors)
+
+| Entry | Shape | Notes |
+|---|---|---|
+| `rvq_first.input_proj.weight` | `[DV, DW, 1]` | `[512, 256, 1]` |
+| `rvq_first.output_proj.weight` | `[DW, DV, 1]` | `[256, 512, 1]` |
+| `rvq_first.vq.layers.0._codebook.cluster_usage` | `[DC]` | `[2048]` |
+| `rvq_first.vq.layers.0._codebook.embedding_sum` | `[DC, DW]` | `[2048, 256]` |
+| `rvq_rest.input_proj.weight` | `[DV, DW, 1]` | `[512, 256, 1]` |
+| `rvq_rest.output_proj.weight` | `[DW, DV, 1]` | `[256, 512, 1]` |
+| `rvq_rest.vq.layers.{q}._codebook.cluster_usage` | `[DC]` | `q` in `0..num_quantizers−1` (0..15); `[2048]` |
+| `rvq_rest.vq.layers.{q}._codebook.embedding_sum` | `[DC, DW]` | `q` in `0..15`; `[2048, 256]` |
+
+Total: rvq_first has 4 tensors (layer 0 only); rvq_rest has 15 layers × 2 = 30, plus 2 input/output proj = 32.
+
+##### decoder.upsample (22 tensors)
+
+Two stages (`0` and `1`), each:
+
+| Entry | Shape | Notes |
+|---|---|---|
+| `<s>.0.conv.weight` | `[DL, DL, 2]` | First: `[1024, 1024, 2]` (×2 upsampling) |
+| `<s>.0.conv.bias` | `[DL]` | `[1024]` |
+| `<s>.1.dwconv.conv.weight` | `[DL, 1, 7]` | `[1024, 1, 7]` |
+| `<s>.1.dwconv.conv.bias` | `[DL]` | `[1024]` |
+| `<s>.1.gamma` | `[DL]` | `[1024]` |
+| `<s>.1.norm.weight` | `[DL]` | `[1024]` |
+| `<s>.1.norm.bias` | `[DL]` | `[1024]` |
+| `<s>.1.pwconv1.weight` | `[DL×4, DL]` | `[4096, 1024]` |
+| `<s>.1.pwconv1.bias` | `[DL×4]` | `[4096]` |
+| `<s>.1.pwconv2.weight` | `[DL, DL×4]` | `[1024, 4096]` |
+| `<s>.1.pwconv2.bias` | `[DL]` | `[1024]` |
+
+Stage count from `upsampling_ratios` = [2,2].
+
+##### decoder total: 271 (2 + 93 + 118 + 36 + 22)
+
+All decoder tensors are F32.
+
+##### Encoder (225 tensors)
+
+| Family | Count | Summary |
+|---|---|---|
+| `pre_norm.weight` | 1 | `[1024]` (normalizes last conv output) |
+| `downsample.conv.weight` | 1 | `[512, 512, 4]` (no bias) |
+| `encoder.layers.*` | 28 | Depthwise-separable conv encoder, 10 layers |
+| `encoder_transformer.layers.{0..7}` | 96 | 8-layer transformer, 12 tensors/layer |
+| `quantizer.acoustic_residual_vector_quantizer` | 95 | 31 acoustic codebooks, codebook size 2048 |
+| `quantizer.semantic_residual_vector_quantizer` | 5 | 1 semantic codebook, codebook size 4096 |
+
+**encoder_transformer** per layer (`hidden_size=512`, `intermediate_size=1024`):
+input_layernorm (weight+bias `[512]`), mlp.fc1 `[1024,512]`, mlp.fc2 `[512,1024]`,
+mlp_layer_scale `[512]`, post_attention_layernorm (weight+bias `[512]`),
+self_attn.{q,k,v,o}_proj (each `[512,512]`), self_attn_layer_scale `[512]`.
+
+**encoder.encoder.layers** (conv stack): layers 0,1,3,4,6,7,9,10,12,14 — alternating
+single convolution and residual-block pairs, channels 64→128→256→512→1024,
+with interleaved `block.{1,3}.conv` residual blocks.
+
+**encoder.quantizer**: the acoustic RVQ has 31 codebook layers (`num_quantizers−1` = 32−1);
+the semantic RVQ has 1 layer (`num_semantic_quantizers`). Each codebook stores
+`cluster_usage [codebook_size]`, `embedding_sum [codebook_size, codebook_dim]`, and
+`initialized [1]`. The acoustic `codebook_size` is 2048, codebook_dim is 256; the
+semantic `codebook_size` is `semantic_codebook_size` (4096).
+
+**Encoder total: 225 (1 + 1 + 28 + 96 + 95 + 5).** All encoder tensors are F32.
 
 #### Loader contract
 
@@ -799,17 +944,24 @@ loader card:
    - Missing file: `model.safetensors` not found at the checkpoint path.
    - Unreadable header: the first 8 bytes refused decode, or the JSON is
      invalid UTF-8 or not a valid safetensors header.
-   - Shape mismatch: `tensor <name>: expected <shape from record>, got <header
-     shape>`.
-   - Unplaced tensor: `tensor <name>: prefix <prefix> not recognized` (the name
-     is under no module in the prefix set).
-   - Missing tensor: `module <name> missing required tensor <name>` (every
-     pattern has a corresponding entry; every `i` in `0..L` is present).
-   - Dtype mismatch: `tensor <name>: expected BF16, got <dtype>` (or F32 for
-     the tokenizer decoder).
+   - Shape mismatch: `tensor <file>/<name>: expected <shape from record>, got
+     <header shape>`. `<file>` is the leaf safetensors filename
+     (`model.safetensors` for the talker, `model.safetensors` for the tokenizer
+     — each checkpoint is in its own directory).
+   - Unplaced tensor: `unexpected tensor in <file>: <name>` — the name's
+     dotted prefix matches no module in the inventory.
+   - Missing tensor: `missing tensor in <file>: <name>` (every pattern has a
+     corresponding entry; every `i` in `0..L` is present).
+   - Dtype mismatch: `tensor <file>/<name>: expected <expected_dtype>, got
+     <actual_dtype>` (BF16 for the talker; F32 for the tokenizer).
 4. **Disagreement is a refusal, not a guess.** A shape that does not match is
    an error. The loader does not substitute a record field for a header shape
    that disagrees, and does not proceed with a partial load.
+5. **The header's `__metadata__` entry is not validated.** Both safetensors
+   headers in this checkpoint set carry a `__metadata__` key (e.g. `format:
+   "pt"`). The loader enumerates tensor names, dtypes and shapes only;
+   `__metadata__` is a dictionary of string keys that may differ across
+   revisions and is neither checked nor refused.
 
 ### Architecture constants
 
