@@ -28,9 +28,45 @@ use std::sync::Arc;
 #[cfg(not(feature = "engine"))]
 use tokio::net::TcpListener;
 
+/// The directive set the subscriber installs when `RUST_LOG` names none:
+/// everything at `info`, with the hub download client's crates lowered to
+/// `warn` so that downloading a model does not flood the log with transfer
+/// progress. The four crates are named individually because a blanket `xet`
+/// directive would also silence the client's own session lines.
+const DEFAULT_FILTER: &str = concat!(
+    "info,",
+    "xet_client=warn,",
+    "xet_data=warn,",
+    "xet_runtime=warn,",
+    "xet_telemetry=warn",
+);
+
+/// The runtime filter the subscriber installs: the directives `RUST_LOG`
+/// names, or [`DEFAULT_FILTER`] when it is unset, empty, or names no valid
+/// directive. An invalid directive is reported as `ignoring <directive>` and
+/// skipped, and the remaining directives still apply.
+fn runtime_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
+    let directives = match rust_log {
+        Some(directives) if !directives.trim().is_empty() => directives,
+        _ => DEFAULT_FILTER,
+    };
+    tracing_subscriber::EnvFilter::builder()
+        .with_default_directive(tracing_subscriber::filter::LevelFilter::INFO.into())
+        .parse_lossy(directives)
+}
+
+/// Install the standard full-text subscriber on stdout behind the runtime
+/// filter.
+fn install_subscriber() {
+    let rust_log = std::env::var(tracing_subscriber::EnvFilter::DEFAULT_ENV).ok();
+    tracing_subscriber::fmt()
+        .with_env_filter(runtime_filter(rust_log.as_deref()))
+        .init();
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt().init();
+    install_subscriber();
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -131,6 +167,7 @@ async fn run() -> Result<(), StartupError> {
 mod tests {
     use super::*;
     use colcheia_executor::{ArchitectureId, ExecutorError};
+    use tracing::Level;
 
     /// An error whose display text is a fixed label and whose source chain is
     /// as deep as it is built.
@@ -240,5 +277,47 @@ mod tests {
             startup_error_text(&error),
             "the engine could not be loaded: failed to load architecture `whisper`: the checkpoint configuration is absent: reading the checkpoint configuration refused"
         );
+    }
+
+    /// Run `check` with the subscriber the binary installs under `rust_log`.
+    fn with_filter(rust_log: Option<&str>, check: impl FnOnce()) {
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(runtime_filter(rust_log))
+            .finish();
+        tracing::subscriber::with_default(subscriber, check);
+    }
+
+    #[test]
+    fn the_default_silences_the_hub_download_client() {
+        with_filter(None, || {
+            assert!(!tracing::event_enabled!(
+                target: "xet_client::cas_client",
+                Level::INFO
+            ));
+            assert!(tracing::event_enabled!(
+                target: "colcheia_audio_server",
+                Level::INFO
+            ));
+        });
+    }
+
+    #[test]
+    fn a_rust_log_directive_restores_the_hub_download_client() {
+        with_filter(Some("xet_client=info"), || {
+            assert!(tracing::event_enabled!(
+                target: "xet_client::cas_client",
+                Level::INFO
+            ));
+        });
+    }
+
+    #[test]
+    fn an_invalid_directive_leaves_the_valid_ones_applied() {
+        with_filter(Some("garbage==,info"), || {
+            assert!(tracing::event_enabled!(
+                target: "colcheia_audio_server",
+                Level::INFO
+            ));
+        });
     }
 }
