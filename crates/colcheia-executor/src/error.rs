@@ -299,14 +299,15 @@ pub(crate) fn format_git_host(host: Option<&str>) -> String {
 }
 
 /// A failure summary carried as an error chain's source: the failure's
-/// display text with any URL userinfo removed.
+/// display text and its source chain's, with any URL userinfo removed.
 #[derive(Debug)]
 pub(crate) struct RedactedSummary(String);
 
 impl RedactedSummary {
-    /// Summarize `error`'s display text with any URL userinfo removed.
-    pub(crate) fn new(error: &(impl std::fmt::Display + ?Sized)) -> Self {
-        Self(redact_userinfo(&error.to_string()))
+    /// Summarize `error`'s display text and its source chain's, each with any
+    /// URL userinfo removed, joined with `: `.
+    pub(crate) fn new(error: &(impl std::error::Error + ?Sized)) -> Self {
+        Self(redact_chain(error))
     }
 }
 
@@ -342,6 +343,19 @@ fn redact_userinfo(text: &str) -> String {
     }
     redacted.push_str(rest);
     redacted
+}
+
+/// The display text of `error` and of every error in its source chain, each
+/// with any URL userinfo removed, joined with `: `.
+fn redact_chain(error: &(impl std::error::Error + ?Sized)) -> String {
+    let mut text = redact_userinfo(&error.to_string());
+    let mut source = error.source();
+    while let Some(level) = source {
+        text.push_str(": ");
+        text.push_str(&redact_userinfo(&level.to_string()));
+        source = level.source();
+    }
+    text
 }
 
 /// What one probed runtime answered.
@@ -634,6 +648,49 @@ mod tests {
         assert_eq!(
             redact_userinfo("the connection was refused"),
             "the connection was refused"
+        );
+    }
+
+    /// A synthetic error whose display text carries a URL and whose source
+    /// chain is as deep as it is built.
+    #[derive(Debug)]
+    struct Chained {
+        text: &'static str,
+        source: Option<Box<Chained>>,
+    }
+
+    impl std::fmt::Display for Chained {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.text)
+        }
+    }
+
+    impl std::error::Error for Chained {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.source
+                .as_deref()
+                .map(|source| source as &(dyn std::error::Error + 'static))
+        }
+    }
+
+    #[test]
+    fn redacted_summary_carries_the_whole_source_chain() {
+        let bottom = Chained {
+            text: "no CA certificates https://user:pass@host/",
+            source: None,
+        };
+        let middle = Chained {
+            text: "client https://user:pass@host/",
+            source: Some(Box::new(bottom)),
+        };
+        let top = Chained {
+            text: "transport https://user:pass@host/",
+            source: Some(Box::new(middle)),
+        };
+
+        assert_eq!(
+            super::RedactedSummary::new(&top).to_string(),
+            "transport https://host/: client https://host/: no CA certificates https://host/"
         );
     }
 }
