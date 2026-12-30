@@ -16,6 +16,9 @@ pub fn validate_config(config: &Qwen3TtsConfig) -> Result<(), ConfigError> {
     validate_dimensions(
         MODEL_FILE,
         "talker_config",
+        "vocab_size",
+        "max_position_embeddings",
+        "rms_norm_eps",
         talker.num_hidden_layers,
         talker.hidden_size,
         talker.intermediate_size,
@@ -149,6 +152,9 @@ pub fn validate_config(config: &Qwen3TtsConfig) -> Result<(), ConfigError> {
 fn validate_dimensions(
     file: &'static str,
     prefix: &str,
+    vocab_key: &str,
+    positions_key: &str,
+    eps_key: &str,
     layers: usize,
     hidden: usize,
     intermediate: usize,
@@ -167,8 +173,8 @@ fn validate_dimensions(
         ("num_attention_heads", q),
         ("num_key_value_heads", kv),
         ("head_dim", head),
-        ("vocab_size", vocab),
-        ("max_position_embeddings", positions),
+        (vocab_key, vocab),
+        (positions_key, positions),
     ] {
         if value == 0 {
             unsupported(file, &format!("{prefix}.{key}"), value, "must be positive")?;
@@ -201,7 +207,7 @@ fn validate_dimensions(
     if !eps.is_finite() || eps <= 0.0 {
         unsupported(
             file,
-            &format!("{prefix}.rms_norm_eps"),
+            &format!("{prefix}.{eps_key}"),
             eps,
             "must be finite and positive",
         )?;
@@ -305,6 +311,9 @@ fn validate_predictor(t: &TalkerFields) -> Result<(), ConfigError> {
     validate_dimensions(
         MODEL_FILE,
         "talker_config.code_predictor_config",
+        "vocab_size",
+        "max_position_embeddings",
+        "rms_norm_eps",
         p.num_hidden_layers,
         p.hidden_size,
         p.intermediate_size,
@@ -549,6 +558,9 @@ fn validate_tokenizer(
     validate_dimensions(
         TOKENIZER_FILE,
         "encoder_config",
+        "codebook_size",
+        "sliding_window",
+        "norm_eps",
         e.num_hidden_layers,
         e.hidden_size,
         e.intermediate_size,
@@ -599,6 +611,9 @@ fn validate_vocoder(d: &VocoderFields) -> Result<(), ConfigError> {
     validate_dimensions(
         TOKENIZER_FILE,
         "decoder_config",
+        "codebook_size",
+        "max_position_embeddings",
+        "rms_norm_eps",
         d.num_hidden_layers,
         d.hidden_size,
         d.intermediate_size,
@@ -617,7 +632,7 @@ fn validate_vocoder(d: &VocoderFields) -> Result<(), ConfigError> {
         ("codebook_dim", d.codebook_dim),
         ("latent_dim", d.latent_dim),
         ("decoder_dim", d.decoder_dim),
-        ("vq_hidden_dim", d.vq_hidden_dim),
+        ("vector_quantization_hidden_dimension", d.vq_hidden_dim),
     ] {
         if value == 0 {
             unsupported(

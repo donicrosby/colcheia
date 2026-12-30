@@ -768,7 +768,9 @@ fn config_refuses_zero_encoder_config_dimensions() {
         ("num_attention_heads", "num_attention_heads", "0"),
         ("num_key_value_heads", "num_key_value_heads", "0"),
         ("head_dim", "head_dim", "0"),
-        ("norm_eps", "rms_norm_eps", "0.0"),
+        ("codebook_size", "codebook_size", "0"),
+        ("sliding_window", "sliding_window", "0"),
+        ("norm_eps", "norm_eps", "0.0"),
     ];
     for (field, named, rendered) in keys {
         let case = format!("encoder-dimension-{field}");
@@ -928,7 +930,11 @@ fn config_refuses_zero_vocoder_dimensions() {
         ("codebook_dim", "codebook_dim"),
         ("latent_dim", "latent_dim"),
         ("decoder_dim", "decoder_dim"),
-        ("vector_quantization_hidden_dimension", "vq_hidden_dim"),
+        ("codebook_size", "codebook_size"),
+        (
+            "vector_quantization_hidden_dimension",
+            "vector_quantization_hidden_dimension",
+        ),
     ];
     for (field, named) in keys {
         let case = format!("decoder-dimension-{field}");
