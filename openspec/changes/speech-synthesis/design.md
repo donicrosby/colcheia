@@ -847,15 +847,15 @@ blocks operate at the downsampled channel count without further resizing.)
 | 2 | `decoder.2.block.*` | | Upsample to DD//4 (rate 5), then 3 ConvNeXt at DD//4 |
 | 3 | `decoder.3.block.*` | | Upsample to DD//8 (rate 4), then 3 ConvNeXt at DD//8 |
 | 4 | `decoder.4.block.*` | | Upsample to DD//16 (rate 3), then 3 ConvNeXt at DD//16 |
-| 5 | `decoder.5.block.0.alpha` | `[DD//16]` | `[96]` |
-| 5 | `decoder.5.block.0.beta` | `[DD//16]` | `[96]` |
+| 5 | `decoder.5.alpha` | `[DD//16]` | `[96]` |
+| 5 | `decoder.5.beta` | `[DD//16]` | `[96]` |
 | 6 | `decoder.6.conv.weight` | `[1, DD//16, 7]` | `[1, 96, 7]` |
 | 6 | `decoder.6.conv.bias` | `[1]` | `[1]` |
 
 Block counts: block 0 (2), block 1 (28), block 2 (28), block 3 (28), block 4 (28), block 5 (2), block 6 (2) = 118.
 The ConvNeXt block per stage (blocks 2/3/4 within each upsample block) has:
 `act1` alpha+beta `[c]`, `act2` alpha+beta `[c]`, `conv1.conv` weight+bias `[c,c,7]`, `conv2.conv` weight+bias `[c,c,1]` = 8 tensors.
-Block-0 entry-conv is `decoder.{N}.conv.weight` + `decoder.{N}.conv.bias`; blocks 2–4 entry-conv is `decoder.{N}.block.{1,3}.conv.weight` + `.bias`. `act1`/`act2` alpha+beta appear only in the ConvNeXt blocks (2–4), two activations per block. The member key for bias is empty in `conv2.conv` (encoder: `conv2.conv.weight` only), reserved.
+Block 0 entry is a single conv; blocks 1–4 each start with `block.0` alpha+beta and `block.1` upsampling transposed conv. `act1`/`act2` alpha+beta appear only in the ConvNeXt blocks (2–4), two activations per block.
 
 First: `decoder.0.conv.weight [1536, 1024, 7]`; last: `decoder.6.conv.bias [1]`.
 
@@ -908,14 +908,13 @@ All decoder tensors are F32.
 | `quantizer.acoustic_residual_vector_quantizer` | 95 | 31 acoustic codebooks, codebook size 2048 |
 | `quantizer.semantic_residual_vector_quantizer` | 5 | 1 semantic codebook, codebook size 2048 |
 
-**encoder_transformer** per layer (`hidden_size=512`, `intermediate_size=1024`):
-input_layernorm (weight+bias `[512]`), mlp.fc1 `[1024,512]`, mlp.fc2 `[512,1024]`,
-mlp_layer_scale `[512]`, post_attention_layernorm (weight+bias `[512]`),
-self_attn.{q,k,v,o}_proj (each `[512,512]`), self_attn_layer_scale `[512]`.
+**encoder_transformer** per layer (`hidden_size=512`, `intermediate_size=2048`):
+input_layernorm (weight+bias `[512]`), mlp.fc1 `[2048,512]`, mlp.fc2 `[512,2048]`,
+mlp_layer_scale.scale `[512]`, post_attention_layernorm (weight+bias `[512]`),
+self_attn.{q,k,v,o}_proj (each `[512,512]`), self_attn_layer_scale.scale `[512]`.
 
 **encoder.encoder.layers** (conv stack): layers 0,1,3,4,6,7,9,10,12,14 — alternating
-single convolution and residual-block pairs, channels 64→128→256→512→1024,
-with interleaved `block.{1,3}.conv` residual blocks.
+single convolution and residual-block pairs, main ladder 64→128→256→512→1024 with residual block dips to 32/64/128/256/512 and a terminal convolution back to 512;
 
 **encoder.quantizer**: the acoustic RVQ has 31 codebook layers (`num_quantizers−1` = 32−1);
 the semantic RVQ has 1 layer (`num_semantic_quantizers`). Each codebook stores
@@ -1058,7 +1057,7 @@ F18); widths per size:
 | Code predictor input projection (talker width → 1024) | 1024 → 1024 | 2048 → 1024 |
 | Speaker encoder (Base only): x-vector | 1024 @ 24 kHz mel | 2048 @ 24 kHz mel |
 | Vocoder (shared): transformer 8 × (16 × 64), window 72; upsample [8,5,4,3] × [2,2] = 1920 → 24 kHz | same | same |
-| Vocoder codebooks: semantic 4096, acoustic 15 × 2048, embedding width 512, latent 1024 | same | same |
+| Vocoder codebooks: semantic 2048, acoustic 15 × 2048, embedding width 256, latent 1024 | same | same |
 | Clone audio encoder: 12.5 fps, causal conv, transformer 8 × 8 heads, window 250, 16 of 32 quantizers | same | same |
 
 The Base speaker encoder's mel parameters are architecture constants rather
