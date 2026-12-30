@@ -34,10 +34,29 @@ async fn main() -> ExitCode {
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            tracing::error!("{error}");
+            tracing::error!("{}", startup_error_text(&error));
             ExitCode::FAILURE
         }
     }
+}
+
+/// The one-line report of a startup failure: the error's own display text and
+/// every level of its source chain beneath it, joined with `: `, so the line
+/// ends at the root cause. A level whose text the report already ends with is
+/// not appended again — a variant that embeds the wrapped error's text in its
+/// own prints it once.
+fn startup_error_text(error: &(impl std::error::Error + ?Sized)) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(level) = source {
+        let level_text = level.to_string();
+        if !text.ends_with(&level_text) {
+            text.push_str(": ");
+            text.push_str(&level_text);
+        }
+        source = level.source();
+    }
+    text
 }
 
 /// Settle the startup configuration and the device, start the served
@@ -106,4 +125,120 @@ async fn run() -> Result<(), StartupError> {
     axum::serve(listener, Router::new())
         .await
         .map_err(StartupError::Listener)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use colcheia_executor::{ArchitectureId, ExecutorError};
+
+    /// An error whose display text is a fixed label and whose source chain is
+    /// as deep as it is built.
+    #[derive(Debug)]
+    struct Chained {
+        text: &'static str,
+        source: Option<Box<Chained>>,
+    }
+
+    impl std::fmt::Display for Chained {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.text)
+        }
+    }
+
+    impl std::error::Error for Chained {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.source
+                .as_deref()
+                .map(|source| source as &(dyn std::error::Error + 'static))
+        }
+    }
+
+    /// The report joins the error's own display text and every level of its
+    /// source chain with `: `, so the line ends at the root cause.
+    #[test]
+    fn the_report_joins_every_level_of_the_source_chain() {
+        let bottom = Chained {
+            text: "bottom",
+            source: None,
+        };
+        let middle = Chained {
+            text: "middle",
+            source: Some(Box::new(bottom)),
+        };
+        let top = Chained {
+            text: "top",
+            source: Some(Box::new(middle)),
+        };
+
+        assert_eq!(startup_error_text(&top), "top: middle: bottom");
+    }
+
+    /// An error whose display text embeds its source's text, written
+    /// `"<stage>: <source>"` — the shape every `StartupError` variant's
+    /// display text has.
+    #[derive(Debug)]
+    struct Stage {
+        text: &'static str,
+        source: Option<Box<Stage>>,
+    }
+
+    impl std::fmt::Display for Stage {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.text)?;
+            if let Some(source) = &self.source {
+                write!(f, ": {source}")?;
+            }
+            Ok(())
+        }
+    }
+
+    impl std::error::Error for Stage {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.source
+                .as_deref()
+                .map(|source| source as &(dyn std::error::Error + 'static))
+        }
+    }
+
+    /// A stage that embeds its source's text in its own display text is
+    /// reported once: the walk does not append a level the report already
+    /// ends with.
+    #[test]
+    fn a_stage_that_embeds_its_source_reports_it_once() {
+        let inner = Stage {
+            text: "inner",
+            source: None,
+        };
+        let stage = Stage {
+            text: "stage",
+            source: Some(Box::new(inner)),
+        };
+
+        assert_eq!(startup_error_text(&stage), "stage: inner");
+    }
+
+    /// A startup failure reports the whole chain of the failure it wraps, each
+    /// level once: the line carries the engine load refusal and ends at the
+    /// checkpoint read failure beneath it.
+    #[test]
+    fn a_startup_error_reports_the_whole_chain() {
+        let bottom = Chained {
+            text: "reading the checkpoint configuration refused",
+            source: None,
+        };
+        let middle = Chained {
+            text: "the checkpoint configuration is absent",
+            source: Some(Box::new(bottom)),
+        };
+        let error = StartupError::Engine(ExecutorError::ArchitectureLoad {
+            id: ArchitectureId::new("whisper"),
+            source: Box::new(middle),
+        });
+
+        assert_eq!(
+            startup_error_text(&error),
+            "the engine could not be loaded: failed to load architecture `whisper`: the checkpoint configuration is absent: reading the checkpoint configuration refused"
+        );
+    }
 }
