@@ -740,7 +740,7 @@ mod tests {
     use crate::checkpoint::Revision;
     use crate::checkpoints::git::{
         fetch_git_file_at, fetch_phase_failure, git_revision_candidates, git_transport_error,
-        status_failure, GitFileError, TransientCause,
+        status_failure, unreachable_or_transport, GitFileError, TransientCause,
     };
     use crate::checkpoints::test_support::FakeHubLoader;
     use crate::error::DetectorWeightsError;
@@ -2229,6 +2229,23 @@ mod tests {
                 }
             ),
             "{failure:?}"
+        );
+    }
+
+    #[test]
+    fn a_failed_handshake_maps_a_retryable_failure_to_unreachable_and_another_to_transport() {
+        let failed = gix::Error::from_error(std::io::Error::other(
+            "the server closed the connection mid-ref-advertisement",
+        ));
+        let error = unreachable_or_transport(&failed, Some("example.com"), REVISION);
+        assert!(matches!(error, GitFileError::Transport { .. }), "{error:?}");
+
+        let retryable =
+            gix::error::retryable("the remote asked to retry the request").retryable_error();
+        let error = unreachable_or_transport(&retryable, Some("example.com"), REVISION);
+        assert!(
+            matches!(error, GitFileError::Unreachable { .. }),
+            "{error:?}"
         );
     }
 

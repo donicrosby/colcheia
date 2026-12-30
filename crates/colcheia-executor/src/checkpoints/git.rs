@@ -268,7 +268,10 @@ pub(crate) fn fetch_git_file_at(
         .with_fetch_tags(gix::remote::fetch::Tags::None);
     let connection = remote
         .connect(gix::remote::Direction::Fetch)
-        .map_err(|error| handshake_failure(&error))?;
+        .map_err(|error| match transport_failure(&error) {
+            Some(failure) => failure,
+            None => failed(unreachable_or_transport(&error, host, revision)),
+        })?;
     let pending_pack = connection
         .prepare_fetch(
             gix::progress::Discard,
@@ -277,7 +280,10 @@ pub(crate) fn fetch_git_file_at(
                 ..Default::default()
             },
         )
-        .map_err(|error| handshake_failure(&error))?;
+        .map_err(|error| match transport_failure(&error) {
+            Some(failure) => failure,
+            None => failed(unreachable_or_transport(&error, host, revision)),
+        })?;
     if revision_mapping(pending_pack.ref_map(), &revision_spec).is_none() {
         return Err(failed(GitFileError::RevisionUnknown {
             host: host.map(str::to_string),
@@ -355,11 +361,25 @@ fn git_fetch_error(
             host: host.map(str::to_string),
             revision: revision.to_string(),
         }
-    } else if error.is_retryable() || error.is_not_found() {
+    } else {
+        unreachable_or_transport(&error, host, revision)
+    }
+}
+
+/// The typed failure a failed fetch reports when the error is neither a
+/// transport failure nor an unknown revision: an unreachable repository
+/// when the error is retryable or not found, and a transport failure
+/// otherwise. No error text is read.
+pub(crate) fn unreachable_or_transport(
+    error: &gix::Error,
+    host: Option<&str>,
+    revision: &str,
+) -> GitFileError {
+    if error.is_retryable() || error.is_not_found() {
         GitFileError::Unreachable {
             host: host.map(str::to_string),
             revision: revision.to_string(),
-            source: Box::new(RedactedSummary::new(&error)),
+            source: Box::new(RedactedSummary::new(error)),
         }
     } else {
         git_transport_error(error, host, revision)
