@@ -137,7 +137,7 @@ pub enum CheckpointResolveError {
     ModelHomeUnset,
     /// The fetch refused or failed; the client's error is the source.
     #[error(
-        "fetching `{reference}` at revision `{revision}` into the model home `{}` failed",
+        "fetching `{reference}` at revision `{revision}` into the model home `{}` failed: {source}",
         home.display()
     )]
     FetchFailed {
@@ -209,7 +209,7 @@ pub enum DetectorWeightsError {
         host: Option<String>,
     },
     /// Reading a local detector-weights file failed.
-    #[error("reading the detector weights file `{}` failed", path.display())]
+    #[error("reading the detector weights file `{}` failed: {source}", path.display())]
     LocalRead {
         /// The local file that was read.
         path: std::path::PathBuf,
@@ -217,7 +217,7 @@ pub enum DetectorWeightsError {
         source: std::io::Error,
     },
     /// Fetching a hub detector-weights file failed.
-    #[error("fetching the detector weights file `{file}` of `{reference}` failed")]
+    #[error("fetching the detector weights file `{file}` of `{reference}` failed: {source}")]
     HubFetch {
         /// The hub reference the file was fetched from.
         reference: String,
@@ -229,7 +229,7 @@ pub enum DetectorWeightsError {
     /// The git repository a git reference names could not be reached: the
     /// transport did not connect, or the URL names no repository.
     #[error(
-        "the detector weights git repository{} could not be reached at revision `{revision}`",
+        "the detector weights git repository{} could not be reached at revision `{revision}`: {source}",
         format_git_host(.host.as_deref())
     )]
     GitUnreachable {
@@ -270,7 +270,7 @@ pub enum DetectorWeightsError {
     /// A git transport failure other than an unreachable repository or an
     /// unknown revision.
     #[error(
-        "fetching the detector weights from the git repository{} at revision `{revision}` failed",
+        "fetching the detector weights from the git repository{} at revision `{revision}` failed: {source}",
         format_git_host(.host.as_deref())
     )]
     GitTransport {

@@ -74,7 +74,7 @@ pub enum ReleaseAssetError {
     },
     /// Sending a release request or reading its response failed.
     #[error(
-        "fetching the detector weights release asset `{asset}` of `{owner}/{repo}` at tag `{tag}` failed"
+        "fetching the detector weights release asset `{asset}` of `{owner}/{repo}` at tag `{tag}` failed: {source}"
     )]
     Fetch {
         /// The repository's owner.

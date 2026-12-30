@@ -215,6 +215,7 @@ fn is_tag_name(pin: &str) -> bool {
 /// from memory and refuses every other fetch. It never touches the network.
 pub struct FakeHubLoader {
     files: Vec<(String, String, Revision, Vec<u8>)>,
+    failure: Option<String>,
 }
 
 impl FakeHubLoader {
@@ -232,12 +233,24 @@ impl FakeHubLoader {
                 revision,
                 bytes.into(),
             )],
+            failure: None,
+        }
+    }
+
+    /// A fake loader returning the supplied client error.
+    pub fn failing(message: &str) -> Self {
+        Self {
+            files: Vec::new(),
+            failure: Some(message.to_string()),
         }
     }
 
     /// A fake loader serving no file: every fetch is refused.
     pub fn refusing() -> Self {
-        Self { files: Vec::new() }
+        Self {
+            files: Vec::new(),
+            failure: None,
+        }
     }
 }
 
@@ -248,6 +261,18 @@ impl HubFileFetch for FakeHubLoader {
         file: &str,
         revision: &Revision,
     ) -> Result<Vec<u8>, CheckpointResolveError> {
+        if let Some(message) = &self.failure {
+            return Err(CheckpointResolveError::FetchFailed {
+                reference: reference.to_string(),
+                revision: match revision {
+                    Revision::Latest => "latest".to_string(),
+                    Revision::Pinned(pin) => pin.clone(),
+                },
+                home: PathBuf::from("fake-model-home"),
+                source: Box::new(std::io::Error::other(message.clone())),
+            });
+        }
+
         self.files
             .iter()
             .find(|(served_reference, served_file, served_revision, _)| {

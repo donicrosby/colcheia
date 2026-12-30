@@ -739,8 +739,8 @@ mod tests {
     };
     use crate::checkpoint::Revision;
     use crate::checkpoints::git::{
-        fetch_git_file_at, git_revision_candidates, git_transport_error, status_failure,
-        TransientCause,
+        fetch_git_file_at, fetch_phase_failure, git_revision_candidates, git_transport_error,
+        status_failure, unreachable_or_transport, GitFileError, TransientCause,
     };
     use crate::checkpoints::test_support::FakeHubLoader;
     use crate::error::DetectorWeightsError;
@@ -1226,17 +1226,21 @@ mod tests {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let cache = directory.path().join("cache");
         std::fs::create_dir_all(&cache).expect("the cache directory exists");
-        let hub = FakeHubLoader::refusing();
         let source = DetectorWeightsSource::Hub {
             reference: "SYSTRAN/silero-vad".to_string(),
             file: "silero_vad_v6.onnx".to_string(),
             revision: Revision::Pinned(REVISION.to_string()),
         };
+        let hub = FakeHubLoader::failing("the fake hub request failed");
 
         let error = fetch_detector_weights_with_hub(&source, &cache, &hub)
-            .expect_err("the refused fetch is an error");
+            .expect_err("the failed hub request is an error");
 
         assert!(matches!(error, DetectorWeightsError::HubFetch { .. }));
+        assert!(
+            error.to_string().ends_with("the fake hub request failed"),
+            "{error}"
+        );
         assert_eq!(
             std::fs::read_dir(&cache)
                 .expect("the cache directory reads")
@@ -1254,6 +1258,25 @@ mod tests {
         let outcome = fetch_detector_weights_with_hub(&source, &cache, &served)
             .expect("the next attempt fetches again");
         assert_eq!(outcome.bytes, b"hub-weights");
+    }
+
+    #[test]
+    fn a_hub_fetch_display_includes_its_client_error() {
+        let error = DetectorWeightsError::HubFetch {
+            reference: "example/model".to_string(),
+            file: "weights.onnx".to_string(),
+            source: Box::new(crate::error::CheckpointResolveError::FetchFailed {
+                reference: "example/model".to_string(),
+                revision: REVISION.to_string(),
+                home: std::path::PathBuf::from("model-home"),
+                source: Box::new(std::io::Error::other("the fake hub request failed")),
+            }),
+        };
+
+        assert!(
+            error.to_string().ends_with("the fake hub request failed"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1691,12 +1714,36 @@ mod tests {
             error,
             DetectorWeightsError::ReleaseAsset(ReleaseAssetError::Fetch { .. })
         ));
+        assert!(
+            error
+                .to_string()
+                .ends_with("the fake release request failed"),
+            "{error}"
+        );
         assert_eq!(
             std::fs::read_dir(&cache)
                 .expect("the cache directory reads")
                 .count(),
             0,
             "a failed download leaves nothing behind"
+        );
+    }
+
+    #[test]
+    fn a_release_fetch_display_includes_its_client_error() {
+        let error = DetectorWeightsError::ReleaseAsset(ReleaseAssetError::Fetch {
+            owner: "example".to_string(),
+            repo: "detector".to_string(),
+            tag: "v1.2.1".to_string(),
+            asset: "weights.onnx".to_string(),
+            source: Box::new(std::io::Error::other("the fake release request failed")),
+        });
+
+        assert!(
+            error
+                .to_string()
+                .ends_with("the fake release request failed"),
+            "{error}"
         );
     }
 
@@ -1776,6 +1823,26 @@ mod tests {
     }
 
     #[test]
+    fn a_git_ref_name_the_repository_does_not_have_is_refused() {
+        let repository = tempfile::tempdir().expect("a temporary directory");
+        let (url, _) = git_weights_repository(repository.path());
+        let cache = tempfile::tempdir().expect("a temporary cache directory");
+        let source = DetectorWeightsSource::Git {
+            url,
+            revision: "refs/heads/no-such-branch".to_string(),
+            path: "weights.onnx".to_string(),
+        };
+
+        let error = fetch_detector_weights(&source, cache.path())
+            .expect_err("a ref name the repository does not have is refused");
+
+        assert!(
+            matches!(error, DetectorWeightsError::GitRevisionUnknown { .. }),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn a_git_commit_the_repository_does_not_have_is_refused() {
         let repository = tempfile::tempdir().expect("a temporary directory");
         let (url, _) = git_weights_repository(repository.path());
@@ -1791,7 +1858,7 @@ mod tests {
 
         assert!(
             matches!(error, DetectorWeightsError::GitRevisionUnknown { .. }),
-            "{error}"
+            "{error}: {error:#?}"
         );
     }
 
@@ -2134,17 +2201,73 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_fetch_phase_classifies_a_full_id_refusal_without_reading_its_text() {
+        let refused = gix::Error::from_error(std::io::Error::other(
+            "the remote refused the pack for an object it does not have",
+        ));
+        let failure = fetch_phase_failure(refused, Some("example.com"), REVISION, true);
+        assert!(
+            matches!(
+                failure,
+                GitFetchFailure::Failed {
+                    source: GitFileError::RevisionUnknown { .. }
+                }
+            ),
+            "{failure:?}"
+        );
+
+        let timed_out = gix::Error::from_error(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "the request timed out",
+        ));
+        let failure = fetch_phase_failure(timed_out, Some("example.com"), REVISION, true);
+        assert!(
+            matches!(
+                failure,
+                GitFetchFailure::Transient {
+                    cause: TransientCause::Timeout
+                }
+            ),
+            "{failure:?}"
+        );
+    }
+
+    #[test]
+    fn a_failed_handshake_maps_a_retryable_failure_to_unreachable_and_another_to_transport() {
+        let failed = gix::Error::from_error(std::io::Error::other(
+            "the server closed the connection mid-ref-advertisement",
+        ));
+        let error = unreachable_or_transport(&failed, Some("example.com"), REVISION);
+        assert!(matches!(error, GitFileError::Transport { .. }), "{error:?}");
+
+        let retryable =
+            gix::error::retryable("the remote asked to retry the request").retryable_error();
+        let error = unreachable_or_transport(&retryable, Some("example.com"), REVISION);
+        assert!(
+            matches!(error, GitFileError::Unreachable { .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
     fn a_git_error_source_carries_no_credentialed_url() {
         let source = "credentials for https://user:secret@example.com/owner/repo were rejected";
-        let error =
+        let file_error =
             git_transport_error(std::io::Error::other(source), Some("example.com"), REVISION);
+        let error = DetectorWeightsError::GitTransport {
+            host: Some("example.com".to_string()),
+            revision: REVISION.to_string(),
+            source: Box::new(file_error),
+        };
         let chain = format!(
             "{error} / {}",
             std::error::Error::source(&error).expect("a source is attached")
         );
 
         assert!(!chain.contains("user:secret"), "{chain}");
+        assert!(!error.to_string().contains("user:secret"), "{error}");
         assert!(chain.contains("https://example.com/owner/repo"), "{chain}");
+        assert!(error.to_string().ends_with("were rejected"), "{error}");
     }
 
     #[test]
