@@ -151,8 +151,9 @@ impl EngineStartup {
         let resolved = match source {
             CheckpointSource::Local { .. } => source.clone(),
             CheckpointSource::Remote { .. } => {
+                let files = self.registry.checkpoint_files(id)?;
                 let directory = selected
-                    .settle(source, &[])
+                    .settle(source, files)
                     .map_err(|source| ExecutorError::CheckpointResolve { source })?;
                 CheckpointSource::Local { path: directory }
             }
@@ -226,6 +227,10 @@ mod tests {
 
         fn id(&self) -> ArchitectureId {
             self.id.clone()
+        }
+
+        fn checkpoint_files(&self) -> &'static [&'static str] {
+            &[]
         }
 
         fn load(&self, _source: &CheckpointSource) -> Result<Self::Engine, Self::Error> {
@@ -394,6 +399,10 @@ mod tests {
             self.id.clone()
         }
 
+        fn checkpoint_files(&self) -> &'static [&'static str] {
+            &[]
+        }
+
         fn load(&self, source: &CheckpointSource) -> Result<Self::Engine, Self::Error> {
             *self.seen.lock().expect("the recording is not poisoned") = Some(source.clone());
             Ok(FakeEngine(73))
@@ -422,6 +431,115 @@ mod tests {
         ) -> Result<std::time::Duration, Self::Error> {
             Ok(std::time::Duration::ZERO)
         }
+    }
+
+    /// A loader that records the file list the resolution hands `settle`.
+    struct FileListLoader {
+        name: &'static str,
+        directory: PathBuf,
+        files: std::sync::Arc<std::sync::Mutex<Option<Vec<String>>>>,
+    }
+
+    impl crate::CheckpointLoader for FileListLoader {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn settle(
+            &self,
+            _source: &CheckpointSource,
+            files: &[&str],
+        ) -> Result<PathBuf, CheckpointResolveError> {
+            *self.files.lock().expect("the recording is not poisoned") =
+                Some(files.iter().map(|file| (*file).to_string()).collect());
+            Ok(self.directory.clone())
+        }
+    }
+
+    /// A fake architecture that declares the files its checkpoint carries.
+    struct FileListArchitecture {
+        id: ArchitectureId,
+        files: &'static [&'static str],
+    }
+
+    impl Architecture for FileListArchitecture {
+        type Engine = FakeEngine;
+        type Cache = ();
+        type Error = FakeError;
+
+        fn id(&self) -> ArchitectureId {
+            self.id.clone()
+        }
+
+        fn checkpoint_files(&self) -> &'static [&'static str] {
+            self.files
+        }
+
+        fn load(&self, _source: &CheckpointSource) -> Result<Self::Engine, Self::Error> {
+            Ok(FakeEngine(73))
+        }
+
+        fn allocate_cache(&self, _engine: &Self::Engine) -> Result<Self::Cache, Self::Error> {
+            Ok(())
+        }
+
+        fn reset_cache(&self, _cache: &mut Self::Cache) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn warmup_shapes(&self, _engine: &Self::Engine) -> Result<Vec<WarmupShape>, Self::Error> {
+            Ok(Vec::new())
+        }
+
+        fn warmup(
+            &self,
+            _engine: &mut Self::Engine,
+            _cache: &mut Self::Cache,
+            _shape: &WarmupShape,
+        ) -> Result<Duration, Self::Error> {
+            Ok(Duration::ZERO)
+        }
+    }
+
+    #[test]
+    fn startup_settles_a_remote_source_with_the_architecture_own_file_list() {
+        let id = ArchitectureId::new("files");
+        let recorded = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
+        startup
+            .register_loader(FileListLoader {
+                name: "fixture",
+                directory: PathBuf::from("settled-checkpoint"),
+                files: std::sync::Arc::clone(&recorded),
+            })
+            .expect("the loader registration succeeds");
+        startup
+            .register(FileListArchitecture {
+                id: id.clone(),
+                files: &["config.json", "model.safetensors"],
+            })
+            .expect("registration succeeds");
+
+        startup
+            .start_with_loader::<FileListArchitecture>(
+                "fixture",
+                &id,
+                &CheckpointSource::Remote {
+                    reference: "org/model".to_string(),
+                    revision: Revision::Latest,
+                },
+            )
+            .expect("the resolved source loads");
+
+        assert_eq!(
+            recorded
+                .lock()
+                .expect("the recording is not poisoned")
+                .clone()
+                .expect("the loader settled the remote source"),
+            vec!["config.json".to_string(), "model.safetensors".to_string()],
+            "the resolution hands the loader the architecture's own file list"
+        );
     }
 
     #[test]

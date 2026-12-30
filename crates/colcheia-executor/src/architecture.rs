@@ -51,6 +51,14 @@ pub trait Architecture: Send + Sync + 'static {
     /// Return the identifier used to register this architecture.
     fn id(&self) -> ArchitectureId;
 
+    /// The files this architecture reads from a checkpoint directory, in the
+    /// order it reads them.
+    ///
+    /// A remote checkpoint source is resolved through these names before the
+    /// load: a checkpoint loader makes exactly these files present in the
+    /// directory the architecture's own loader then reads.
+    fn checkpoint_files(&self) -> &'static [&'static str];
+
     /// Load the engine from a checkpoint source.
     fn load(&self, source: &CheckpointSource) -> Result<Self::Engine, Self::Error>;
 

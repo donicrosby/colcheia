@@ -680,6 +680,12 @@ impl Architecture for SlotArchitecture {
         self.id.clone()
     }
 
+    fn checkpoint_files(&self) -> &'static [&'static str] {
+        // The files `load` reads: the two configuration records the
+        // checkpoint directory's loader parses.
+        &["config.json", "generation_config.json"]
+    }
+
     fn load(&self, source: &CheckpointSource) -> Result<Self::Engine, Self::Error> {
         match source {
             CheckpointSource::Local { path } => WhisperCheckpointConfig::from_checkpoint_dir(path)

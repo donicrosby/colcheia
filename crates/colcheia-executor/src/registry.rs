@@ -16,6 +16,9 @@ trait ErasedArchitecture: Send + Sync {
     fn reset_cache(&self, cache: &mut (dyn Any + Send))
         -> Result<(), Box<dyn Error + Send + Sync>>;
     fn engine_type_id(&self) -> TypeId;
+
+    /// The files the wrapped architecture reads from a checkpoint directory.
+    fn checkpoint_files(&self) -> &'static [&'static str];
 }
 
 impl<A: Architecture> ErasedArchitecture for A {
@@ -57,6 +60,10 @@ impl<A: Architecture> ErasedArchitecture for A {
 
     fn engine_type_id(&self) -> TypeId {
         TypeId::of::<A::Engine>()
+    }
+
+    fn checkpoint_files(&self) -> &'static [&'static str] {
+        Architecture::checkpoint_files(self)
     }
 }
 
@@ -102,6 +109,27 @@ impl ArchitectureRegistry {
         self.entries
             .insert(id, Box::new(RegisteredArchitecture::new(architecture)));
         Ok(())
+    }
+
+    /// The files the architecture registered under `id` reads from a
+    /// checkpoint directory, in the order it reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecutorError::UnknownArchitecture`] when `id` is not
+    /// registered.
+    pub fn checkpoint_files(
+        &self,
+        id: &ArchitectureId,
+    ) -> Result<&'static [&'static str], ExecutorError> {
+        let entry = self
+            .entries
+            .get(id)
+            .ok_or_else(|| ExecutorError::UnknownArchitecture { id: id.clone() })?;
+        let entry = entry
+            .downcast_ref::<RegisteredArchitecture>()
+            .ok_or_else(|| ExecutorError::ArchitectureMismatch { id: id.clone() })?;
+        Ok(entry.architecture.checkpoint_files())
     }
 
     pub fn load(
@@ -251,6 +279,10 @@ mod tests {
     }
 
     impl Architecture for FakeArchitecture {
+        fn checkpoint_files(&self) -> &'static [&'static str] {
+            &[]
+        }
+
         type Engine = FakeEngine;
         type Cache = ();
         type Error = FakeError;
@@ -296,6 +328,10 @@ mod tests {
     }
 
     impl Architecture for OtherArchitecture {
+        fn checkpoint_files(&self) -> &'static [&'static str] {
+            &[]
+        }
+
         type Engine = OtherEngine;
         type Cache = ();
         type Error = FakeError;
@@ -426,6 +462,10 @@ mod tests {
     }
 
     impl Architecture for CountingArchitecture {
+        fn checkpoint_files(&self) -> &'static [&'static str] {
+            &[]
+        }
+
         type Engine = FakeEngine;
         type Cache = u32;
         type Error = FakeError;

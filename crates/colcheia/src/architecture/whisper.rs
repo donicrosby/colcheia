@@ -169,6 +169,17 @@ impl Architecture for WhisperArchitecture {
         Self::architecture_id()
     }
 
+    fn checkpoint_files(&self) -> &'static [&'static str] {
+        // The files `load` reads: the two configuration records, the
+        // preprocessor record and the weights.
+        &[
+            "config.json",
+            "generation_config.json",
+            "preprocessor_config.json",
+            "model.safetensors",
+        ]
+    }
+
     fn load(&self, source: &CheckpointSource) -> Result<WhisperEngine, WhisperLoadError> {
         // A local source names the checkpoint directory itself: its two
         // configuration records and its weights file.
