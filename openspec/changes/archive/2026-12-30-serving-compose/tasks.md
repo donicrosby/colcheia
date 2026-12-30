@@ -9,4 +9,4 @@
 
 ## Archive
 
-- [ ] Archive the completed change with the OpenSpec CLI, then run `bash scripts/openspec-validate.sh` and `uvx --from pre-commit pre-commit run --all-files`.
+- [x] Archive the completed change with the OpenSpec CLI, then run `bash scripts/openspec-validate.sh` and `uvx --from pre-commit pre-commit run --all-files`.
