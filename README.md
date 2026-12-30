@@ -157,6 +157,68 @@ A release starts from a `v*` tag pushed to the default branch.
 A tag that does not match the workspace version fails the run before any
 image is built.
 
+## Running with Compose
+
+The Compose deployment runs the serving image on an AMD ROCm host. Install the
+host ROCm driver and Docker Compose v2. If the package is private, authenticate
+with `docker login ghcr.io` first. Prepare `.env` before starting the service:
+
+1. Copy the example settings and restrict the file mode. `.env` holds the
+   deployment's only credential:
+
+   ```sh
+   cp .env.example .env
+   chmod 600 .env
+   ```
+
+2. Generate the required token and set `COLCHEIA_API_TOKEN` in `.env` to the
+   generated value. The server refuses a non-loopback bind without a token:
+
+   ```sh
+   openssl rand -hex 32
+   ```
+
+Confirm `COLCHEIA_VIDEO_GID` and `COLCHEIA_RENDER_GID` in `.env` match the host
+using `getent group video render`. `COLCHEIA_IMAGE_TAG=main` is a moving tag
+because no versioned release is published yet. Replace it with `vX.Y.Z` when a
+release is available; available tags are listed on the
+[container package page](https://github.com/donicrosby/colcheia/pkgs/container/colcheia).
+Pull the chosen image explicitly, then start the service:
+
+```sh
+docker compose pull
+docker compose up -d
+```
+
+Compose passes variables from `.env` to the container and does not pull on
+every start. Run `docker compose pull` after changing the image tag or when you
+want to refresh a moving tag. The `colcheia-cache` volume keeps downloaded model
+files across container updates; remove it with `docker compose down --volumes`
+when deploying a moving tag and you need to discard a cached model that may
+outlive an image update. Follow startup and request logs with:
+
+```sh
+docker compose logs -f colcheia
+```
+
+Check service health with `docker compose ps`; Docker reports the
+healthcheck as `starting`, `healthy`, or `unhealthy`. The check requests
+`GET /health`; model loading can take several minutes, so the healthcheck
+allows a thirty-minute startup period.
+
+The port is published on host loopback at `http://127.0.0.1:8000`. To expose it
+on other interfaces, change the host address in `compose.yaml`'s `ports` entry
+to `0.0.0.0:8000:8000` and set a strong `COLCHEIA_API_TOKEN` in `.env` first.
+Requests from remote clients must send that value as a bearer token.
+
+To select a different model, update `MODEL` in `.env` to a remote model
+reference or a local model directory. Set `ENGINE` when `MODEL` points to a
+local directory. Restart the service after changing settings:
+
+```sh
+docker compose up -d
+```
+
 ## License
 
 The project is licensed under Apache-2.0; see `LICENSE`.

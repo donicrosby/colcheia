@@ -1,0 +1,45 @@
+services:
+  colcheia:
+    image: ghcr.io/donicrosby/colcheia:${COLCHEIA_IMAGE_TAG:?set COLCHEIA_IMAGE_TAG in .env}
+    env_file:
+      - .env
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    # AMD lists seccomp=unconfined as optional and recommends it for HPC workloads using numactl to map CPU/GPU affinity. This service does not use numactl, so the default seccomp profile stays enabled. https://rocm.docs.amd.com/en/latest/install/docker-containers.html#without-the-amd-container-runtime-toolkit
+    # Docker resolves group names inside the image. Use host numeric IDs because this image has no render group entry.
+    group_add:
+      - "${COLCHEIA_VIDEO_GID:?set COLCHEIA_VIDEO_GID to the host video group id}"
+      - "${COLCHEIA_RENDER_GID:?set COLCHEIA_RENDER_GID to the host render group id}"
+    ports:
+      - "127.0.0.1:8000:8000"
+    # The image's home directory exists and is owned by the image user; an empty
+    # named volume mounted there inherits its ownership, so the mount point stays
+    # writable by that user. HF_HUB_CACHE names it, so checkpoints are fetched once
+    # and persist across container replacement.
+    volumes:
+      - colcheia-cache:/home/colcheia
+    healthcheck:
+      test:
+        - CMD
+        - /usr/bin/bash
+        - -c
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8000 || exit 1
+          printf 'GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          IFS=' ' read -r protocol status rest <&3
+          [[ "$${status}" == 200 ]]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30m
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    stop_grace_period: 11m
+
+volumes:
+  colcheia-cache:
