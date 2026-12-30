@@ -61,7 +61,7 @@ impl Transcriber for LongFormTranscriber {
             &audio.samples,
             self.options.clone(),
         )
-        .map_err(|_| ApiError::internal())
+        .map_err(ApiError::internal_with_source)
     }
 
     fn transcribe_streaming(
@@ -106,6 +106,6 @@ impl Transcriber for LongFormTranscriber {
             parts.decode_window,
             sink,
         )
-        .map_err(|_| ApiError::internal())
+        .map_err(ApiError::internal_with_source)
     }
 }
