@@ -1,0 +1,4 @@
+//! Qwen3-TTS 12 Hz model configuration and synthesis components.
+
+pub mod config;
+pub mod error;
