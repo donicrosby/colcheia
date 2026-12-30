@@ -48,6 +48,11 @@ jobs:
           file: docker/serving/Dockerfile
           push: true
           provenance: mode=max
+          cache-from: type=registry,ref=ghcr.io/donicrosby/colcheia-buildcache
+          cache-to: >-
+            ${{ github.ref_name == github.event.repository.default_branch &&
+            'type=registry,ref=ghcr.io/donicrosby/colcheia-buildcache,mode=max'
+            || '' }}
           tags: |
             ghcr.io/donicrosby/colcheia:${{ steps.short-sha.outputs.sha }}
             ghcr.io/donicrosby/colcheia:${{ github.ref_name }}
