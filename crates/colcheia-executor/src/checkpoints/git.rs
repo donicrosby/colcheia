@@ -517,7 +517,7 @@ fn revision_unknown(error: &gix::Error) -> bool {
 /// A git transport failure that is neither an unknown revision nor an
 /// unreachable repository.
 pub(crate) fn git_transport_error(
-    source: impl std::fmt::Display,
+    source: impl std::error::Error,
     host: Option<&str>,
     revision: &str,
 ) -> GitFileError {
