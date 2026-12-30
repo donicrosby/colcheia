@@ -10,7 +10,7 @@ burn = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df
 colcheia-executor = { path = "../colcheia-executor" }
 colcheia-layers = { path = "../colcheia-layers" }
 colcheia-whisper = { path = "../colcheia-whisper" }
-thiserror = "=2.0.21"
+thiserror = "=2.0.24"
 
 # Dev-only: the host tests run on the portable runtime, which needs no driver
 # and no device. Not part of the shipped dependency set above.
