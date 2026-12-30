@@ -640,6 +640,177 @@ VERIFIED (`[HF-B06]`, `[HF-B17]` `config.json`): Base
 names the remaining speaker-encoder shape or mel parameters. The fields
 below are therefore not described as checkpoint-read numbers.
 
+### Safetensors inventory and shape derivation
+
+VERIFIED (`[HF-CV06]` `model.safetensors` header, 49,224 bytes, sha256
+`b125649e98d52f4ac605666a212eee68c6f4f5faf9b9a5e7b930565b578f96a1`): the single
+weights file contains 402 tensors, all BF16, under the `talker.` prefix. No other
+top-level prefix appears. The file is read **header-only**: the first 8 bytes are the
+little-endian u64 header length; the next `n` bytes are the UTF-8 JSON dictionary.
+Tensor data is never read during loading — the header's name, dtype and shape entries
+are the loader's input, and the actual weight bytes are memory-mapped on first use.
+
+#### Top-level prefix set
+
+Every tensor name starts with `talker.`. The second segment names the module:
+
+| Prefix | Module | Count | Loaded? |
+| --- | --- | --- | --- |
+| `talker.model.` | Transformer backbone (28 layers) | 311 | Yes |
+| `talker.code_predictor.` | Autoregressive code predictor (5 layers) | 86 | Yes |
+| `talker.codec_head.` | Single output projection | 1 | Yes |
+| `talker.text_projection.` | Text-to-hidden projection (2 linear + biases) | 4 | Yes |
+
+No `talker.tokenizer.`, `talker.codec.`, `talker.vocoder.` or other prefix
+appears. A tensor under no known prefix, or a module missing a required tensor, is
+refused.
+
+#### Shape derivation — every tensor family
+
+Each shape is a function of the **record** alone (`[R]` = `CheckpointRecord` fields
+as named in the configuration-record table above). No dimension is hard-coded;
+a mismatch between the computed shape and the header entry is a refusal naming the
+tensor, its expected shape and its header shape.
+
+Let `H = checkpoint.talker.hidden_size` (1024),
+`I = checkpoint.talker.intermediate_size` (3072),
+`L = checkpoint.talker.num_hidden_layers` (28),
+`Q = checkpoint.talker.num_attention_heads` (16),
+`KV = checkpoint.talker.num_key_value_heads` (8),
+`D = checkpoint.talker.head_dim` (128),
+`T_vocab = checkpoint.talker.vocab_size` (151,936),
+`T_hidden = checkpoint.talker.text_hidden_size` (2048),
+`N = checkpoint.talker.num_code_groups` (15),
+`C_vocab = checkpoint.talker.predictor_vocab_size` (2,048).
+
+Let `PH = checkpoint.talker.predictor.hidden_size` (1024),
+`PI = checkpoint.talker.predictor.intermediate_size` (3072),
+`PL = checkpoint.talker.predictor.num_hidden_layers` (5),
+`PQ = checkpoint.talker.predictor.num_attention_heads` (16),
+`PKV = checkpoint.talker.predictor.num_key_value_heads` (8),
+`PD = checkpoint.talker.predictor.head_dim` (128).
+
+Every weight follows the PyTorch `nn.Linear` convention `[out_features, in_features]`
+because the safetensors file was exported from PyTorch.
+
+##### talker.model (backbone)
+
+| Tensor pattern | Shape | Notes |
+| --- | --- | --- |
+| `norm.weight` | `[H]` | RMS norm scale |
+| `text_embedding.weight` | `[T_vocab, T_hidden]` | Map text tokens to text-hidden space |
+| `codec_embedding.weight` | `[C_vocab, H]` | Map code tokens to model hidden space |
+| `codec_head.weight` | `[I, H]` | Project hidden state to intermediate; the code predictor consumes this output |
+| `layers.{i}.input_layernorm.weight` | `[H]` | `i` in `0..L` |
+| `layers.{i}.post_attention_layernorm.weight` | `[H]` | `i` in `0..L` |
+| `layers.{i}.self_attn.q_proj.weight` | `[Q*D, H]` | QKV-gated (separate projections) |
+| `layers.{i}.self_attn.k_proj.weight` | `[KV*D, H]` |  |
+| `layers.{i}.self_attn.v_proj.weight` | `[KV*D, H]` |  |
+| `layers.{i}.self_attn.o_proj.weight` | `[H, Q*D]` |  |
+| `layers.{i}.self_attn.q_norm.weight` | `[D]` | Per-head query norm (Qwen2-style) |
+| `layers.{i}.self_attn.k_norm.weight` | `[D]` | Per-head key norm |
+| `layers.{i}.mlp.gate_proj.weight` | `[I, H]` | SwiGLU gate |
+| `layers.{i}.mlp.up_proj.weight` | `[I, H]` | SwiGLU up |
+| `layers.{i}.mlp.down_proj.weight` | `[H, I]` | SwiGLU down |
+
+No `layers.{i}.self_attn.{q,k,v}_bias` or `layers.{i}.mlp.{}.bias` — the architecture
+omits all bias terms except for the text projection.
+
+##### talker.codec_head (single projection)
+
+| Tensor pattern | Shape |
+| --- | --- |
+| `weight` | `[I, H]` |
+
+##### talker.code_predictor
+
+| Tensor pattern | Shape | Notes |
+| --- | --- | --- |
+| `lm_head.{g}.weight` | `[C_vocab, PH]` | Per-group output head; `g` in `0..N` |
+| `model.codec_embedding.{g}.weight` | `[C_vocab, PH]` | Per-group code embedding; `g` in `0..N` |
+| `model.norm.weight` | `[PH]` |  |
+| `model.layers.{i}.input_layernorm.weight` | `[PH]` | `i` in `0..PL` |
+| `model.layers.{i}.post_attention_layernorm.weight` | `[PH]` | `i` in `0..PL` |
+| `model.layers.{i}.self_attn.q_proj.weight` | `[PQ*PD, PH]` |  |
+| `model.layers.{i}.self_attn.k_proj.weight` | `[PKV*PD, PH]` |  |
+| `model.layers.{i}.self_attn.v_proj.weight` | `[PKV*PD, PH]` |  |
+| `model.layers.{i}.self_attn.o_proj.weight` | `[PH, PQ*PD]` |  |
+| `model.layers.{i}.self_attn.q_norm.weight` | `[PD]` |  |
+| `model.layers.{i}.self_attn.k_norm.weight` | `[PD]` |  |
+| `model.layers.{i}.mlp.gate_proj.weight` | `[PI, PH]` |  |
+| `model.layers.{i}.mlp.up_proj.weight` | `[PI, PH]` |  |
+| `model.layers.{i}.mlp.down_proj.weight` | `[PH, PI]` |  |
+
+##### talker.text_projection
+
+| Tensor pattern | Shape | Notes |
+| --- | --- | --- |
+| `linear_fc1.weight` | `[T_hidden, T_hidden]` |  |
+| `linear_fc1.bias` | `[T_hidden]` | Only biases in the model |
+| `linear_fc2.weight` | `[H, T_hidden]` | Map text-hidden → model-hidden |
+| `linear_fc2.bias` | `[H]` |  |
+
+#### Dimensions the record does not carry
+
+One dimension in the header is not predictable from the configuration-record
+fields alone: `T_hidden` (text hidden size, 2,048). This value is stored as
+`text_hidden_size` in the configuration JSON and mapped into the record under
+`checkpoint.talker.text_hidden_size`. The loader reads it from the record
+(E009 asserts it equals the model `hidden_size` × 2 — here 1,024 × 2 = 2,048).
+
+Every other dimension is a product or identity of record fields; no architecture
+constants outside the record are needed for shape validation.
+
+#### The Base checkpoint's omission (F14)
+
+As stated in F14, the `[HF-CV17]` 1.7B checkpoint has no `model.safetensors` at
+the repository root — it is split across shards. The loader for the 1.7B
+checkpoint therefore reads a shard index and concatenates; the shape rules above
+still apply, applied to the concatenated shapes after index resolution. This
+inventory describes the single-file path ([HF-CV06] only); the 1.7B path is
+described in a later amendment.
+
+#### Tokenizer-decoder safetensors
+
+The `speech_tokenizer/model.safetensors` file in the same checkpoint (header
+sha256 `2ba4e8dcbacb8aca087f1f8cfd8b7a2ab144d32486e635afaf2b3f6918b8cb65`,
+63,320 bytes) contains 496 F32 tensors under two prefixes: `decoder.` (271) and
+`encoder.` (225). The speech-synthesis pipeline uses the decoder; the encoder is
+not loaded. The decoder's shape rules are expressed in terms of the
+`checkpoint.tokenizer.decoder` fields (`hidden_size`, `num_hidden_layers`,
+`num_attention_heads`, `num_key_value_heads`, `head_dim`, `intermediate_size`,
+`num_quantizers`, `codebook_size`, `codebook_dim`, `latent_dim`, `decoder_dim`,
+`vq_hidden_dim`) and will be enumerated in the loader task's acceptance criteria
+or a subsequent design amendment. The loader refuses any `encoder.` tensor
+unconditionally.
+
+#### Loader contract
+
+The loader reads the configuration record and the safetensors header, then
+validates the union before touching any weight bytes. The checklist for the
+loader card:
+
+1. **Header-only read.** Parse the 8-byte little-endian length, then the JSON
+   header. Never read tensor data — that is memory-mapped at load time.
+2. **Record is the dimension source.** Compute the expected shape for every
+   tensor name from the record's fields using the rules above. Never use the
+   header's shape as the expected.
+3. **Every refusal names what disagreed.** Diagnosis surface per refusal class:
+   - Missing file: `model.safetensors` not found at the checkpoint path.
+   - Unreadable header: the first 8 bytes refused decode, or the JSON is
+     invalid UTF-8 or not a valid safetensors header.
+   - Shape mismatch: `tensor <name>: expected <shape from record>, got <header
+     shape>`.
+   - Unplaced tensor: `tensor <name>: prefix <prefix> not recognized` (the name
+     is under no module in the prefix set).
+   - Missing tensor: `module <name> missing required tensor <name>` (every
+     pattern has a corresponding entry; every `i` in `0..L` is present).
+   - Dtype mismatch: `tensor <name>: expected BF16, got <dtype>` (or F32 for
+     the tokenizer decoder).
+4. **Disagreement is a refusal, not a guess.** A shape that does not match is
+   an error. The loader does not substitute a record field for a header shape
+   that disagrees, and does not proceed with a partial load.
+
 ### Architecture constants
 
 VERIFIED (`[REPO]` at its cited commit,
