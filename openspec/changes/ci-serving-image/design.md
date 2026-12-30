@@ -178,9 +178,10 @@ The executor's fetch clients — gix's HTTP transport through the
 through `reqwest` in `crates/colcheia-executor/Cargo.toml` — all load the
 system root store through `rustls-native-certs`, which reads from
 `/etc/ssl/certs/ca-certificates.crt`. Without the bundle, HTTPS fetches fail
-with "No CA certificates were loaded from the system". The `ca-certificates`
-package installed in the final stage provides this file at under one megabyte;
-nothing else changes in the final stage.
+with "No CA certificates were loaded from the system". The builder stage's base
+image carries the distribution's `ca-certificates` bundle; the final stage
+copies it to `/etc/ssl/certs/ca-certificates.crt`, growing the image by under
+one megabyte; nothing else changes in the final stage.
 
 ### The Rust cache key includes the lockfile
 

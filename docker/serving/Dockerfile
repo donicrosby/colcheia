@@ -53,6 +53,12 @@ ENV ROCM_PATH=/opt/rocm \
     LD_LIBRARY_PATH=/opt/rocm/lib \
     PATH=/opt/rocm/bin:${PATH}
 
+# The executor's fetch clients load the system root store from
+# /etc/ssl/certs/ca-certificates.crt through rustls-native-certs. The builder
+# stage's base image carries the distribution's bundle; copy it rather than
+# installing the package here.
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
 COPY --from=builder /rocm-subset/opt /opt
 
 RUN printf '%s\n' /opt/rocm/lib > /etc/ld.so.conf.d/rocm.conf \

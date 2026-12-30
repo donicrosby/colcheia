@@ -64,9 +64,10 @@ evidence, never in a document.
 
 ### Requirement: The final stage carries the system CA bundle
 
-The final stage SHALL install `ca-certificates`. The running container SHALL
-have `/etc/ssl/certs/ca-certificates.crt` present. The executor's fetch
-clients — gix's HTTP transport, the hub client and the release client — load
+The final stage SHALL carry the distribution's CA bundle at
+`/etc/ssl/certs/ca-certificates.crt`. The running container SHALL have
+`/etc/ssl/certs/ca-certificates.crt` present. The executor's fetch clients —
+gix's HTTP transport, the hub client and the release client — load
 the system root store through `rustls-native-certs` and SHALL complete an
 HTTPS handshake with a public remote host.
 
