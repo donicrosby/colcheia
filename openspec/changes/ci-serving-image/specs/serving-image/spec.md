@@ -61,3 +61,29 @@ evidence, never in a document.
 - **WHEN** the image is built
 - **THEN** the build evidence records the final image size and the base image
   size; neither appears in a committed document.
+
+### Requirement: The final stage carries the system CA bundle
+
+The final stage SHALL carry the distribution's CA bundle at
+`/etc/ssl/certs/ca-certificates.crt`. The running container SHALL have
+`/etc/ssl/certs/ca-certificates.crt` present. The executor's fetch clients —
+gix's HTTP transport, the hub client and the release client — load
+the system root store through `rustls-native-certs` and SHALL complete an
+HTTPS handshake with a public remote host.
+
+#### Scenario: CA bundle present
+
+- **WHEN** the final image is inspected
+- **THEN** `/etc/ssl/certs/ca-certificates.crt` exists.
+
+#### Scenario: HTTPS fetch succeeds
+
+- **WHEN** an HTTPS fetch of a public git remote is made from the running
+  container
+- **THEN** the handshake completes successfully.
+
+#### Scenario: Image size impact
+
+- **WHEN** the image is built with the `ca-certificates` package installed
+- **THEN** the image's size grows by under one megabyte relative to the
+  image without the package.

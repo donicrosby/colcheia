@@ -169,6 +169,20 @@ ROCm runtime subset the final stage copies — the audio server's `ldd` closure
 and the ROCm seeds, plus the HIP headers, device bitcode and compiler headers —
 and a person can run it against their own ROCm install.
 
+### The final stage carries the system CA bundle
+
+The executor's fetch clients — gix's HTTP transport through the
+`blocking-http-transport-reqwest-rust-tls` feature in
+`crates/colcheia-executor/Cargo.toml`, the hub client through `hf-hub` with the
+`rustls-tls` feature in the workspace `Cargo.toml`, and the release client
+through `reqwest` in `crates/colcheia-executor/Cargo.toml` — all load the
+system root store through `rustls-native-certs`, which reads from
+`/etc/ssl/certs/ca-certificates.crt`. Without the bundle, HTTPS fetches fail
+with "No CA certificates were loaded from the system". The builder stage's base
+image carries the distribution's `ca-certificates` bundle; the final stage
+copies it to `/etc/ssl/certs/ca-certificates.crt`, growing the image by under
+one megabyte; nothing else changes in the final stage.
+
 ### The Rust cache key includes the lockfile
 
 `Cargo.lock` is the cache key for the Rust toolchain and target caches in CI.

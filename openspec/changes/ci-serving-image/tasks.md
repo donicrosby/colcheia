@@ -19,6 +19,7 @@
 ## 5. Serving Dockerfile
 
 - [x] 5.1 Add `docker/serving/Dockerfile`: a multi-stage build. The build stage carries the Rust toolchain, the workspace sources and the build tree, and compiles the audio server binary. The final stage carries a minimal ROCm runtime base image (pinned by digest), the binary, the ROCm runtime libraries the binary links against, and a non-root user. No toolchain, source, build directory or package cache ships in the final image. Gate: `docker build -f docker/serving/Dockerfile .` succeeds (the image builds; the image is not pushed).
+- [ ] 5.2 Install `ca-certificates` in the final stage of `docker/serving/Dockerfile` so the running container has `/etc/ssl/certs/ca-certificates.crt`; the executor's fetch clients (gix's HTTP transport, the hub client, the release client) load the system root store through `rustls-native-certs` and require the bundle. Gate: `docker run --rm <image> test -f /etc/ssl/certs/ca-certificates.crt` succeeds.
 
 ## 6. Publish workflow
 
