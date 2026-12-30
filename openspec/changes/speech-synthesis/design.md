@@ -15,17 +15,26 @@ Sources cited below by short key:
   `022e286b98fbec7e1e916cb940cdf532cd9f488e` (the default branch; the
   repository publishes no tags). Files cited: `README.md`, `LICENSE`,
   `qwen_tts/core/models/modeling_qwen3_tts.py`,
+  `qwen_tts/core/models/configuration_qwen3_tts.py`,
   `qwen_tts/core/models/processing_qwen3_tts.py`,
   `qwen_tts/core/tokenizer_12hz/modeling_tokenizer_12hz.py`,
   `qwen_tts/inference/qwen3_tts_model.py`.
-- `[HF-*]` the Hugging Face model repositories at their default revision:
-  `HF-CV06` Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice, `HF-CV17`
-  Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice, `HF-VD17`
-  Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign, `HF-B06`
-  Qwen/Qwen3-TTS-12Hz-0.6B-Base, `HF-B17` Qwen/Qwen3-TTS-12Hz-1.7B-Base,
-  `HF-TOK` Qwen/Qwen3-TTS-Tokenizer-12Hz — `config.json`,
-  `generation_config.json`, `preprocessor_config.json`, file listings, and
-  safetensors header key sets.
+- `[HF-*]` Hugging Face repositories at the revisions read (citations, not
+  runtime revision defaults):
+  - `[HF-CV06]` Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice at
+    `85e237c12c027371202489a0ec509ded67b5e4b5`.
+  - `[HF-CV17]` Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice at
+    `0c0e3051f131929182e2c023b9537f8b1c68adfe`.
+  - `[HF-VD17]` Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign at
+    `5ecdb67327fd37bb2e042aab12ff7391903235d3`.
+  - `[HF-B06]` Qwen/Qwen3-TTS-12Hz-0.6B-Base at
+    `5d83992436eae1d760afd27aff78a71d676296fc`.
+  - `[HF-B17]` Qwen/Qwen3-TTS-12Hz-1.7B-Base at
+    `fd4b254389122332181a7c3db7f27e918eec64e3`.
+  - `[HF-TOK]` Qwen/Qwen3-TTS-Tokenizer-12Hz at
+    `7dd38ad4e9bad454aae9cd937d0cd577604fe229`.
+  The source files, tree inventory, and record's inputs are distinguished in
+  the configuration mapping below.
 - `[PYPI]` the `qwen-tts` package's PyPI release list (latest 0.1.1).
 - `[BURN]` burn at the repository's pin
   `b4c723732f2819c5952df1a54b9f587b6a3e477a`; `[CUBEK]` cubek at
@@ -468,6 +477,248 @@ the documented mapping, training).
   within tolerance is a parity obligation of the vocoder task. Reason: a
   320 ms packet cannot wait for a 24 s chunk.
 
+## Configuration record and checkpoint files
+
+The record has two typed, visibly separate parts. `checkpoint` contains values
+read from the three files below; `architecture` contains the documented
+constants below, not values attributed to a checkpoint. A Base record has a
+speaker-encoder component; other families do not. Consumers use these parts
+rather than supplying unrecorded dimensions or silently substituting numeric
+fallbacks. Parsing, unsupported settings, and missing required fields produce
+typed errors before tensor loading. The revision in a source citation is not
+a runtime revision default: resolution continues to use the configured
+checkpoint and shared model home.
+
+### Checkpoint configuration inventory
+
+VERIFIED: the recursive `[HF-CV06]` tree at the cited revision contains these
+configuration files. The record reads only the first three; the other files
+were inspected but do not supply configuration-record fields:
+
+| File | Record reads it? | Role |
+| --- | --- | --- |
+| `config.json` | Yes | Family, talker, predictor, text and codec IDs and tables. |
+| `generation_config.json` | Yes | Generation defaults, including subtalker defaults. |
+| `speech_tokenizer/config.json` | Yes | Codec encoder and decoder, rates and quantizers. |
+| `preprocessor_config.json` | No | Processor padding metadata, not speaker mel parameters. |
+| `speech_tokenizer/configuration.json` | No | Framework and task metadata. |
+| `speech_tokenizer/preprocessor_config.json` | No | Waveform feature-extractor metadata. |
+| `tokenizer_config.json` | No | Text-tokenizer metadata; the tokenizer, not this record, consumes it. |
+
+`vocab.json` and `merges.txt` are text-tokenizer data, not configuration
+files read by the record. The tables below enumerate the complete JSON object
+structure at `[HF-CV06]`, including keys the record does not consume. A path
+begins at the named file's root; a dot separates object members. Arrays are
+leaves unless their element structure is stated. Unknown metadata does not
+supply model dimensions. VERIFIED means the source file was read at the
+revision above; it does not mean this repository's implementation has run.
+
+### Complete configuration object structure
+
+VERIFIED (`[HF-CV06]` `config.json`): the root keys are `architectures`,
+`assistant_token_id`, `im_end_token_id`, `im_start_token_id`,
+`tts_bos_token_id`, `tts_eos_token_id`, `tts_pad_token_id`, `model_type`,
+`tokenizer_type`, `tts_model_size`, `tts_model_type`, `talker_config`, and
+`transformers_version`. `talker_config` has these members:
+
+- `attention_bias`, `attention_dropout`, `code_predictor_config`,
+  `codec_bos_id`, `codec_eos_token_id`, `codec_think_id`,
+  `codec_language_id`, `codec_nothink_id`, `codec_pad_id`,
+  `codec_think_bos_id`, `codec_think_eos_id`, `spk_id`, `spk_is_dialect`;
+- `head_dim`, `hidden_act`, `hidden_size`, `initializer_range`,
+  `intermediate_size`, `max_position_embeddings`, `model_type`,
+  `num_attention_heads`, `num_code_groups`, `num_hidden_layers`,
+  `num_key_value_heads`, `position_id_per_seconds`, `rms_norm_eps`,
+  `rope_scaling`, `rope_theta`, `sliding_window`, `text_hidden_size`,
+  `text_vocab_size`, `use_cache`, `use_sliding_window`, and `vocab_size`.
+
+`talker_config.rope_scaling` has `interleaved`, `mrope_section`, `rope_type`,
+and `type`. `talker_config.codec_language_id`, `spk_id`, and
+`spk_is_dialect` are string-keyed maps, with the entries in the mapping
+below. `talker_config.code_predictor_config` has these members:
+
+- `_name_or_path`, `add_cross_attention`, `architectures`, `attention_bias`,
+  `attention_dropout`, `bad_words_ids`, `begin_suppress_tokens`,
+  `bos_token_id`, `chunk_size_feed_forward`, `cross_attention_hidden_size`,
+  `decoder_start_token_id`, `diversity_penalty`, `do_sample`,
+  `early_stopping`, `encoder_no_repeat_ngram_size`, `eos_token_id`,
+  `exponential_decay_length_penalty`, `finetuning_task`,
+  `forced_bos_token_id`, `forced_eos_token_id`, `head_dim`, `hidden_act`,
+  `hidden_size`, `id2label`, `initializer_range`, `intermediate_size`,
+  `is_decoder`, `is_encoder_decoder`, `label2id`, `layer_types`,
+  `length_penalty`, `max_length`, `max_position_embeddings`,
+  `max_window_layers`, `min_length`, `model_type`, `no_repeat_ngram_size`;
+- `num_attention_heads`, `num_beam_groups`, `num_beams`, `num_code_groups`,
+  `num_hidden_layers`, `num_key_value_heads`, `num_return_sequences`,
+  `output_attentions`, `output_hidden_states`, `output_scores`,
+  `pad_token_id`, `prefix`, `problem_type`, `pruned_heads`,
+  `remove_invalid_values`, `repetition_penalty`, `return_dict`,
+  `return_dict_in_generate`, `rms_norm_eps`, `rope_scaling`, `rope_theta`,
+  `sep_token_id`, `sliding_window`, `suppress_tokens`,
+  `task_specific_params`, `temperature`, `tf_legacy_loss`,
+  `tie_encoder_decoder`, `tie_word_embeddings`, `tokenizer_class`, `top_k`,
+  `top_p`, `dtype`, `torchscript`, `typical_p`, `use_bfloat16`, `use_cache`,
+  `use_sliding_window`, and `vocab_size`.
+
+The predictor's `id2label` contains keys `0` and `1`, `label2id` contains
+`LABEL_0` and `LABEL_1`, and `pruned_heads` is empty; `rope_scaling` and
+`task_specific_params` are null at this revision. The predictor's generic
+sampling-looking metadata is not the synthesis sampling default: those
+defaults come from `generation_config.json`.
+
+VERIFIED (`[HF-CV06]` `generation_config.json`): its complete root key set is
+`do_sample`, `repetition_penalty`, `temperature`, `top_p`, `top_k`,
+`subtalker_dosample`, `subtalker_temperature`, `subtalker_top_p`,
+`subtalker_top_k`, and `max_new_tokens`; it contains no nested objects.
+
+VERIFIED (`[HF-CV06]` `speech_tokenizer/config.json`): root keys are
+`architectures`, `model_type`, `encoder_valid_num_quantizers`,
+`input_sample_rate`, `output_sample_rate`, `decode_upsample_rate`,
+`encode_downsample_rate`, `decoder_config`, `encoder_config`, and
+`transformers_version`. `decoder_config` contains `attention_bias`,
+`attention_dropout`, `latent_dim`, `codebook_dim`, `codebook_size`,
+`decoder_dim`, `hidden_act`, `hidden_size`, `intermediate_size`,
+`layer_scale_initial_scale`, `max_position_embeddings`, `head_dim`,
+`num_attention_heads`, `num_hidden_layers`, `num_key_value_heads`,
+`num_quantizers`, `num_semantic_quantizers`, `rms_norm_eps`, `rope_theta`,
+`semantic_codebook_size`, `sliding_window`, `upsample_rates`,
+`upsampling_ratios`, and `vector_quantization_hidden_dimension`.
+`encoder_config` contains `_frame_rate`, `attention_bias`,
+`attention_dropout`, `audio_channels`, `codebook_dim`, `codebook_size`,
+`compress`, `dilation_growth_rate`, `dtype`, `head_dim`, `hidden_act`,
+`hidden_size`, `initializer_range`, `intermediate_size`, `kernel_size`,
+`last_kernel_size`, `layer_scale_initial_scale`, `max_position_embeddings`,
+`norm_eps`, `normalize`, `num_attention_heads`, `num_filters`,
+`num_hidden_layers`, `num_key_value_heads`, `num_quantizers`,
+`num_residual_layers`, `num_semantic_quantizers`, `pad_mode`,
+`residual_kernel_size`, `rope_theta`, `sampling_rate`, `sliding_window`,
+`transformers_version`, `trim_right_ratio`, `upsample_groups`,
+`upsampling_ratios`, `use_cache`, `use_causal_conv`, `use_conv_shortcut`,
+`use_streaming`, and `vector_quantization_hidden_dimension`. Neither nested
+object contains another object at this revision.
+
+### Checkpoint-read fields
+
+The following values are examples from the cited files, not fixed dimensions
+for every checkpoint. Each mapping names the exact JSON path from which that
+field is read. The two attention widths are independent: `hidden_size` need
+not equal `num_attention_heads * head_dim`.
+
+| Record fields | File and exact paths | `[HF-CV06]` values |
+| --- | --- | --- |
+| Family, size, model and tokenizer kind | `config.json`: `tts_model_type`, `tts_model_size`, `model_type`, `tokenizer_type` | `custom_voice`, `0b6`, `qwen3_tts`, `qwen3_tts_tokenizer_12hz` |
+| Talker layers, width, FFN | `config.json`: `talker_config.num_hidden_layers`, `talker_config.hidden_size`, `talker_config.intermediate_size` | 28, 1024, 3072 |
+| Talker query heads, KV heads, head dimension | `config.json`: `talker_config.num_attention_heads`, `talker_config.num_key_value_heads`, `talker_config.head_dim` | 16, 8, 128 |
+| Talker vocabulary, groups, text vocabulary and width | `config.json`: `talker_config.vocab_size`, `talker_config.num_code_groups`, `talker_config.text_vocab_size`, `talker_config.text_hidden_size` | 3072, 16, 151936, 2048 |
+| Talker positions, normalization, activation, RoPE | `config.json`: `talker_config.max_position_embeddings`, `talker_config.rms_norm_eps`, `talker_config.hidden_act`, `talker_config.rope_theta`, `talker_config.rope_scaling.interleaved`, `talker_config.rope_scaling.mrope_section`, `talker_config.rope_scaling.rope_type`, `talker_config.rope_scaling.type` | 32768, 1e-6, `silu`, 1000000, true, [24,20,20], `default`, `default` |
+| Predictor layers, width, FFN | `config.json`: `talker_config.code_predictor_config.num_hidden_layers`, `talker_config.code_predictor_config.hidden_size`, `talker_config.code_predictor_config.intermediate_size` | 5, 1024, 3072 |
+| Predictor query heads, KV heads, head dimension | `config.json`: `talker_config.code_predictor_config.num_attention_heads`, `talker_config.code_predictor_config.num_key_value_heads`, `talker_config.code_predictor_config.head_dim` | 16, 8, 128 |
+| Predictor vocabulary, groups, positions, normalization and RoPE | `config.json`: `talker_config.code_predictor_config.vocab_size`, `talker_config.code_predictor_config.num_code_groups`, `talker_config.code_predictor_config.max_position_embeddings`, `talker_config.code_predictor_config.rms_norm_eps`, `talker_config.code_predictor_config.rope_theta`, `talker_config.code_predictor_config.rope_scaling`, `talker_config.code_predictor_config.layer_types` | 2048, 16, 65536, 1e-6, 1000000, null, five `full_attention` entries |
+| Text special IDs | `config.json`: `assistant_token_id`, `im_start_token_id`, `im_end_token_id`, `tts_bos_token_id`, `tts_eos_token_id`, `tts_pad_token_id` | 77091, 151644, 151645, 151672, 151673, 151671 |
+| Codec special IDs | `config.json`: `talker_config.codec_bos_id`, `talker_config.codec_eos_token_id`, `talker_config.codec_pad_id`, `talker_config.codec_think_id`, `talker_config.codec_nothink_id`, `talker_config.codec_think_bos_id`, `talker_config.codec_think_eos_id` | 2149, 2150, 2148, 2154, 2155, 2156, 2157 |
+| Talker sampling | `generation_config.json`: `do_sample`, `temperature`, `top_k`, `top_p`, `repetition_penalty`, `max_new_tokens` | true, 0.9, 50, 1.0, 1.05, 8192 |
+| Predictor sampling | `generation_config.json`: `subtalker_dosample`, `subtalker_temperature`, `subtalker_top_k`, `subtalker_top_p` | true, 0.9, 50, 1.0 |
+| Rates, valid quantizers | `speech_tokenizer/config.json`: `input_sample_rate`, `output_sample_rate`, `encode_downsample_rate`, `decode_upsample_rate`, `encoder_valid_num_quantizers` | 24000, 24000, 1920, 1920, 16 |
+| Vocoder transformer | `speech_tokenizer/config.json`: `decoder_config.num_hidden_layers`, `decoder_config.hidden_size`, `decoder_config.intermediate_size`, `decoder_config.num_attention_heads`, `decoder_config.num_key_value_heads`, `decoder_config.head_dim`, `decoder_config.max_position_embeddings`, `decoder_config.sliding_window` | 8, 512, 1024, 16, 16, 64, 8000, 72 |
+| Vocoder quantizers and widths | `speech_tokenizer/config.json`: `decoder_config.num_quantizers`, `decoder_config.num_semantic_quantizers`, `decoder_config.semantic_codebook_size`, `decoder_config.codebook_size`, `decoder_config.codebook_dim`, `decoder_config.vector_quantization_hidden_dimension`, `decoder_config.latent_dim`, `decoder_config.decoder_dim` | 16, 1, 4096, 2048, 512, 512, 1024, 1536 |
+| Vocoder upsampling and normalization | `speech_tokenizer/config.json`: `decoder_config.upsample_rates`, `decoder_config.upsampling_ratios`, `decoder_config.rms_norm_eps`, `decoder_config.rope_theta`, `decoder_config.layer_scale_initial_scale`, `decoder_config.hidden_act` | [8,5,4,3], [2,2], 1e-5, 10000, 0.01, `silu` |
+| Reference-audio codec encoder | `speech_tokenizer/config.json`: `encoder_config` members enumerated above, including `_frame_rate`, `hidden_size`, `intermediate_size`, `num_hidden_layers`, `num_attention_heads`, `num_key_value_heads`, `head_dim`, `sliding_window`, `num_quantizers`, `num_semantic_quantizers`, `codebook_size`, `codebook_dim`, `upsampling_ratios`, `use_causal_conv` | 12.5, 512, 2048, 8, 8, 8, 64, 250, 32, 1, 2048, 256, [8,6,5,4], true |
+
+VERIFIED (`[HF-CV06]` `config.json`): `talker_config.spk_id` maps serena
+3066, vivian 3065, uncle_fu 3010, ryan 3061, aiden 2861, ono_anna 2873,
+sohee 2864, eric 2875, and dylan 2878. `talker_config.spk_is_dialect`
+maps eric to `sichuan_dialect`, dylan to `beijing_dialect`, and the other
+seven entries to false. `talker_config.codec_language_id` maps chinese 2055,
+english 2050, german 2053, italian 2070, portuguese 2071, spanish 2054,
+japanese 2058, korean 2064, french 2061, russian 2069, beijing_dialect 2074,
+and sichuan_dialect 2062. Read the maps as maps, not as a hard-coded list;
+Base and VoiceDesign can have empty speaker tables.
+
+VERIFIED (`[HF-B06]`, `[HF-B17]` `config.json`): Base
+`speaker_encoder_config.enc_dim` is respectively 1024 and 2048, and
+`speaker_encoder_config.sample_rate` is 24000 in both. Neither checkpoint
+names the remaining speaker-encoder shape or mel parameters. The fields
+below are therefore not described as checkpoint-read numbers.
+
+### Architecture constants
+
+VERIFIED (`[REPO]` at its cited commit,
+`qwen_tts/core/models/configuration_qwen3_tts.py` and
+`qwen_tts/core/models/modeling_qwen3_tts.py`): where the Base checkpoint omits
+speaker-encoder shape, its architecture part contains mel dimension 128,
+channels [512,512,512,512,1536], kernels [5,3,3,3,1], dilations [1,2,3,4,1],
+attention channels 128, Res2Net scale 8 and squeeze-excitation channels 128.
+The checkpoint still supplies `enc_dim` and `sample_rate`; they are not
+replaced by those source-code defaults. The mel extraction constants in
+`modeling_qwen3_tts.py` are FFT 1024, 128 mel bins, sample rate 24000,
+hop 256, window 1024, minimum 0 Hz and maximum 12000 Hz; the function uses a
+Hann window, reflect padding, and `center=false`. The record's architecture
+part exposes these separately from the two checkpoint-read Base fields, and
+checks the speaker sample rate against the architecture's 24000 Hz. The
+reference implementation's generation path also fixes minimum new tokens to
+2 and suppresses the last 1024 talker-vocabulary IDs except the codec EOS;
+these are architecture/generation constants rather than invented JSON keys.
+`[REPORT]` sections 2.2 and 3 describe the 12.5 Hz, multi-codebook codec and
+causal decoder; they do not supply the Base mel constants.
+
+### Unsupported configurations and fixtures
+
+The following are configuration-validation decisions, not claims that the
+reference rejects these values. Errors identify the source file, JSON path,
+and offending value. Dimensions are positive integers; query and KV head
+counts are positive and query heads are divisible by KV heads; rotary head
+sizes are even, the three nonnegative `mrope_section` entries sum to half
+of `talker_config.head_dim`, and corresponding group counts in
+`talker_config.num_code_groups`,
+`talker_config.code_predictor_config.num_code_groups`, and
+`speech_tokenizer/config.json` `decoder_config.num_quantizers` agree. The
+vocoder has one semantic quantizer and the valid encoder quantizer count
+covers the decoder count. Upsampling factors are positive and their product
+matches `decode_upsample_rate`; rates, widths, position limits, codebook
+sizes and layer counts must be positive. `hidden_act` must be the supported
+`silu` for talker, predictor and decoder; talker RoPE must be interleaved
+with default type, predictor RoPE scaling null, and predictor layer types
+full attention. These restrictions describe the modules specified here, not
+one backend or one released width.
+
+For example, `config.json` `talker_config.num_key_value_heads=0` cannot form
+attention groups; a value such as `talker_config.spk_id.serena=3072`, or
+`talker_config.codec_language_id.english=3072`, is outside the talker
+vocabulary [0,3072) and cannot address its embedding. A request naming a
+speaker or language absent from the appropriate map is refused separately;
+its name is not treated as an ID found in the file. A text special ID must
+be in the text vocabulary; a codec special ID must be in the talker
+vocabulary. A dialect string must name an entry in the language table.
+
+`generation_config.json` rejects non-finite numbers, `temperature <= 0`
+when sampling, `top_p <= 0` or `top_p > 1`, `top_k` outside zero through
+the respective vocabulary size, `repetition_penalty <= 0`, and
+`max_new_tokens <= 0`: these cannot define the specified sampler or a
+positive frame budget. Zero `top_k` disables top-k filtering. Apply the same
+range checks to subtalker sampling fields using the predictor vocabulary.
+For example, `generation_config.json` `top_p=1.1` is refused. An unknown
+JSON metadata key is not itself an unsupported dimension; do not reject it
+solely for being unknown.
+
+The host configuration test uses verbatim copies of all three record inputs
+from `[HF-CV06]`, in `crates/colcheia-qwen3-tts/tests/fixtures/custom-voice-0.6b/`
+with the checkpoint's own relative directory structure. Its `README.md`
+names the repository, revision, and Apache-2.0 license. Copies must be
+byte-identical to the revision's served files: SHA-256 for `config.json` is
+`81aca2b6fac304944d8acf345272d8a9a727d5fc2e2e66b222ab4729340c7455`,
+for `generation_config.json` is
+`f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa`,
+and for `speech_tokenizer/config.json` is
+`ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167`.
+These are fixture provenance values, not a runtime download check.
+Hand-typed numbers are claims;
+verbatim files are evidence of the input the parser actually receives. The
+test asserts the stated dimensions, all maps and defaults, the Base/architecture
+separation, and representative unsupported values, rather than testing a
+JSON library's internals. The fixture copies and test are part of the
+configuration-record implementation, not prerequisites silently replaced by
+handwritten test data.
+
 ## Module shapes at the released sizes
 
 All shapes from `[HF-*]` config.json and safetensors headers (F7, F8, F12,
@@ -483,14 +734,14 @@ F18); widths per size:
 | Code predictor: layers × width × FFN, heads | 5 × 1024 × 3072, 16 × 8 × 128 | same |
 | Code predictor: per-codebook embedding tables / heads | 15 × (2048 × 1024) / 15 × (1024 → 2048) | same |
 | Code predictor input projection (talker width → 1024) | 1024 → 1024 | 2048 → 1024 |
-| Speaker encoder (Base only): x-vector | 1024 @ 24 kHz mel | same |
+| Speaker encoder (Base only): x-vector | 1024 @ 24 kHz mel | 2048 @ 24 kHz mel |
 | Vocoder (shared): transformer 8 × (16 × 64), window 72; upsample [8,5,4,3] × [2,2] = 1920 → 24 kHz | same | same |
 | Vocoder codebooks: semantic 4096, acoustic 15 × 2048, embedding width 512, latent 1024 | same | same |
 | Clone audio encoder: 12.5 fps, causal conv, transformer 8 × 8 heads, window 250, 16 of 32 quantizers | same | same |
 
-The speaker encoder's mel parameters (bins, window, hop) are read from the
-Base checkpoint's `preprocessor_config.json` into the configuration record at
-load time, not transcribed here: the record is the source of truth.
+The Base speaker encoder's mel parameters are architecture constants rather
+than checkpoint-file values; their sources and the record's separation of
+constants from checkpoint-read fields are specified below.
 
 ## Risks / Trade-offs
 

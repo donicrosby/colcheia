@@ -13,11 +13,11 @@ operation as a registered executor architecture.
 
 ### Requirement: Synthesis configuration record
 
-A configuration record built from the checkpoint's `config.json` and
-`generation_config.json` SHALL drive every synthesis module, the loader and
-the harnesses, so the engine loads any released Qwen3-TTS 12 Hz checkpoint
-whose dimensions those files name, refusing unsupported settings with a
-typed error.
+A configuration record built from the checkpoint's `config.json`,
+`generation_config.json`, and `speech_tokenizer/config.json` SHALL drive
+every synthesis module, the loader and the harnesses, so the engine loads
+any released Qwen3-TTS 12 Hz checkpoint whose dimensions those files name,
+refusing unsupported settings with a typed error.
 
 #### Scenario: The record carries what the files name
 
@@ -26,7 +26,8 @@ typed error.
   and 8 key/value heads of 128, codec vocabulary 3072, 16 code groups, text
   vocabulary 151936 at width 2048, the nine preset speaker ids, the sampling
   defaults, and the vocoder dimensions — proved by the crate's host
-  configuration test
+  configuration test using verbatim `config.json`, `generation_config.json`,
+  and `speech_tokenizer/config.json` fixtures
 
 #### Scenario: An unsupported setting is refused
 
