@@ -56,7 +56,7 @@ Sources cited below by short key:
   `vocab.json`, `merges.txt`, `tokenizer_config.json`. VERIFIED (`[HF-*]`
   file listings, all five).
 - F3 — The 12 Hz tokenizer runs at 12.5 frames per second with 16 codebooks
-  (one semantic codebook of 4096 entries, fifteen acoustic RVQ codebooks of
+  (one semantic codebook of 2048 entries, fifteen acoustic RVQ codebooks of
   2048), 24 kHz input and output, 1920-sample down- and up-sampling per frame,
   fully causal encoder and decoder, first-packet emission at 97 ms (0.6B) and
   101 ms (1.7B). VERIFIED (`[REPORT]` §1, §2.2; `[HF-TOK]` config.json:
@@ -725,7 +725,7 @@ omits all bias terms except for the text projection.
 
 | Tensor pattern | Shape |
 | --- | --- |
-| `weight` | `[I, H]` |
+| `weight` | `[T_vocab, H]` |
 
 ##### talker.code_predictor
 
@@ -765,10 +765,6 @@ their inventory is deferred to a later amendment.
 revisions): every pinned revision carries a single root `model.safetensors` with no shard index.
 The loader therefore reads one safetensors file per checkpoint; no concatenation or index
 resolution path exists.
-
-**F14** is the instruction-control design item; it was cited here in error. The instruction
-control and checkpoint-selection resolving are documented there and do not affect the tensor
-shapes or file count at any revision.
 
 #### Tokenizer safetensors: `speech_tokenizer/model.safetensors`
 
@@ -858,7 +854,8 @@ blocks operate at the downsampled channel count without further resizing.)
 
 Block counts: block 0 (2), block 1 (28), block 2 (28), block 3 (28), block 4 (28), block 5 (2), block 6 (2) = 118.
 The ConvNeXt block per stage (blocks 2/3/4 within each upsample block) has:
-act1 alpha+beta `[c]`, act2 alpha+beta `[c]`, conv1 weight+bias `[c,c,7]`, conv2 weight+bias `[c,c,1]` = 8 tensors.
+`act1` alpha+beta `[c]`, `act2` alpha+beta `[c]`, `conv1.conv` weight+bias `[c,c,7]`, `conv2.conv` weight+bias `[c,c,1]` = 8 tensors.
+Block-0 entry-conv is `decoder.{N}.conv.weight` + `decoder.{N}.conv.bias`; blocks 2–4 entry-conv is `decoder.{N}.block.{1,3}.conv.weight` + `.bias`. `act1`/`act2` alpha+beta appear only in the ConvNeXt blocks (2–4), two activations per block. The member key for bias is empty in `conv2.conv` (encoder: `conv2.conv.weight` only), reserved.
 
 First: `decoder.0.conv.weight [1536, 1024, 7]`; last: `decoder.6.conv.bias [1]`.
 
@@ -866,12 +863,12 @@ First: `decoder.0.conv.weight [1536, 1024, 7]`; last: `decoder.6.conv.bias [1]`.
 
 | Entry | Shape | Notes |
 |---|---|---|
-| `rvq_first.input_proj.weight` | `[DV, DW, 1]` | `[512, 256, 1]` |
-| `rvq_first.output_proj.weight` | `[DW, DV, 1]` | `[256, 512, 1]` |
+| `rvq_first.input_proj.weight` | `[DW, DV, 1]` | `[256, 512, 1]` |
+| `rvq_first.output_proj.weight` | `[DV, DW, 1]` | `[512, 256, 1]` |
 | `rvq_first.vq.layers.0._codebook.cluster_usage` | `[DC]` | `[2048]` |
 | `rvq_first.vq.layers.0._codebook.embedding_sum` | `[DC, DW]` | `[2048, 256]` |
-| `rvq_rest.input_proj.weight` | `[DV, DW, 1]` | `[512, 256, 1]` |
-| `rvq_rest.output_proj.weight` | `[DW, DV, 1]` | `[256, 512, 1]` |
+| `rvq_rest.input_proj.weight` | `[DW, DV, 1]` | `[256, 512, 1]` |
+| `rvq_rest.output_proj.weight` | `[DV, DW, 1]` | `[512, 256, 1]` |
 | `rvq_rest.vq.layers.{q}._codebook.cluster_usage` | `[DC]` | `q` in `0..num_quantizers−1` (0..15); `[2048]` |
 | `rvq_rest.vq.layers.{q}._codebook.embedding_sum` | `[DC, DW]` | `q` in `0..15`; `[2048, 256]` |
 
@@ -905,12 +902,11 @@ All decoder tensors are F32.
 
 | Family | Count | Summary |
 |---|---|---|
-| `pre_norm.weight` | 1 | `[1024]` (normalizes last conv output) |
 | `downsample.conv.weight` | 1 | `[512, 512, 4]` (no bias) |
 | `encoder.layers.*` | 28 | Depthwise-separable conv encoder, 10 layers |
 | `encoder_transformer.layers.{0..7}` | 96 | 8-layer transformer, 12 tensors/layer |
 | `quantizer.acoustic_residual_vector_quantizer` | 95 | 31 acoustic codebooks, codebook size 2048 |
-| `quantizer.semantic_residual_vector_quantizer` | 5 | 1 semantic codebook, codebook size 4096 |
+| `quantizer.semantic_residual_vector_quantizer` | 5 | 1 semantic codebook, codebook size 2048 |
 
 **encoder_transformer** per layer (`hidden_size=512`, `intermediate_size=1024`):
 input_layernorm (weight+bias `[512]`), mlp.fc1 `[1024,512]`, mlp.fc2 `[512,1024]`,
@@ -923,11 +919,14 @@ with interleaved `block.{1,3}.conv` residual blocks.
 
 **encoder.quantizer**: the acoustic RVQ has 31 codebook layers (`num_quantizers−1` = 32−1);
 the semantic RVQ has 1 layer (`num_semantic_quantizers`). Each codebook stores
-`cluster_usage [codebook_size]`, `embedding_sum [codebook_size, codebook_dim]`, and
-`initialized [1]`. The acoustic `codebook_size` is 2048, codebook_dim is 256; the
-semantic `codebook_size` is `semantic_codebook_size` (4096).
+| `cluster_usage` `[codebook_size]`, `embed_sum` `[codebook_size, codebook_dim]`, and
+| `initialized` `[1]`. The acoustic `codebook_size` is 2048, `codebook_dim` is 256; the
+| semantic codebook carries 2048 entries, not the configuration's `semantic_codebook_size` (4096)
+| — the loader derives the shape from the header, never from that configuration key.
+| Per quantizer: one `input_proj.weight` `[DW, DV, 1]` and one `output_proj.weight`
+| `[DV, DW, 1]` (`DW = 256`, `DV = 512`; counted in 95 and 5).
 
-**Encoder total: 225 (1 + 1 + 28 + 96 + 95 + 5).** All encoder tensors are F32.
+**Encoder total: 225 = 1 + 28 + 96 + 95 + 5.** All encoder tensors are F32.
 
 #### Loader contract
 
