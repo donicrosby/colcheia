@@ -4,9 +4,11 @@
       cubek at the repository's pins, thiserror, serde) and implement the
       configuration record: talker and code-predictor dimensions, codec
       vocabulary and special ids, speaker and language tables, sampling
-      defaults from `generation_config.json`, vocoder dimensions, and the
-      Base family's speaker-encoder and mel parameters read from the
-      checkpoint's own files; unsupported settings refused with typed errors.
+      defaults, vocoder dimensions, and the Base family's speaker-encoder
+      dimensions from the checkpoint's `config.json`, `generation_config.json`,
+      and `speech_tokenizer/config.json`; Base mel parameters are separately
+      typed architecture constants. Use the verbatim fixture files specified
+      in the design; unsupported settings are refused with typed errors.
       Gate: `cargo test -p colcheia-qwen3-tts config` green on the host.
 - [ ] 1.2 Implement the checkpoint loader following the whisper loader's
       shape: safetensors header cross-checked against the record before any
