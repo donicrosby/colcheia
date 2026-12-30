@@ -591,11 +591,16 @@ VERIFIED (`[HF-CV06]` `speech_tokenizer/config.json`): root keys are
 `norm_eps`, `normalize`, `num_attention_heads`, `num_filters`,
 `num_hidden_layers`, `num_key_value_heads`, `num_quantizers`,
 `num_residual_layers`, `num_semantic_quantizers`, `pad_mode`,
-`residual_kernel_size`, `rope_theta`, `sampling_rate`, `sliding_window`,
+`residual_kernel_size`, `rope_theta` (`encoder_config.rope_theta`, 10000.0),
+`sampling_rate`, `sliding_window`,
 `transformers_version`, `trim_right_ratio`, `upsample_groups`,
 `upsampling_ratios`, `use_cache`, `use_causal_conv`, `use_conv_shortcut`,
 `use_streaming`, and `vector_quantization_hidden_dimension`. Neither nested
 object contains another object at this revision.
+
+VERIFIED (`[HF-CV06]` `config.json` and `speech_tokenizer/config.json`):
+`talker_config.rope_theta` is 1000000 and `encoder_config.rope_theta` is
+10000.0 in the released CustomVoice 0.6B checkpoint.
 
 ### Checkpoint-read fields
 
@@ -618,6 +623,7 @@ not equal `num_attention_heads * head_dim`.
 | Codec special IDs | `config.json`: `talker_config.codec_bos_id`, `talker_config.codec_eos_token_id`, `talker_config.codec_pad_id`, `talker_config.codec_think_id`, `talker_config.codec_nothink_id`, `talker_config.codec_think_bos_id`, `talker_config.codec_think_eos_id` | 2149, 2150, 2148, 2154, 2155, 2156, 2157 |
 | Talker sampling | `generation_config.json`: `do_sample`, `temperature`, `top_k`, `top_p`, `repetition_penalty`, `max_new_tokens` | true, 0.9, 50, 1.0, 1.05, 8192 |
 | Predictor sampling | `generation_config.json`: `subtalker_dosample`, `subtalker_temperature`, `subtalker_top_k`, `subtalker_top_p` | true, 0.9, 50, 1.0 |
+| Encoder `rope_theta` | `speech_tokenizer/config.json`: `encoder_config.rope_theta` | 10000.0 |
 | Rates, valid quantizers | `speech_tokenizer/config.json`: `input_sample_rate`, `output_sample_rate`, `encode_downsample_rate`, `decode_upsample_rate`, `encoder_valid_num_quantizers` | 24000, 24000, 1920, 1920, 16 |
 | Vocoder transformer | `speech_tokenizer/config.json`: `decoder_config.num_hidden_layers`, `decoder_config.hidden_size`, `decoder_config.intermediate_size`, `decoder_config.num_attention_heads`, `decoder_config.num_key_value_heads`, `decoder_config.head_dim`, `decoder_config.max_position_embeddings`, `decoder_config.sliding_window` | 8, 512, 1024, 16, 16, 64, 8000, 72 |
 | Vocoder quantizers and widths | `speech_tokenizer/config.json`: `decoder_config.num_quantizers`, `decoder_config.num_semantic_quantizers`, `decoder_config.semantic_codebook_size`, `decoder_config.codebook_size`, `decoder_config.codebook_dim`, `decoder_config.vector_quantization_hidden_dimension`, `decoder_config.latent_dim`, `decoder_config.decoder_dim` | 16, 1, 4096, 2048, 512, 512, 1024, 1536 |
@@ -986,7 +992,9 @@ causal decoder; they do not supply the Base mel constants.
 
 The following are configuration-validation decisions, not claims that the
 reference rejects these values. Errors identify the source file, JSON path,
-and offending value. Dimensions are positive integers; query and KV head
+and offending value. Refuse a non-finite or non-positive
+`speech_tokenizer/config.json` `encoder_config.rope_theta`, naming the file,
+JSON path, and offending value. Dimensions are positive integers; query and KV head
 counts are positive and query heads are divisible by KV heads; rotary head
 sizes are even, the three nonnegative `mrope_section` entries sum to half
 of `talker_config.head_dim`, and corresponding group counts in
