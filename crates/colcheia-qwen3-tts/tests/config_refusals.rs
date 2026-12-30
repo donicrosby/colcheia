@@ -771,6 +771,7 @@ fn config_refuses_zero_encoder_config_dimensions() {
         ("codebook_size", "codebook_size", "0"),
         ("sliding_window", "sliding_window", "0"),
         ("norm_eps", "norm_eps", "0.0"),
+        ("rope_theta", "rope_theta", "0.0"),
     ];
     for (field, named, rendered) in keys {
         let case = format!("encoder-dimension-{field}");
@@ -875,6 +876,7 @@ fn config_refuses_zero_decoder_config_dimensions() {
         ("head_dim", "0"),
         ("rms_norm_eps", "0.0"),
         ("rope_theta", "0.0"),
+        ("max_position_embeddings", "0"),
     ];
     for (key, rendered) in keys {
         let error = load_with(

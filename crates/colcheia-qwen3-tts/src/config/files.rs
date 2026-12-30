@@ -283,5 +283,5 @@ fn read_json<T: for<'de> Deserialize<'de>>(
     file: &'static str,
 ) -> Result<T, ConfigError> {
     let contents = std::fs::read_to_string(&path).map_err(|error| io_error(file, error))?;
-    serde_json::from_str(&contents).map_err(|error| json_error(file, "", error))
+    serde_json::from_str(&contents).map_err(|error| json_error(file, error))
 }

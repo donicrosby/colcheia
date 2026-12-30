@@ -4,12 +4,8 @@ use thiserror::Error;
 pub enum ConfigError {
     #[error("could not read {file}: {message}")]
     Io { file: &'static str, message: String },
-    #[error("invalid JSON in {file} at {path}: {message}")]
-    Json {
-        file: &'static str,
-        path: String,
-        message: String,
-    },
+    #[error("invalid JSON in {file}: {message}")]
+    Json { file: &'static str, message: String },
     #[error("unsupported value in {file} at {key}: {value} ({reason})")]
     Unsupported {
         file: &'static str,
@@ -51,10 +47,9 @@ pub(crate) fn io_error(file: &'static str, error: std::io::Error) -> ConfigError
     }
 }
 
-pub(crate) fn json_error(file: &'static str, path: &str, error: serde_json::Error) -> ConfigError {
+pub(crate) fn json_error(file: &'static str, error: serde_json::Error) -> ConfigError {
     ConfigError::Json {
         file,
-        path: path.to_owned(),
         message: error.to_string(),
     }
 }

@@ -180,14 +180,6 @@ fn validate_dimensions(
             unsupported(file, &format!("{prefix}.{key}"), value, "must be positive")?;
         }
     }
-    if kv == 0 {
-        unsupported(
-            file,
-            &format!("{prefix}.num_key_value_heads"),
-            kv,
-            "must be positive",
-        )?;
-    }
     if !q.is_multiple_of(kv) {
         unsupported(
             file,
@@ -570,7 +562,7 @@ fn validate_tokenizer(
         e.codebook_size,
         e.sliding_window,
         e.norm_eps,
-        1.0,
+        e.rope_theta,
     )?;
     if e.hidden_act != "gelu" {
         unsupported(
