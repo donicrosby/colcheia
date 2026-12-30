@@ -84,7 +84,8 @@ who change that deadline must account for the configured grace period.
 ## Risks / Trade-offs
 
 A token in `.env` is a local secret: the README requires restrictive file
-permissions and the file must not be committed. Device access and hub downloads depend on
+permissions and the file must not be committed. Device access and hub downloads
+depend on
 the host and external services. Deleting the volume intentionally discards its
 cached contents. The health check, cache persistence, and full startup require a
 real deployment to verify; configuration rendering alone does not prove them.

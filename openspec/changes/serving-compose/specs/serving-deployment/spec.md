@@ -34,7 +34,7 @@ needed to run the service and shall require the operator to protect its token.
 - **THEN** the documented steps copy it to `.env` and run `chmod 600 .env`
 - **AND** the root `.gitignore` excludes `.env` without excluding `.env.example`
 - **AND** the file names the image tag, numeric host device group IDs, hub cache, model, container bind, and an uncommented empty `COLCHEIA_API_TOKEN`; unused optional settings remain commented out
-- **Proved by:** inspection of `.env.example` and the README's Running with Compose section, and `git check-ignore` on both environment file paths.
+- **Proved by:** inspection of `.env.example` and the README's Running with Compose section, and `git check-ignore --no-index` on both environment file paths.
 
 #### Scenario: Generating the required token
 

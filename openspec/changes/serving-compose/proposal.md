@@ -38,8 +38,9 @@ None.
 ## Impact
 
 The change affects `compose.yaml`, `.env.example`, the root `.gitignore`, and
-the README's Running with Compose section. The deployment uses the existing serving image and server
-configuration; it adds no server endpoint or application dependency. Other
+the README's Running with Compose section. The deployment uses the existing
+serving image and server configuration; it adds no server endpoint or
+application dependency. Other
 backends and deployment methods remain available and unchanged.
 
 ## Non-Goals
