@@ -125,9 +125,7 @@ entries in the lock).
   transport and I/O (`src/error.rs`).
 - The Whisper checkpoint repository (VERIFIED against the hub's API at
   authoring): `openai/whisper-large-v3-turbo`, head at authoring time
-  `41f01f3fe87f28c78e2fbf8b568835947dd65ed9`, serves the three files the
-  loader reads — `config.json`, `generation_config.json` and
-  `model.safetensors`. The tokenizer the decode path uses is committed in
+  `41f01f3fe87f28c78e2fbf8b568835947dd65ed9`, serves the files `WhisperArchitecture::checkpoint_files` names — `config.json`, `generation_config.json`, `preprocessor_config.json` and `model.safetensors`. The tokenizer the decode path uses is committed in
   the model crate and is not part of the source.
 - The served model input's shape, from the serving engine's precedent: vLLM,
   read at tag `v0.35.0`, documents its `model` argument as "Name or path of
