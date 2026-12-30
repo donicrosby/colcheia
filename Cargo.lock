@@ -1497,6 +1497,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "colcheia-qwen3-tts"
+version = "0.1.0"
+dependencies = [
+ "burn",
+ "burn-cubecl",
+ "burn-signal",
+ "cubek",
+ "safetensors",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "colcheia-speech-windowing"
 version = "0.1.0"
 dependencies = [

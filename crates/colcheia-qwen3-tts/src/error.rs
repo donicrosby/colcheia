@@ -1,0 +1,104 @@
+use std::path::PathBuf;
+
+use safetensors::tensor::Dtype;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("could not read {file}: {message}")]
+    Io { file: &'static str, message: String },
+    #[error("invalid JSON in {file}: {message}")]
+    Json { file: &'static str, message: String },
+    #[error("unsupported value in {file} at {key}: {value} ({reason})")]
+    Unsupported {
+        file: &'static str,
+        key: String,
+        value: String,
+        reason: &'static str,
+    },
+    #[error("missing required value in {file} at {key}")]
+    Missing { file: &'static str, key: String },
+}
+
+impl ConfigError {
+    pub(crate) fn unsupported(
+        file: &'static str,
+        key: impl Into<String>,
+        value: impl ToString,
+        reason: &'static str,
+    ) -> Self {
+        Self::Unsupported {
+            file,
+            key: key.into(),
+            value: value.to_string(),
+            reason,
+        }
+    }
+
+    pub(crate) fn missing(file: &'static str, key: impl Into<String>) -> Self {
+        Self::Missing {
+            file,
+            key: key.into(),
+        }
+    }
+}
+
+pub(crate) fn io_error(file: &'static str, error: std::io::Error) -> ConfigError {
+    ConfigError::Io {
+        file,
+        message: error.to_string(),
+    }
+}
+
+pub(crate) fn json_error(file: &'static str, error: serde_json::Error) -> ConfigError {
+    ConfigError::Json {
+        file,
+        message: error.to_string(),
+    }
+}
+
+/// A failure to load a checkpoint.
+///
+/// Every variant names the file the entry was read from and, where a tensor
+/// is what disagreed, the tensor itself, so a refused checkpoint is
+/// diagnosable from the error alone.
+#[derive(Debug, Error)]
+pub enum Qwen3TtsError {
+    /// The checkpoint directory's configuration files could not be read, or
+    /// describe a model this crate does not support.
+    #[error("configuration: {0}")]
+    Config(#[from] ConfigError),
+    /// A weights file the checkpoint names is not there.
+    #[error("could not read {file}: {message}")]
+    MissingFile { file: PathBuf, message: String },
+    /// A weights file's header is not a safetensors header.
+    #[error("unreadable header in {file}: {message}")]
+    UnreadableHeader { file: PathBuf, message: String },
+    /// A header entry matches no module of the tensor inventory.
+    #[error("unexpected tensor in {file}: {name}")]
+    UnplacedTensor { file: PathBuf, name: String },
+    /// A header entry sits under a module of the inventory, but the record
+    /// derives no tensor of that name.
+    #[error("unknown tensor in {file}: {name}")]
+    UnknownTensor { file: PathBuf, name: String },
+    /// The record derives a tensor the header does not carry.
+    #[error("missing tensor in {file}: {name}")]
+    MissingTensor { file: PathBuf, name: String },
+    /// A tensor's header shape is not the shape the record derives for it.
+    #[error("tensor {file}/{name}: expected shape {expected:?}, got {actual:?}")]
+    ShapeMismatch {
+        file: PathBuf,
+        name: String,
+        expected: Vec<usize>,
+        actual: Vec<usize>,
+    },
+    /// A tensor's header dtype is not the dtype the inventory fixes for its
+    /// file.
+    #[error("tensor {file}/{name}: expected dtype {expected:?}, got {actual:?}")]
+    DtypeMismatch {
+        file: PathBuf,
+        name: String,
+        expected: Dtype,
+        actual: Dtype,
+    },
+}

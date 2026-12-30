@@ -627,6 +627,8 @@ not equal `num_attention_heads * head_dim`.
 | Rates, valid quantizers | `speech_tokenizer/config.json`: `input_sample_rate`, `output_sample_rate`, `encode_downsample_rate`, `decode_upsample_rate`, `encoder_valid_num_quantizers` | 24000, 24000, 1920, 1920, 16 |
 | Vocoder transformer | `speech_tokenizer/config.json`: `decoder_config.num_hidden_layers`, `decoder_config.hidden_size`, `decoder_config.intermediate_size`, `decoder_config.num_attention_heads`, `decoder_config.num_key_value_heads`, `decoder_config.head_dim`, `decoder_config.max_position_embeddings`, `decoder_config.sliding_window` | 8, 512, 1024, 16, 16, 64, 8000, 72 |
 | Vocoder quantizers and widths | `speech_tokenizer/config.json`: `decoder_config.num_quantizers`, `decoder_config.num_semantic_quantizers`, `decoder_config.semantic_codebook_size`, `decoder_config.codebook_size`, `decoder_config.codebook_dim`, `decoder_config.vector_quantization_hidden_dimension`, `decoder_config.latent_dim`, `decoder_config.decoder_dim` | 16, 1, 4096, 2048, 512, 512, 1024, 1536 |
+
+The config field `decoder_config.codebook_dim` is 512 (the quantizer's pre-projection input and post-projection output width), not the codebook embedding width. The actual codebook embedding width is 256, proven by the released safetensors header: `input_proj.weight [256, 512, 1]`, `output_proj.weight [512, 256, 1]`, and every `embedding_sum` tensor at `[2048, 256]`. The halving from 512 to 256 is performed by the `input_proj` and `output_proj` 1-D convolutions; the embedding width 256 is `vq_hidden_dim / 2` and is recorded as `embedding_dim` in the derivation legend below.
 | Vocoder upsampling and normalization | `speech_tokenizer/config.json`: `decoder_config.upsample_rates`, `decoder_config.upsampling_ratios`, `decoder_config.rms_norm_eps`, `decoder_config.rope_theta`, `decoder_config.layer_scale_initial_scale`, `decoder_config.hidden_act` | [8,5,4,3], [2,2], 1e-5, 10000, 0.01, `silu` |
 | Reference-audio codec encoder | `speech_tokenizer/config.json`: `encoder_config` members enumerated above, including `_frame_rate`, `hidden_size`, `intermediate_size`, `num_hidden_layers`, `num_attention_heads`, `num_key_value_heads`, `head_dim`, `sliding_window`, `num_quantizers`, `num_semantic_quantizers`, `codebook_size`, `codebook_dim`, `upsampling_ratios`, `use_causal_conv` | 12.5, 512, 2048, 8, 8, 8, 64, 250, 32, 1, 2048, 256, [8,6,5,4], true |
 
@@ -776,6 +778,13 @@ resolution path exists.
 
 The file (header sha256 `2ba4e8dcbacb8aca087f1f8cfd8b7a2ab144d32486e635afaf2b3f6918b8cb65`,
 63,320 bytes) holds 496 F32 tensors: 271 under `decoder.` and 225 under `encoder.`.
+
+**Snapshot provenance:** the committed header snapshots in the evidence directory are
+captured from the released files listed above, never produced by the derivation.
+A snapshot that disagrees with the released header is a design defect caught by
+the rule that the snapshot is the oracle. The derivation must reproduce the
+snapshot's key set and shapes exactly; the snapshot cannot be regenerated from
+the derivation to match.
 The speech-synthesis pipeline uses the decoder; the encoder tensors are loaded but
 not used at inference time. All shapes below are derived from the record path
 `checkpoint.speech_tokenizer.decoder` (or `checkpoint.speech_tokenizer.encoder` for
@@ -793,14 +802,15 @@ the encoder tables). The decoder's record fields are:
 | `decoder_dim` | 1536 | `decoder_config.decoder_dim` |
 | `num_quantizers` | 16 | `decoder_config.num_quantizers` |
 | `codebook_size` | 2048 | `decoder_config.codebook_size` |
-| `codebook_dim` | 256 | `decoder_config.codebook_dim` |
+| `codebook_dim` | 512 | `decoder_config.codebook_dim` — the quantizer's pre-projection width, not the codebook embedding width |
 | `vq_hidden_dim` | 512 | `decoder_config.vector_quantization_hidden_dimension` |
+| `embedding_dim` | 256 | Released safetensors: the first axis of `input_proj.weight` (= `vq_hidden_dim / 2`). This is the actual codebook embedding width. |
 | `upsample_rates` | [8,5,4,3] | `decoder_config.upsample_rates` |
 | `upsampling_ratios` | [2,2] | `decoder_config.upsampling_ratios` |
 
 Let `DH = hidden_size`, `DI = intermediate_size`, `DL = latent_dim`,
 `DD = decoder_dim`, `DA = num_attention_heads × head_dim` (= 1024),
-`DC = codebook_size`, `DW = codebook_dim`, `DV = vq_hidden_dim`.
+`DC = codebook_size`, `DW = embedding_dim`, `DV = vq_hidden_dim`.
 
 ##### decoder.pre_conv (2 tensors)
 
@@ -843,27 +853,27 @@ blocks operate at the downsampled channel count without further resizing.)
 
 | Block | Entry | Shape | Notes |
 |---|---|---|---|
-| 0 | `decoder.0.conv.weight` | `[DD, DL, 7]` | First: `[1536, 1024, 7]` |
-| 0 | `decoder.0.conv.bias` | `[DD]` | `[1536]` |
-| 1 | `decoder.1.block.0.alpha` | `[DD]` | `[1536]` |
-| 1 | `decoder.1.block.0.beta` | `[DD]` | `[1536]` |
-| 1 | `decoder.1.block.1.conv.weight` | `[DD, DD//2, 16]` | `[1536, 768, 16]` (upsample rate 8 × 2) |
-| 1 | `decoder.1.block.1.conv.bias` | `[DD//2]` | `[768]` |
-| 1 | `decoder.1.block.{2,3,4}` | each 8 tensors | 3 ConvNeXt blocks at channels DD//2: alpha/beta, act1/act2, conv1 `[c,c,7]`+bias, conv2 `[c,c,1]`+bias |
-| 2 | `decoder.2.block.*` | | Upsample to DD//4 (rate 5), then 3 ConvNeXt at DD//4 |
-| 3 | `decoder.3.block.*` | | Upsample to DD//8 (rate 4), then 3 ConvNeXt at DD//8 |
-| 4 | `decoder.4.block.*` | | Upsample to DD//16 (rate 3), then 3 ConvNeXt at DD//16 |
-| 5 | `decoder.5.alpha` | `[DD//16]` | `[96]` |
-| 5 | `decoder.5.beta` | `[DD//16]` | `[96]` |
-| 6 | `decoder.6.conv.weight` | `[1, DD//16, 7]` | `[1, 96, 7]` |
-| 6 | `decoder.6.conv.bias` | `[1]` | `[1]` |
+| 0 | `decoder.decoder.0.conv.weight` | `[DD, DL, 7]` | First: `[1536, 1024, 7]` |
+| 0 | `decoder.decoder.0.conv.bias` | `[DD]` | `[1536]` |
+| 1 | `decoder.decoder.1.block.0.alpha` | `[DD]` | `[1536]` |
+| 1 | `decoder.decoder.1.block.0.beta` | `[DD]` | `[1536]` |
+| 1 | `decoder.decoder.1.block.1.conv.weight` | `[DD, DD//2, 16]` | `[1536, 768, 16]` (upsample rate 8 × 2) |
+| 1 | `decoder.decoder.1.block.1.conv.bias` | `[DD//2]` | `[768]` |
+| 1 | `decoder.decoder.1.block.{2,3,4}` | each 8 tensors | 3 ConvNeXt blocks at channels DD//2: alpha/beta, act1/act2, conv1 `[c,c,7]`+bias, conv2 `[c,c,1]`+bias |
+| 2 | `decoder.decoder.2.block.*` | | Upsample to DD//4 (rate 5), then 3 ConvNeXt at DD//4 |
+| 3 | `decoder.decoder.3.block.*` | | Upsample to DD//8 (rate 4), then 3 ConvNeXt at DD//8 |
+| 4 | `decoder.decoder.4.block.*` | | Upsample to DD//16 (rate 3), then 3 ConvNeXt at DD//16 |
+| 5 | `decoder.decoder.5.alpha` | `[DD//16]` | `[96]` |
+| 5 | `decoder.decoder.5.beta` | `[DD//16]` | `[96]` |
+| 6 | `decoder.decoder.6.conv.weight` | `[1, DD//16, 7]` | `[1, 96, 7]` |
+| 6 | `decoder.decoder.6.conv.bias` | `[1]` | `[1]` |
 
 Block counts: block 0 (2), block 1 (28), block 2 (28), block 3 (28), block 4 (28), block 5 (2), block 6 (2) = 118.
 The ConvNeXt block per stage (blocks 2/3/4 within each upsample block) has:
 `act1` alpha+beta `[c]`, `act2` alpha+beta `[c]`, `conv1.conv` weight+bias `[c,c,7]`, `conv2.conv` weight+bias `[c,c,1]` = 8 tensors.
 Block 0 entry is a single conv; blocks 1–4 each start with `block.0` alpha+beta and `block.1` upsampling transposed conv. `act1`/`act2` alpha+beta appear only in the ConvNeXt blocks (2–4), two activations per block.
 
-First: `decoder.0.conv.weight [1536, 1024, 7]`; last: `decoder.6.conv.bias [1]`.
+First: `decoder.decoder.0.conv.weight [1536, 1024, 7]`; last: `decoder.decoder.6.conv.bias [1]`.
 
 ##### decoder.quantizer (36 tensors)
 
@@ -873,6 +883,8 @@ First: `decoder.0.conv.weight [1536, 1024, 7]`; last: `decoder.6.conv.bias [1]`.
 | `rvq_first.output_proj.weight` | `[DV, DW, 1]` | `[512, 256, 1]` |
 | `rvq_first.vq.layers.0._codebook.cluster_usage` | `[DC]` | `[2048]` |
 | `rvq_first.vq.layers.0._codebook.embedding_sum` | `[DC, DW]` | `[2048, 256]` |
+
+**Confirmed against the released header:** the four `rvq_first` rows above match the released safetensors header key for key — the released keys carry the `vq.layers.0` segment (`decoder.quantizer.rvq_first.vq.layers.0._codebook.{cluster_usage,embedding_sum}`), exactly as the rows list them. The loader must not drop the `vq.layers.0` segment.
 | `rvq_rest.input_proj.weight` | `[DW, DV, 1]` | `[256, 512, 1]` |
 | `rvq_rest.output_proj.weight` | `[DV, DW, 1]` | `[512, 256, 1]` |
 | `rvq_rest.vq.layers.{q}._codebook.cluster_usage` | `[DC]` | `q` in `0..num_quantizers−1` (0..15); `[2048]` |
@@ -1027,7 +1039,13 @@ loader card:
    header. Never read tensor data — that is memory-mapped at load time.
 2. **Record is the dimension source.** Compute the expected shape for every
    tensor name from the record's fields using the rules above. Never use the
-   header's shape as the expected.
+   header's shape as the expected. **Shapes are compared exactly — the released
+   header carries tensors with unit axes where present (e.g., `input_proj.weight
+   [DW, DV, 1]`, `decoder.decoder.6.conv.weight [1, DD//16, 7]`). The design
+   rows in each inventory table list the exact shape including unit axes; the
+   loader compares the full shape tuple against the header with no axis
+   collapsing. A unit axis that is present in the header and absent from
+   the computed shape, or vice versa, is a shape mismatch.**
 3. **Every refusal names what disagreed.** Diagnosis surface per refusal class:
    - Missing file: `model.safetensors` not found at the checkpoint path.
    - Unreadable header: the first 8 bytes refused decode, or the JSON is

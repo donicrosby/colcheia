@@ -1,6 +1,6 @@
 ## 1. Configuration record, loader and text tokenizer (CustomVoice 0.6B)
 
-- [ ] 1.1 Scaffold `crates/colcheia-qwen3-tts` (workspace member, burn and
+- [x] 1.1 Scaffold `crates/colcheia-qwen3-tts` (workspace member, burn and
       cubek at the repository's pins, thiserror, serde) and implement the
       configuration record: talker and code-predictor dimensions, codec
       vocabulary and special ids, speaker and language tables, sampling
@@ -9,8 +9,8 @@
       and `speech_tokenizer/config.json`; Base mel parameters are separately
       typed architecture constants. Use the verbatim fixture files specified
       in the design; unsupported settings are refused with typed errors.
-      Gate: `cargo test -p colcheia-qwen3-tts config` green on the host.
-- [ ] 1.2 Implement the checkpoint loader following the whisper loader's
+      Gate: `cargo test -p colcheia-qwen3-tts` green on the host.
+- [x] 1.2 Implement the checkpoint loader following the whisper loader's
       shape: safetensors header cross-checked against the record before any
       tensor moves, key remapping, applied/missing/unused counts asserted
       against the record's derivation, family-prefix mismatch refused; both

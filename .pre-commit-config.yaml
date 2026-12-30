@@ -29,8 +29,9 @@ repos:
         entry: tools/check-file-hygiene.sh
         language: system
         types: [text]
-        # the tokenizer is a vendored artifact, not authored here
-        exclude: (^|/)tokenizer\.json$
+        # the tokenizer and the checkpoint fixture corpus are vendored
+        # artifacts, not authored here
+        exclude: (^|/)tokenizer\.json$|^crates/colcheia-qwen3-tts/tests/fixtures/
         stages: [pre-commit]
       - id: conventional-pre-commit
         name: conventional commit message
