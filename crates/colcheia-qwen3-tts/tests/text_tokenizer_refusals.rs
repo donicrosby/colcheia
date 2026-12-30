@@ -68,6 +68,18 @@ fn the_tokenizer_refuses_empty_text() {
 }
 
 #[test]
+fn the_tokenizer_refuses_whitespace_only_text() {
+    let checkpoint = SyntheticTokenizer::new();
+    let tokenizer = tokenizer(&checkpoint);
+
+    let error = tokenizer
+        .tokenize(" \t\n ", "serena", "english")
+        .expect_err("refuse whitespace-only text");
+
+    assert!(matches!(error, Qwen3TtsError::EmptyText), "{error}");
+}
+
+#[test]
 fn the_tokenizer_refuses_text_past_the_position_limit() {
     let checkpoint = SyntheticTokenizer::new().with_position_limit(8);
     let tokenizer = tokenizer(&checkpoint);
@@ -78,6 +90,26 @@ fn the_tokenizer_refuses_text_past_the_position_limit() {
 
     assert!(
         matches!(error, Qwen3TtsError::TextTooLong { limit: 8, .. }),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_tokenizer_refuses_text_past_the_byte_bound_before_tokenizing() {
+    // The composed prompt is 254 bytes: 54 bytes of markers and 200 bytes of
+    // text. Eight tokens hold at most eight times the longest token's bytes,
+    // far fewer than 254, so the byte pre-check refuses the prompt before the
+    // tokenizer runs; the token-limited refusal never sees this input.
+    let checkpoint = SyntheticTokenizer::new().with_position_limit(8);
+    let tokenizer = tokenizer(&checkpoint);
+
+    let text = "a".repeat(200);
+    let error = tokenizer
+        .tokenize(&text, "serena", "english")
+        .expect_err("refuse a prompt that cannot tokenize within the position limit");
+
+    assert!(
+        matches!(error, Qwen3TtsError::TextTooLongBytes { limit: 8, .. }),
         "{error}"
     );
 }

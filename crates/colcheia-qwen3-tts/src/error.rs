@@ -117,6 +117,10 @@ pub enum Qwen3TtsError {
     /// The composed prompt is longer than the record's position limit.
     #[error("the prompt is {tokens} tokens; the record's position limit is {limit}")]
     TextTooLong { limit: usize, tokens: usize },
+    /// The composed prompt's byte length is more than the record's position
+    /// limit can hold, so it is refused before the tokenizer runs.
+    #[error("the prompt is {bytes} bytes; {limit} tokens cannot hold it")]
+    TextTooLongBytes { limit: usize, bytes: usize },
     /// The named speaker is not in the record's speaker table.
     #[error("unknown speaker: {speaker}")]
     UnknownSpeaker { speaker: String },

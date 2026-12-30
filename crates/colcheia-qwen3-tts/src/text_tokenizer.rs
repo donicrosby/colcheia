@@ -58,6 +58,9 @@ pub struct Tokens {
 pub struct Qwen3TtsTextTokenizer {
     tokenizer: Tokenizer,
     position_limit: usize,
+    /// The UTF-8 byte length of the longest token in the vocabulary, special
+    /// tokens included: the most bytes one token can cover.
+    longest_token_bytes: usize,
     speaker_ids: BTreeMap<String, usize>,
     language_ids: BTreeMap<String, usize>,
 }
@@ -68,6 +71,7 @@ impl std::fmt::Debug for Qwen3TtsTextTokenizer {
             .debug_struct("Qwen3TtsTextTokenizer")
             .field("vocabulary", &self.tokenizer.get_vocab_size(true))
             .field("position_limit", &self.position_limit)
+            .field("longest_token_bytes", &self.longest_token_bytes)
             .field("speakers", &self.speaker_ids.len())
             .field("languages", &self.language_ids.len())
             .finish()
@@ -184,9 +188,16 @@ impl Qwen3TtsTextTokenizer {
             }
         }
 
+        let longest_token_bytes = vocabulary
+            .into_keys()
+            .map(|token| token.len())
+            .max()
+            .unwrap_or(0);
+
         Ok(Self {
             tokenizer,
             position_limit: talker.max_position_embeddings,
+            longest_token_bytes,
             speaker_ids: talker.speaker_ids.clone(),
             language_ids: talker.language_ids.clone(),
         })
@@ -194,14 +205,24 @@ impl Qwen3TtsTextTokenizer {
 
     /// Composes the assistant prompt around `text` and tokenizes it, resolving
     /// the named speaker and language through the record's tables.
+    ///
+    /// Text with nothing but whitespace, and text whose composed prompt cannot
+    /// tokenize within the position limit, is refused before the tokenizer runs.
     pub fn tokenize(
         &self,
         text: &str,
         speaker: &str,
         language: &str,
     ) -> Result<Tokens, Qwen3TtsError> {
-        if text.is_empty() {
+        if text.trim().is_empty() {
             return Err(Qwen3TtsError::EmptyText);
+        }
+        let prompt_bytes = ASSISTANT_START.len() + text.len() + ASSISTANT_END.len();
+        if prompt_bytes > self.position_limit.saturating_mul(self.longest_token_bytes) {
+            return Err(Qwen3TtsError::TextTooLongBytes {
+                limit: self.position_limit,
+                bytes: prompt_bytes,
+            });
         }
         let speaker_id =
             *self
