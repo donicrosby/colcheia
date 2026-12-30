@@ -218,6 +218,12 @@ pub(crate) fn git_revision_candidates(revision: &str) -> Vec<String> {
 
 /// Fetch the repository at `url` for one full revision specifier and read
 /// the blob at `path` from the fetched commit's tree.
+///
+/// The handshake (the ref map) and the pack receive are separate calls, so
+/// a failure is classified by the phase that failed: an error before the
+/// handshake completed leaves the repository unreachable or failed, and a
+/// non-transient error after it, for a full object-id specifier, is the
+/// server refusing an object it does not have.
 pub(crate) fn fetch_git_file_at(
     url: &str,
     spec: &str,
@@ -226,37 +232,78 @@ pub(crate) fn fetch_git_file_at(
     host: Option<&str>,
 ) -> Result<GitFileRequest, GitFetchFailure> {
     let failed = |source: GitFileError| GitFetchFailure::Failed { source };
+    let handshake_failure = |error: &gix::Error| match transport_failure(error) {
+        Some(failure) => failure,
+        None => failed(GitFileError::Unreachable {
+            host: host.map(str::to_string),
+            revision: revision.to_string(),
+            source: Box::new(RedactedSummary::new(error)),
+        }),
+    };
     let scratch = tempfile::tempdir()
         .map_err(|source| failed(git_transport_error(source, host, revision)))?;
-    let prepare =
-        gix::prepare_clone_bare(url, scratch.path().join("weights")).map_err(|source| {
-            match transport_failure(&source) {
-                Some(failure) => failure,
-                None => failed(GitFileError::Unreachable {
-                    host: host.map(str::to_string),
-                    revision: revision.to_string(),
-                    source: Box::new(RedactedSummary::new(&source)),
-                }),
-            }
-        })?;
+    let prepare = gix::prepare_clone_bare(url, scratch.path().join("weights"))
+        .map_err(|error| handshake_failure(&error))?;
     let prepare = prepare.with_revision(Some(spec.to_owned())).map_err(|_| {
         failed(GitFileError::RevisionUnknown {
             host: host.map(str::to_string),
             revision: revision.to_string(),
         })
     })?;
-    let mut prepare = prepare.with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(
+    let prepare = prepare.with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(
         std::num::NonZeroU32::MIN,
     ));
+    let repository = prepare.persist();
+    let revision_spec = gix::refspec::parse(
+        gix::bstr::BStr::new(spec),
+        gix::refspec::parse::Operation::Fetch,
+    )
+    .map_err(|error| failed(git_transport_error(error, host, revision)))?
+    .to_owned();
+    let spec_is_object_id = gix::ObjectId::from_hex(spec.as_bytes()).is_ok();
+
+    let remote = repository
+        .remote_at(url)
+        .map_err(|error| failed(git_transport_error(error, host, revision)))?
+        .with_fetch_tags(gix::remote::fetch::Tags::None);
+    let connection = remote
+        .connect(gix::remote::Direction::Fetch)
+        .map_err(|error| handshake_failure(&error))?;
+    let pending_pack = connection
+        .prepare_fetch(
+            gix::progress::Discard,
+            gix::remote::ref_map::Options {
+                extra_refspecs: vec![revision_spec.clone()],
+                ..Default::default()
+            },
+        )
+        .map_err(|error| handshake_failure(&error))?;
+    if revision_mapping(pending_pack.ref_map(), &revision_spec).is_none() {
+        return Err(failed(GitFileError::RevisionUnknown {
+            host: host.map(str::to_string),
+            revision: revision.to_string(),
+        }));
+    }
     let interrupt = std::sync::atomic::AtomicBool::new(false);
-    let (repository, _outcome) = prepare
-        .fetch_only(gix::progress::Discard, &interrupt)
-        .map_err(|error| match transport_failure(&error) {
-            Some(failure) => failure,
-            None => failed(git_fetch_error(error, host, revision)),
+    let outcome = pending_pack
+        .with_write_packed_refs_only(true)
+        .with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(
+            std::num::NonZeroU32::MIN,
+        ))
+        .receive(gix::progress::Discard, &interrupt)
+        .map_err(|error| fetch_phase_failure(error, host, revision, spec_is_object_id))?;
+    let revision_id = revision_mapping(&outcome.ref_map, &revision_spec)
+        .and_then(|mapping| mapping.remote.peeled_id().map(|id| id.to_owned()))
+        .ok_or_else(|| {
+            failed(GitFileError::RevisionUnknown {
+                host: host.map(str::to_string),
+                revision: revision.to_string(),
+            })
         })?;
     let commit = repository
-        .head_commit()
+        .find_object(revision_id)
+        .map_err(|error| failed(git_transport_error(error, host, revision)))?
+        .peel_to_commit()
         .map_err(|error| failed(git_transport_error(error, host, revision)))?;
     let commit_id = commit.id().detach();
     let tree = commit
@@ -289,12 +336,21 @@ pub(crate) fn fetch_git_file_at(
     })
 }
 
-/// The typed failure a failed git fetch reports: an unknown revision when
-/// the remote has no such revision, an unreachable repository when the
-/// transport could not connect or the URL names no repository, and a
+/// The typed failure a failed fetch phase reports: an unknown revision
+/// when the remote has no such revision, an unreachable repository when
+/// the transport could not connect or the URL names no repository, and a
 /// transport failure otherwise.
-fn git_fetch_error(error: gix::Error, host: Option<&str>, revision: &str) -> GitFileError {
-    if revision_unknown(&error) {
+///
+/// A full object-id specifier's refusal after a successful handshake is an
+/// unknown revision without reading the error text; a ref-name candidate's
+/// is read from the failure text [`revision_unknown`] matches.
+fn git_fetch_error(
+    error: gix::Error,
+    host: Option<&str>,
+    revision: &str,
+    spec_is_object_id: bool,
+) -> GitFileError {
+    if spec_is_object_id || revision_unknown(&error) {
         GitFileError::RevisionUnknown {
             host: host.map(str::to_string),
             revision: revision.to_string(),
@@ -308,6 +364,38 @@ fn git_fetch_error(error: gix::Error, host: Option<&str>, revision: &str) -> Git
     } else {
         git_transport_error(error, host, revision)
     }
+}
+
+/// The failure the fetch phase reports: a transient or refused transport
+/// failure when the error is one of those, otherwise the typed error
+/// [`git_fetch_error`] builds from it.
+pub(crate) fn fetch_phase_failure(
+    error: gix::Error,
+    host: Option<&str>,
+    revision: &str,
+    spec_is_object_id: bool,
+) -> GitFetchFailure {
+    match transport_failure(&error) {
+        Some(failure) => failure,
+        None => GitFetchFailure::Failed {
+            source: git_fetch_error(error, host, revision, spec_is_object_id),
+        },
+    }
+}
+
+/// The ref-map entry answering a revision's one-sided refspec: the same
+/// lookup gix's own fetch performs after the handshake, before a pack is
+/// negotiated, to decide whether the remote has the revision.
+fn revision_mapping<'a>(
+    ref_map: &'a gix::remote::fetch::RefMap,
+    revision_spec: &gix::refspec::RefSpec,
+) -> Option<&'a gix::remote::fetch::refmap::Mapping> {
+    ref_map.mappings.iter().find(|mapping| {
+        mapping
+            .spec_index
+            .get(&ref_map.refspecs, &ref_map.extra_refspecs)
+            == Some(revision_spec)
+    })
 }
 
 /// The transient or refused failure a gix error carries, when it is one of
@@ -394,10 +482,11 @@ pub(crate) fn status_failure(status: u16) -> Option<GitFetchFailure> {
     }
 }
 
-/// Whether the failure says the remote has no such revision: gix reports a
-/// ref that is absent from the remote's ref map, and an upload-pack server
-/// answers a want for an object it does not provide with a `not our ref`
-/// error line.
+/// Whether the failure text says a ref-name candidate is unknown (never
+/// a full object id, whose refusal is classified by the phase that
+/// failed): gix's client-side message for a ref absent from the remote's
+/// ref map, or an upload-pack server answering a want for a ref it does
+/// not provide with a `not our ref` error line.
 fn revision_unknown(error: &gix::Error) -> bool {
     error.iter_errors().any(|error| {
         let text = error.to_string();

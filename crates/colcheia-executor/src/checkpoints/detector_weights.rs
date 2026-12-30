@@ -739,8 +739,8 @@ mod tests {
     };
     use crate::checkpoint::Revision;
     use crate::checkpoints::git::{
-        fetch_git_file_at, git_revision_candidates, git_transport_error, status_failure,
-        TransientCause,
+        fetch_git_file_at, fetch_phase_failure, git_revision_candidates, git_transport_error,
+        status_failure, GitFileError, TransientCause,
     };
     use crate::checkpoints::test_support::FakeHubLoader;
     use crate::error::DetectorWeightsError;
@@ -1823,6 +1823,26 @@ mod tests {
     }
 
     #[test]
+    fn a_git_ref_name_the_repository_does_not_have_is_refused() {
+        let repository = tempfile::tempdir().expect("a temporary directory");
+        let (url, _) = git_weights_repository(repository.path());
+        let cache = tempfile::tempdir().expect("a temporary cache directory");
+        let source = DetectorWeightsSource::Git {
+            url,
+            revision: "refs/heads/no-such-branch".to_string(),
+            path: "weights.onnx".to_string(),
+        };
+
+        let error = fetch_detector_weights(&source, cache.path())
+            .expect_err("a ref name the repository does not have is refused");
+
+        assert!(
+            matches!(error, DetectorWeightsError::GitRevisionUnknown { .. }),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn a_git_commit_the_repository_does_not_have_is_refused() {
         let repository = tempfile::tempdir().expect("a temporary directory");
         let (url, _) = git_weights_repository(repository.path());
@@ -2178,6 +2198,38 @@ mod tests {
         }
         assert!(status_failure(400).is_none());
         assert!(status_failure(501).is_none());
+    }
+
+    #[test]
+    fn a_failed_fetch_phase_classifies_a_full_id_refusal_without_reading_its_text() {
+        let refused = gix::Error::from_error(std::io::Error::other(
+            "the remote refused the pack for an object it does not have",
+        ));
+        let failure = fetch_phase_failure(refused, Some("example.com"), REVISION, true);
+        assert!(
+            matches!(
+                failure,
+                GitFetchFailure::Failed {
+                    source: GitFileError::RevisionUnknown { .. }
+                }
+            ),
+            "{failure:?}"
+        );
+
+        let timed_out = gix::Error::from_error(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "the request timed out",
+        ));
+        let failure = fetch_phase_failure(timed_out, Some("example.com"), REVISION, true);
+        assert!(
+            matches!(
+                failure,
+                GitFetchFailure::Transient {
+                    cause: TransientCause::Timeout
+                }
+            ),
+            "{failure:?}"
+        );
     }
 
     #[test]
