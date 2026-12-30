@@ -33,12 +33,12 @@ const EXPECTED: &[(&str, TensorModule)] = &[
         "decoder.pre_transformer.layers.7.input_layernorm.weight",
         TensorModule::DecoderPreTransformer,
     ),
-    ("decoder.0.conv.weight", TensorModule::DecoderBlock),
+    ("decoder.decoder.0.conv.weight", TensorModule::DecoderBlock),
     (
-        "decoder.4.block.3.conv2.conv.weight",
+        "decoder.decoder.4.block.3.conv2.conv.weight",
         TensorModule::DecoderBlock,
     ),
-    ("decoder.6.conv.weight", TensorModule::DecoderBlock),
+    ("decoder.decoder.6.conv.weight", TensorModule::DecoderBlock),
     (
         "decoder.quantizer.rvq_rest.vq.layers.14._codebook.embedding_sum",
         TensorModule::DecoderQuantizer,

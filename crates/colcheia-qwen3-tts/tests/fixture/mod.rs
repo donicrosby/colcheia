@@ -52,6 +52,16 @@ impl SyntheticCheckpoint {
         (checkpoint, config)
     }
 
+    /// A directory holding the record's configuration files and both weights
+    /// files, each header carrying exactly the entries given.
+    pub fn from_headers(talker: &[Entry], tokenizer: &[Entry]) -> (Self, Qwen3TtsConfig) {
+        let checkpoint = Self::empty();
+        let config = checkpoint.config();
+        write_header(&checkpoint.talker_weights(), talker);
+        write_header(&checkpoint.tokenizer_weights(), tokenizer);
+        (checkpoint, config)
+    }
+
     /// A directory holding the record's configuration files and no weights.
     pub fn empty() -> Self {
         let root = std::env::temp_dir().join(format!(

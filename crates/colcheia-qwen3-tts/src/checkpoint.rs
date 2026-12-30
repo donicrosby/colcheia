@@ -68,7 +68,7 @@ pub enum TensorModule {
     DecoderPreConv,
     /// The tokenizer decoder's transformer: `decoder.pre_transformer.`.
     DecoderPreTransformer,
-    /// A numbered tokenizer decoder block: `decoder.{block}.`.
+    /// A numbered tokenizer decoder block: `decoder.decoder.{block}.`.
     DecoderBlock,
     /// The tokenizer decoder's residual vector quantizer:
     /// `decoder.quantizer.`.
@@ -133,8 +133,8 @@ impl TensorModule {
             }
         }
 
-        // The decoder's upsampling blocks are numbered: `decoder.{block}.…`.
-        if let Some(rest) = name.strip_prefix("decoder.") {
+        // The decoder's upsampling blocks are numbered: `decoder.decoder.{block}.…`.
+        if let Some(rest) = name.strip_prefix("decoder.decoder.") {
             if let Some(block) = rest.split('.').next() {
                 if !block.is_empty() && block.bytes().all(|byte| byte.is_ascii_digit()) {
                     return Some(TensorModule::DecoderBlock);
@@ -277,7 +277,6 @@ impl Qwen3TtsCheckpoint {
                     module: expected.module,
                     dtype: expected.dtype,
                     shape: expected.shape,
-                    identity: expected.identity,
                 })
                 .collect()
         };
@@ -299,9 +298,6 @@ pub struct DerivedTensor {
     pub dtype: Dtype,
     /// The shape the record derives.
     pub shape: Vec<usize>,
-    /// Whether the tensor is an initialization-only constant, whose leading
-    /// unit axes a σ-slice collapses.
-    pub identity: bool,
 }
 
 /// One tensor the record's derivation expects to find in a header.
@@ -311,9 +307,6 @@ struct Expected {
     module: TensorModule,
     dtype: Dtype,
     shape: Vec<usize>,
-    /// Whether the tensor is an initialization-only constant, whose leading
-    /// unit axes collapse.
-    identity: bool,
 }
 
 impl Expected {
@@ -323,14 +316,7 @@ impl Expected {
             module,
             dtype,
             shape,
-            identity: false,
         }
-    }
-
-    /// The same entry, marked as an initialization-only constant.
-    fn identity(mut self) -> Self {
-        self.identity = true;
-        self
     }
 }
 
@@ -365,7 +351,7 @@ fn index_file(path: &Path, expected: &[Expected]) -> Result<HeaderIndex, Qwen3Tt
                 actual: entry.dtype,
             });
         }
-        if !shape_matches(&expected.shape, &entry.shape, expected.identity) {
+        if expected.shape != entry.shape {
             return Err(Qwen3TtsError::ShapeMismatch {
                 file: path.to_path_buf(),
                 name: name.clone(),
@@ -391,28 +377,6 @@ fn index_file(path: &Path, expected: &[Expected]) -> Result<HeaderIndex, Qwen3Tt
         entries,
         modules,
     })
-}
-
-/// Whether a header shape satisfies a derived shape.
-///
-/// An exact match always does. An initialization-only constant is also
-/// satisfied by any view whose unit axes collapse onto the expected shape,
-/// which is how a rank-3 constant like `[1, 1, channels]` reads as
-/// `[channels]`.
-fn shape_matches(expected: &[usize], actual: &[usize], identity: bool) -> bool {
-    if expected == actual {
-        return true;
-    }
-    identity && collapse_unit_axes(expected) == collapse_unit_axes(actual)
-}
-
-/// The shape with every axis of extent one removed.
-fn collapse_unit_axes(shape: &[usize]) -> Vec<usize> {
-    shape
-        .iter()
-        .copied()
-        .filter(|&extent| extent != 1)
-        .collect()
 }
 
 /// The tensor entry as the header states it.
@@ -762,8 +726,10 @@ fn expected_decoder(decoder: &crate::config::VocoderFields, out: &mut Vec<Expect
     let intermediate = decoder.intermediate_size;
     let layers = decoder.num_hidden_layers;
     let quantizers = decoder.num_quantizers;
-    let codebook_dim = decoder.codebook_dim;
     let vq_hidden = decoder.vq_hidden_dim;
+    // The codebook embedding width: the vector quantizer projects at
+    // `vq_hidden`, and the codebooks embed at half of it.
+    let embedding_dim = vq_hidden / 2;
     let codebook_size = decoder.codebook_size;
 
     out.push(Expected::new(
@@ -843,15 +809,12 @@ fn expected_decoder(decoder: &crate::config::VocoderFields, out: &mut Vec<Expect
             f32_dtype,
             vec![hidden, intermediate],
         ));
-        out.push(
-            Expected::new(
-                format!("{prefix}.mlp_layer_scale.scale"),
-                pre_transformer,
-                f32_dtype,
-                vec![hidden],
-            )
-            .identity(),
-        );
+        out.push(Expected::new(
+            format!("{prefix}.mlp_layer_scale.scale"),
+            pre_transformer,
+            f32_dtype,
+            vec![hidden],
+        ));
         out.push(Expected::new(
             format!("{prefix}.self_attn.q_proj.weight"),
             pre_transformer,
@@ -876,15 +839,12 @@ fn expected_decoder(decoder: &crate::config::VocoderFields, out: &mut Vec<Expect
             f32_dtype,
             vec![hidden, attn_dim],
         ));
-        out.push(
-            Expected::new(
-                format!("{prefix}.self_attn_layer_scale.scale"),
-                pre_transformer,
-                f32_dtype,
-                vec![hidden],
-            )
-            .identity(),
-        );
+        out.push(Expected::new(
+            format!("{prefix}.self_attn_layer_scale.scale"),
+            pre_transformer,
+            f32_dtype,
+            vec![hidden],
+        ));
     }
 
     let block = TensorModule::DecoderBlock;
@@ -892,13 +852,13 @@ fn expected_decoder(decoder: &crate::config::VocoderFields, out: &mut Vec<Expect
     let rates = decoder.upsample_rates.as_slice();
 
     out.push(Expected::new(
-        "decoder.0.conv.weight",
+        "decoder.decoder.0.conv.weight",
         block,
         f32_dtype,
         vec![decoder_dim, latent, DECODER_KERNEL_SIZE],
     ));
     out.push(Expected::new(
-        "decoder.0.conv.bias",
+        "decoder.decoder.0.conv.bias",
         block,
         f32_dtype,
         vec![decoder_dim],
@@ -914,75 +874,57 @@ fn expected_decoder(decoder: &crate::config::VocoderFields, out: &mut Vec<Expect
             .copied()
             .unwrap_or(1);
 
-        out.push(
-            Expected::new(
-                format!("decoder.{stage}.block.0.alpha"),
-                block,
-                f32_dtype,
-                vec![channels_in],
-            )
-            .identity(),
-        );
-        out.push(
-            Expected::new(
-                format!("decoder.{stage}.block.0.beta"),
-                block,
-                f32_dtype,
-                vec![channels_in],
-            )
-            .identity(),
-        );
         out.push(Expected::new(
-            format!("decoder.{stage}.block.1.conv.weight"),
+            format!("decoder.decoder.{stage}.block.0.alpha"),
+            block,
+            f32_dtype,
+            vec![channels_in],
+        ));
+        out.push(Expected::new(
+            format!("decoder.decoder.{stage}.block.0.beta"),
+            block,
+            f32_dtype,
+            vec![channels_in],
+        ));
+        out.push(Expected::new(
+            format!("decoder.decoder.{stage}.block.1.conv.weight"),
             block,
             f32_dtype,
             vec![channels_in, channels, rate * ratio],
         ));
         out.push(Expected::new(
-            format!("decoder.{stage}.block.1.conv.bias"),
+            format!("decoder.decoder.{stage}.block.1.conv.bias"),
             block,
             f32_dtype,
             vec![channels],
         ));
 
         for stage_block in 2..=4 {
-            let prefix = format!("decoder.{stage}.block.{stage_block}");
-            out.push(
-                Expected::new(
-                    format!("{prefix}.act1.alpha"),
-                    block,
-                    f32_dtype,
-                    vec![channels],
-                )
-                .identity(),
-            );
-            out.push(
-                Expected::new(
-                    format!("{prefix}.act1.beta"),
-                    block,
-                    f32_dtype,
-                    vec![channels],
-                )
-                .identity(),
-            );
-            out.push(
-                Expected::new(
-                    format!("{prefix}.act2.alpha"),
-                    block,
-                    f32_dtype,
-                    vec![channels],
-                )
-                .identity(),
-            );
-            out.push(
-                Expected::new(
-                    format!("{prefix}.act2.beta"),
-                    block,
-                    f32_dtype,
-                    vec![channels],
-                )
-                .identity(),
-            );
+            let prefix = format!("decoder.decoder.{stage}.block.{stage_block}");
+            out.push(Expected::new(
+                format!("{prefix}.act1.alpha"),
+                block,
+                f32_dtype,
+                vec![channels],
+            ));
+            out.push(Expected::new(
+                format!("{prefix}.act1.beta"),
+                block,
+                f32_dtype,
+                vec![channels],
+            ));
+            out.push(Expected::new(
+                format!("{prefix}.act2.alpha"),
+                block,
+                f32_dtype,
+                vec![channels],
+            ));
+            out.push(Expected::new(
+                format!("{prefix}.act2.beta"),
+                block,
+                f32_dtype,
+                vec![channels],
+            ));
             out.push(Expected::new(
                 format!("{prefix}.conv1.conv.weight"),
                 block,
@@ -1011,16 +953,26 @@ fn expected_decoder(decoder: &crate::config::VocoderFields, out: &mut Vec<Expect
     }
 
     let narrow = decoder_dim >> 4;
-    out.push(Expected::new("decoder.5.alpha", block, f32_dtype, vec![narrow]).identity());
-    out.push(Expected::new("decoder.5.beta", block, f32_dtype, vec![narrow]).identity());
     out.push(Expected::new(
-        "decoder.6.conv.weight",
+        "decoder.decoder.5.alpha",
+        block,
+        f32_dtype,
+        vec![narrow],
+    ));
+    out.push(Expected::new(
+        "decoder.decoder.5.beta",
+        block,
+        f32_dtype,
+        vec![narrow],
+    ));
+    out.push(Expected::new(
+        "decoder.decoder.6.conv.weight",
         block,
         f32_dtype,
         vec![1, narrow, DECODER_KERNEL_SIZE],
     ));
     out.push(Expected::new(
-        "decoder.6.conv.bias",
+        "decoder.decoder.6.conv.bias",
         block,
         f32_dtype,
         vec![1],
@@ -1031,56 +983,50 @@ fn expected_decoder(decoder: &crate::config::VocoderFields, out: &mut Vec<Expect
         "decoder.quantizer.rvq_first.input_proj.weight",
         quantizer,
         f32_dtype,
-        vec![codebook_dim, vq_hidden, 1],
+        vec![embedding_dim, vq_hidden, 1],
     ));
     out.push(Expected::new(
         "decoder.quantizer.rvq_first.output_proj.weight",
         quantizer,
         f32_dtype,
-        vec![vq_hidden, codebook_dim, 1],
+        vec![vq_hidden, embedding_dim, 1],
     ));
-    out.push(
-        Expected::new(
-            "decoder.quantizer.rvq_first._codebook.cluster_usage",
-            quantizer,
-            f32_dtype,
-            vec![codebook_size],
-        )
-        .identity(),
-    );
     out.push(Expected::new(
-        "decoder.quantizer.rvq_first._codebook.embedding_sum",
+        "decoder.quantizer.rvq_first.vq.layers.0._codebook.cluster_usage",
         quantizer,
         f32_dtype,
-        vec![codebook_size, codebook_dim],
+        vec![codebook_size],
+    ));
+    out.push(Expected::new(
+        "decoder.quantizer.rvq_first.vq.layers.0._codebook.embedding_sum",
+        quantizer,
+        f32_dtype,
+        vec![codebook_size, embedding_dim],
     ));
     out.push(Expected::new(
         "decoder.quantizer.rvq_rest.input_proj.weight",
         quantizer,
         f32_dtype,
-        vec![codebook_dim, vq_hidden, 1],
+        vec![embedding_dim, vq_hidden, 1],
     ));
     out.push(Expected::new(
         "decoder.quantizer.rvq_rest.output_proj.weight",
         quantizer,
         f32_dtype,
-        vec![vq_hidden, codebook_dim, 1],
+        vec![vq_hidden, embedding_dim, 1],
     ));
     for rest in 0..quantizers.saturating_sub(1) {
-        out.push(
-            Expected::new(
-                format!("decoder.quantizer.rvq_rest.vq.layers.{rest}._codebook.cluster_usage"),
-                quantizer,
-                f32_dtype,
-                vec![codebook_size],
-            )
-            .identity(),
-        );
+        out.push(Expected::new(
+            format!("decoder.quantizer.rvq_rest.vq.layers.{rest}._codebook.cluster_usage"),
+            quantizer,
+            f32_dtype,
+            vec![codebook_size],
+        ));
         out.push(Expected::new(
             format!("decoder.quantizer.rvq_rest.vq.layers.{rest}._codebook.embedding_sum"),
             quantizer,
             f32_dtype,
-            vec![codebook_size, codebook_dim],
+            vec![codebook_size, embedding_dim],
         ));
     }
 
@@ -1111,15 +1057,12 @@ fn expected_decoder(decoder: &crate::config::VocoderFields, out: &mut Vec<Expect
             f32_dtype,
             vec![latent],
         ));
-        out.push(
-            Expected::new(
-                format!("{prefix}.1.gamma"),
-                upsample,
-                f32_dtype,
-                vec![latent],
-            )
-            .identity(),
-        );
+        out.push(Expected::new(
+            format!("{prefix}.1.gamma"),
+            upsample,
+            f32_dtype,
+            vec![latent],
+        ));
         out.push(Expected::new(
             format!("{prefix}.1.norm.weight"),
             upsample,
@@ -1281,15 +1224,12 @@ fn expected_encoder(encoder: &crate::config::EncoderFields, out: &mut Vec<Expect
             f32_dtype,
             vec![encoder.hidden_size, encoder.intermediate_size],
         ));
-        out.push(
-            Expected::new(
-                format!("{prefix}.mlp_layer_scale.scale"),
-                transformer,
-                f32_dtype,
-                vec![encoder.hidden_size],
-            )
-            .identity(),
-        );
+        out.push(Expected::new(
+            format!("{prefix}.mlp_layer_scale.scale"),
+            transformer,
+            f32_dtype,
+            vec![encoder.hidden_size],
+        ));
         out.push(Expected::new(
             format!("{prefix}.self_attn.q_proj.weight"),
             transformer,
@@ -1314,15 +1254,12 @@ fn expected_encoder(encoder: &crate::config::EncoderFields, out: &mut Vec<Expect
             f32_dtype,
             vec![encoder.hidden_size, encoder.hidden_size],
         ));
-        out.push(
-            Expected::new(
-                format!("{prefix}.self_attn_layer_scale.scale"),
-                transformer,
-                f32_dtype,
-                vec![encoder.hidden_size],
-            )
-            .identity(),
-        );
+        out.push(Expected::new(
+            format!("{prefix}.self_attn_layer_scale.scale"),
+            transformer,
+            f32_dtype,
+            vec![encoder.hidden_size],
+        ));
     }
 
     let acoustic = TensorModule::EncoderAcousticQuantizer;
@@ -1362,7 +1299,7 @@ fn expected_encoder(encoder: &crate::config::EncoderFields, out: &mut Vec<Expect
                 f32_dtype,
                 vec![encoder.codebook_size],
             )
-            .identity(),
+            ,
         );
         out.push(Expected::new(
             format!(
@@ -1382,15 +1319,12 @@ fn expected_encoder(encoder: &crate::config::EncoderFields, out: &mut Vec<Expect
         ));
     }
 
-    out.push(
-        Expected::new(
-            "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.cluster_usage",
-            semantic,
-            f32_dtype,
-            vec![encoder.codebook_size],
-        )
-        .identity(),
-    );
+    out.push(Expected::new(
+        "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.cluster_usage",
+        semantic,
+        f32_dtype,
+        vec![encoder.codebook_size],
+    ));
     out.push(Expected::new(
         "encoder.quantizer.semantic_residual_vector_quantizer.layers.0.codebook.embed_sum",
         semantic,
