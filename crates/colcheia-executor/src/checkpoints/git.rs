@@ -104,7 +104,7 @@ pub enum GitFileError {
     /// A git transport failure other than an unreachable repository or an
     /// unknown revision.
     #[error(
-        "fetching from the git repository{} at revision `{revision}` failed",
+        "fetching from the git repository{} at revision `{revision}` failed: {source}",
         format_git_host(.host.as_deref())
     )]
     Transport {
@@ -120,7 +120,7 @@ pub enum GitFileError {
     /// The git repository could not be reached: the transport did not
     /// connect, or the URL names no repository.
     #[error(
-        "the git repository{} could not be reached at revision `{revision}`",
+        "the git repository{} could not be reached at revision `{revision}`: {source}",
         format_git_host(.host.as_deref())
     )]
     Unreachable {
