@@ -29,6 +29,7 @@ pub struct ConfigSource {
     pub model_type: String,
     pub tts_model_type: String,
     pub tts_model_size: String,
+    pub tokenizer_type: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -165,7 +166,6 @@ pub struct VocoderFields {
     pub latent_dim: usize,
     pub decoder_dim: usize,
     pub vq_hidden_dim: usize,
-    pub vector_quantization_hidden_dimension: usize,
     pub upsample_rates: Vec<usize>,
     pub upsampling_ratios: Vec<usize>,
 }
@@ -215,9 +215,7 @@ pub struct SpeakerEncoderFields {
 impl Qwen3TtsConfig {
     pub fn from_checkpoint_dir(path: impl AsRef<std::path::Path>) -> Result<Self, ConfigError> {
         let files = CheckpointConfig::from_checkpoint_dir(path)?;
-        let result = Self::from_files(files)?;
-        super::validate_config(&result)?;
-        Ok(result)
+        Self::from_files(files)
     }
 
     pub fn from_files(files: CheckpointConfig) -> Result<Self, ConfigError> {
@@ -232,9 +230,7 @@ impl Qwen3TtsConfig {
                 .as_ref()
                 .map(|speaker| SpeakerEncoderFields {
                     enc_dim: speaker.enc_dim,
-                    sample_rate: model
-                        .sample_rate
-                        .unwrap_or(files.tokenizer.output_sample_rate),
+                    sample_rate: speaker.sample_rate,
                 });
         let checkpoint = CheckpointFields {
             source,
@@ -260,6 +256,7 @@ impl From<&ModelDocument> for ConfigSource {
             model_type: value.model_type.clone(),
             tts_model_type: value.tts_model_type.clone(),
             tts_model_size: value.tts_model_size.clone(),
+            tokenizer_type: value.tokenizer_type.clone(),
         }
     }
 }
@@ -394,7 +391,6 @@ impl From<&DecoderDocument> for VocoderFields {
             latent_dim: d.latent_dim,
             decoder_dim: d.decoder_dim,
             vq_hidden_dim: d.vq_hidden_dim,
-            vector_quantization_hidden_dimension: d.vq_hidden_dim,
             upsample_rates: d.upsample_rates.clone(),
             upsampling_ratios: d.upsampling_ratios.clone(),
         }

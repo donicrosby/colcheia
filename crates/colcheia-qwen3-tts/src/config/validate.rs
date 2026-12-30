@@ -5,6 +5,14 @@ use super::files::{CONFIG_FILE as MODEL_FILE, GENERATION_FILE, TOKENIZER_FILE};
 
 pub fn validate_config(config: &Qwen3TtsConfig) -> Result<(), ConfigError> {
     let talker = &config.checkpoint.talker;
+    if config.checkpoint.source.tokenizer_type != "qwen3_tts_tokenizer_12hz" {
+        unsupported(
+            MODEL_FILE,
+            "tokenizer_type",
+            &config.checkpoint.source.tokenizer_type,
+            "only the 12 Hz speech tokenizer is supported",
+        )?;
+    }
     validate_dimensions(
         MODEL_FILE,
         "talker_config",
@@ -128,7 +136,7 @@ pub fn validate_config(config: &Qwen3TtsConfig) -> Result<(), ConfigError> {
         if speaker.sample_rate != config.architecture.speaker_encoder.mel.sample_rate {
             unsupported(
                 MODEL_FILE,
-                "sample_rate",
+                "speaker_encoder_config.sample_rate",
                 speaker.sample_rate,
                 "speaker encoder sample rate must match architecture mel sample rate",
             )?;
@@ -422,25 +430,45 @@ fn validate_maps(t: &TalkerFields) -> Result<(), ConfigError> {
 
 fn validate_token_ids(t: &TalkerFields) -> Result<(), ConfigError> {
     let ids = &t.token_ids;
-    for (key, id, vocab) in [
+    for (path, id, vocab) in [
         ("assistant_token_id", ids.assistant, t.text_vocab_size),
         ("im_start_token_id", ids.im_start, t.text_vocab_size),
         ("im_end_token_id", ids.im_end, t.text_vocab_size),
         ("tts_bos_token_id", ids.tts_bos, t.text_vocab_size),
         ("tts_eos_token_id", ids.tts_eos, t.text_vocab_size),
         ("tts_pad_token_id", ids.tts_pad, t.text_vocab_size),
-        ("codec_bos_id", ids.codec_bos, t.vocab_size),
-        ("codec_eos_token_id", ids.codec_eos, t.vocab_size),
-        ("codec_pad_id", ids.codec_pad, t.vocab_size),
-        ("codec_think_id", ids.codec_think, t.vocab_size),
-        ("codec_nothink_id", ids.codec_nothink, t.vocab_size),
-        ("codec_think_bos_id", ids.codec_think_bos, t.vocab_size),
-        ("codec_think_eos_id", ids.codec_think_eos, t.vocab_size),
+        ("talker_config.codec_bos_id", ids.codec_bos, t.vocab_size),
+        (
+            "talker_config.codec_eos_token_id",
+            ids.codec_eos,
+            t.vocab_size,
+        ),
+        ("talker_config.codec_pad_id", ids.codec_pad, t.vocab_size),
+        (
+            "talker_config.codec_think_id",
+            ids.codec_think,
+            t.vocab_size,
+        ),
+        (
+            "talker_config.codec_nothink_id",
+            ids.codec_nothink,
+            t.vocab_size,
+        ),
+        (
+            "talker_config.codec_think_bos_id",
+            ids.codec_think_bos,
+            t.vocab_size,
+        ),
+        (
+            "talker_config.codec_think_eos_id",
+            ids.codec_think_eos,
+            t.vocab_size,
+        ),
     ] {
         if id >= vocab {
             unsupported(
                 MODEL_FILE,
-                &format!("talker_config.{key}"),
+                path,
                 id,
                 "token id must be inside its vocabulary",
             )?;

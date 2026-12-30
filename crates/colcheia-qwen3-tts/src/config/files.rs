@@ -26,7 +26,6 @@ pub struct ModelDocument {
     pub transformers_version: Option<String>,
     pub talker_config: TalkerDocument,
     pub speaker_encoder_config: Option<SpeakerEncoderDocument>,
-    pub sample_rate: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,7 +65,6 @@ pub struct TalkerDocument {
     pub sliding_window: Option<usize>,
     pub use_cache: bool,
     pub use_sliding_window: bool,
-    pub rope_scaling_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -254,6 +252,7 @@ pub struct SpeakerEncoderDocument {
     #[serde(flatten)]
     pub metadata: std::collections::BTreeMap<String, serde_json::Value>,
     pub enc_dim: usize,
+    pub sample_rate: usize,
 }
 
 #[derive(Debug)]
