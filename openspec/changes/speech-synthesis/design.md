@@ -919,8 +919,52 @@ input_layernorm (weight+bias `[512]`), mlp.fc1 `[2048,512]`, mlp.fc2 `[512,2048]
 mlp_layer_scale.scale `[512]`, post_attention_layernorm (weight+bias `[512]`),
 self_attn.{q,k,v,o}_proj (each `[512,512]`), self_attn_layer_scale.scale `[512]`.
 
-**encoder.encoder.layers** (conv stack): layers 0,1,3,4,6,7,9,10,12,14 — alternating
-single convolution and residual-block pairs, main ladder 64→128→256→512→1024 with residual block dips to 32/64/128/256/512 and a terminal convolution back to 512;
+**encoder.encoder.layers** (conv stack): 28 tensors (all F32) across 10 layers.
+Stride-convolution and terminal-convolution layers: `I_conv = {0, 3, 6, 9, 12, 14}`.
+Residual-block layers: `I_res = {1, 4, 7, 10}`.
+Every key shares the prefix `encoder.encoder.layers`. Each `{idx}` below expands
+over its index set. The stage index `s` is the 0‑based position in `I_conv` for stride
+convs (0→{0}, 1→{3}, 2→{6}, 3→{9}, 4→{12}); the residual-block index `r` is the
+0‑based position in `I_res` (0→{1}, 1→{4}, 2→{7}, 3→{10}).
+
+**Stride convolutions**: one per channel‑rung step, plus a terminal conv.
+
+| Key template | Index set | Shape |
+|---|---|---|
+| `{idx}.conv.weight` | `{0,3,6,9,12}` | `[N_s, in(s), K_s]` |
+| `{idx}.conv.bias` | `{0,3,6,9,12}` | `[N_s]` |
+| `{idx}.conv.weight` | `{14}` | `[N_3, N_4, K_last]` |
+| `{idx}.conv.bias` | `{14}` | `[N_3]` |
+
+**Residual blocks**: four blocks, each with two weight‑bias pairs.
+
+| Key template | Index set | Shape |
+|---|---|---|
+| `{idx}.block.1.conv.weight` | `{1,4,7,10}` | `[N_r / 2, N_r, K_res]` |
+| `{idx}.block.1.conv.bias` | `{1,4,7,10}` | `[N_r / 2]` |
+| `{idx}.block.3.conv.weight` | `{1,4,7,10}` | `[N_r, N_r / 2, 1]` |
+| `{idx}.block.3.conv.bias` | `{1,4,7,10}` | `[N_r]` |
+
+Where:
+- `N_i` = `encoder_config.num_filters[i]` = `[64, 128, 256, 512, 1024]` for
+  i ∈ {0,1,2,3,4}, from the checkpoint record (`[HF-TOK]`).
+- `in(s)` = `N_{s-1}` when s > 0, or `1` when s = 0 (single audio input channel).
+- `K_s` = `C_stride_kernel_sizes[s]` = `[7, 8, 10, 12, 16]`, from the
+  architecture constants.
+- `K_last` = `encoder_config.last_kernel_size` = `3` (`[HF-TOK]`).
+- `K_res` = `encoder_config.residual_kernel_size` = `3` (`[HF-TOK]`).
+- `/` is integer division (the residual‑block inner channel is half the
+  stride channel of the same stage).
+
+**encoder.downsample**: a single convolution (weight only, no bias) that
+projects the encoder's output before the transformer.
+
+| Key template | Shape |
+|---|---|
+| `encoder.downsample.conv.weight` | `[N_3, N_3, D_k]` = `[512, 512, 4]` |
+
+Where `D_k` = `C_downsample_kernel_size` = `4`, from the architecture
+constants.
 
 **encoder.quantizer**: the acoustic RVQ has 31 codebook layers (`num_quantizers−1` = 32−1);
 the semantic RVQ has 1 layer (`num_semantic_quantizers`). Each codebook stores
@@ -987,6 +1031,16 @@ reference implementation's generation path also fixes minimum new tokens to
 these are architecture/generation constants rather than invented JSON keys.
 `[REPORT]` sections 2.2 and 3 describe the 12.5 Hz, multi-codebook codec and
 causal decoder; they do not supply the Base mel constants.
+
+- **Encoder conv-stack stride kernel sizes**: `C_stride_kernel_sizes = [7, 8, 10, 12, 16]`.
+  These are the kernel sizes for the five stride-convolution layers (indices 0, 3, 6, 9, 12
+  in the encoder's layer stack). They are not individually carried in the checkpoint's
+  `encoder_config` — only the residual block's kernel size (`residual_kernel_size = 3`) and
+  the final layer's kernel size (`last_kernel_size = 3`) are record fields. The stride variants
+  are hard-coded in the architecture (`[HF-TOK]` encoder_config, VERIFIED by the header's
+  per-layer kernel sizes).
+- **Encoder downsample kernel size**: `C_downsample_kernel_size = 4`.
+  VERIFIED (`[HF-TOK]` encoder_config: the `downsample` convolution uses a kernel of 4).
 
 ### Unsupported configurations and fixtures
 
