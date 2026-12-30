@@ -29,11 +29,24 @@ The server binary adds the `env-filter` feature to its pinned `tracing-subscribe
 ```rust
 let filter = tracing_subscriber::EnvFilter::builder()
     .with_default_directive(tracing_subscriber::filter::LevelFilter::INFO.into())
+    .with_default_directive("xet_client=warn".parse().expect("valid directive"))
+    .with_default_directive("xet_data=warn".parse().expect("valid directive"))
+    .with_default_directive("xet_runtime=warn".parse().expect("valid directive"))
+    .with_default_directive("xet_telemetry=warn".parse().expect("valid directive"))
     .from_env_lossy();
 tracing_subscriber::fmt().with_env_filter(filter).init();
 ```
 
 No library installs a subscriber. Libraries emit `tracing` events and leave subscriber selection to the binary. The builder's `INFO` default is the explicit serving default; it replaces only the crate's `ERROR` fallback used by `EnvFilter::from_default_env()`. Writer, stream, format, timer, field styling, and ANSI sanitization keep the crate defaults.
+
+The four `xet_*` directives silence the hub download client's transfer-progress chatter.
+`xet_client`, `xet_data`, `xet_runtime`, and `xet_telemetry` each log transfer progress,
+concurrency control, reconstruction, and telemetry at `info`, producing over a hundred
+lines per download. They are named individually because a blanket `xet=warn` directive
+would also silence the `xet` crate itself, whose session-lifecycle events are only a few
+lines and worth keeping; a prefix directive does not select a single sibling crate root.
+An operator who needs the download detail sets `RUST_LOG=xet_client=info` to restore it
+without lifting the others.
 
 ### `RUST_LOG` behavior
 

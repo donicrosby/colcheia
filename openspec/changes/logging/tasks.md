@@ -1,6 +1,6 @@
 ## 1. Runtime filter
 
-- [ ] Enable `env-filter` on the server's pinned `tracing-subscriber` dependency and install the standard full-text subscriber on stdout with `RUST_LOG`, defaulting to `info` and keeping the crate's writer, format, styling, and sanitization defaults.
+- [ ] Enable `env-filter` on the server's pinned `tracing-subscriber` dependency and install the standard full-text subscriber on stdout with `RUST_LOG`, defaulting `xet_client`, `xet_data`, `xet_runtime`, and `xet_telemetry` to `warn` and every other crate to `info`; keep the crate's writer, format, styling, and sanitization defaults.
 - [ ] Gates: the suites as they stand, `cargo clippy --workspace --all-targets -- -D warnings`, `uvx --from pre-commit pre-commit run --all-files`, the publication scan over the change range, and `bash scripts/openspec-validate.sh`.
 
 ## 2. Startup lifecycle logging
