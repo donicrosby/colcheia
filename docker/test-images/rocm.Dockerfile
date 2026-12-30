@@ -162,7 +162,7 @@ RUN chmod 0755 /opt/tests/run
 # The final stage: the smallest official base that provides the runtime
 # userspace. It carries the subset, the tester user and the binaries; the
 # toolchain, the sources, the build tree and the package caches stay behind.
-FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18 AS tests
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS tests
 
 # HIP_PLATFORM=amd keeps the hipconfig probe quiet: it runs the HIP
 # compiler's version query and treats any stderr as a failure, and the image
