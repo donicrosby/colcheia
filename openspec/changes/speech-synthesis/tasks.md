@@ -10,7 +10,7 @@
       typed architecture constants. Use the verbatim fixture files specified
       in the design; unsupported settings are refused with typed errors.
       Gate: `cargo test -p colcheia-qwen3-tts` green on the host.
-- [ ] 1.2 Implement the checkpoint loader following the whisper loader's
+- [x] 1.2 Implement the checkpoint loader following the whisper loader's
       shape: safetensors header cross-checked against the record before any
       tensor moves, key remapping, applied/missing/unused counts asserted
       against the record's derivation, family-prefix mismatch refused; both
