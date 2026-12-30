@@ -1791,7 +1791,7 @@ mod tests {
 
         assert!(
             matches!(error, DetectorWeightsError::GitRevisionUnknown { .. }),
-            "{error}"
+            "{error}: {error:#?}"
         );
     }
 
