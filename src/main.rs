@@ -68,11 +68,18 @@ fn install_subscriber() {
         .init();
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     install_subscriber();
-    match run().await {
-        Ok(()) => ExitCode::SUCCESS,
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("the async runtime starts");
+    let outcome = runtime.block_on(run());
+    // A request that reached its deadline may leave an engine call running in
+    // a blocking thread; the exit does not wait for it.
+    runtime.shutdown_background();
+    match outcome {
+        Ok(exit) => exit,
         Err(error) => {
             tracing::error!("{}", startup_error_text(&error));
             ExitCode::FAILURE
@@ -102,7 +109,7 @@ fn startup_error_text(error: &(impl std::error::Error + ?Sized)) -> String {
 /// Settle the startup configuration and the device, start the served
 /// architecture through the executor's registry, then listen.
 #[cfg(feature = "engine")]
-async fn run() -> Result<(), StartupError> {
+async fn run() -> Result<ExitCode, StartupError> {
     let mut open_device = colcheia::server::device::first_present_device;
     let started = start(
         std::env::args().collect(),
@@ -114,7 +121,7 @@ async fn run() -> Result<(), StartupError> {
 
 /// Serve the started engine, holding its device for the life of the process.
 #[cfg(feature = "engine")]
-async fn serve_started(started: Started) -> Result<(), StartupError> {
+async fn serve_started(started: Started) -> Result<ExitCode, StartupError> {
     let admission_limits = started
         .config
         .admission_limits()
@@ -136,22 +143,22 @@ async fn serve_started(started: Started) -> Result<(), StartupError> {
         Some(token) => colcheia::server::auth::Auth::authed(token.as_str().into()),
         None => colcheia::server::auth::Auth::unauthed(),
     };
-    colcheia::server::shutdown::serve(
-        listener,
-        colcheia::server::router_with_limits(
-            Arc::new(transcriber),
-            auth,
-            colcheia::server::admit::Admission::new(admission_limits),
-            intake_limits,
-        ),
-    )
-    .await
-    .map_err(StartupError::Listener)
+    let shutdown = colcheia::server::shutdown::Shutdown::new();
+    let router = colcheia::server::router_with_limits(
+        Arc::new(transcriber),
+        auth,
+        colcheia::server::admit::Admission::new(admission_limits, shutdown.clone()),
+        intake_limits,
+    );
+    colcheia::server::shutdown::serve(listener, router, shutdown)
+        .await
+        .map(exit_code)
+        .map_err(StartupError::Listener)
 }
 
 /// Keep the listener available without loading the inference engine.
 #[cfg(not(feature = "engine"))]
-async fn run() -> Result<(), StartupError> {
+async fn run() -> Result<ExitCode, StartupError> {
     let config = Config::parse_args(std::env::args().collect()).map_err(StartupError::Arguments)?;
     config
         .ensure_authenticated_if_exposed()
@@ -162,9 +169,21 @@ async fn run() -> Result<(), StartupError> {
         .await
         .map_err(StartupError::Listener)?;
     eprintln!("colcheia listening on {}", config.bind);
-    colcheia::server::shutdown::serve(listener, Router::new())
+    let shutdown = colcheia::server::shutdown::Shutdown::new();
+    colcheia::server::shutdown::serve(listener, Router::new(), shutdown)
         .await
+        .map(exit_code)
         .map_err(StartupError::Listener)
+}
+
+/// The process exit status for how the serving loop stopped: a termination
+/// signal exits success, an engine fault exits failure so the deployment's
+/// restart policy starts a fresh process.
+fn exit_code(stop: colcheia::server::shutdown::Stop) -> ExitCode {
+    match stop {
+        colcheia::server::shutdown::Stop::Signaled => ExitCode::SUCCESS,
+        colcheia::server::shutdown::Stop::Fault => ExitCode::FAILURE,
+    }
 }
 
 #[cfg(test)]

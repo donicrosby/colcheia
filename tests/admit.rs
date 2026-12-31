@@ -11,6 +11,7 @@ use colcheia::server::admit::{Admission, AdmissionLimits};
 use colcheia::server::auth::Auth;
 use colcheia::server::error::ApiError;
 use colcheia::server::intake::DecodedAudio;
+use colcheia::server::shutdown::Shutdown;
 use colcheia::server::validate::TranscriptionOptions;
 use colcheia::server::{router_with_admission, Transcriber};
 use colcheia_executor::TranscribedSegment;
@@ -45,6 +46,10 @@ fn tiny_wav() -> Vec<u8> {
 }
 
 fn multipart_body(fields: &[(&str, &str)]) -> (String, Vec<u8>) {
+    multipart_with_audio(fields, &tiny_wav())
+}
+
+fn multipart_with_audio(fields: &[(&str, &str)], audio: &[u8]) -> (String, Vec<u8>) {
     let mut body = Vec::new();
     for (name, value) in fields {
         body.extend_from_slice(format!("--{BOUNDARY}\r\n").as_bytes());
@@ -58,7 +63,7 @@ fn multipart_body(fields: &[(&str, &str)]) -> (String, Vec<u8>) {
     body.extend_from_slice(
         b"Content-Disposition: form-data; name=\"file\"; filename=\"tone.wav\"\r\nContent-Type: audio/wav\r\n\r\n",
     );
-    body.extend_from_slice(&tiny_wav());
+    body.extend_from_slice(audio);
     body.extend_from_slice(b"\r\n");
     body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
     (format!("multipart/form-data; boundary={BOUNDARY}"), body)
@@ -68,7 +73,15 @@ async fn post(
     app: axum::Router,
     fields: &[(&str, &str)],
 ) -> (StatusCode, axum::http::HeaderMap, Bytes) {
-    let (content_type, body) = multipart_body(fields);
+    post_audio(app, fields, &tiny_wav()).await
+}
+
+async fn post_audio(
+    app: axum::Router,
+    fields: &[(&str, &str)],
+    audio: &[u8],
+) -> (StatusCode, axum::http::HeaderMap, Bytes) {
+    let (content_type, body) = multipart_with_audio(fields, audio);
     let response = app
         .oneshot(
             Request::builder()
@@ -89,7 +102,11 @@ async fn post(
 }
 
 fn app(engine: Arc<dyn Transcriber>, limits: AdmissionLimits) -> axum::Router {
-    router_with_admission(engine, Auth::unauthed(), Admission::new(limits))
+    router_with_admission(
+        engine,
+        Auth::unauthed(),
+        Admission::new(limits, Shutdown::new()),
+    )
 }
 
 fn segment(start: f64, end: f64, text: &str) -> TranscribedSegment {
@@ -328,6 +345,153 @@ async fn fault_latches_503() {
         1,
         "the latched server never calls the engine again"
     );
+}
+
+/// The engine behind the pickup-refusal test: the first call signals its
+/// start, holds until the test releases it, then fails; every call counts
+/// itself, so a call after the fault is visible.
+struct FaultOnceStub {
+    started: Mutex<Option<oneshot::Sender<()>>>,
+    release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl Transcriber for FaultOnceStub {
+    fn transcribe(
+        &self,
+        _audio: &DecodedAudio,
+        _options: &TranscriptionOptions,
+    ) -> Result<Vec<TranscribedSegment>, ApiError> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            if let Some(started) = self.started.lock().expect("started").take() {
+                let _ = started.send(());
+            }
+            self.release
+                .lock()
+                .expect("release")
+                .take()
+                .expect("the first call holds the worker")
+                .recv()
+                .expect("the test releases the worker");
+            return Err(ApiError::internal());
+        }
+        Ok(vec![segment(0.0, 1.0, "late")])
+    }
+}
+
+#[tokio::test]
+async fn a_fault_refuses_queued_work_at_pickup() {
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let engine = Arc::new(FaultOnceStub {
+        started: Mutex::new(Some(started_tx)),
+        release: Mutex::new(Some(release_rx)),
+        calls: Arc::clone(&calls),
+    });
+    let app = app(engine, AdmissionLimits::default());
+    let mut set = JoinSet::new();
+
+    // The first request occupies the worker; its engine call faults when the
+    // test releases it.
+    set.spawn({
+        let app = app.clone();
+        async move { post(app, &[("model", "whisper-1")]).await }
+    });
+    started_rx.await.expect("the engine call starts");
+
+    // Two requests arrive while the first is in flight: both clear admission
+    // before the latch and wait in the queue.
+    for _ in 0..2 {
+        set.spawn({
+            let app = app.clone();
+            async move { post(app, &[("model", "whisper-1")]).await }
+        });
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    release_tx.send(()).expect("the worker is held");
+
+    let mut statuses = Vec::new();
+    while let Some(result) = set.join_next().await {
+        let (status, _headers, _body) = result.expect("the request completes");
+        statuses.push(status);
+    }
+    statuses.sort_by_key(|status| status.as_u16());
+    assert_eq!(
+        statuses,
+        vec![
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ],
+        "the failing request answers 500 and the queued requests the latched 503"
+    );
+
+    // A later request is refused at admission and never queues.
+    let (status, headers, _body) = post(app, &[("model", "whisper-1")]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers.get(RETRY_AFTER).expect("a retry hint"), "30");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "the latched engine is never called again"
+    );
+}
+
+/// The engine behind the validation-latch test: answers every call and counts
+/// it.
+struct CountingStub {
+    calls: Arc<AtomicUsize>,
+}
+
+impl Transcriber for CountingStub {
+    fn transcribe(
+        &self,
+        _audio: &DecodedAudio,
+        _options: &TranscriptionOptions,
+    ) -> Result<Vec<TranscribedSegment>, ApiError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![segment(0.0, 1.0, "served")])
+    }
+}
+
+#[tokio::test]
+async fn validation_and_decode_failures_do_not_latch() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let app = app(
+        Arc::new(CountingStub {
+            calls: Arc::clone(&calls),
+        }),
+        AdmissionLimits::default(),
+    );
+
+    // A model id the server does not serve keeps its 404 and never reaches
+    // the engine.
+    let (status, _headers, body) = post(app.clone(), &[("model", "not-served")]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let body: Value = serde_json::from_slice(&body).expect("an error envelope");
+    assert_eq!(body["error"]["type"], "invalid_request_error");
+    assert_eq!(body["error"]["code"], "model_not_found");
+
+    // An upload that is not audio keeps its 4xx and never reaches the engine.
+    let (status, _headers, body) = post_audio(
+        app.clone(),
+        &[("model", "whisper-1")],
+        b"this is not an audio file",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let body: Value = serde_json::from_slice(&body).expect("an error envelope");
+    assert_eq!(body["error"]["type"], "invalid_request_error");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    // Neither refusal latched: the next valid requests are served.
+    for expected in 1..=2 {
+        let (status, _headers, _body) = post(app.clone(), &[("model", "whisper-1")]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(calls.load(Ordering::SeqCst), expected);
+    }
 }
 
 /// The engine behind the write-deadline test: streams the given windows,
