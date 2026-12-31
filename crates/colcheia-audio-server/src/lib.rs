@@ -226,13 +226,13 @@ fn encode_response(
     match format {
         ResponseFormat::Json => Ok((
             "application/json",
-            encode::json_body(segments).map_err(|_| ApiError::internal())?,
+            encode::json_body(segments).map_err(ApiError::internal_with_source)?,
         )),
         ResponseFormat::Text => Ok(("text/plain; charset=utf-8", encode::text_body(segments))),
         ResponseFormat::VerboseJson => Ok((
             "application/json",
             encode::verbose_json_body(segments, segments.last().map_or(0.0, |segment| segment.end))
-                .map_err(|_| ApiError::internal())?,
+                .map_err(ApiError::internal_with_source)?,
         )),
         ResponseFormat::Srt => Ok(("application/x-subrip", encode::srt_body(segments))),
         ResponseFormat::Vtt => Ok(("text/vtt", encode::vtt_body(segments))),

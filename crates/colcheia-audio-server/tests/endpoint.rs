@@ -3,11 +3,13 @@ use std::sync::{Arc, Mutex};
 use axum::body::{to_bytes, Body};
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{Method, Request, StatusCode};
+use colcheia_audio_server::admit::Admission;
 use colcheia_audio_server::encode;
 use colcheia_audio_server::error::ApiError;
 use colcheia_audio_server::intake::{DecodedAudio, IntakeLimits};
+use colcheia_audio_server::log::FaultLog;
 use colcheia_audio_server::models::model_list;
-use colcheia_audio_server::validate::TranscriptionOptions;
+use colcheia_audio_server::validate::{ResponseFormat, TranscriptionOptions};
 use colcheia_audio_server::{router, Transcriber};
 use colcheia_executor::TranscribedSegment;
 use serde_json::Value;
@@ -29,6 +31,9 @@ struct StubTranscriber {
     fail: bool,
     /// When set with `fail`, the internal error carries a two-level cause.
     cause: bool,
+    /// When set, the transcriber panics, so the worker's blocking task fails
+    /// to join.
+    panicking: bool,
 }
 
 /// An error whose display text is `text` and whose source is `source`, so a
@@ -71,6 +76,7 @@ impl StubTranscriber {
             ],
             fail: false,
             cause: false,
+            panicking: false,
         }
     }
 
@@ -88,6 +94,13 @@ impl StubTranscriber {
             ..Self::new()
         }
     }
+
+    fn panicking() -> Self {
+        Self {
+            panicking: true,
+            ..Self::new()
+        }
+    }
 }
 
 impl Transcriber for StubTranscriber {
@@ -97,6 +110,9 @@ impl Transcriber for StubTranscriber {
         _options: &TranscriptionOptions,
     ) -> Result<Vec<TranscribedSegment>, ApiError> {
         *self._calls.lock().expect("stub call counter") += 1;
+        if self.panicking {
+            panic!("the transcriber failed");
+        }
         if !self.fail {
             return Ok(self.segments.clone());
         }
@@ -112,6 +128,44 @@ impl Transcriber for StubTranscriber {
             Err(ApiError::internal())
         }
     }
+}
+
+/// A sink the test's subscriber appends every emitted event into.
+#[derive(Clone, Default)]
+struct LogBuffer(std::sync::Arc<Mutex<Vec<u8>>>);
+
+impl LogBuffer {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().expect("the log buffer").clone()).expect("utf-8 log")
+    }
+}
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .expect("the log buffer")
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Capture the `error`-level events emitted while `emit` runs, so a test reads
+/// a fault line the way an operator would.
+fn captured(emit: impl FnOnce()) -> String {
+    let buffer = LogBuffer::default();
+    let writer = buffer.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::ERROR)
+        .with_ansi(false)
+        .finish();
+    tracing::subscriber::with_default(subscriber, emit);
+    buffer.text()
 }
 
 fn multipart_body(format: &str) -> (String, Vec<u8>) {
@@ -338,6 +392,65 @@ async fn engine_failure_is_500_in_the_envelope() {
         None,
     )
     .await;
+}
+
+/// The encoder's refusal is carried into the boundary's fault line. Every field
+/// of both JSON bodies is serializable, so this pins the mapping the encode
+/// site applies to a `serde_json::Error` rather than driving the encoder
+/// itself.
+#[test]
+fn an_encoding_refusal_reaches_the_fault_line() {
+    let refused =
+        serde_json::to_string(&std::collections::BTreeMap::from([((1_u32, 2_u32), 3_u32)]))
+            .expect_err("a map whose key is not a string is refused");
+    let error = ApiError::internal_with_source(refused);
+
+    let fault = FaultLog::for_fault(1, 0.0, &error).expect("a 500 is a fault");
+    let text = captured(|| fault.emit());
+    assert!(
+        text.contains("key must be a string"),
+        "the fault line names the encoder's refusal: {text}"
+    );
+}
+
+/// A worker that panics mid-inference still answers the generic internal-fault
+/// envelope, and the fault line names the failed join.
+#[tokio::test]
+async fn a_worker_panic_reaches_the_fault_line() {
+    let response = post_format("json", StubTranscriber::panicking()).await;
+    assert_error_envelope(
+        response,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "server_error",
+        None,
+        None,
+    )
+    .await;
+
+    // The same failure read off the fault line, driven through the queue so no
+    // subscriber is held across an await.
+    let error = Admission::default()
+        .compose(
+            Arc::new(StubTranscriber::panicking()),
+            DecodedAudio {
+                samples: vec![0.0; 16_000],
+                rate: 16_000,
+            },
+            TranscriptionOptions {
+                model: "whisper-1".to_owned(),
+                response_format: ResponseFormat::Json,
+                stream: false,
+            },
+        )
+        .await
+        .expect_err("a panicking engine fails the request");
+
+    let fault = FaultLog::for_fault(1, 0.0, &error).expect("a 500 is a fault");
+    let text = captured(|| fault.emit());
+    assert!(
+        text.contains("panicked"),
+        "the fault line names the failed join: {text}"
+    );
 }
 
 /// A fault whose cause chain is two levels deep still answers the generic
