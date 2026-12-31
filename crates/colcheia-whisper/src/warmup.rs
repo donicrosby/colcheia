@@ -216,15 +216,52 @@ fn warm_encoder(
     Ok(())
 }
 
-/// The every-position suppression list of a warm-up decode: the served list
-/// with the end token appended, so the production loop cannot stop on EOS
-/// before its length bound.
-fn forced_continuation_suppression(generation: &WhisperGenerationConfig) -> Vec<u32> {
-    let mut suppress_tokens = generation.suppress_tokens.clone();
-    if !suppress_tokens.contains(&generation.eos_token_id) {
-        suppress_tokens.push(generation.eos_token_id);
+/// The decode constants of a warm-up bucket: the served constants with the
+/// end token appended to the every-position suppression list, so the real
+/// loop cannot stop on EOS before its length bound.
+struct ForcedContinuation<'a> {
+    suppress_tokens: Vec<u32>,
+    forced_prefix: &'a [u32],
+    max_length: usize,
+    eos_token: u32,
+    begin_suppress_tokens: &'a [u32],
+    timestamp_begin: u32,
+    max_initial_timestamp_index: Option<u32>,
+}
+
+impl<'a> ForcedContinuation<'a> {
+    fn new(
+        generation: &'a WhisperGenerationConfig,
+        forced_prefix: &'a [u32],
+        max_length: usize,
+        timestamp_begin: u32,
+    ) -> Self {
+        let mut suppress_tokens = generation.suppress_tokens.clone();
+        if !suppress_tokens.contains(&generation.eos_token_id) {
+            suppress_tokens.push(generation.eos_token_id);
+        }
+        Self {
+            suppress_tokens,
+            forced_prefix,
+            max_length,
+            eos_token: generation.eos_token_id,
+            begin_suppress_tokens: &generation.begin_suppress_tokens,
+            timestamp_begin,
+            max_initial_timestamp_index: generation.max_initial_timestamp_index,
+        }
     }
-    suppress_tokens
+
+    fn constants(&self) -> TimestampedDecodeConstants<'_> {
+        TimestampedDecodeConstants {
+            forced_prefix: self.forced_prefix,
+            max_length: self.max_length,
+            eos_token: self.eos_token,
+            suppress_tokens: &self.suppress_tokens,
+            begin_suppress_tokens: self.begin_suppress_tokens,
+            timestamp_begin: self.timestamp_begin,
+            max_initial_timestamp_index: self.max_initial_timestamp_index,
+        }
+    }
 }
 
 /// Drive the production timestamped greedy loop through `positions` positions
@@ -258,16 +295,8 @@ fn warm_decoder(
     )
     .map_err(WarmupError::Request)?;
 
-    let suppress_tokens = forced_continuation_suppression(generation);
-    let constants = TimestampedDecodeConstants {
-        forced_prefix: &prefix,
-        max_length: positions,
-        eos_token: generation.eos_token_id,
-        suppress_tokens: &suppress_tokens,
-        begin_suppress_tokens: &generation.begin_suppress_tokens,
-        timestamp_begin,
-        max_initial_timestamp_index: generation.max_initial_timestamp_index,
-    };
+    let continuation = ForcedContinuation::new(generation, &prefix, positions, timestamp_begin);
+    let constants = continuation.constants();
 
     let encoder_hidden_states = Tensor::<3>::zeros(
         [
@@ -404,11 +433,9 @@ mod tests {
 
         // The forced continuation suppresses the end token at every position:
         // the same loop cannot stop on EOS and reaches its length bound.
-        let suppress_tokens = forced_continuation_suppression(&generation);
-        let forced = TimestampedDecodeConstants {
-            suppress_tokens: &suppress_tokens,
-            ..served
-        };
+        let continuation =
+            ForcedContinuation::new(&generation, &prefix, max_length, timestamp_begin);
+        let forced = continuation.constants();
         let continued =
             greedy_decode_timestamped_captured_observed(&forced, None, &observer, scorer)
                 .expect("the forced loop runs");
