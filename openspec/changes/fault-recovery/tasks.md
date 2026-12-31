@@ -26,7 +26,7 @@
   lets requests finish or reach their existing deadlines without waiting
   indefinitely for an uncancellable engine call. Use a fake transcriber that
   outlives the deadline and verify the response and bounded shutdown separately.
-  Gate: `cargo test -p colcheia --test probes`.
+  Gate: `cargo test -p colcheia --test shutdown`.
 
 ## Compose and operations
 

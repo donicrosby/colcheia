@@ -30,7 +30,7 @@ the failing request 500 using the existing redacted internal-error envelope.
 Once HTTP 200 headers have been committed, do not attempt to replace them with
 500: end the event stream without a `transcript.text.done` event. This is the
 existing mid-stream failure termination in
-`src/stream.rs`; it is consistent with
+`src/server/stream.rs`; it is consistent with
 `openspec/specs/audio-serving/spec.md`, requirement "Streaming delivers
 segment deltas as windows complete". If an inference deadline already answered
 a request before a late engine error, its completed response cannot be changed.

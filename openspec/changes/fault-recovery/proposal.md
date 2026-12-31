@@ -34,8 +34,7 @@ the service stays unavailable until an operator restarts it.
 
 ## Impact
 
-The audio server's admission, probe and shutdown paths, the Compose file and
-deployment documentation are affected. The active `probes` change defines early
+The audio server's admission, probe and shutdown paths and the deployment documentation are affected. The active `probes` change defines early
 bind, probe routes and graceful shutdown; those features are not yet
 implemented and must be integrated with this change. Archive `probes` before
 this change so its probe requirements exist before the deltas that refine them
