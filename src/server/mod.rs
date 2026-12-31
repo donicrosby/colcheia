@@ -15,6 +15,7 @@ pub mod error;
 pub mod intake;
 pub mod log;
 pub mod models;
+pub mod probes;
 pub mod shutdown;
 pub mod startup;
 pub mod stream;
@@ -71,6 +72,7 @@ pub(crate) struct AppState {
     inference_admission: admit::Admission,
     request_counter: Arc<AtomicU64>,
     auth: auth::Auth,
+    serving: probes::ServingState,
 }
 
 /// Build a router for transcription requests and the served-model listing,
@@ -119,6 +121,7 @@ fn build_router(
     inference_admission: admit::Admission,
     limits: IntakeLimits,
 ) -> Router {
+    let serving = inference_admission.serving_state();
     let state = AppState {
         engine,
         admission: IntakeAdmission::default(),
@@ -126,6 +129,7 @@ fn build_router(
         inference_admission,
         request_counter: Arc::new(AtomicU64::new(0)),
         auth,
+        serving,
     };
     Router::new()
         .route("/v1/audio/transcriptions", post(transcribe))
@@ -138,6 +142,10 @@ fn build_router(
             state.clone(),
             auth::require_bearer,
         ))
+        // Registered after the auth layer so the probe paths answer without
+        // the bearer token; every other path keeps it.
+        .route("/health", get(probes::health))
+        .route("/ready", get(probes::ready))
         .with_state(state)
 }
 
