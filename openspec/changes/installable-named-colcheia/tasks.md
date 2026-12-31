@@ -68,7 +68,10 @@
   {name, targets: [.targets[].name]}'` lists exactly one package named
   `colcheia` with `bin` and `lib` targets and no package named
   `colcheia-audio-server`.
-- [x] 6.3 `git grep -n colcheia-audio-server -- . ':!openspec'` prints
-  nothing.
+- [x] 6.3 `git grep -n colcheia-audio-server -- . ':!openspec'
+  ':!crates/colcheia-whisper/results' ':!README.md'` prints nothing. Two
+  exemptions: the records of past runs under `crates/colcheia-whisper/results/`,
+  which capture what ran at the time and are not edited; and the README's
+  release notes, which name the retired package.
 - [x] 6.4 `bash scripts/openspec-validate.sh` → `openspec: OK`.
 - [x] 6.5 `git status --porcelain` prints nothing.

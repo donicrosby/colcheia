@@ -47,4 +47,8 @@ the facade (`[lib]`), the server internals as library modules
   shim or alias is provided — the one-variable rule forbids it.
 - **`cargo metadata --no-deps` lists exactly one package named `colcheia`
   with `bin` and `lib` targets and no package named `colcheia-audio-server`.**
-- **`git grep -n colcheia-audio-server -- . ':!openspec'` prints nothing.**
+- **`git grep -n colcheia-audio-server -- . ':!openspec' ':!crates/colcheia-whisper/results' ':!README.md'`
+  prints nothing.** Two exemptions: the records of past runs under
+  `crates/colcheia-whisper/results/`, which capture what ran at the time and
+  are not edited; and the README's release notes, which name the retired
+  package.
