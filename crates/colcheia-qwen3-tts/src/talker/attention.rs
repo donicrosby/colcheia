@@ -1,6 +1,6 @@
 //! The talker's grouped-query attention.
 
-use burn::nn::{Linear, LinearConfig, RmsNorm, RmsNormConfig};
+use burn::nn::{Initializer, Linear, LinearConfig, RmsNorm, RmsNormConfig};
 use burn::tensor::ops::{AttentionModuleOptions, CausalAlignment};
 use burn::tensor::{Device, Int, Tensor};
 use colcheia_layers::attention_direct::{self, AttentionInputs};
@@ -34,7 +34,7 @@ pub struct TalkerAttention {
 }
 
 impl TalkerAttention {
-    /// Initialize one grouped-query attention layer.
+    /// Initialize one grouped-query attention layer with zero-filled projections.
     pub fn new(
         device: &Device,
         hidden_size: usize,
@@ -48,15 +48,19 @@ impl TalkerAttention {
         Self {
             q_proj: LinearConfig::new(hidden_size, query_width)
                 .with_bias(false)
+                .with_initializer(Initializer::Zeros)
                 .init(device),
             k_proj: LinearConfig::new(hidden_size, key_value_width)
                 .with_bias(false)
+                .with_initializer(Initializer::Zeros)
                 .init(device),
             v_proj: LinearConfig::new(hidden_size, key_value_width)
                 .with_bias(false)
+                .with_initializer(Initializer::Zeros)
                 .init(device),
             o_proj: LinearConfig::new(query_width, hidden_size)
                 .with_bias(false)
+                .with_initializer(Initializer::Zeros)
                 .init(device),
             q_norm: RmsNormConfig::new(head_dim)
                 .with_epsilon(epsilon)

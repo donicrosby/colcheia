@@ -14,7 +14,7 @@
 use std::path::PathBuf;
 
 use burn::tensor::s;
-use burn::tensor::{DType, Device, Tensor, TensorData};
+use burn::tensor::{DType, Device, Int, Tensor, TensorData};
 use colcheia_layers::cache::KVCache;
 use colcheia_qwen3_tts::checkpoint::Qwen3TtsCheckpoint;
 use colcheia_qwen3_tts::talker::{position_rows, TalkerDecoder};
@@ -51,6 +51,20 @@ fn fixture_values(name: &str) -> Vec<f32> {
 /// Build an f32 tensor of `shape` from flat values.
 fn tensor<const D: usize>(values: Vec<f32>, shape: [usize; D], device: &Device) -> Tensor<D> {
     Tensor::from_data(TensorData::new(values, shape), (device, DType::F32))
+}
+
+/// The three-row position index with a distinct position on each row: row
+/// `row` of token `position` carries `3 * position + row`, so the interleaved
+/// layout reads three different positions and cannot coincide with a
+/// contiguous one.
+fn distinct_position_rows(positions: &[usize], batch: usize, device: &Device) -> Tensor<3, Int> {
+    let seq = positions.len();
+    let values: Vec<i64> = (0..3)
+        .flat_map(|row| {
+            (0..batch).flat_map(move |_| positions.iter().map(move |p| (3 * p + row) as i64))
+        })
+        .collect();
+    Tensor::from_data(TensorData::new(values, [3, batch, seq]), device)
 }
 
 /// Load the talker decoder from the checkpoint named by the environment, or
@@ -133,7 +147,7 @@ fn run_incremental(
             let step = position - prefill_len;
             steps.clone().slice(s![.., step..step + 1, ..])
         };
-        let positions = position_rows(&[position], 1, device);
+        let positions = distinct_position_rows(&[position], 1, device);
         let step_logits = decoder
             .forward(input, &positions, Some(&mut cache))
             .unwrap_or_else(|error| panic!("the incremental position {position} runs: {error}"));
@@ -151,7 +165,8 @@ fn run_incremental(
 /// The incremental decode against the cache slot agrees with the full-context
 /// decode of the same inputs within the fixture tolerance, and at equal shapes
 /// the cache path is exact: the first cached step equals a one-position
-/// full-context pass bit for bit.
+/// full-context pass bit for bit. The position index carries three distinct
+/// rows per token.
 #[test]
 fn talker_incremental_decode_matches_full_context_decode() {
     let device = Device::flex();
@@ -166,7 +181,7 @@ fn talker_incremental_decode_matches_full_context_decode() {
     // At equal shapes the cache path is exact: the first cached step equals a
     // one-position full-context pass bit for bit.
     let first = prefill.clone().slice(s![.., 0..1, ..]);
-    let first_positions = position_rows(&[0], 1, &device);
+    let first_positions = distinct_position_rows(&[0], 1, &device);
     let single = decoder
         .forward(first.clone(), &first_positions, None)
         .expect("the one-position full-context pass runs");
@@ -196,7 +211,7 @@ fn talker_incremental_decode_matches_full_context_decode() {
     );
 
     let full_inputs = Tensor::cat(vec![prefill, steps], 1);
-    let positions = position_rows(&(0..26).collect::<Vec<_>>(), 1, &device);
+    let positions = distinct_position_rows(&(0..26).collect::<Vec<_>>(), 1, &device);
     let full = decoder
         .forward(full_inputs, &positions, None)
         .expect("the full-context pass runs");
@@ -230,7 +245,10 @@ fn talker_teacher_forced_logits_match_reference_fixture() {
 
     // The reference's first row is the prefill's last position from one
     // full-context pass; its other five rows are the decode steps against the
-    // cache the prefill filled.
+    // cache the prefill filled. Its position index carries the same position
+    // on all three rows (the reference expands one cache position across the
+    // rows), so the fixture replay uses the same index; the distinct-row
+    // layout is read by the incremental test and the rotary unit tests.
     let prefill_positions = position_rows(&(0..21).collect::<Vec<_>>(), 1, &device);
     let prefill_logits = decoder
         .forward(prefill.clone(), &prefill_positions, None)

@@ -186,7 +186,10 @@ impl TalkerDecoder {
         mut cache: Option<&mut KVCache>,
     ) -> Result<Tensor<3>, CacheError> {
         let [batch, seq, hidden] = inputs.dims();
-        if seq == 0 || hidden != self.hidden_size || positions.dims() != [3, batch, seq] {
+        if seq == 0
+            || hidden != self.hidden_size
+            || positions.dims() != [self.rotary.section_count(), batch, seq]
+        {
             return Err(CacheError::InvalidSelfInput);
         }
         let mut hidden = inputs;
