@@ -53,7 +53,7 @@ attempt no in-process engine recovery.
 #### Scenario: Absence at startup is fail-fast
 - **WHEN** the device factory finds no present device among the compiled-in runtimes
 - **THEN** the process exits non-zero with one log line naming the absence, never hanging and never falling back to CPU
-- Proved by: host test `device_absence_is_a_typed_error` in `tests/startup.rs`
+- Proved by: unit test `device_absence_is_a_typed_error` at `crates/colcheia-executor/src/device.rs:98`
 
 #### Scenario: A fault latches; validation errors do not
 - **WHEN** the engine call returns an error, or a request fails validation or decode before inference

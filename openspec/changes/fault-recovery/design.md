@@ -116,10 +116,12 @@ and `/ready` answers 200 once it is accepting work.
 This is distinct from a cold-boot startup failure (missing device or
 unreachable model), which the restart policy does not cover: per the cited
 Docker reference, the policy takes effect only after the container has started
-successfully and remained running for at least 10 seconds. A startup failure
-exits before that threshold. A latched engine fault always occurs after a
-successful start, and the drain always outlasts ten seconds, so the fault case
-is covered by the policy.
+successfully and remained running for at least 10 seconds. A failure that ends the process within its first ten seconds of uptime is not
+covered by the policy; a startup failure that exits after ten seconds of uptime
+(an unreachable-model fetch that outlasts ten seconds) restarts and loops under
+the backoff. A latched engine fault always occurs after a successful start:
+a latched fault can only occur after serving began, so the container's uptime
+far exceeds the monitoring threshold when it exits.
 
 ## Verification and risks
 
