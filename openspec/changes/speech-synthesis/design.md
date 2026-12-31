@@ -477,6 +477,87 @@ the documented mapping, training).
   within tolerance is a parity obligation of the vocoder task. Reason: a
   320 ms packet cannot wait for a 24 s chunk.
 
+- D19 — Talker attention cache: prefix-then-steps writes on the bucketed
+  self-attention cache. After the fixed-shape inference change (#93) the shared
+  `KVCache::write_self` accepts exactly one position per call and returns
+  `SelfAttentionStep` (a bucket-sized view plus the fixed-depth `AttentionCache`).
+  The talker writes its full prompt — text tokens plus codec prefill frames — as
+  a single forward pass with `seq > 1` positions, then generates codebook tokens
+  one position at a time. The prompt prefill needs a multi-position write.
+
+  **The write: `write_self_prefix`** (`crates/colcheia-layers/src/cache.rs`,
+  new method). Writes `positions` key/value pairs at the current committed
+  length `[self.len, self.len + positions)` and returns the same
+  `SelfAttentionStep` as `write_self`. The bucket end is
+  `bucket_end(self.len + positions)` — the smallest from `position_bucket_ends`
+  (cache.rs:34) that holds the new fill level. The method does not advance
+  `self.len`; the caller calls `advance_by(positions)` after the forward pass.
+
+  Shared invariants with `write_self` (cache.rs:232):
+  - Writes at `self.len` (no gap allowed); `start = self.len` (cache.rs:264)
+  - Returns `Err(CacheError::CapacityExceeded)` when `self.len + positions >
+    self.capacity` (cache.rs:242-248)
+  - Returns `Err(CacheError::InvalidLayer)` for a layer not in the cache
+    (cache.rs:250-255)
+  - The returned `SelfAttentionStep` carries a bucket view `[0..bucket)` from
+    the owning cache tensor (cache.rs:275-278)
+  - The returned `AttentionCache::lengths` carries `end` filled positions
+    (cache.rs:271-274) — unfilled slots inside the bucket view are masked and
+    never reach the result
+  - Does NOT advance `self.len` (cache.rs:465: "writing does not advance the
+    cache") — the caller calls `advance_by(positions)`
+
+  Differing invariants:
+  - Accepts any `positions >= 1` where `self.len + positions <= self.capacity`,
+    rather than rejecting `positions != 1` (cache.rs:256-262)
+  - The caller must call `advance_by(positions)` after the forward pass;
+    `advance()` is unchanged and advances by 1 (cache.rs:175-183)
+
+  **`advance_by(n)`** (cache.rs:175, new method). Commits `n` positions:
+  `self.len = self.len.checked_add(n)` with the same `CapacityExceeded` guard.
+  `advance()` becomes `advance_by(1)`.
+
+  **Bucket ends for prompts.** Prompt lengths vary per request (text tokens
+  plus 0–N codec prefill frames). The same `position_bucket_ends` table
+  (cache.rs:34-51) is used for prefix extents. With `max_prefix_len` read
+  from the checkpoint's `max_position_embeddings`, the bucket ends are
+  `position_bucket_ends(max_prefix_len)`: for a 448-position capacity,
+  `[16, 32, 64, 128, 256, 448]`. A prefix of 50 positions lands in the 64
+  bucket; 75 lands in 128. No separate prefix bucket table is needed — the
+  decode step positions after the prefix use the same buckets.
+
+  Kernel-count consequence: the prefix forward pass uses attention score shape
+  `[batch, heads, prefix_len, bucket]` instead of the decode step's
+  `[batch, heads, 1, bucket]`. Each prefix bucket adds one distinct kernel
+  shape to the warm-up set (at most `len(bucket_ends)` shapes).
+
+  **Decode steps after the prefix.** After the prefix write and
+  `advance_by(prefix_len)`, each talker step writes one position with
+  `write_self` (1 position) and advances with `advance`. The unfilled tail
+  (positions `[filled, bucket)`) is zero in the cache and masked by
+  `AttentionCache::lengths`, which carries the committed fill level, not the
+  bucket depth. The cache's struct-level doc at cache.rs:55-69 states
+  "the AttentionCache carries the committed fill level … so the downstream
+  attention masks out unfilled slots."
+
+  **Warm-up.** The executor warms every served shape before readiness
+  (fixed-shape inference spec, requirement "The executor warms every served
+  shape before readiness"). The talker's architecture returns
+  `WarmupShape` entries: `talker:prefix:<N>` per prefix bucket and
+  `talker:decode:<N>` per decode bucket, in the order the served path
+  encounters them. The warm-up function runs the real talker forward pass
+  through each shape: for prefix shapes, a dummy input of the bucket length
+  with a fresh cache; for decode shapes, one step at that bucket position.
+  The enumeration is described in task 2.4 (below).
+
+  **Compatibility with the Whisper decoder spec.** The Whisper decoder spec
+  (`openspec/specs/whisper-decoder/spec.md`, requirement "Incremental cache
+  writes accept exactly one position") is unchanged. The Whisper decoder
+  continues to write one position per step through `write_self`, which still
+  carries the `positions != 1` guard (cache.rs:256). `write_self_prefix` is
+  a separate API surface used only by the talker; it does not modify
+  `write_self`. No delta to the Whisper decoder spec is needed.
+
 ## Configuration record and checkpoint files
 
 The record has two typed, visibly separate parts. `checkpoint` contains values
