@@ -60,7 +60,7 @@ attempt no in-process engine recovery.
 - **THEN** an engine error latches the server; its request receives 500 if its HTTP response has not started, otherwise its stream ends without a done event; the cause is logged without request content or credentials
 - **AND** subsequent inference requests receive 503 with `Retry-After`, while pre-inference validation and decode failures retain their 4xx responses without latching
 - **AND** the process refuses new work, lets in-flight requests finish or reach their deadlines, and exits with a failure code so the restart policy starts a fresh engine; the latch persists until process exit
-- Proved by: host tests for fault responses, redacted cause logs, and the persistent latch.
+- Proved by: host tests `engine_fault_returns_500_before_commit`, `engine_fault_ends_stream_after_commit`, `fault_latches_subsequent_requests_to_503`, and `validation_failures_do_not_latch` in `tests/admit.rs` and `tests/stream.rs`.
 
 ## ADDED Requirements
 
@@ -74,15 +74,18 @@ capability.
 - **WHEN** an engine call fails after startup
 - **THEN** both probe endpoints answer 503 `unhealthy` while the server stays running
 - **AND** probes do not enter the inference queue or disclose error details
+- Proved by: host test `latched_engine_reports_503_on_both_probes` in `tests/probes.rs`.
 
 #### Scenario: A fresh engine becomes ready
 - **WHEN** a restarted server has loaded its new engine and is accepting work
 - **THEN** `GET /ready` answers 200 `ready` and new inference may be admitted
 - **AND** before that point inference is refused rather than served by an unready engine
+- Proved by: host test `fresh_restarted_engine_becomes_ready` in `tests/probes.rs`.
 
 #### Scenario: Queued work cannot reuse a faulted engine
 - **WHEN** another request was queued before an engine-call error latched the server
 - **THEN** the queued request is refused at pickup without another engine call, using 503 with `Retry-After` if no response is committed or existing stream termination otherwise
+- Proved by: host test `queued_request_refused_after_latch` in `tests/admit.rs`.
 
 ### Requirement: Fault shutdown bounds client waits
 
@@ -94,3 +97,4 @@ Shutdown SHALL NOT wait indefinitely for an uncancellable engine call.
 - **WHEN** the service receives termination with a request still in inference
 - **THEN** a request that completes in time receives its normal response; otherwise its existing inference deadline ends the client wait with the applicable non-streaming error or stream termination
 - **AND** device work that cannot be cancelled is abandoned rather than delaying the process indefinitely
+- Proved by: host test `drain_respects_inference_deadline` in `tests/shutdown.rs`.

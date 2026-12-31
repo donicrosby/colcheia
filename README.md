@@ -218,6 +218,10 @@ healthcheck as `starting`, `healthy`, or `unhealthy`. The check requests
 `GET /health`; model loading can take several minutes, so the healthcheck
 allows a thirty-minute startup period.
 
+The `compose.yaml` stop grace period (660 s) must exceed the configured inference
+deadline (default 600 s). If the deadline is raised, raise the stop grace to
+match.
+
 The port is published on host loopback at `http://127.0.0.1:8000`. To expose it
 on other interfaces, change the host address in `compose.yaml`'s `ports` entry
 to `0.0.0.0:8000:8000` and set a strong `COLCHEIA_API_TOKEN` in `.env` first.

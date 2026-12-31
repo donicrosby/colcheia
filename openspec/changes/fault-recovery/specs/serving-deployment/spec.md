@@ -37,6 +37,7 @@ fresh container. The restarted server SHALL load a new engine and make
 - **AND** the process exits with a non-zero code
 - **AND** the Compose restart policy starts a fresh container whose `/ready`
   answers 200 once engine loading completes
+- **Proved by:** the deployment-task integration evidence (`docker inspect` state transitions).
 
 #### Scenario: Drain exceeds the permitted grace
 
@@ -45,3 +46,4 @@ fresh container. The restarted server SHALL load a new engine and make
   waiting for uncancellable device work
 - **AND** the stop grace exceeds the configured inference deadline for the
   supplied deployment settings
+- **Proved by:** the deployment-task integration evidence (timing and exit-code observation).

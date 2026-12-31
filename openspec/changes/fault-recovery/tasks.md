@@ -36,7 +36,8 @@
   the `restart: unless-stopped` policy, and a fresh `/ready` answering 200. Include
   starting and healthy controls. Observe the actual drain and stop timing and
   separately exercise a slow or failed API call; record measured times and any
-  deviations. Never use a live shared host. Gate: the integration evidence
+  deviations. Never use a live shared host. The README stop-grace constraint
+  (660 s > 600 s inference deadline) must hold. Gate: the integration evidence
   records each observed state and control, including `docker inspect` state
   transitions.
 
