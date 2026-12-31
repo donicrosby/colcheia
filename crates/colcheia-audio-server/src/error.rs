@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
 /// An HTTP error serialized using the transcription API error envelope.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct ApiError {
     status: StatusCode,
     message: String,
@@ -19,6 +19,10 @@ pub struct ApiError {
     param: Option<String>,
     code: Option<&'static str>,
     retry_after: Option<u64>,
+    /// The cause an internal fault wraps, when the fault was raised around one.
+    /// It never reaches the response envelope; the boundary fault line reads
+    /// it to report what failed and why.
+    source: Option<Box<dyn std::error::Error + Send + Sync>>,
 }
 
 impl ApiError {
@@ -32,6 +36,7 @@ impl ApiError {
             param: Some(param.into()),
             code: None,
             retry_after: None,
+            source: None,
         }
     }
 
@@ -45,6 +50,7 @@ impl ApiError {
             param: Some("file".to_owned()),
             code: Some("payload_too_large"),
             retry_after: None,
+            source: None,
         }
     }
 
@@ -58,6 +64,7 @@ impl ApiError {
             param: Some("file".to_owned()),
             code: Some("unsupported_audio_format"),
             retry_after: None,
+            source: None,
         }
     }
 
@@ -71,6 +78,7 @@ impl ApiError {
             param: None,
             code: None,
             retry_after: None,
+            source: None,
         }
     }
 
@@ -86,6 +94,7 @@ impl ApiError {
             param: Some("model".to_owned()),
             code: Some("model_not_found"),
             retry_after: None,
+            source: None,
         }
     }
 
@@ -99,6 +108,7 @@ impl ApiError {
             param: None,
             code: None,
             retry_after: None,
+            source: None,
         }
     }
 
@@ -112,6 +122,7 @@ impl ApiError {
             param: None,
             code: Some("rate_limit_exceeded"),
             retry_after: Some(retry_after),
+            source: None,
         }
     }
 
@@ -128,6 +139,7 @@ impl ApiError {
             param: None,
             code: None,
             retry_after: Some(retry_after),
+            source: None,
         }
     }
 
@@ -141,6 +153,18 @@ impl ApiError {
             param: None,
             code: None,
             retry_after: None,
+            source: None,
+        }
+    }
+
+    /// Build a 500 error for a server fault that wraps `source`. The envelope
+    /// is the generic internal-fault body; the cause is kept so the boundary
+    /// fault line can report it.
+    #[must_use]
+    pub fn internal_with_source(source: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self {
+            source: Some(Box::new(source)),
+            ..Self::internal()
         }
     }
 
@@ -154,6 +178,7 @@ impl ApiError {
             param: Some("file".to_owned()),
             code: None,
             retry_after: None,
+            source: None,
         }
     }
 
@@ -211,6 +236,7 @@ impl From<crate::intake::IntakeError> for ApiError {
             param,
             code,
             retry_after,
+            source: None,
         }
     }
 }
@@ -221,7 +247,13 @@ impl fmt::Display for ApiError {
     }
 }
 
-impl std::error::Error for ApiError {}
+impl std::error::Error for ApiError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source
+            .as_deref()
+            .map(|source| source as &(dyn std::error::Error + 'static))
+    }
+}
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {

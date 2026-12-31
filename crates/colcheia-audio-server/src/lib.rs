@@ -163,6 +163,9 @@ async fn transcribe(
             response
         }
         Err(error) => {
+            if let Some(fault) = log::FaultLog::for_fault(request, line.decoded_seconds(), &error) {
+                fault.emit();
+            }
             let line = line.finish_error(&error, Instant::now(), started);
             line.emit();
             error.into_response()

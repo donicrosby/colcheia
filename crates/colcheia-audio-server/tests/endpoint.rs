@@ -27,6 +27,30 @@ struct StubTranscriber {
     _calls: Arc<Mutex<usize>>,
     segments: Vec<TranscribedSegment>,
     fail: bool,
+    /// When set with `fail`, the internal error carries a two-level cause.
+    cause: bool,
+}
+
+/// An error whose display text is `text` and whose source is `source`, so a
+/// test can build a cause chain of whatever depth it needs.
+#[derive(Debug)]
+struct Cause {
+    text: &'static str,
+    source: Option<Box<Cause>>,
+}
+
+impl std::fmt::Display for Cause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.text)
+    }
+}
+
+impl std::error::Error for Cause {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source
+            .as_deref()
+            .map(|source| source as &(dyn std::error::Error + 'static))
+    }
 }
 
 impl StubTranscriber {
@@ -46,12 +70,21 @@ impl StubTranscriber {
                 },
             ],
             fail: false,
+            cause: false,
         }
     }
 
     fn failing() -> Self {
         Self {
             fail: true,
+            ..Self::new()
+        }
+    }
+
+    fn failing_with_cause() -> Self {
+        Self {
+            fail: true,
+            cause: true,
             ..Self::new()
         }
     }
@@ -64,10 +97,19 @@ impl Transcriber for StubTranscriber {
         _options: &TranscriptionOptions,
     ) -> Result<Vec<TranscribedSegment>, ApiError> {
         *self._calls.lock().expect("stub call counter") += 1;
-        if self.fail {
-            Err(ApiError::internal())
+        if !self.fail {
+            return Ok(self.segments.clone());
+        }
+        if self.cause {
+            Err(ApiError::internal_with_source(Cause {
+                text: "the decoder failed",
+                source: Some(Box::new(Cause {
+                    text: "the encoder refused the frame",
+                    source: None,
+                })),
+            }))
         } else {
-            Ok(self.segments.clone())
+            Err(ApiError::internal())
         }
     }
 }
@@ -288,6 +330,22 @@ async fn wrong_method_is_405() {
 #[tokio::test]
 async fn engine_failure_is_500_in_the_envelope() {
     let response = post_format("json", StubTranscriber::failing()).await;
+    assert_error_envelope(
+        response,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "server_error",
+        None,
+        None,
+    )
+    .await;
+}
+
+/// A fault whose cause chain is two levels deep still answers the generic
+/// internal-fault envelope: the cause is kept for the fault line and never
+/// reaches the client.
+#[tokio::test]
+async fn a_caused_engine_failure_answers_the_generic_envelope() {
+    let response = post_format("json", StubTranscriber::failing_with_cause()).await;
     assert_error_envelope(
         response,
         StatusCode::INTERNAL_SERVER_ERROR,
