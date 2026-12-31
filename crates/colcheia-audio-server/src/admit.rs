@@ -263,7 +263,7 @@ async fn worker_loop(mut rx: mpsc::Receiver<Job>, shared: Arc<Shared>) {
                 let result =
                     tokio::task::spawn_blocking(move || engine.transcribe(&audio, &options))
                         .await
-                        .unwrap_or_else(|_| Err(ApiError::internal()));
+                        .unwrap_or_else(|join| Err(ApiError::internal_with_source(join)));
                 if result.is_err() {
                     shared.latched.store(true, Ordering::Release);
                 }
@@ -281,7 +281,7 @@ async fn worker_loop(mut rx: mpsc::Receiver<Job>, shared: Arc<Shared>) {
                     stream::run_streaming(engine, audio, options, events)
                 })
                 .await
-                .unwrap_or_else(|_| Err(ApiError::internal()));
+                .unwrap_or_else(|join| Err(ApiError::internal_with_source(join)));
                 if outcome.is_err() {
                     shared.latched.store(true, Ordering::Release);
                 }
