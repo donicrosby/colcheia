@@ -71,7 +71,7 @@ unbounded promise to wait for completion.
 `compose.yaml` probes `/health` every 30 s with a 5 s timeout, three retries,
 a 30 minute startup period, and an 11 minute stop grace. The default inference
 deadline is 600 s in `AdmissionLimits::MAX_INFERENCE`, not a value declared in
-`compose.yaml`; 660 s exceeds it by 60 s. The environment can override the
+`compose.yaml`; the 660 s stop grace exceeds it by 60 s. The environment can override the
 deadline, so that comparison is valid for the default deployment only: operators
 who change it must keep the actual stop grace greater than their inference
 deadline or accept interrupted work. The README must say so.
@@ -131,8 +131,8 @@ is covered by the policy.
   `stop_grace_period`. A long device call may make the container exit slower
   than expected; this is not a new condition — the same call survives
   SIGTERM today.
-- Docker does not rate-limit restarts; the restart-backoff policy is a
-  future improvement tracked in Compose. An exponential backoff needs state
-  across restarts (Compose does not hold it) or an daemon that does.
-  Without a backoff, an unrecoverable fault loops at daemon speed until a
-  deployment or an operator intervenes.
+- Docker applies an increasing delay before each restart attempt: 100 ms,
+  doubling each time, capped at one minute. If a container has been running for
+  at least ten seconds before exiting, the delay resets. This bounds the loop
+  rate without any external state. VERIFIED — [docker container run reference](https://docs.docker.com/reference/cli/docker/container/run/#restart-policies---restart)
+  documents the delay under "Restart policies (--restart)".
