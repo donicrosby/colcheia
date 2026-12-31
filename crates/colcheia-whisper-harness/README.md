@@ -54,6 +54,6 @@ record.
 
 ## What it does not do
 
-It serves nothing: the serving surface is `colcheia-audio-server`.
+It serves nothing: the serving surface is `colcheia`.
 Performance figures are not restated here; they live in the results
 records.

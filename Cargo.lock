@@ -1453,29 +1453,9 @@ dependencies = [
 name = "colcheia"
 version = "0.1.0"
 dependencies = [
- "burn",
- "colcheia-executor",
- "colcheia-layers",
- "colcheia-whisper",
- "thiserror 2.0.24",
-]
-
-[[package]]
-name = "colcheia-audio-decode"
-version = "0.1.0"
-dependencies = [
- "rubato",
- "symphonia",
-]
-
-[[package]]
-name = "colcheia-audio-server"
-version = "0.1.0"
-dependencies = [
  "axum",
  "burn",
  "clap",
- "colcheia",
  "colcheia-audio-decode",
  "colcheia-executor",
  "colcheia-layers",
@@ -1491,6 +1471,14 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "colcheia-audio-decode"
+version = "0.1.0"
+dependencies = [
+ "rubato",
+ "symphonia",
 ]
 
 [[package]]

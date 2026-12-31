@@ -9,7 +9,7 @@
 #
 # Example:
 #   docker/serving/rocm-runtime-subset.sh /opt/rocm \
-#       /workspace/target/release/colcheia-audio-server /rocm-subset
+#       /workspace/target/release/colcheia /rocm-subset
 #
 # The output directory receives the ldd closure of each binary, the runtime
 # seeds ldd does not list, and the ROCm trees the runtime reads.
