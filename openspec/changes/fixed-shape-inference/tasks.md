@@ -10,7 +10,7 @@
   per-window state. Gate: host tests exercise every length and transition,
   arbitrary tail values, EOS, prompt-inclusive length caps and slot reuse;
   compare with the old decoder under the existing numeric rule.
-- [ ] Score detector rows at one fixed device extent while carrying context
+- [x] Score detector rows at one fixed device extent while carrying context
   and recurrent state and collecting probabilities on the host. Gate: the
   detector golden and windowing tests cover multi-row, partial final row,
   empty input and consecutive recordings; values and chunk boundaries meet
