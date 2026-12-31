@@ -142,8 +142,13 @@ bash scripts/openspec-validate.sh
 
 ## Release
 
+### Release notes
+
+The package and the binary are renamed from `colcheia-audio-server` to
+`colcheia`; the serving image's entrypoint binary is
+`/usr/local/bin/colcheia`. No earlier binary name is kept as an alias.
+
 A release starts from a `v*` tag pushed to the default branch.
-The serving image installs the binary at `/usr/local/bin/colcheia`; no earlier binary name is kept as an alias.
 
 1. Bump the workspace version in the root `Cargo.toml` and merge the change by
    pull request.
