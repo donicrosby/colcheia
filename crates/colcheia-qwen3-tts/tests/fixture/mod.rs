@@ -227,3 +227,132 @@ pub fn snapshot(entries: &[Entry]) -> String {
     text.push('\n');
     text
 }
+
+/// The crate's text-tokenizer fixture: a synthetic vocabulary, its merge order,
+/// its special tokens and the reference processor's ids.
+const TOKENIZER_FIXTURES: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/text-tokenizer");
+
+/// The checkpoint files a text tokenizer reads.
+pub const TOKENIZER_FILES: [&str; 3] = ["vocab.json", "merges.txt", "tokenizer_config.json"];
+
+static TOKENIZERS: AtomicUsize = AtomicUsize::new(0);
+
+/// A checkpoint directory holding the fixture's record and text tokenizer.
+pub struct SyntheticTokenizer {
+    root: PathBuf,
+}
+
+impl SyntheticTokenizer {
+    /// A directory holding the fixture's record and tokenizer files.
+    pub fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "colcheia-qwen3-tts-tokenizer-{}-{}",
+            std::process::id(),
+            TOKENIZERS.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("speech_tokenizer")).expect("create the checkpoint directory");
+        let files = [
+            "config.json",
+            "generation_config.json",
+            "speech_tokenizer/config.json",
+        ]
+        .into_iter()
+        .chain(TOKENIZER_FILES);
+        for file in files {
+            fs::copy(Path::new(TOKENIZER_FIXTURES).join(file), root.join(file))
+                .unwrap_or_else(|error| panic!("copy the fixture {file}: {error}"));
+        }
+        Self { root }
+    }
+
+    /// Removes a tokenizer file, so the missing-file refusal can be proved.
+    pub fn without(self, file: &str) -> Self {
+        fs::remove_file(self.root.join(file)).expect("remove the tokenizer file");
+        self
+    }
+
+    /// Rewrites the record's position limit, so the length refusal can be
+    /// proved without a long input.
+    pub fn with_position_limit(self, limit: usize) -> Self {
+        self.rewrite_record(|record| {
+            record["talker_config"]["max_position_embeddings"] = serde_json::json!(limit);
+        })
+    }
+
+    /// Rewrites one of the record's text ids, so the disagreement refusal can be
+    /// proved.
+    pub fn with_record_id(self, field: &str, value: usize) -> Self {
+        self.rewrite_record(|record| record[field] = serde_json::json!(value))
+    }
+
+    fn rewrite_record(self, rewrite: impl FnOnce(&mut serde_json::Value)) -> Self {
+        let path = self.root.join("config.json");
+        let mut record: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).expect("read the fixture record"))
+                .expect("parse the fixture record");
+        rewrite(&mut record);
+        fs::write(
+            &path,
+            serde_json::to_string(&record).expect("serialize the fixture record"),
+        )
+        .expect("write the fixture record");
+        self
+    }
+
+    /// The directory the checkpoint's files live in.
+    pub fn path(&self) -> &Path {
+        &self.root
+    }
+
+    /// The record the directory's configuration files describe.
+    pub fn config(&self) -> Qwen3TtsConfig {
+        Qwen3TtsConfig::from_checkpoint_dir(&self.root).expect("read the fixture record")
+    }
+}
+
+impl Drop for SyntheticTokenizer {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// The reference processor's ids for one of the fixture's texts.
+pub fn reference(text: &str) -> Vec<u32> {
+    let prompts = reference_prompts();
+    prompts
+        .iter()
+        .find(|prompt| prompt["text"] == text)
+        .unwrap_or_else(|| panic!("no reference ids for {text:?}"))["ids"]
+        .as_array()
+        .expect("the reference ids")
+        .iter()
+        .map(|id| id.as_u64().expect("a token id") as u32)
+        .collect()
+}
+
+/// Every text the fixture proves, in the order the fixture lists them.
+pub fn reference_texts() -> Vec<String> {
+    reference_prompts()
+        .iter()
+        .map(|prompt| {
+            prompt["text"]
+                .as_str()
+                .expect("a reference text")
+                .to_string()
+        })
+        .collect()
+}
+
+fn reference_prompts() -> Vec<serde_json::Value> {
+    let document: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(Path::new(TOKENIZER_FIXTURES).join("reference.json"))
+            .expect("read the reference ids"),
+    )
+    .expect("parse the reference ids");
+    document["prompts"]
+        .as_array()
+        .expect("the reference prompts")
+        .clone()
+}

@@ -18,7 +18,7 @@
       snapshot fixture per family and size (key names and shapes only, no
       tensor bytes). Gate: `cargo test -p colcheia-qwen3-tts loader` green on
       the host.
-- [ ] 1.3 Implement the byte-level BPE text tokenizer over the checkpoint's
+- [x] 1.3 Implement the byte-level BPE text tokenizer over the checkpoint's
       `vocab.json` and `merges.txt` with the record's special ids, and the
       fixture generator script that produces reference token ids from the
       pinned reference processor in a CPU-only one-off container. Gate:
