@@ -1527,6 +1527,7 @@ dependencies = [
  "burn-store",
  "colcheia-layers",
  "cubek",
+ "rand 0.10.4",
  "safetensors",
  "serde",
  "serde_json",

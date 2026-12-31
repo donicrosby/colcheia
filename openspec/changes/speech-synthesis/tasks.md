@@ -45,7 +45,7 @@
       `cargo test -p colcheia-qwen3-tts prompt` green — composed prompts
       equal the reference fixtures token for token and embedding for
       embedding.
-- [ ] 2.3 Implement sampling and the frame loop: temperature, top-k, top-p,
+- [x] 2.3 Implement sampling and the frame loop: temperature, top-k, top-p,
       repetition penalty, the recorded stop and suppression ids, minimum
       frames, seed determinism, and the record's maximum-frame cap. Gate:
       `cargo test -p colcheia-qwen3-tts sampling` green — a fixed seed

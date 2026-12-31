@@ -24,6 +24,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 # the dtype vocabulary of the safetensors headers the checkpoint loader reads
 safetensors = "=0.8.0"
+# the sampler's seeded draws; the chacha generator repeats its sequence across
+# runs and platforms
+rand = { version = "=0.10.4", default-features = false, features = ["std", "chacha"] }
 # the typed configuration errors
 thiserror = "=2.0.24"
 # the checkpoint's byte-level BPE text tokenizer, built from vocab.json and
