@@ -218,8 +218,8 @@ Every publish artefact naming the binary:
   `CMD ["colcheia-audio-server"]` → `CMD ["colcheia"]`
 - `docker/serving/rocm-runtime-subset.sh`: `colcheia-audio-server` → `colcheia`
   in the example comment
-- `compose.yaml`: the healthcheck `CMD-SHELL` line names the binary path
-  — change it to `colcheia`
+- `compose.yaml`: no binary path — the healthcheck opens a socket to the
+  HTTP port and probes `GET /health`; no change
 - `README.md`: every `cargo build -p colcheia-audio-server`,
   `colcheia-audio-server --model`, `colcheia-audio-server --help`,
   `/usr/local/bin/colcheia-audio-server` → `colcheia`

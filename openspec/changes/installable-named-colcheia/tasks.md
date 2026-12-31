@@ -24,8 +24,7 @@
   `crates/colcheia-audio-server/src/lib.rs` → `src/server/mod.rs`.
 - [x] 3.2 Copy every other source file from
   `crates/colcheia-audio-server/src/` to `src/server/` keeping relative
-  paths (`config.rs`, `startup.rs`, `transcriber.rs`, `routes/mod.rs`,
-  `routes/transcribe.rs`, `server.rs`).
+  paths; the design's move list names every one of them.
 - [x] 3.3 Copy `crates/colcheia-audio-server/src/main.rs` → `src/main.rs`.
   Rewire: `use colcheia_audio_server::*` → `use colcheia::server::*`;
   `#[command(name = "colcheia-audio-server")]` →
@@ -43,14 +42,14 @@
   in every occurrence (cargo build `-p`, `COPY --from=builder`, CMD).
 - [x] 4.2 `docker/serving/rocm-runtime-subset.sh`:
   `colcheia-audio-server` → `colcheia` in the example comment.
-- [x] 4.3 `compose.yaml`: binary path in healthcheck `CMD-SHELL` →
-  `/usr/local/bin/colcheia`.
+- 4.3 `compose.yaml`: no change — the healthcheck has no binary path; it
+  opens a socket to the HTTP port and probes `GET /health`.
 - [x] 4.4 `README.md`: every `colcheia-audio-server` → `colcheia`; update
   install and run sections.
 
 ## 5. Update the repository-layout spec
 
-- [x] 5.1 In `openspec/specs/repository-layout/spec.md`, retire the
+- [ ] 5.1 In `openspec/specs/repository-layout/spec.md`, retire the
   serving-crate clause ("the serving crate reaches model code only through
   the facade crate") — the serving code and the facade are in the same
   package. Add a scenario: the root `colcheia` package's binary reaches
