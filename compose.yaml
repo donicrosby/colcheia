@@ -33,6 +33,11 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30m
+    # The healer selects this container by label; the explicit stop timeout
+    # bounds how long a restart waits for the in-flight request to drain.
+    labels:
+      colcheia.autoheal: "true"
+      autoheal.stop.timeout: "660"
     restart: unless-stopped
     logging:
       driver: json-file
@@ -40,6 +45,21 @@ services:
         max-size: 10m
         max-file: "3"
     stop_grace_period: 11m
+
+  # Restarts the serving container when Docker marks it unhealthy. The
+  # healer carries no selector label of its own, has no network access, and
+  # this is the only place the Docker socket is mounted, read-write.
+  autoheal:
+    image: willfarrell/autoheal:1.2.0@sha256:31f580ef0279eaced5b38d631b08c474d70d8403c1c2fdd6ddcf2e879d5f3f7c
+    restart: unless-stopped
+    network_mode: none
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:rw
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: colcheia.autoheal
+      AUTOHEAL_INTERVAL: "5"
+      AUTOHEAL_DEFAULT_STOP_TIMEOUT: "660"
+      CURL_TIMEOUT: "690"
 
 volumes:
   colcheia-cache:

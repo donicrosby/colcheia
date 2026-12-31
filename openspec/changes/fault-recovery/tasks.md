@@ -18,7 +18,7 @@
 
 ## Probes and drain
 
-- [ ] Integrate the active `probes` change's shared state and probe routes with
+- [x] Integrate the active `probes` change's shared state and probe routes with
   the admission latch. Test both probe endpoints, the 503 admission refusal,
   startup readiness and a fresh instance becoming ready. Probe tests must not
   require a device. Gate: `cargo test -p colcheia-audio-server --test probes`.
@@ -30,7 +30,7 @@
 
 ## Compose and operations
 
-- [ ] Add the label-scoped autoheal service, its explicit 660-second restart
+- [x] Add the label-scoped autoheal service, its explicit 660-second restart
   timeout, network isolation, restart policy and Docker socket access described
   in the design. Resolve and pin the image's multi-platform digest and verify
   that its entrypoint matches the cited tag; keep the serving service's existing
