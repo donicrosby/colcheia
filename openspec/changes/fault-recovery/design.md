@@ -113,10 +113,13 @@ device call that outlives the deadline is abandoned; the Compose
 policy on the serving service starts a fresh container; the new engine loads
 and `/ready` answers 200 once it is accepting work.
 
-This is the same loop as a deterministic startup failure: a missing device or
-an unreachable model already exits non-zero at startup and loops under the same
-restart policy. A latched fault after a healthy start is that loop with the
-same bound.
+This is distinct from a cold-boot startup failure (missing device or
+unreachable model), which the restart policy does not cover: per the cited
+Docker reference, the policy takes effect only after the container has started
+successfully and remained running for at least 10 seconds. A startup failure
+exits before that threshold. A latched engine fault always occurs after a
+successful start, and the drain always outlasts ten seconds, so the fault case
+is covered by the policy.
 
 ## Verification and risks
 
