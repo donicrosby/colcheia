@@ -1,6 +1,13 @@
-# probes Delta
+# probes Specification
 
-## MODIFIED Requirements
+## Purpose
+
+How the server reports its state to the platform that runs it: a liveness
+answer — is the process running and the engine healthy — and a readiness
+answer — can it serve a request now — truthful at every phase of the
+process's life.
+
+## Requirements
 
 ### Requirement: Shutdown drains with readiness withdrawn
 
