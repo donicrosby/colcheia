@@ -217,6 +217,15 @@ Every manifest change:
 - `crates/colcheia-audio-server/Cargo.toml`: removed.
 - `crates/colcheia/Cargo.toml`: removed.
 
+Every openspec main spec mention that changes:
+
+- `openspec/specs/audio-serving/spec.md`: 27 "Proved by:" lines reference
+  `crates/colcheia-audio-server/tests/<file>` — each becomes `tests/<file>`.
+  3 "Proved by:" lines reference `crates/colcheia-audio-server` bare (for unit
+  tests inside the serving crate) — each becomes the package root. A delta spec
+  at `openspec/changes/installable-named-colcheia/specs/audio-serving/spec.md`
+  carries every path edit; at archive time it edits the main spec.
+
 ### Version and publish
 
 The root package version stays the workspace version; `cargo install
