@@ -659,6 +659,13 @@ mod tests {
     /// end-to-end beam tests: committed configuration tables, reduced model
     /// dimensions, an eight-token vocabulary and a six-position cap.
     fn tiny_flex_fixture() -> (WhisperDecoder, WhisperCheckpointConfig, Tensor<3>, Vec<u32>) {
+        tiny_flex_fixture_with_capacity(16)
+    }
+
+    /// The tiny decoder with `max_target_positions` set to `capacity`.
+    fn tiny_flex_fixture_with_capacity(
+        capacity: u32,
+    ) -> (WhisperDecoder, WhisperCheckpointConfig, Tensor<3>, Vec<u32>) {
         let device = Device::flex();
         let mut model = crate::config::WhisperModelConfig::from_json_str(COMMITTED_CONFIG_JSON)
             .expect("committed model config");
@@ -667,7 +674,7 @@ mod tests {
         model.decoder_attention_heads = 2;
         model.decoder_layers = 1;
         model.vocab_size = 8;
-        model.max_target_positions = 16;
+        model.max_target_positions = capacity;
         let mut generation = WhisperGenerationConfig::from_json_str(COMMITTED_GENERATION_JSON)
             .expect("committed generation config");
         generation.lang_to_id.insert("<|en|>".to_owned(), 2);
@@ -1015,6 +1022,400 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Run one decoder forward and read every observed layer and the final
+    /// hidden state back to the host.
+    fn observed_forward(
+        decoder: &WhisperDecoder,
+        input: Tensor<2, Int>,
+        encoder_hidden: Tensor<3>,
+        cache: Option<&mut KVCache>,
+    ) -> (Vec<Vec<f32>>, Vec<f32>) {
+        let mut layers: Vec<Vec<f32>> = Vec::new();
+        let final_hidden = decoder
+            .forward_with_layer_observer(input, encoder_hidden, cache, |index, hidden| {
+                assert_eq!(index, layers.len(), "observers arrive in layer order");
+                layers.push(
+                    hidden
+                        .clone()
+                        .to_data()
+                        .try_to_vec_as::<f32>()
+                        .expect("read observed layer"),
+                );
+            })
+            .expect("decoder forward");
+        let final_hidden = final_hidden
+            .to_data()
+            .try_to_vec_as::<f32>()
+            .expect("read final hidden state");
+        (layers, final_hidden)
+    }
+
+    /// The batched-versus-incremental numeric rule: per-element absolute
+    /// difference at most 2^-8 at every observed layer (four F16 ulps at
+    /// magnitude 1; a max_ulp_ratio of at most 4 over 2^-10), no NaN and no
+    /// Inf. Returns the largest absolute difference seen.
+    fn worst_difference_within_the_numeric_rule(
+        label: &str,
+        reference: &[f32],
+        candidate: &[f32],
+    ) -> f64 {
+        assert_eq!(reference.len(), candidate.len(), "{label}: element count");
+        let mut worst = 0.0_f64;
+        for (reference, candidate) in reference.iter().zip(candidate) {
+            assert!(
+                reference.is_finite() && candidate.is_finite(),
+                "{label}: NaN or Inf in a compared tensor"
+            );
+            worst = worst.max((f64::from(*reference) - f64::from(*candidate)).abs());
+        }
+        let ulp_ratio = worst / 2.0_f64.powi(-10);
+        assert!(
+            worst <= 2.0_f64.powi(-8),
+            "{label}: per-element difference {worst:e} exceeds 2^-8 (ulp ratio {ulp_ratio})"
+        );
+        worst
+    }
+
+    /// One step's input tensor for a single token id.
+    fn one_token(device: &Device, token: u32) -> Tensor<2, Int> {
+        Tensor::<2, Int>::from_data(TensorData::new(vec![i64::from(token)], [1, 1]), device)
+    }
+
+    /// The bucketed, masked incremental decoder matches the unbucketed
+    /// teacher-forced decoder at every length of the checkpoint's 448-position
+    /// geometry under the conformance harness's numeric rule: per-element
+    /// absolute difference at most 2^-8 at every observed layer (four F16 ulps
+    /// at magnitude 1; a max_ulp_ratio of at most 4 over 2^-10), no NaN or Inf.
+    /// The final layer-norm difference is recorded and never gated. Every
+    /// length 1..=448 runs, crossing the bucket ends 16, 32, 64, 128, 256 and
+    /// 448 and ending at the final position.
+    #[test]
+    fn bucketed_incremental_decode_matches_the_unbucketed_decoder_within_the_numeric_rule() {
+        let (decoder, config, encoder_hidden, _) = tiny_flex_fixture_with_capacity(448);
+        let device = encoder_hidden.device();
+        let d_model = config.model.d_model as usize;
+        let capacity = config.model.max_target_positions as usize;
+        let vocab_size = config.model.vocab_size as usize;
+        let tokens: Vec<u32> = (0..capacity)
+            .map(|position| ((position * 3 + 1) % vocab_size) as u32)
+            .collect();
+        assert_eq!(decoder.block_count() + 1, 2);
+
+        let teacher_ids = Tensor::<2, Int>::from_data(
+            TensorData::new(
+                tokens
+                    .iter()
+                    .map(|&token| i64::from(token))
+                    .collect::<Vec<_>>(),
+                [1, capacity],
+            ),
+            &device,
+        );
+        let (teacher_layers, teacher_final) =
+            observed_forward(&decoder, teacher_ids, encoder_hidden.clone(), None);
+
+        let mut cache = new_cache(1, &device, &config.model);
+        let mut incremental_layers: Vec<Vec<f32>> = vec![Vec::new(); teacher_layers.len()];
+        let mut incremental_final = Vec::new();
+        for &token in &tokens {
+            let (layers, final_hidden) = observed_forward(
+                &decoder,
+                one_token(&device, token),
+                encoder_hidden.clone(),
+                Some(&mut cache),
+            );
+            for (store, layer) in incremental_layers.iter_mut().zip(&layers) {
+                assert_eq!(layer.len(), d_model, "a step observes one position");
+                store.extend_from_slice(layer);
+            }
+            incremental_final.extend_from_slice(&final_hidden);
+            cache.advance().expect("advance the cache");
+        }
+        assert_eq!(cache.len(), capacity, "every position fits the capacity");
+
+        for (index, (teacher, incremental)) in
+            teacher_layers.iter().zip(&incremental_layers).enumerate()
+        {
+            let worst = worst_difference_within_the_numeric_rule(
+                &format!("layer {index}"),
+                teacher,
+                incremental,
+            );
+            println!(
+                "layer {index}: max abs diff {worst:e}, max_ulp_ratio {:.4}",
+                worst / 2.0_f64.powi(-10)
+            );
+        }
+        let mut final_worst = 0.0_f64;
+        for (reference, candidate) in teacher_final.iter().zip(&incremental_final) {
+            assert!(reference.is_finite() && candidate.is_finite());
+            final_worst = final_worst.max((f64::from(*reference) - f64::from(*candidate)).abs());
+        }
+        println!("final layer norm (recorded, not gated): max abs diff {final_worst:e}");
+    }
+
+    /// Every unfilled bucket position is masked: finite adversarial values in
+    /// the tail of the bucket — and past the bucket to the capacity — never
+    /// change a step's observed layers or final hidden state. The poisoned
+    /// cache stays bitwise identical to the clean one at every length of the
+    /// 448-position geometry and across every bucket transition, through
+    /// position 448.
+    #[test]
+    fn adversarial_unfilled_slot_values_never_change_the_decode() {
+        let (decoder, config, encoder_hidden, _) = tiny_flex_fixture_with_capacity(448);
+        let device = encoder_hidden.device();
+        let capacity = config.model.max_target_positions as usize;
+        let vocab_size = config.model.vocab_size as usize;
+        let tokens: Vec<u32> = (0..capacity)
+            .map(|position| ((position * 5 + 3) % vocab_size) as u32)
+            .collect();
+        let tails = [1.0_f32, -7.5, 64.0];
+        let mut clean = new_cache(1, &device, &config.model);
+        let mut poisoned = new_cache(1, &device, &config.model);
+
+        for (position, &token) in tokens.iter().enumerate() {
+            poisoned
+                .fill_unfilled_self_slots(tails[position % tails.len()])
+                .expect("poison the unfilled tail");
+            let input = one_token(&device, token);
+            let (clean_layers, clean_final) = observed_forward(
+                &decoder,
+                input.clone(),
+                encoder_hidden.clone(),
+                Some(&mut clean),
+            );
+            let (poisoned_layers, poisoned_final) =
+                observed_forward(&decoder, input, encoder_hidden.clone(), Some(&mut poisoned));
+            assert_eq!(clean_layers.len(), poisoned_layers.len());
+            for (index, (clean, poisoned)) in clean_layers.iter().zip(&poisoned_layers).enumerate()
+            {
+                assert_eq!(clean.len(), poisoned.len());
+                for (clean, poisoned) in clean.iter().zip(poisoned) {
+                    assert_eq!(
+                        clean.to_bits(),
+                        poisoned.to_bits(),
+                        "position {position}: layer {index} differs with a poisoned tail"
+                    );
+                }
+            }
+            for (clean, poisoned) in clean_final.iter().zip(&poisoned_final) {
+                assert_eq!(
+                    clean.to_bits(),
+                    poisoned.to_bits(),
+                    "position {position}: final hidden state differs with a poisoned tail"
+                );
+            }
+            clean.advance().expect("advance the clean cache");
+            poisoned.advance().expect("advance the poisoned cache");
+        }
+        assert_eq!(clean.len(), capacity);
+        assert_eq!(poisoned.len(), capacity);
+    }
+
+    /// A reset slot drops every per-window state, including the cross-attention
+    /// cache: decoding a second, different window on a reset slot matches a
+    /// fresh cache bitwise, token for token and logit for logit. The two
+    /// windows' first-step logits differ, so the comparison discriminates.
+    #[test]
+    fn a_reset_slot_decodes_a_second_window_identically_to_a_fresh_cache() {
+        use super::DecodeWithSlot;
+
+        let (decoder, config, encoder_hidden, _) = tiny_flex_fixture();
+        let device = encoder_hidden.device();
+        let max_length = config.generation.max_length as usize;
+        let [batch, seq, d_model] = encoder_hidden.dims();
+        let second_window = Tensor::<3>::from_data(
+            TensorData::new(
+                (0..batch * seq * d_model)
+                    .map(|index| ((index % 7) as f32 - 3.0) * 0.25)
+                    .collect::<Vec<_>>(),
+                [batch, seq, d_model],
+            ),
+            &device,
+        );
+
+        let decode_on = |cache: &mut KVCache, encoder: Tensor<3>| {
+            let mut steps = Vec::new();
+            let tokens = decoder
+                .decode_timestamped_with_slot(
+                    encoder,
+                    &config,
+                    max_length,
+                    cache,
+                    None,
+                    |step, logits| steps.push((step, logits.to_vec())),
+                )
+                .expect("decode through the trait");
+            (tokens, steps)
+        };
+
+        let mut slot = new_cache(1, &device, &config.model);
+        let (first_tokens, first_steps) = decode_on(&mut slot, encoder_hidden);
+        slot.reset().expect("reset the slot");
+        assert_eq!(slot.len(), 0, "reset returns the committed length to zero");
+        let (second_tokens, second_steps) = decode_on(&mut slot, second_window.clone());
+
+        let mut fresh = new_cache(1, &device, &config.model);
+        let (fresh_tokens, fresh_steps) = decode_on(&mut fresh, second_window);
+
+        assert!(!first_steps.is_empty() && !fresh_steps.is_empty());
+        assert!(
+            first_steps[0].1 != fresh_steps[0].1,
+            "the two windows' logits differ, so the reset comparison discriminates"
+        );
+        assert_eq!(second_tokens, fresh_tokens);
+        assert_eq!(second_steps.len(), fresh_steps.len());
+        for ((step_a, logits_a), (step_b, logits_b)) in second_steps.iter().zip(&fresh_steps) {
+            assert_eq!(step_a, step_b);
+            assert_eq!(logits_a.len(), logits_b.len());
+            for (value_a, value_b) in logits_a.iter().zip(logits_b) {
+                assert_eq!(
+                    value_a.to_bits(),
+                    value_b.to_bits(),
+                    "logits after a reset must be bitwise identical to a fresh cache"
+                );
+            }
+        }
+        let _ = first_tokens;
+    }
+
+    /// The generation cap counts the forced prompt and is not rounded up: a cap
+    /// equal to the prompt returns the prompt without a forward, a cap of 20
+    /// positions crosses the 16-position bucket end, a cap at the positional
+    /// capacity crosses the 32-position bucket end too, and a cap beyond the
+    /// capacity is refused. With the tied output table zeroed every logit is
+    /// zero, so the plain greedy path picks the lowest unsuppressed id at each
+    /// step: 2 at the first generated position, then 1.
+    #[test]
+    fn the_generation_cap_counts_the_prompt_and_is_not_rounded_up() {
+        let (mut decoder, config, encoder_hidden, _) = tiny_flex_fixture_with_capacity(48);
+        let device = encoder_hidden.device();
+        let vocab_size = config.model.vocab_size as usize;
+        let d_model = config.model.d_model as usize;
+        decoder.embed_tokens.weight =
+            Param::from_tensor(Tensor::zeros([vocab_size, d_model], (&device, DType::F32)));
+        let prefix = config.generation.forced_prefix().expect("prefix");
+
+        let prompt_only =
+            greedy_decode_with_length(&decoder, encoder_hidden.clone(), &config, prefix.len())
+                .expect("prompt-only decode");
+        assert_eq!(
+            prompt_only, prefix,
+            "a cap equal to the prompt generates nothing"
+        );
+
+        let capped = greedy_decode_with_length(&decoder, encoder_hidden.clone(), &config, 20)
+            .expect("capped decode");
+        assert_eq!(
+            capped.len(),
+            20,
+            "the cap counts the prompt and is not rounded up"
+        );
+        assert_eq!(&capped[..prefix.len()], prefix.as_slice());
+        assert_eq!(capped[prefix.len()], 2);
+        assert!(capped[prefix.len() + 1..].iter().all(|&token| token == 1));
+
+        let full = greedy_decode_with_length(&decoder, encoder_hidden.clone(), &config, 48)
+            .expect("full-capacity decode");
+        assert_eq!(full.len(), 48);
+        assert_eq!(full.last(), Some(&1));
+
+        assert!(
+            greedy_decode_with_length(&decoder, encoder_hidden, &config, 49).is_err(),
+            "a cap beyond the positional capacity is refused"
+        );
+    }
+
+    /// A decode stops at the end token and publishes no token after it: with
+    /// the tied output table zeroed the logits are all zero, so making the
+    /// token the path picks at its second generated position the end token
+    /// stops the decode there although the cap allows many more positions.
+    #[test]
+    fn a_greedy_decode_stops_at_eos_and_publishes_no_later_token() {
+        let (mut decoder, mut config, encoder_hidden, _) = tiny_flex_fixture_with_capacity(48);
+        let device = encoder_hidden.device();
+        let vocab_size = config.model.vocab_size as usize;
+        let d_model = config.model.d_model as usize;
+        decoder.embed_tokens.weight =
+            Param::from_tensor(Tensor::zeros([vocab_size, d_model], (&device, DType::F32)));
+        let prefix = config.generation.forced_prefix().expect("prefix");
+
+        let running = greedy_decode_with_length(&decoder, encoder_hidden.clone(), &config, 20)
+            .expect("decode without a stopping token");
+        assert_eq!(&running[..prefix.len() + 2], &[1, 2, 3, 4, 2, 1]);
+
+        config.generation.eos_token_id = 1;
+        let stopped = greedy_decode_with_length(&decoder, encoder_hidden, &config, 20)
+            .expect("decode that meets the end token");
+        assert_eq!(
+            stopped,
+            vec![1, 2, 3, 4, 2, 1],
+            "the decode stops at the end token and publishes no token after it"
+        );
+        assert!(stopped.len() < 20);
+    }
+
+    /// A timestamped slot decode runs to a prompt-inclusive cap that crosses
+    /// the 16-position bucket end, and a reset slot decodes again exactly as a
+    /// fresh cache. The end token is put on a suppressed id so the zero-logit
+    /// decode reaches the cap instead of stopping early.
+    #[test]
+    fn a_timestamped_slot_decode_crosses_bucket_ends_within_the_prompt_inclusive_cap() {
+        use super::DecodeWithSlot;
+
+        let (mut decoder, mut config, encoder_hidden, _) = tiny_flex_fixture_with_capacity(48);
+        let device = encoder_hidden.device();
+        let vocab_size = config.model.vocab_size as usize;
+        let d_model = config.model.d_model as usize;
+        decoder.embed_tokens.weight =
+            Param::from_tensor(Tensor::zeros([vocab_size, d_model], (&device, DType::F32)));
+        config.generation.eos_token_id = 0;
+        let prefix = config.generation.timestamped_prefix().expect("prefix");
+        let max_length = 20;
+
+        let decode_on = |cache: &mut KVCache| {
+            let mut steps = 0usize;
+            let tokens = decoder
+                .decode_timestamped_with_slot(
+                    encoder_hidden.clone(),
+                    &config,
+                    max_length,
+                    cache,
+                    None,
+                    |_, _| steps += 1,
+                )
+                .expect("timestamped slot decode");
+            (tokens, steps)
+        };
+
+        let mut slot = new_cache(1, &device, &config.model);
+        let (tokens, steps) = decode_on(&mut slot);
+        assert_eq!(tokens.len(), max_length, "the cap counts the prompt");
+        assert_eq!(
+            steps,
+            max_length - prefix.len(),
+            "one step per generated token"
+        );
+        assert_eq!(
+            slot.len(),
+            max_length - 1,
+            "the slot holds every scored position"
+        );
+        assert_eq!(
+            slot.bucket_end(slot.len()).expect("bucket end"),
+            32,
+            "the decode crossed the 16-position bucket end"
+        );
+
+        slot.reset().expect("reset the slot");
+        let (reset_tokens, reset_steps) = decode_on(&mut slot);
+        let mut fresh = new_cache(1, &device, &config.model);
+        let (fresh_tokens, fresh_steps) = decode_on(&mut fresh);
+        assert_eq!(reset_tokens, tokens);
+        assert_eq!(reset_tokens, fresh_tokens);
+        assert_eq!(reset_steps, fresh_steps);
     }
 
     /// The first generated position is a timestamp at most
