@@ -27,17 +27,28 @@ This change adds a program-wide operational surface without changing the HTTP AP
 The server binary adds the `env-filter` feature to its pinned `tracing-subscriber` dependency (which it already depends on, without the feature) and installs the standard subscriber as the crate designs it:
 
 ```rust
-let filter = tracing_subscriber::EnvFilter::builder()
-    .with_default_directive(tracing_subscriber::filter::LevelFilter::INFO.into())
-    .with_default_directive("xet_client=warn".parse().expect("valid directive"))
-    .with_default_directive("xet_data=warn".parse().expect("valid directive"))
-    .with_default_directive("xet_runtime=warn".parse().expect("valid directive"))
-    .with_default_directive("xet_telemetry=warn".parse().expect("valid directive"))
-    .from_env_lossy();
-tracing_subscriber::fmt().with_env_filter(filter).init();
+const DEFAULT_FILTER: &str = concat!(
+    "info,",
+    "xet_client=warn,",
+    "xet_data=warn,",
+    "xet_runtime=warn,",
+    "xet_telemetry=warn",
+);
+
+fn runtime_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
+    let directives = match rust_log {
+        Some(directives) if !directives.trim().is_empty() => {
+            format!("{DEFAULT_FILTER},{directives}")
+        }
+        _ => DEFAULT_FILTER.to_owned(),
+    };
+    tracing_subscriber::EnvFilter::builder()
+        .with_default_directive(tracing_subscriber::filter::LevelFilter::INFO.into())
+        .parse_lossy(directives)
+}
 ```
 
-No library installs a subscriber. Libraries emit `tracing` events and leave subscriber selection to the binary. The builder's `INFO` default is the explicit serving default; it replaces only the crate's `ERROR` fallback used by `EnvFilter::from_default_env()`. Writer, stream, format, timer, field styling, and ANSI sanitization keep the crate defaults.
+`runtime_filter` overlays the `RUST_LOG` directives on the `DEFAULT_FILTER` set and parses both in one `parse_lossy` call; `install_subscriber` installs that filter through `fmt().with_env_filter(...).init()`. `DEFAULT_FILTER` carries the explicit serving default: its `info` directive enables the program's own lines, and the four `xet_*` directives lower the download client. The builder's `INFO` default directive is the fallback the crate uses when a filter carries no valid directive, in place of the `ERROR` fallback `EnvFilter::from_default_env()` would use. Writer, stream, format, timer, field styling, and ANSI sanitization keep the crate defaults. No library installs a subscriber; libraries emit `tracing` events and leave subscriber selection to the binary.
 
 The four `xet_*` directives silence the hub download client's transfer-progress chatter.
 `xet_client`, `xet_data`, `xet_runtime`, and `xet_telemetry` each log transfer progress,
@@ -52,7 +63,7 @@ without lifting the others.
 
 - `RUST_LOG` is the filter variable.
 - With `RUST_LOG` unset or empty, the explicit default directive enables `info`.
-- A valid directive set replaces the default, including target-specific directives such as `colcheia_whisper=debug`.
+- A valid directive set is merged onto the default, not substituted for it: it selects levels for the targets it names and leaves every other target at its default level, so `colcheia_whisper=debug` raises that target without changing the others.
 - An invalid directive is ignored by the crate's lossy parser and produces the crate's `ignoring ...` diagnostic on stderr. Valid directives beside it still apply. If every directive is invalid, the `info` default applies.
 - This fallback is accepted because the crate emits a diagnostic; it is not a silent fallback. The strict `try_from_env` API is not used, keeping the crate's documented serving behavior and avoiding a new startup failure mode.
 

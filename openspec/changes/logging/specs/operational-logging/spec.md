@@ -119,12 +119,12 @@ The default filter SHALL lower `xet_client`, `xet_data`, `xet_runtime`, and `xet
 #### Scenario: The default silences download chatter
 
 - **WHEN** the server starts without `RUST_LOG` and performs a hub model download
-- **THEN** the server's own `info` events reach the output and none of `xet_client`, `xet_data`, `xet_runtime`, or `xet_telemetry` emit an `info` event — proved by the default filter construction and a cold-download smoke run
+- **THEN** the server's own `info` events reach the output and none of `xet_client`, `xet_data`, `xet_runtime`, or `xet_telemetry` emit an `info` event — proved by the default filter construction's test and the mutation run that mistypes a default directive, in which that test fails
 
 #### Scenario: An operator restores download detail
 
 - **WHEN** `RUST_LOG=xet_client=info` is set
-- **THEN** `xet_client` transfer-progress events reach the output at `info` without changing the level of `xet_data`, `xet_runtime`, or `xet_telemetry` — proved by the filter construction and a targeted directive run
+- **THEN** `xet_client` transfer-progress events reach the output at `info` without changing the level of `xet_data`, `xet_runtime`, or `xet_telemetry` — proved by the overlay construction's test and the mutation run that reverts the overlay to a replacement, in which that test fails
 
 ### Requirement: Log fields are metadata-only by construction
 
