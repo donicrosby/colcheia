@@ -15,7 +15,7 @@
   detector golden and windowing tests cover multi-row, partial final row,
   empty input and consecutive recordings; values and chunk boundaries meet
   their existing oracle rules.
-- [ ] Warm the complete served path, including detector, cross-cache creation
+- [x] Warm the complete served path, including detector, cross-cache creation
   and reuse, all decoder position buckets through the target cap, logits
   readback, synchronization and state reset. Gate: startup tests observe each
   bucket once, prove forced continuation cannot stop on EOS, count the
