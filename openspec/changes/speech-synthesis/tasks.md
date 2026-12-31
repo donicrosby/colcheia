@@ -38,7 +38,7 @@
       incremental decode equals full-context decode on the fixture prefix,
       and teacher-forced logits equal the committed reference logits within
       the fixture tolerance.
-- [ ] 2.2 Implement the prompt composer: ChatML assistant prefix, codec
+- [x] 2.2 Implement the prompt composer: ChatML assistant prefix, codec
       prefill (think/nothink, think-bos, language id, think-eos), voice
       conditioning slot, codec pad and bos, then the aligned dual-track body
       for streaming and the laid-down text track for non-streaming. Gate:

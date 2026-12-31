@@ -50,8 +50,9 @@ pub struct Tokens {
     pub text: Vec<u32>,
     /// The id the record's speaker table holds for the named preset.
     pub speaker_id: u32,
-    /// The id the record's codec language table holds for the named language.
-    pub language_id: u32,
+    /// The id the record's codec language table holds for the named language,
+    /// or `None` for `auto`, where the language slot is left open.
+    pub language_id: Option<u32>,
 }
 
 /// The checkpoint's byte-level text tokenizer and the record's id tables.
@@ -206,8 +207,10 @@ impl Qwen3TtsTextTokenizer {
     /// Composes the assistant prompt around `text` and tokenizes it, resolving
     /// the named speaker and language through the record's tables.
     ///
-    /// Text with nothing but whitespace, and text whose composed prompt cannot
-    /// tokenize within the position limit, is refused before the tokenizer runs.
+    /// `language` may be `auto`, which resolves to no language id: the
+    /// language slot is left open. Text with nothing but whitespace, and text
+    /// whose composed prompt cannot tokenize within the position limit, is
+    /// refused before the tokenizer runs.
     pub fn tokenize(
         &self,
         text: &str,
@@ -231,13 +234,14 @@ impl Qwen3TtsTextTokenizer {
                 .ok_or_else(|| Qwen3TtsError::UnknownSpeaker {
                     speaker: speaker.to_string(),
                 })?;
-        let language_id =
-            *self
-                .language_ids
-                .get(language)
-                .ok_or_else(|| Qwen3TtsError::UnknownLanguage {
+        let language_id = match language {
+            "auto" => None,
+            _ => Some(*self.language_ids.get(language).ok_or_else(|| {
+                Qwen3TtsError::UnknownLanguage {
                     language: language.to_string(),
-                })?;
+                }
+            })? as u32),
+        };
 
         let prompt = format!("{ASSISTANT_START}{text}{ASSISTANT_END}");
         let ids = self
@@ -257,7 +261,7 @@ impl Qwen3TtsTextTokenizer {
         Ok(Tokens {
             text: ids,
             speaker_id: speaker_id as u32,
-            language_id: language_id as u32,
+            language_id,
         })
     }
 }
