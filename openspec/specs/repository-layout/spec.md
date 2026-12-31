@@ -15,17 +15,20 @@ workspace without editing crates it does not own.
 ### Requirement: Every module has one crate home and dependencies point only upward
 
 The workspace SHALL place every module in exactly one crate, and crate
-dependencies SHALL flow from foundations to applications: a shared crate
-MUST NOT depend on a model crate or carry a model's name. The root
-`colcheia` package SHALL hold the facade library, the server internals,
-and the server binary. No crate named `colcheia-audio-server` SHALL exist.
+dependencies SHALL flow from foundations to applications: a shared crate —
+layers, colcheia-audio-decode, engine, beam search, speech windowing, test backends
+— MUST NOT depend on a model crate or carry a model's name, and the serving
+crate MUST NOT depend on a model crate.
+
+- Proved by: a `cargo metadata --no-deps --format-version 1` edge read over
+  the workspace, checked against the layout map (planned; not built).
 
 #### Scenario: The workspace edges follow the layout map
 
 - **WHEN** the workspace dependency edges are read from the build metadata
 - **THEN** no shared crate lists a model crate among its dependencies, the
-  root `colcheia` package's binary reaches model code through the crate's
-  own library, and the engine crate lists no model crate (planned; not built)
+  serving crate reaches model code only through the facade crate, and the
+  engine crate lists no model crate (planned; not built)
 
 #### Scenario: A shared crate names no model
 
@@ -42,22 +45,9 @@ and the server binary. No crate named `colcheia-audio-server` SHALL exist.
   long-form pipeline stages; the layers crate holds the key-value cache and
   the direct kernels; the audio decode crate holds decode, resample and
   feature extraction; a model crate holds its graph, tokenizer, loader and
-  model configuration; the root `colcheia` package holds the facade (the
-  registry), the server internals, and the server binary; the harness
-  crate holds the conformance and timing binaries (planned; not built)
-
-#### Scenario: The root package is the only home for facade and server
-
-- **WHEN** `cargo metadata --no-deps` is run
-- **THEN** exactly one package is named `colcheia` with `lib` and `bin`
-  targets and no package is named `colcheia-audio-server` (planned; not built)
-
-#### Scenario: The server binary reaches model code through the crate's library
-
-- **WHEN** the root `colcheia` binary's dependency edges are read
-- **THEN** it depends on model crates through the crate's own library
-  modules, not through a direct dependency on a model crate, and the crate
-  dependency graph contains no cycle (planned; not built)
+  model configuration; the facade crate holds the registry; the harness
+  crate holds the conformance and timing binaries; and the serving crate
+  holds the wire surface (planned; not built)
 
 ### Requirement: An architecture name resolves through one explicit registry
 
