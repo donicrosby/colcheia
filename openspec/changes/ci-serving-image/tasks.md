@@ -55,3 +55,20 @@
 ## 13. README: release section
 
 - [x] 13.1 Add a `## Release` section to `README.md`: bump the workspace version in the root `Cargo.toml` by pull request, tag `v<version>` at the merged commit on the default branch, push the tag, and read the workflow's result. Evergreen — no version numbers in the procedure. Gate: `grep -q '## Release' README.md`.
+
+## 14. Build cache in the publish workflow
+
+- [x] 14.1 Extend `.github/workflows/publish.yml` to add `cache-from: type=registry,ref=ghcr.io/donicrosby/colcheia-buildcache` and `cache-to: type=registry,ref=ghcr.io/donicrosby/colcheia-buildcache,mode=max` to the `docker/build-push-action` step, with the cache-to gated on the default branch only (`github.ref_name == github.event.repository.default_branch`). The login step already authenticates to `ghcr.io`, which the cache package lives under. Gate: `yamllint` on the workflow (valid YAML); the cache-from and cache-to lines are present.
+- [ ] 14.2 Extend `.github/workflows/release.yml` with the same `cache-from` and `cache-to` configuration on its build step, so the release build also reads and writes the cache. Gate: `yamllint` on the workflow; the cache lines are present and reference the same package.
+
+## 15. Dependency stage in the serving Dockerfile
+
+- [x] 15.1 Add a `base` stage to `docker/serving/Dockerfile` that installs the system packages (build-essential, ca-certificates, the ROCm runtime subset, the HIP runtime and development packages) and Rust (via `rustup`, pinned to the toolchain version in `rust-toolchain.toml`). This is the single stage whose layers are the base input to all later stages. Gate: `docker build --target base -f docker/serving/Dockerfile .` succeeds.
+- [x] 15.2 Add a `chef` stage extending `base` that installs `cargo-chef` (`cargo install cargo-chef --locked`) in the toolchain's cargo home. Gate: `docker build --target chef -f docker/serving/Dockerfile .` succeeds.
+- [x] 15.3 Add a `planner` stage extending `chef` that copies the workspace's manifests (`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, and every crate's `Cargo.toml`), then runs `cargo chef prepare --recipe-path recipe.json`. The recipe file is the cache key for the dependency stage. Gate: `docker build --target planner -f docker/serving/Dockerfile .` succeeds.
+- [x] 15.4 Add a `cacher` stage extending `chef` that copies `recipe.json` from `planner` and runs `cargo chef cook --release --recipe-path recipe.json`, compiling every workspace dependency and writing the compiled artifacts to `target/`. Gate: `docker build --target cacher -f docker/serving/Dockerfile .` succeeds and the build log shows dependency compilation (not workspace crate compilation).
+- [ ] 15.5 Refactor the `builder` stage to extend `chef` (not `base`) and copy the compiled `target/` and `$CARGO_HOME` from the `cacher` stage before compiling the workspace crates with `cargo build --release --locked --offline -p colcheia-audio-server`. Gate: `docker build -f docker/serving/Dockerfile .` succeeds and the builder stage's build log shows `Compiling colcheia-*` crates only, with no recompilation of dependencies.
+
+## 16. Build cache retention
+
+- [ ] 16.1 Add a scheduled workflow (`.github/workflows/prune-cache.yml`) that runs daily and deletes cache package versions older than 14 days through the GitHub REST API (`DELETE /orgs/{org}/packages/container/{package}/versions/{version_id}`). The run prints the count of versions deleted and the count kept; a failure (rate limit, transient network) logs and exits zero so it never blocks. Gate: `yamllint` on the workflow (valid YAML); a dry run with the API listing endpoint prints the versions that would be deleted.

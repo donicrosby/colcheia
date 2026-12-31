@@ -4,12 +4,21 @@
 # AMD's ROCm development base; the `serving` stage carries only the binary and
 # the ROCm runtime userspace it loads, on a minimal Ubuntu base.
 #
+# The build stages the workspace's dependencies apart from its sources, so a
+# commit that changes no dependency reuses the compiled dependencies from the
+# build cache: `base` carries the toolchain and the system packages, `chef`
+# installs cargo-chef, `planner` reduces the workspace to a dependency recipe,
+# and `cacher` compiles the dependencies the recipe names into `target/`. The
+# `builder` stage starts from the cacher's compiled output and recompiles the
+# workspace crates plus the cubecl/burn units above the vendored LLVM bundler,
+# whose install marker is written after the build output fingerprinted against it.
+#
 # Base images, each pinned by the digest the Docker Hub registry API reports
 # for its tag (`docker-content-digest` on the manifest HEAD):
 #   rocm/dev-ubuntu-24.04:10.2.0-full  sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86
 #   ubuntu:24.04                       sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
-
-FROM rocm/dev-ubuntu-24.04:10.2.0-full@sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86 AS builder
+#
+FROM rocm/dev-ubuntu-24.04:10.2.0-full@sha256:21801c0ba1bc4aba31f81ab11fe576c43daa7f2c7f42bac7baaa4d2f75273f86 AS base
 
 ENV ROCM_PATH=/opt/rocm \
     HIP_PATH=/opt/rocm \
@@ -30,11 +39,37 @@ RUN apt-get update \
 
 WORKDIR /workspace
 
+FROM base AS chef
+
+# The toolchain file lets the install below resolve the toolchain rustup has
+# not downloaded yet.
+COPY rust-toolchain.toml ./
+
+RUN cargo install cargo-chef --locked
+
+FROM chef AS planner
+
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
 
-RUN cargo fetch --locked \
-    && cargo build --release --locked --offline -p colcheia-audio-server \
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS cacher
+
+COPY --from=planner /workspace/recipe.json recipe.json
+
+RUN cargo chef cook --release --recipe-path recipe.json
+
+FROM chef AS builder
+
+# The cacher's compiled dependencies, and the registry it fetched them into.
+COPY --from=cacher /workspace/target ./target
+COPY --from=cacher /usr/local/cargo /usr/local/cargo
+
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates ./crates
+
+RUN cargo build --release --locked --offline -p colcheia-audio-server \
     && strip target/release/colcheia-audio-server
 
 # The binary loads the HIP runtime and the runtime compiler by soname at run
