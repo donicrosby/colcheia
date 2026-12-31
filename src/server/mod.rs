@@ -15,6 +15,7 @@ pub mod error;
 pub mod intake;
 pub mod log;
 pub mod models;
+pub mod shutdown;
 pub mod startup;
 pub mod stream;
 #[cfg(feature = "engine")]

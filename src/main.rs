@@ -136,7 +136,7 @@ async fn serve_started(started: Started) -> Result<(), StartupError> {
         Some(token) => colcheia::server::auth::Auth::authed(token.as_str().into()),
         None => colcheia::server::auth::Auth::unauthed(),
     };
-    axum::serve(
+    colcheia::server::shutdown::serve(
         listener,
         colcheia::server::router_with_limits(
             Arc::new(transcriber),
@@ -162,7 +162,7 @@ async fn run() -> Result<(), StartupError> {
         .await
         .map_err(StartupError::Listener)?;
     eprintln!("colcheia listening on {}", config.bind);
-    axum::serve(listener, Router::new())
+    colcheia::server::shutdown::serve(listener, Router::new())
         .await
         .map_err(StartupError::Listener)
 }
