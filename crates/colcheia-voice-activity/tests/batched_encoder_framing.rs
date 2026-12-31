@@ -96,8 +96,9 @@ fn read_fixture(fixture: &Fixture) -> Vec<f32> {
 ///
 /// Each row is the previous frame's trailing context samples followed by the
 /// frame's new samples, with zeros for the first row's context and for a
-/// partial last frame's tail. The recurrent state is carried from one row's
-/// call to the next.
+/// partial last frame's tail. A recording whose length is already a whole
+/// number of frames scores one extra zero frame, the reference library's
+/// padding. The recurrent state is carried from one row's call to the next.
 fn frame_by_frame_probabilities(
     network: &VoiceActivityNetwork,
     framing: FramingConfig,
@@ -107,12 +108,16 @@ fn frame_by_frame_probabilities(
     let context_samples = framing.context_samples();
     let new_samples = framing.new_samples();
     let frame_samples = framing.frame_samples();
-    let frames = samples.len().div_ceil(new_samples);
+    let frames = if samples.is_empty() {
+        0
+    } else {
+        (samples.len() + new_samples - samples.len() % new_samples) / new_samples
+    };
     let mut context = vec![0.0f32; context_samples];
     let mut state = None;
     let mut probabilities = Vec::with_capacity(frames);
     let mut offset = 0;
-    while offset < samples.len() {
+    for _ in 0..frames {
         let new = (samples.len() - offset).min(new_samples);
         let mut row = vec![0.0f32; frame_samples];
         row[..context_samples].copy_from_slice(&context);
