@@ -79,10 +79,10 @@ The crate `crates/colcheia-audio-server/` is removed entirely. Its source
 files move into the root package:
 
 - Library modules move to `src/server/` — `lib.rs` becomes `src/server/mod.rs`,
-  each other module (`config.rs`, `startup.rs`, `transcriber.rs`,
-  `routes/mod.rs`, `routes/transcribe.rs`, `server.rs`) moves under
-  `src/server/` with the same relative path. The server library is now a
-  public module of the root package: `pub mod server` in `src/lib.rs`.
+  each other module of the serving crate moves under `src/server/` with the
+  same relative path, and the move list below names every one of them. The
+  server library is now a public module of the root package: `pub mod server`
+  in `src/lib.rs`.
 - Integration tests move to `tests/` at the repository root, keeping their
   file names. They reference the server through `use colcheia::server::*`
   and the facade through `use colcheia::*` (crate-internal).
@@ -153,23 +153,53 @@ workspace. The serving-crate clause is retired with no replacement.
 
 ### Move list
 
-Every file that moves:
+Every file that moves — the 43 renames `git diff --name-status -M` prints:
 
-1. `src/lib.rs` ← `crates/colcheia/src/lib.rs`
-2. `src/architecture/mod.rs` ← `crates/colcheia/src/architecture/mod.rs`
-3. `src/architecture/whisper.rs` ← `crates/colcheia/src/architecture/whisper.rs`
-4. `src/error.rs` ← `crates/colcheia/src/error.rs`
-5. `src/main.rs` ← `crates/colcheia-audio-server/src/main.rs`
-6. `src/server/mod.rs` ← `crates/colcheia-audio-server/src/lib.rs`
-7. `src/server/config.rs` ← `crates/colcheia-audio-server/src/config.rs`
-8. `src/server/startup.rs` ← `crates/colcheia-audio-server/src/startup.rs`
-9. `src/server/transcriber.rs` ← `crates/colcheia-audio-server/src/transcriber.rs`
-10. `src/server/routes/mod.rs` ← `crates/colcheia-audio-server/src/routes/mod.rs`
-11. `src/server/routes/transcribe.rs` ← `crates/colcheia-audio-server/src/routes/transcribe.rs`
-12. `src/server/server.rs` ← `crates/colcheia-audio-server/src/server.rs`
-13. `tests/` ← `crates/colcheia-audio-server/tests/` (every test file)
-14. `crates/colcheia-audio-server/` → removed
-15. `crates/colcheia/` → removed
+```text
+R100	crates/colcheia/src/architecture/mod.rs	src/architecture/mod.rs
+R100	crates/colcheia/src/architecture/whisper.rs	src/architecture/whisper.rs
+R100	crates/colcheia/src/error.rs	src/error.rs
+R095	crates/colcheia/src/lib.rs	src/lib.rs
+R091	crates/colcheia-audio-server/src/main.rs	src/main.rs
+R097	crates/colcheia-audio-server/src/admit.rs	src/server/admit.rs
+R098	crates/colcheia-audio-server/src/auth.rs	src/server/auth.rs
+R099	crates/colcheia-audio-server/src/config.rs	src/server/config.rs
+R100	crates/colcheia-audio-server/src/device.rs	src/server/device.rs
+R100	crates/colcheia-audio-server/src/encode.rs	src/server/encode.rs
+R098	crates/colcheia-audio-server/src/error.rs	src/server/error.rs
+R100	crates/colcheia-audio-server/src/intake.rs	src/server/intake.rs
+R099	crates/colcheia-audio-server/src/log.rs	src/server/log.rs
+R100	crates/colcheia-audio-server/src/lib.rs	src/server/mod.rs
+R100	crates/colcheia-audio-server/src/models.rs	src/server/models.rs
+R099	crates/colcheia-audio-server/src/startup.rs	src/server/startup.rs
+R095	crates/colcheia-audio-server/src/stream.rs	src/server/stream.rs
+R097	crates/colcheia-audio-server/src/transcriber.rs	src/server/transcriber.rs
+R098	crates/colcheia-audio-server/src/validate.rs	src/server/validate.rs
+R098	crates/colcheia-audio-server/tests/admit.rs	tests/admit.rs
+R094	crates/colcheia-audio-server/tests/auth.rs	tests/auth.rs
+R099	crates/colcheia-audio-server/tests/detector_weights_config.rs	tests/detector_weights_config.rs
+R098	crates/colcheia-audio-server/tests/encode.rs	tests/encode.rs
+R097	crates/colcheia-audio-server/tests/endpoint.rs	tests/endpoint.rs
+R097	crates/colcheia-audio-server/tests/error.rs	tests/error.rs
+R100	crates/colcheia-audio-server/tests/fixtures/README.md	tests/fixtures/README.md
+R100	crates/colcheia-audio-server/tests/fixtures/librispeech.flac	tests/fixtures/librispeech.flac
+R100	crates/colcheia-audio-server/tests/fixtures/passage.m4a	tests/fixtures/passage.m4a
+R100	crates/colcheia-audio-server/tests/fixtures/passage.mp3	tests/fixtures/passage.mp3
+R100	crates/colcheia-audio-server/tests/fixtures/passage.mp4	tests/fixtures/passage.mp4
+R100	crates/colcheia-audio-server/tests/fixtures/passage.mpeg	tests/fixtures/passage.mpeg
+R100	crates/colcheia-audio-server/tests/fixtures/passage.mpga	tests/fixtures/passage.mpga
+R100	crates/colcheia-audio-server/tests/fixtures/passage.ogg	tests/fixtures/passage.ogg
+R100	crates/colcheia-audio-server/tests/fixtures/passage.opus	tests/fixtures/passage.opus
+R100	crates/colcheia-audio-server/tests/fixtures/passage.wav	tests/fixtures/passage.wav
+R100	crates/colcheia-audio-server/tests/fixtures/passage.webm	tests/fixtures/passage.webm
+R099	crates/colcheia-audio-server/tests/intake.rs	tests/intake.rs
+R097	crates/colcheia-audio-server/tests/limits.rs	tests/limits.rs
+R098	crates/colcheia-audio-server/tests/models.rs	tests/models.rs
+R098	crates/colcheia-audio-server/tests/startup.rs	tests/startup.rs
+R096	crates/colcheia-audio-server/tests/startup_load_order.rs	tests/startup_load_order.rs
+R098	crates/colcheia-audio-server/tests/stream.rs	tests/stream.rs
+R099	crates/colcheia-audio-server/tests/validate.rs	tests/validate.rs
+```
 
 Every use path that changes:
 
