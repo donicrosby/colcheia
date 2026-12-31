@@ -2088,4 +2088,87 @@ mod tests {
             println!("{samples} samples: {} segments", segments.len());
         }
     }
+
+    /// The detector's scoring of the golden recording meets both committed
+    /// oracles: the probabilities agree with the detector's golden dump within
+    /// the numeric rule, and the windowing machine derives the recorded chunk
+    /// list from them. The recording spans many rows with a partial final row.
+    ///
+    /// The detector's weights are read from `VOICE_ACTIVITY_BASELINE_WEIGHTS`;
+    /// without it the test is skipped with the reason printed.
+    #[test]
+    fn the_golden_recording_meets_the_detector_and_windowing_oracles() {
+        const RULE: f32 = 1e-05;
+        let Some(weights) = std::env::var_os("VOICE_ACTIVITY_BASELINE_WEIGHTS").map(PathBuf::from)
+        else {
+            println!(
+                "skipping the_golden_recording_meets_the_detector_and_windowing_oracles: \
+                 set VOICE_ACTIVITY_BASELINE_WEIGHTS to the detector's weights file"
+            );
+            return;
+        };
+        let (root, document) = windowing_golden();
+        let (reference, samples) = windowing_probabilities(&root, &document, "human-clip");
+        let raw =
+            std::fs::read(root.join("inputs/human-clip.f32")).expect("the golden waveform reads");
+        let (words, remainder) = raw.as_chunks::<4>();
+        assert!(
+            remainder.is_empty(),
+            "the golden waveform holds whole f32 samples"
+        );
+        let waveform: Vec<f32> = words.iter().map(|word| f32::from_le_bytes(*word)).collect();
+        assert_eq!(
+            waveform.len(),
+            samples,
+            "the golden waveform holds the recorded samples"
+        );
+
+        let mut detector =
+            VoiceActivityDetector::from_file(&weights, &Device::flex(), &DetectorConfig::default())
+                .expect("the detector loads");
+        let probabilities = detector
+            .score_recording(&waveform)
+            .expect("the detector scores the golden recording");
+        assert_eq!(
+            probabilities.len(),
+            reference.len(),
+            "the scored frame count"
+        );
+        let greatest = probabilities
+            .iter()
+            .zip(&reference)
+            .map(|(port, oracle)| (port - oracle).abs())
+            .fold(0.0f32, f32::max);
+        println!(
+            "human-clip: {} frames compared, greatest |difference| {greatest:e}",
+            probabilities.len()
+        );
+        assert!(
+            greatest <= RULE,
+            "the greatest |difference| {greatest:e} is above the numeric rule {RULE:e}"
+        );
+
+        let chunks: Vec<(usize, usize)> = speech_chunks(
+            &probabilities,
+            samples,
+            SAMPLING_RATE,
+            &BoundaryOptions::default(),
+        )
+        .expect("the windower accepts the scored probabilities")
+        .into_iter()
+        .map(|chunk| (chunk.start, chunk.end))
+        .collect();
+        let oracle: Vec<(usize, usize)> = document["inputs"]["human-clip"]["chunks"]
+            .as_array()
+            .expect("the provenance records the oracle's chunks")
+            .iter()
+            .map(|chunk| {
+                (
+                    chunk[0].as_u64().expect("chunk start") as usize,
+                    chunk[1].as_u64().expect("chunk end") as usize,
+                )
+            })
+            .collect();
+        assert_eq!(chunks, oracle, "the chunk boundaries the windower derives");
+    }
 }

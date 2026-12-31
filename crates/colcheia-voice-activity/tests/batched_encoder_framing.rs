@@ -1,11 +1,13 @@
-//! The batched encoder reproduces the per-frame framing on every frame.
+//! The detector scores each row at a fixed device extent and reproduces the
+//! per-frame framing on every frame.
 //!
 //! Three committed fixtures stand in for real recordings: a LibriSpeech clip,
 //! a synthesized passage and a six-second window cut from the clip. Each is
 //! scored twice on the selected runtime — once by a per-frame reference
 //! composed in this test from the network's single-row forward, once by the
-//! detector's recording path, whose encoder runs over every row in one pass —
-//! and the two must agree frame for frame within the crate's golden rule.
+//! detector's recording path, which scores every row at the same fixed device
+//! extent — and the two must agree frame for frame within the crate's golden
+//! rule.
 //!
 //! The device comes from the shared selector: `COLCHEIA_BACKEND` names the
 //! runtime (`cpu`, `hip` or `cuda`; unset is the CPU runtime), and the test
@@ -40,7 +42,7 @@ struct Fixture {
     sha256: &'static str,
 }
 
-/// The three fixtures the detector's framing is proven on.
+/// The three fixtures used to prove the detector's row framing.
 const FIXTURES: [Fixture; 3] = [
     Fixture {
         name: "librispeech-scarlet-letter",
@@ -169,10 +171,10 @@ fn the_batched_detector_reproduces_the_per_frame_framing() {
             let samples = read_fixture(fixture);
             let per_frame =
                 frame_by_frame_probabilities(&network, config.framing(), &samples, &device);
-            let batched = detector
+            let scored = detector
                 .score_recording(&samples)
-                .unwrap_or_else(|error| panic!("score {} batched: {error}", fixture.name));
-            let agreement = Agreement::between(&batched, &per_frame);
+                .unwrap_or_else(|error| panic!("score {} at fixed extent: {error}", fixture.name));
+            let agreement = Agreement::between(&scored, &per_frame);
             println!(
                 "{} {}: frames = {}, max_abs_diff = {:e}",
                 oracle.label, fixture.name, agreement.frames, agreement.max_abs_diff

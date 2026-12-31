@@ -189,45 +189,6 @@ impl VoiceActivityNetwork {
         Ok((stages.probabilities, state))
     }
 
-    /// Run the encoder over framed rows in one pass per layer.
-    ///
-    /// Each row is `context_samples + new_samples` samples with the framing's
-    /// reflect pad applied to that row alone, so row `i` carries what
-    /// [`forward`](Self::forward) computes for frame `i`. The returned
-    /// sequence is `[positions, rows, width]`: one allocation, owned once, read
-    /// by the recurrence row by row.
-    pub(crate) fn encode_rows(&self, rows: Tensor<2>) -> Tensor<3> {
-        self.encode(rows).recurrent_input
-    }
-
-    /// Run the recurrence over one row's precomputed encoder output.
-    ///
-    /// `encoded` is `[positions, 1, width]`, one row of what
-    /// [`encode_rows`](Self::encode_rows) returns. The row's recurrent output
-    /// sequence is returned with the state the next row carries.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RecurrentError::StepAllocation`] when the fused path fails to
-    /// allocate a buffer after launching its first step.
-    pub(crate) fn forward_encoded(
-        &self,
-        encoded: Tensor<3>,
-        state: Option<LstmState<2>>,
-    ) -> Result<(Tensor<3>, LstmState<2>), RecurrentError> {
-        self.recurrence(encoded, state)
-    }
-
-    /// Project every row's recurrence output to one speech probability.
-    ///
-    /// The rows are joined into one `[positions, rows, width]` sequence and the
-    /// head runs over all of them in one pass; one probability per row is
-    /// returned, in row order.
-    pub(crate) fn head_rows(&self, recurrent_outputs: Vec<Tensor<3>>) -> Tensor<2> {
-        let recurrent_output = Tensor::cat(recurrent_outputs, 1);
-        self.head(recurrent_output).probabilities
-    }
-
     /// The forward's stages in order, with each intermediate tensor kept
     /// for the shape trace.
     fn stages(
