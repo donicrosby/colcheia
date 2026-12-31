@@ -5,10 +5,11 @@
 //! [`crate::server::intake::DEFAULT_MAX_INTAKE_SECONDS`] and is applied by `intake`;
 //! this module owns the queue-wait deadline (30 s), the inference deadline
 //! (600 s), the per-write deadline (30 s) and the fault latch, so nothing is
-//! applied twice. An engine-call error answers its request 500 and latches
-//! the server unhealthy: every later request is answered 503 with
-//! `Retry-After` until the process restarts, and no recovery is attempted —
-//! device recovery is the operator's act.
+//! applied twice. An engine-call error answers its request 500, latches the
+//! server unhealthy and raises the graceful shutdown: every later request and
+//! every request still queued answers 503 with `Retry-After` without another
+//! engine call, the process drains and exits with failure, and the deployment
+//! restarts it — no recovery is attempted in-process.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +22,7 @@ use tokio::time::timeout;
 
 use crate::server::error::ApiError;
 use crate::server::intake::DecodedAudio;
+use crate::server::shutdown::Shutdown;
 use crate::server::stream::{self, StreamItem};
 use crate::server::validate::TranscriptionOptions;
 use crate::server::Transcriber;
@@ -87,7 +89,23 @@ enum Job {
 /// The state shared by an admission controller and its worker.
 struct Shared {
     latched: AtomicBool,
+    shutdown: Shutdown,
     worker_rx: Mutex<Option<mpsc::Receiver<Job>>>,
+}
+
+impl Shared {
+    /// Record an engine fault: latch the admission and raise the graceful
+    /// shutdown, so the process drains and exits with failure for the
+    /// deployment to restart it.
+    fn latch(&self) {
+        self.latched.store(true, Ordering::Release);
+        self.shutdown.fault();
+    }
+
+    /// Whether an engine fault has latched.
+    fn is_latched(&self) -> bool {
+        self.latched.load(Ordering::Acquire)
+    }
 }
 
 /// The admission controller in front of the engine: the bounded queue, the
@@ -102,20 +120,22 @@ pub struct Admission {
 
 impl Default for Admission {
     fn default() -> Self {
-        Self::new(AdmissionLimits::default())
+        Self::new(AdmissionLimits::default(), Shutdown::new())
     }
 }
 
 impl Admission {
-    /// An admission controller with the given limits.
+    /// An admission controller with the given limits; an engine fault raises
+    /// `shutdown` so the process exits and the deployment restarts it.
     #[must_use]
-    pub fn new(limits: AdmissionLimits) -> Self {
+    pub fn new(limits: AdmissionLimits, shutdown: Shutdown) -> Self {
         let (queue, worker_rx) = mpsc::channel(limits.queue_capacity);
         Self {
             limits,
             queue,
             shared: Arc::new(Shared {
                 latched: AtomicBool::new(false),
+                shutdown,
                 worker_rx: Mutex::new(Some(worker_rx)),
             }),
         }
@@ -204,7 +224,7 @@ impl Admission {
     /// Answer 503 when the server has latched unhealthy; the engine is not
     /// called again until the process restarts.
     fn refuse_if_latched(&self) -> Result<(), ApiError> {
-        if self.shared.latched.load(Ordering::Acquire) {
+        if self.shared.is_latched() {
             return Err(ApiError::unavailable(RETRY_AFTER_SECONDS));
         }
         Ok(())
@@ -218,15 +238,17 @@ impl Admission {
             .map_err(|_| ApiError::rate_limited(RETRY_AFTER_SECONDS))
     }
 
-    /// Wait for the worker to pick the request up, refusing 429 at the
-    /// queue-wait deadline.
+    /// Wait for the worker to pick the request up: a request the worker
+    /// refuses at pickup after the latch answers 503 with `Retry-After`, and
+    /// an over-wait answers 429 at the queue-wait deadline.
     async fn wait_for_pickup(
         &self,
         picked_up: oneshot::Receiver<Instant>,
     ) -> Result<Instant, ApiError> {
         match timeout(self.limits.max_queue_wait, picked_up).await {
             Ok(Ok(picked_up)) => Ok(picked_up),
-            // The worker is gone; a server fault.
+            // The worker refused the request at pickup after the fault latched,
+            // or it is gone.
             Ok(Err(_)) => Err(ApiError::unavailable(RETRY_AFTER_SECONDS)),
             Err(_) => Err(ApiError::rate_limited(RETRY_AFTER_SECONDS)),
         }
@@ -251,6 +273,12 @@ impl Admission {
 /// composition to completion, and latch the first fault.
 async fn worker_loop(mut rx: mpsc::Receiver<Job>, shared: Arc<Shared>) {
     while let Some(job) = rx.recv().await {
+        if shared.is_latched() {
+            // A request queued before the latch is refused at pickup: its
+            // handler answers the latched 503 without another engine call.
+            drop(job);
+            continue;
+        }
         match job {
             Job::Compose {
                 engine,
@@ -265,7 +293,7 @@ async fn worker_loop(mut rx: mpsc::Receiver<Job>, shared: Arc<Shared>) {
                         .await
                         .unwrap_or_else(|join| Err(ApiError::internal_with_source(join)));
                 if result.is_err() {
-                    shared.latched.store(true, Ordering::Release);
+                    shared.latch();
                 }
                 let _ = reply.send(result);
             }
@@ -283,7 +311,7 @@ async fn worker_loop(mut rx: mpsc::Receiver<Job>, shared: Arc<Shared>) {
                 .await
                 .unwrap_or_else(|join| Err(ApiError::internal_with_source(join)));
                 if outcome.is_err() {
-                    shared.latched.store(true, Ordering::Release);
+                    shared.latch();
                 }
             }
         }

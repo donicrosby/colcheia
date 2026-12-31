@@ -2,7 +2,7 @@
 
 ## Faults and admission
 
-- [ ] Preserve a single, persistent engine-fault latch across admission and
+- [x] Preserve a single, persistent engine-fault latch across admission and
   probes. Recheck queued work at pickup so no new engine call starts after the
   latch; retain the existing queue and inference deadlines. Host tests use a
   controllable fake transcriber to prove a fault, a queued request and a racing
@@ -22,11 +22,11 @@
   the admission latch. Test both probe endpoints, the 503 admission refusal,
   startup readiness and a fresh instance becoming ready. Probe tests must not
   require a device. Gate: `cargo test -p colcheia --test probes`.
-- [ ] Refine SIGTERM shutdown so it withdraws readiness, refuses new work and
+- [x] Refine SIGTERM shutdown so it withdraws readiness, refuses new work and
   lets requests finish or reach their existing deadlines without waiting
   indefinitely for an uncancellable engine call. Use a fake transcriber that
   outlives the deadline and verify the response and bounded shutdown separately.
-  Gate: `cargo test -p colcheia --test probes`.
+  Gate: `cargo test -p colcheia --test shutdown`.
 
 ## Compose and operations
 

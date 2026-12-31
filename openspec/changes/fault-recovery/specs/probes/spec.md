@@ -14,4 +14,4 @@ the shutdown indefinitely.
 - **WHEN** the termination signal arrives with a request in flight
 - **THEN** `GET /ready` answers 503 `stopping`, `GET /health` answers per the latch, and a new transcription request is refused 503 with `Retry-After`
 - **AND** the in-flight request completes or receives its existing deadline response, and the process exits without waiting indefinitely for uncancellable device work
-- Proved by: host test `shutdown_drains_with_stopping` in `tests/probes.rs` and a host test of the uncancellable-call deadline.
+- Proved by: nothing pins the probe-route behavior yet; the probes integration task's evidence will. The uncancellable device-call bound is tested by `a_signal_ends_a_blocked_engine_call_at_its_deadline_and_exits_bounded` in `tests/shutdown.rs`.
