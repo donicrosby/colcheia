@@ -41,14 +41,18 @@ const DEFAULT_FILTER: &str = concat!(
     "xet_telemetry=warn",
 );
 
-/// The runtime filter the subscriber installs: the directives `RUST_LOG`
-/// names, or [`DEFAULT_FILTER`] when it is unset, empty, or names no valid
-/// directive. An invalid directive is reported as `ignoring <directive>` and
-/// skipped, and the remaining directives still apply.
+/// The runtime filter the subscriber installs: [`DEFAULT_FILTER`] with the
+/// directives `RUST_LOG` names overlaid on it, so that a target `RUST_LOG`
+/// does not name keeps its default level. With `RUST_LOG` unset or empty the
+/// defaults stand alone. An invalid directive is reported as
+/// `ignoring <directive>` and skipped, and the remaining directives still
+/// apply.
 fn runtime_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
     let directives = match rust_log {
-        Some(directives) if !directives.trim().is_empty() => directives,
-        _ => DEFAULT_FILTER,
+        Some(directives) if !directives.trim().is_empty() => {
+            format!("{DEFAULT_FILTER},{directives}")
+        }
+        _ => DEFAULT_FILTER.to_owned(),
     };
     tracing_subscriber::EnvFilter::builder()
         .with_default_directive(tracing_subscriber::filter::LevelFilter::INFO.into())
@@ -294,6 +298,10 @@ mod tests {
                 target: "xet_client::cas_client",
                 Level::INFO
             ));
+            assert!(!tracing::event_enabled!(target: "xet_data", Level::INFO));
+            assert!(!tracing::event_enabled!(target: "xet_runtime", Level::INFO));
+            assert!(!tracing::event_enabled!(target: "xet_telemetry", Level::INFO));
+            assert!(tracing::event_enabled!(target: "xet::xet_session", Level::INFO));
             assert!(tracing::event_enabled!(
                 target: "colcheia_audio_server",
                 Level::INFO
@@ -308,6 +316,13 @@ mod tests {
                 target: "xet_client::cas_client",
                 Level::INFO
             ));
+            assert!(tracing::event_enabled!(
+                target: "colcheia_audio_server",
+                Level::INFO
+            ));
+            assert!(!tracing::event_enabled!(target: "xet_data", Level::INFO));
+            assert!(!tracing::event_enabled!(target: "xet_runtime", Level::INFO));
+            assert!(!tracing::event_enabled!(target: "xet_telemetry", Level::INFO));
         });
     }
 
