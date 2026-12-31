@@ -13,7 +13,7 @@ use tokio::signal::unix::{signal, Signal, SignalKind};
 
 /// The signal that ended the serving loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TerminationSignal {
+enum TerminationSignal {
     /// SIGINT, the interrupt a terminal sends on Ctrl-C.
     Interrupt,
     /// SIGTERM, the stop request a service manager sends.
@@ -22,7 +22,7 @@ pub enum TerminationSignal {
 
 impl TerminationSignal {
     /// The signal's name as the shutdown line carries it.
-    pub fn name(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
             Self::Interrupt => "SIGINT",
             Self::Terminate => "SIGTERM",
