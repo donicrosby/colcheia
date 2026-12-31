@@ -531,13 +531,13 @@ capability.
 - **WHEN** an engine call fails after startup
 - **THEN** both probe endpoints answer 503 `unhealthy` while the server stays running
 - **AND** probes do not enter the inference queue or disclose error details
-- Proved by: nothing pins it yet; the probes integration task's evidence will.
+- Proved by: host tests `latched_health_is_unhealthy` and `latched_ready_is_unhealthy` in `tests/probes.rs`.
 
 #### Scenario: A fresh engine becomes ready
 - **WHEN** a restarted server has loaded its new engine and is accepting work
 - **THEN** `GET /ready` answers 200 `ready` and new inference may be admitted
 - **AND** before that point inference is refused rather than served by an unready engine
-- Proved by: nothing pins it yet; the probes integration task's evidence will.
+- Proved by: host tests `ready_is_ready_when_loaded` and `health_is_healthy_when_ready` in `tests/probes.rs`.
 
 #### Scenario: Queued work cannot reuse a faulted engine
 - **WHEN** another request was queued before an engine-call error latched the server
