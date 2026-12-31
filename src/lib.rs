@@ -1,5 +1,5 @@
-//! The `colcheia` facade crate: the one crate that names both sides of the
-//! engine — the executor and the model crates.
+//! The `colcheia` facade: the crate that names both sides of the engine —
+//! the executor and the model crates.
 //!
 //! It holds the explicit compile-time architecture list: one entry per model
 //! crate, mapping the architecture-name constant to the factory that
@@ -7,13 +7,16 @@
 //! and no dynamic loading; a lookup fails closed on an unknown name, naming
 //! the unknown name and the registered set.
 //!
-//! The crate also re-exports the model glue the serving surface composes, so
-//! the serving crate names the facade and never a model crate.
+//! The crate also re-exports the model glue the serving modules compose, so
+//! they name the facade and never a model crate.
 
 #![forbid(unsafe_code)]
 
+extern crate self as colcheia;
+
 pub mod architecture;
 pub mod error;
+pub mod server;
 
 use burn::tensor::Device;
 use colcheia_executor::EngineStartup;

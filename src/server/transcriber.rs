@@ -6,10 +6,10 @@ use colcheia::{
 use colcheia_executor::{ArchitectureId, EngineStartup};
 use colcheia_executor::{LongFormOptions, LongFormTimingEvent, TranscribedSegment};
 
-use crate::error::ApiError;
-use crate::intake::DecodedAudio;
-use crate::validate::TranscriptionOptions;
-use crate::Transcriber;
+use crate::server::error::ApiError;
+use crate::server::intake::DecodedAudio;
+use crate::server::validate::TranscriptionOptions;
+use crate::server::Transcriber;
 use colcheia::architecture::whisper::{WhisperArchitecture, WhisperEngine};
 
 /// The engine lock is poisoned: a thread panicked while holding it, so the
@@ -128,8 +128,8 @@ mod tests {
     use colcheia_executor::LongFormError;
 
     use super::*;
-    use crate::log::FaultLog;
-    use crate::validate::ResponseFormat;
+    use crate::server::log::FaultLog;
+    use crate::server::validate::ResponseFormat;
 
     /// A short silence at the engine's rate; every test fails before the
     /// samples are read.

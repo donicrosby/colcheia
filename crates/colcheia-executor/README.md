@@ -41,7 +41,7 @@ tensors run on burn; the composition knows no model.
 
 Belongs elsewhere: a model's own forward passes belong to the model
 crate; the compile-time list of architectures belongs to the facade
-crate; the HTTP surface belongs to `colcheia-audio-server`. An algorithm
+crate; the HTTP surface belongs to `colcheia`. An algorithm
 not specific to one model lives here or in its own crate, never inside
 a model's crate.
 
@@ -63,7 +63,7 @@ resolution, with its inputs read from the environment.
 
 ## What it does not do
 
-It serves no socket: the HTTP surface is the serving crate's. It picks
+It serves no socket: the HTTP surface is the root `colcheia` package's. It picks
 no model: the architecture list is the facade's. The served line has
 been measured on the HIP runtime; other runtimes are not measured,
 never excluded.

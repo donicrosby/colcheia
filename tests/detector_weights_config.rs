@@ -6,11 +6,11 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use colcheia_audio_server::config::{Config, ConfigError};
+use colcheia::server::config::{Config, ConfigError};
 use colcheia_executor::{DetectorWeightsError, DetectorWeightsSource, Revision};
 
 /// The program name `clap` expects at `argv[0]`.
-const PROGRAM: &str = "colcheia-audio-server";
+const PROGRAM: &str = "colcheia";
 
 /// The commit the default reference is pinned to.
 const PINNED_COMMIT: &str = "65882eee9f5cdbeeb2d877f1131d48cf241b327d";

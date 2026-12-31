@@ -1,4 +1,4 @@
-//! The `colcheia-audio-server` binary: settle the startup configuration and
+//! The `colcheia` binary: settle the startup configuration and
 //! the device, then listen.
 //!
 //! The transcription routes arrive with the endpoint; the startup policy they
@@ -15,14 +15,14 @@ use axum::Router;
 use std::process::ExitCode;
 
 #[cfg(not(feature = "engine"))]
-use colcheia_audio_server::config::Config;
+use colcheia::server::config::Config;
 #[cfg(feature = "engine")]
-use colcheia_audio_server::startup::Started;
-use colcheia_audio_server::startup::StartupError;
+use colcheia::server::startup::Started;
+use colcheia::server::startup::StartupError;
 #[cfg(feature = "engine")]
-use colcheia_audio_server::startup::{start, FacadeRegistry};
+use colcheia::server::startup::{start, FacadeRegistry};
 #[cfg(feature = "engine")]
-use colcheia_audio_server::transcriber::LongFormTranscriber;
+use colcheia::server::transcriber::LongFormTranscriber;
 #[cfg(feature = "engine")]
 use std::sync::Arc;
 #[cfg(not(feature = "engine"))]
@@ -103,7 +103,7 @@ fn startup_error_text(error: &(impl std::error::Error + ?Sized)) -> String {
 /// architecture through the executor's registry, then listen.
 #[cfg(feature = "engine")]
 async fn run() -> Result<(), StartupError> {
-    let mut open_device = colcheia_audio_server::device::first_present_device;
+    let mut open_device = colcheia::server::device::first_present_device;
     let started = start(
         std::env::args().collect(),
         &FacadeRegistry,
@@ -129,19 +129,19 @@ async fn serve_started(started: Started) -> Result<(), StartupError> {
         .await
         .map_err(StartupError::Listener)?;
     eprintln!(
-        "colcheia-audio-server listening on {} on {:?}",
+        "colcheia listening on {} on {:?}",
         started.config.bind, started.device
     );
     let auth = match &started.config.api_token {
-        Some(token) => colcheia_audio_server::auth::Auth::authed(token.as_str().into()),
-        None => colcheia_audio_server::auth::Auth::unauthed(),
+        Some(token) => colcheia::server::auth::Auth::authed(token.as_str().into()),
+        None => colcheia::server::auth::Auth::unauthed(),
     };
     axum::serve(
         listener,
-        colcheia_audio_server::router_with_limits(
+        colcheia::server::router_with_limits(
             Arc::new(transcriber),
             auth,
-            colcheia_audio_server::admit::Admission::new(admission_limits),
+            colcheia::server::admit::Admission::new(admission_limits),
             intake_limits,
         ),
     )
@@ -161,7 +161,7 @@ async fn run() -> Result<(), StartupError> {
     let listener = TcpListener::bind(config.bind)
         .await
         .map_err(StartupError::Listener)?;
-    eprintln!("colcheia-audio-server listening on {}", config.bind);
+    eprintln!("colcheia listening on {}", config.bind);
     axum::serve(listener, Router::new())
         .await
         .map_err(StartupError::Listener)
@@ -303,7 +303,7 @@ mod tests {
             assert!(!tracing::event_enabled!(target: "xet_telemetry", Level::INFO));
             assert!(tracing::event_enabled!(target: "xet::xet_session", Level::INFO));
             assert!(tracing::event_enabled!(
-                target: "colcheia_audio_server",
+                target: "colcheia",
                 Level::INFO
             ));
         });
@@ -317,7 +317,7 @@ mod tests {
                 Level::INFO
             ));
             assert!(tracing::event_enabled!(
-                target: "colcheia_audio_server",
+                target: "colcheia",
                 Level::INFO
             ));
             assert!(!tracing::event_enabled!(target: "xet_data", Level::INFO));
@@ -330,7 +330,7 @@ mod tests {
     fn an_invalid_directive_leaves_the_valid_ones_applied() {
         with_filter(Some("garbage==,info"), || {
             assert!(tracing::event_enabled!(
-                target: "colcheia_audio_server",
+                target: "colcheia",
                 Level::INFO
             ));
         });

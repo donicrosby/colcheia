@@ -1,6 +1,6 @@
 use colcheia_executor::TranscribedSegment;
 
-#[path = "../src/encode.rs"]
+#[path = "../src/server/encode.rs"]
 mod encode;
 
 use encode::{json_body, srt_body, text_body, verbose_json_body, vtt_body};

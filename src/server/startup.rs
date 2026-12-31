@@ -10,7 +10,7 @@ use colcheia_executor::{
     DetectorWeightsSource, DeviceAbsence, EngineStartup, ExecutorError, HubCheckpointLoader,
 };
 
-use crate::config::{Config, ConfigError, ModelInputs};
+use crate::server::config::{Config, ConfigError, ModelInputs};
 
 /// Settle the configuration and start the served engine through `registry`:
 /// the model inputs map to the executor's typed checkpoint source, the

@@ -2,7 +2,7 @@
 //!
 //! A single worker owns the engine call; a bounded queue of waiting requests
 //! sits in front of it. The 60 s upload deadline lives in
-//! [`crate::intake::DEFAULT_MAX_INTAKE_SECONDS`] and is applied by `intake`;
+//! [`crate::server::intake::DEFAULT_MAX_INTAKE_SECONDS`] and is applied by `intake`;
 //! this module owns the queue-wait deadline (30 s), the inference deadline
 //! (600 s), the per-write deadline (30 s) and the fault latch, so nothing is
 //! applied twice. An engine-call error answers its request 500 and latches
@@ -19,11 +19,11 @@ use colcheia_executor::TranscribedSegment;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 
-use crate::error::ApiError;
-use crate::intake::DecodedAudio;
-use crate::stream::{self, StreamItem};
-use crate::validate::TranscriptionOptions;
-use crate::Transcriber;
+use crate::server::error::ApiError;
+use crate::server::intake::DecodedAudio;
+use crate::server::stream::{self, StreamItem};
+use crate::server::validate::TranscriptionOptions;
+use crate::server::Transcriber;
 
 /// The retry hint, in seconds, answered with every admission refusal and
 /// every latched 503.

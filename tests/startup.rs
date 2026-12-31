@@ -12,11 +12,11 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use burn::tensor::Device;
-use colcheia::{DetectorWeights, ServeArguments, WhisperArchitecture, WhisperLoadError};
-use colcheia_audio_server::config::{Config, ConfigError, ModelInputs};
-use colcheia_audio_server::startup::{
+use colcheia::server::config::{Config, ConfigError, ModelInputs};
+use colcheia::server::startup::{
     start, EngineRegistry, FacadeRegistry, RegistryError, StartupError,
 };
+use colcheia::{DetectorWeights, ServeArguments, WhisperArchitecture, WhisperLoadError};
 use colcheia_executor::{
     Architecture, ArchitectureId, CheckpointResolveError, CheckpointSource, DeviceAbsence,
     EngineStartup, ExecutorError, Revision, WarmupShape,
@@ -98,15 +98,12 @@ fn base_detector_weights() -> String {
 /// The cache directory the detector-weights fetch stores under, owned by the
 /// test process so nothing lands in the user's home.
 fn test_cache_dir() -> String {
-    let path = std::env::temp_dir().join(format!(
-        "colcheia-audio-server-startup-{}",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir().join(format!("colcheia-startup-{}", std::process::id()));
     std::fs::create_dir_all(&path).expect("the test cache directory is created");
     path.to_string_lossy().into_owned()
 }
 
-const PROGRAM: &str = "colcheia-audio-server";
+const PROGRAM: &str = "colcheia";
 
 fn argv(arguments: &[&str]) -> Vec<String> {
     std::iter::once(PROGRAM.to_string())
@@ -751,7 +748,7 @@ impl EngineRegistry for SlotRegistry {
 fn startup_allocates_the_slot_from_the_checkpoint_config() {
     let _env = EnvGuard::new();
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../colcheia-whisper/tests/fixtures/whisper-large-v3-turbo");
+        .join("crates/colcheia-whisper/tests/fixtures/whisper-large-v3-turbo");
     let checkpoint = WhisperCheckpointConfig::from_checkpoint_dir(&fixture)
         .expect("the fixture checkpoint's configuration records parse");
 

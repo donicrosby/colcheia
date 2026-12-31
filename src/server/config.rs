@@ -18,8 +18,8 @@ use colcheia_executor::{
 };
 use tokio::sync::Semaphore;
 
-use crate::admit::AdmissionLimits;
-use crate::intake::IntakeLimits;
+use crate::server::admit::AdmissionLimits;
+use crate::server::intake::IntakeLimits;
 
 /// The variable carrying the model input: a remote reference (`org/name`) or
 /// a local directory.
@@ -76,7 +76,7 @@ fn default_detector_weights() -> String {
 /// long flag or by its mirrored environment variable.
 #[derive(Parser, Clone)]
 #[command(
-    name = "colcheia-audio-server",
+    name = "colcheia",
     about = "The OpenAI-compatible audio transcription server."
 )]
 pub struct Config {
@@ -472,7 +472,7 @@ fn bounded_deadline(
 mod tests {
     use super::*;
 
-    const PROGRAM: &str = "colcheia-audio-server";
+    const PROGRAM: &str = "colcheia";
 
     fn argv(arguments: &[&str]) -> Vec<String> {
         std::iter::once(PROGRAM.to_string())

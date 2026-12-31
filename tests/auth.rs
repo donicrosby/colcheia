@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use colcheia_audio_server::auth::Auth;
-use colcheia_audio_server::error::ApiError;
-use colcheia_audio_server::intake::DecodedAudio;
-use colcheia_audio_server::validate::TranscriptionOptions;
-use colcheia_audio_server::{router_with_auth, Transcriber};
+use colcheia::server::auth::Auth;
+use colcheia::server::error::ApiError;
+use colcheia::server::intake::DecodedAudio;
+use colcheia::server::validate::TranscriptionOptions;
+use colcheia::server::{router_with_auth, Transcriber};
 use colcheia_executor::TranscribedSegment;
 use tower::ServiceExt;
 

@@ -12,7 +12,7 @@ use intake::{
     IntakeError, IntakeLimits,
 };
 
-use colcheia_audio_server::intake;
+use colcheia::server::intake;
 
 const BOUNDARY: &str = "colcheia-intake-test-boundary";
 

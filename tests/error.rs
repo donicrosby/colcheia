@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use colcheia_audio_server::error::ApiError;
-use colcheia_audio_server::intake::IntakeError;
+use colcheia::server::error::ApiError;
+use colcheia::server::intake::IntakeError;
 use serde_json::Value;
 
 async fn response_envelope(response: Response) -> Value {

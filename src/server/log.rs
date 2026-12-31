@@ -21,8 +21,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::http::StatusCode;
 
-use crate::error::ApiError;
-use crate::validate::ResponseFormat;
+use crate::server::error::ApiError;
+use crate::server::validate::ResponseFormat;
 
 /// One request's log event: the fields recorded into the `tracing` event
 /// emitted at the request's answer. Every field is request metadata; no

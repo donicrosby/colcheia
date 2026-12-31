@@ -13,7 +13,7 @@ use colcheia_executor::{CheckpointSource, EngineStartup, ExecutorError};
 
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../colcheia-whisper/tests/fixtures/whisper-large-v3-turbo")
+        .join("crates/colcheia-whisper/tests/fixtures/whisper-large-v3-turbo")
 }
 
 #[test]

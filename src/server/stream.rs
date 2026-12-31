@@ -20,11 +20,11 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt as _;
 
-use crate::encode;
-use crate::error::ApiError;
-use crate::intake::DecodedAudio;
-use crate::validate::TranscriptionOptions;
-use crate::Transcriber;
+use crate::server::encode;
+use crate::server::error::ApiError;
+use crate::server::intake::DecodedAudio;
+use crate::server::validate::TranscriptionOptions;
+use crate::server::Transcriber;
 
 /// One item of a streaming composition, in arrival order.
 pub(crate) enum StreamItem {

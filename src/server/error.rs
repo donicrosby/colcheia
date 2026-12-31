@@ -219,8 +219,8 @@ impl ApiError {
     }
 }
 
-impl From<crate::intake::IntakeError> for ApiError {
-    fn from(error: crate::intake::IntakeError) -> Self {
+impl From<crate::server::intake::IntakeError> for ApiError {
+    fn from(error: crate::server::intake::IntakeError) -> Self {
         let status = error.status();
         let (message, param, code) = error.into_envelope_fields();
         let error_type = match status.as_u16() {

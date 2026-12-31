@@ -11,11 +11,11 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use burn::tensor::Device;
+use colcheia::server::admit::AdmissionLimits;
+use colcheia::server::config::{Config, ModelInputs};
+use colcheia::server::intake::IntakeLimits;
+use colcheia::server::startup::{start, EngineRegistry, StartupError};
 use colcheia::ServeArguments;
-use colcheia_audio_server::admit::AdmissionLimits;
-use colcheia_audio_server::config::{Config, ModelInputs};
-use colcheia_audio_server::intake::IntakeLimits;
-use colcheia_audio_server::startup::{start, EngineRegistry, StartupError};
 use colcheia_executor::{ArchitectureId, DeviceAbsence, EngineStartup};
 use tokio::sync::Semaphore;
 
@@ -77,7 +77,7 @@ impl Drop for EnvGuard {
 
 fn argv() -> Vec<String> {
     vec![
-        "colcheia-audio-server".to_string(),
+        "colcheia".to_string(),
         "--model".to_string(),
         "openai/whisper-large-v3-turbo".to_string(),
         "--detector-weights".to_string(),

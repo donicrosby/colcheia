@@ -3,14 +3,14 @@ use std::sync::{Arc, Mutex};
 use axum::body::{to_bytes, Body};
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{Method, Request, StatusCode};
-use colcheia_audio_server::admit::Admission;
-use colcheia_audio_server::encode;
-use colcheia_audio_server::error::ApiError;
-use colcheia_audio_server::intake::{DecodedAudio, IntakeLimits};
-use colcheia_audio_server::log::FaultLog;
-use colcheia_audio_server::models::model_list;
-use colcheia_audio_server::validate::{ResponseFormat, TranscriptionOptions};
-use colcheia_audio_server::{router, Transcriber};
+use colcheia::server::admit::Admission;
+use colcheia::server::encode;
+use colcheia::server::error::ApiError;
+use colcheia::server::intake::{DecodedAudio, IntakeLimits};
+use colcheia::server::log::FaultLog;
+use colcheia::server::models::model_list;
+use colcheia::server::validate::{ResponseFormat, TranscriptionOptions};
+use colcheia::server::{router, Transcriber};
 use colcheia_executor::TranscribedSegment;
 use serde_json::Value;
 use tower::ServiceExt;
@@ -536,7 +536,7 @@ async fn models_route_lists_the_models() {
 #[tokio::test]
 async fn end_to_end_librispeech_fixture_json() {
     use axum::body::to_bytes;
-    use colcheia_audio_server::transcriber::LongFormTranscriber;
+    use colcheia::server::transcriber::LongFormTranscriber;
     use std::path::PathBuf;
 
     const GOLDEN_SET: &str = "librispeech-scarlet-letter";
@@ -545,7 +545,7 @@ async fn end_to_end_librispeech_fixture_json() {
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../colcheia-whisper/golden/voice")
+                .join("crates/colcheia-whisper/golden/voice")
                 .join(GOLDEN_SET)
         });
     let audio_path = golden_dir.join("1221-135767-0000.flac");

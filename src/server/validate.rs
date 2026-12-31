@@ -4,8 +4,8 @@
 //! an `error` object. The nesting is verified against the API error-codes page;
 //! the complete field set is ASSUMED because no cited reference names the full schema.
 
-pub use crate::error::ApiError;
-use crate::models::accepts_model_id;
+pub use crate::server::error::ApiError;
+use crate::server::models::accepts_model_id;
 use std::collections::HashSet;
 
 /// Validated request options used by the transcription handler.

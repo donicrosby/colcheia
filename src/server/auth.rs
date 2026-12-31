@@ -15,8 +15,8 @@ use axum::response::Response;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-use crate::error::ApiError;
-use crate::AppState;
+use crate::server::error::ApiError;
+use crate::server::AppState;
 
 /// The length of a SHA-256 digest in bytes.
 const DIGEST_LEN: usize = 32;

@@ -29,16 +29,22 @@ inference in flight, a bounded queue, and deadlines at every stage.
 
 ## Quickstart
 
+### Install
+
+```sh
+cargo install colcheia --locked
+```
+
 ### Build
 
 ```sh
-cargo build --release -p colcheia-audio-server
+cargo build --release -p colcheia
 ```
 
 ### Run
 
 ```sh
-colcheia-audio-server --model openai/whisper-large-v3-turbo
+colcheia --model openai/whisper-large-v3-turbo
 ```
 
 ### Run in a container
@@ -59,7 +65,7 @@ docker run --rm \
   ghcr.io/donicrosby/colcheia:main
 ```
 
-`COLCHEIA_API_TOKEN` is taken from the caller's environment, and the bind beyond loopback requires it. The binary accepts the flags `--model`, `--engine`, `--revision`, `--detector-weights`, `--logit-margins` and `--bind`; `docker run --rm ghcr.io/donicrosby/colcheia:main colcheia-audio-server --help` prints their reference, and each falls back to the environment variable in [Configuration](#configuration). Posting an audio file to it as in [Call](#call) returns the transcript.
+`COLCHEIA_API_TOKEN` is taken from the caller's environment, and the bind beyond loopback requires it. The binary accepts the flags `--model`, `--engine`, `--revision`, `--detector-weights`, `--logit-margins` and `--bind`; `docker run --rm ghcr.io/donicrosby/colcheia:main colcheia --help` prints their reference, and each falls back to the environment variable in [Configuration](#configuration). Posting an audio file to it as in [Call](#call) returns the transcript.
 
 ### Call
 
@@ -137,6 +143,7 @@ bash scripts/openspec-validate.sh
 ## Release
 
 A release starts from a `v*` tag pushed to the default branch.
+The serving image installs the binary at `/usr/local/bin/colcheia`; no earlier binary name is kept as an alias.
 
 1. Bump the workspace version in the root `Cargo.toml` and merge the change by
    pull request.

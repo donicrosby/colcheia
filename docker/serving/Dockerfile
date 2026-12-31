@@ -51,6 +51,7 @@ FROM chef AS planner
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
+COPY src ./src
 
 RUN cargo chef prepare --recipe-path recipe.json
 
@@ -68,9 +69,10 @@ COPY --from=cacher /usr/local/cargo /usr/local/cargo
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
+COPY src ./src
 
-RUN cargo build --release --locked --offline -p colcheia-audio-server \
-    && strip target/release/colcheia-audio-server
+RUN cargo build --release --locked --offline -p colcheia \
+    && strip target/release/colcheia
 
 # The binary loads the HIP runtime and the runtime compiler by soname at run
 # time, and the kernel loader runs hipconfig and reads the HIP headers, the
@@ -78,7 +80,7 @@ RUN cargo build --release --locked --offline -p colcheia-audio-server \
 # `ldd` closure of the binary, libamdhip64, libhiprtc and hipconfig, plus those
 # trees, under /rocm-subset with their original absolute paths.
 COPY docker/serving/rocm-runtime-subset.sh /usr/local/bin/
-RUN /usr/local/bin/rocm-runtime-subset.sh /opt/rocm /workspace/target/release/colcheia-audio-server /rocm-subset
+RUN /usr/local/bin/rocm-runtime-subset.sh /opt/rocm /workspace/target/release/colcheia /rocm-subset
 
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS serving
 
@@ -99,7 +101,7 @@ COPY --from=builder /rocm-subset/opt /opt
 RUN printf '%s\n' /opt/rocm/lib > /etc/ld.so.conf.d/rocm.conf \
     && ldconfig
 
-COPY --from=builder /workspace/target/release/colcheia-audio-server /usr/local/bin/colcheia-audio-server
+COPY --from=builder /workspace/target/release/colcheia /usr/local/bin/colcheia
 
 RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin colcheia
 
@@ -107,4 +109,4 @@ USER colcheia
 
 EXPOSE 8000
 
-CMD ["colcheia-audio-server"]
+CMD ["colcheia"]

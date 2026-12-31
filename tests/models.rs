@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::Router;
-use colcheia_audio_server::models::{accepts_model_id, list_models, SERVED_MODELS};
+use colcheia::server::models::{accepts_model_id, list_models, SERVED_MODELS};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 

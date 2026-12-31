@@ -1,6 +1,6 @@
 use axum::body::to_bytes;
 use axum::response::IntoResponse;
-use colcheia_audio_server::validate::{validate_request, ApiError, ResponseFormat};
+use colcheia::server::validate::{validate_request, ApiError, ResponseFormat};
 use serde_json::Value;
 
 fn fields(pairs: &[(&str, &str)]) -> Vec<(String, String)> {

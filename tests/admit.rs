@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use axum::body::{to_bytes, Body, Bytes};
 use axum::http::{header::RETRY_AFTER, Method, Request, StatusCode};
-use colcheia_audio_server::admit::{Admission, AdmissionLimits};
-use colcheia_audio_server::auth::Auth;
-use colcheia_audio_server::error::ApiError;
-use colcheia_audio_server::intake::DecodedAudio;
-use colcheia_audio_server::validate::TranscriptionOptions;
-use colcheia_audio_server::{router_with_admission, Transcriber};
+use colcheia::server::admit::{Admission, AdmissionLimits};
+use colcheia::server::auth::Auth;
+use colcheia::server::error::ApiError;
+use colcheia::server::intake::DecodedAudio;
+use colcheia::server::validate::TranscriptionOptions;
+use colcheia::server::{router_with_admission, Transcriber};
 use colcheia_executor::TranscribedSegment;
 use serde_json::Value;
 use tokio::sync::oneshot;
