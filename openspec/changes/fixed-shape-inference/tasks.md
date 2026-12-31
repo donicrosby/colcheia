@@ -1,6 +1,6 @@
 # Tasks
 
-- [ ] Add host-side full-window waveform preparation, preserve original chunk
+- [x] Add host-side full-window waveform preparation, preserve original chunk
   metadata, skip empty windows and refuse an oversized unsplit chunk before
   upload. Gate: host tests cover one sample, a short window, exactly the
   configured maximum, an oversized window and no speech; existing

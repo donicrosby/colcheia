@@ -224,6 +224,9 @@ fn resolve_decode_setup(
 /// The stored speech-activity scoring seam: the recording's samples in, one
 /// probability per frame out.
 pub type ScoringSeam<'a> = Box<dyn FnMut(&[f32]) -> Result<Vec<f32>, LongFormError> + 'a>;
+/// The stored window preparation seam: one window's concatenated audio on the
+/// host in, its waveform at the front end's fixed sample extent out.
+pub type PrepareSeam<'a> = Box<dyn FnMut(Vec<f32>) -> Result<Vec<f32>, LongFormError> + 'a>;
 /// The stored front-end seam: one window's audio on the device in, its
 /// log-mel out.
 pub type FrontendSeam<'a> = Box<dyn FnMut(Tensor<2>) -> Result<Tensor<3>, LongFormError> + 'a>;
@@ -240,9 +243,15 @@ pub type DecodeSeam<'a> =
 /// composition ([`transcribe_long_form_windows_observed`]) and keeps them for
 /// no longer than the pieces and the record they borrow.
 pub struct LongFormSetup<'a> {
-    /// The composed parts: the scoring, front-end, encode-and-decode and
-    /// tokenization seams, bound to the loaded pieces.
-    pub parts: EngineParts<ScoringSeam<'a>, FrontendSeam<'a>, DecodeSeam<'a>, &'a WhisperTokenizer>,
+    /// The composed parts: the scoring, window preparation, front-end,
+    /// encode-and-decode and tokenization seams, bound to the loaded pieces.
+    pub parts: EngineParts<
+        ScoringSeam<'a>,
+        PrepareSeam<'a>,
+        FrontendSeam<'a>,
+        DecodeSeam<'a>,
+        &'a WhisperTokenizer,
+    >,
     /// The decoding constants the composition reads: the forced timestamped
     /// prefix, the timestamp-begin token, the default length bound and the
     /// end-of-stream token.
@@ -283,6 +292,7 @@ where
     let (prefix, timestamp_begin, tokenizer) = resolve_decode_setup(config)?;
     let parts: EngineParts<
         ScoringSeam<'a>,
+        PrepareSeam<'a>,
         FrontendSeam<'a>,
         DecodeSeam<'a>,
         &'a WhisperTokenizer,
@@ -291,6 +301,11 @@ where
             detector
                 .score_recording(samples)
                 .map_err(|error| LongFormError::Detector(error.to_string()))
+        }),
+        prepare_window: Box::new(move |audio: Vec<f32>| {
+            frontend
+                .prepare_window(audio)
+                .map_err(|error| LongFormError::Frontend(error.to_string()))
         }),
         run_frontend: Box::new(move |window| {
             frontend
@@ -354,8 +369,8 @@ pub fn transcribe_long_form(
 /// # Errors
 ///
 /// The errors of [`LongFormError`], as its variants name.
-pub fn transcribe_long_form_observed<Score, Frontend, Decode, Text, E, O>(
-    parts: EngineParts<Score, Frontend, Decode, Text>,
+pub fn transcribe_long_form_observed<Score, Prepare, Frontend, Decode, Text, E, O>(
+    parts: EngineParts<Score, Prepare, Frontend, Decode, Text>,
     decode: &DecodeConstants,
     device: &Device,
     samples: &[f32],
@@ -364,6 +379,7 @@ pub fn transcribe_long_form_observed<Score, Frontend, Decode, Text, E, O>(
 ) -> Result<Vec<TranscribedSegment>, LongFormError>
 where
     Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
+    Prepare: FnMut(Vec<f32>) -> Result<Vec<f32>, LongFormError>,
     Frontend: FnMut(Tensor<2>) -> Result<Tensor<3>, LongFormError>,
     Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
     Text: TranscriptText<E>,
@@ -381,9 +397,11 @@ where
 /// ([`VoiceActivityDetector::score_recording`]), the speech-windowing machine
 /// cuts speech chunks ([`speech_chunks`]) and joins them into windows
 /// ([`collect_window_cuts`]), each window's audio is the concatenation of its
-/// chunks' samples, the frontend pads a short window to the sample window and
-/// returns the whole log-mel, the encoder runs it, the timestamped greedy loop
-/// decodes it from its own three-token prefix at batch one, the segment builder
+/// chunks' samples, the window's waveform is prepared on the host to the
+/// record's sample window (zero-padded when short, refused when longer) before
+/// its device tensor exists, the frontend returns the whole log-mel, the
+/// encoder runs it, the timestamped greedy loop decodes it from its own
+/// three-token prefix at batch one, the segment builder
 /// pairs its timestamp tokens into window-relative segments, and the silence
 /// map built from that window's chunks restores each segment's start and end
 /// to recording time. [`transcribe_long_form`] returns the same composition's
@@ -449,8 +467,8 @@ pub fn transcribe_long_form_windows(
 /// # Errors
 ///
 /// The errors of [`LongFormError`], as its variants name.
-pub fn transcribe_long_form_windows_observed<Score, Frontend, Decode, Text, E, O>(
-    parts: EngineParts<Score, Frontend, Decode, Text>,
+pub fn transcribe_long_form_windows_observed<Score, Prepare, Frontend, Decode, Text, E, O>(
+    parts: EngineParts<Score, Prepare, Frontend, Decode, Text>,
     decode: &DecodeConstants,
     device: &Device,
     samples: &[f32],
@@ -459,6 +477,7 @@ pub fn transcribe_long_form_windows_observed<Score, Frontend, Decode, Text, E, O
 ) -> Result<Vec<TranscribedWindow>, LongFormError>
 where
     Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
+    Prepare: FnMut(Vec<f32>) -> Result<Vec<f32>, LongFormError>,
     Frontend: FnMut(Tensor<2>) -> Result<Tensor<3>, LongFormError>,
     Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
     Text: TranscriptText<E>,
@@ -547,6 +566,11 @@ where
     let device = frontend.mel_filters.device();
     let parts = EngineParts {
         score_recording,
+        prepare_window: |audio: Vec<f32>| {
+            frontend
+                .prepare_window(audio)
+                .map_err(|error| LongFormError::Frontend(error.to_string()))
+        },
         run_frontend: |window| {
             frontend
                 .forward(window)
@@ -600,6 +624,11 @@ where
     let device = frontend.mel_filters.device();
     let parts = EngineParts {
         score_recording,
+        prepare_window: |audio: Vec<f32>| {
+            frontend
+                .prepare_window(audio)
+                .map_err(|error| LongFormError::Frontend(error.to_string()))
+        },
         run_frontend: |window| {
             frontend
                 .forward(window)
@@ -1238,6 +1267,223 @@ mod tests {
         )
         .expect("the composition runs");
         assert_eq!(dims, vec![vec![1, 128, 3000]]);
+    }
+
+    /// A short window's waveform is prepared on the host: the preparation
+    /// seam sees the window's own samples, the front-end seam receives a
+    /// tensor of the record's sample window, and the window's original length
+    /// and chunk list are carried unchanged.
+    #[test]
+    fn a_short_window_is_prepared_on_the_host_to_the_sample_window() {
+        let config = config();
+        let frontend = frontend();
+        let samples = two_chunk_recording();
+        let (prefix, timestamp_begin, tokenizer) =
+            resolve_decode_setup(&config).expect("the committed record resolves the setup");
+        let device = frontend.mel_filters.device();
+        let prepared_lengths = std::cell::RefCell::new(Vec::new());
+        let front_end_shapes = std::cell::RefCell::new(Vec::new());
+        let parts = EngineParts {
+            score_recording: |samples: &[f32]| Ok(two_chunk_probabilities(samples)),
+            prepare_window: |audio: Vec<f32>| {
+                prepared_lengths.borrow_mut().push(audio.len());
+                frontend
+                    .prepare_window(audio)
+                    .map_err(|error| LongFormError::Frontend(error.to_string()))
+            },
+            run_frontend: |window: Tensor<2>| {
+                front_end_shapes.borrow_mut().push(window.dims().to_vec());
+                Ok(Tensor::<3>::zeros([1, 128, 3_000], &device))
+            },
+            decode_window: |_mel: &Tensor<3>, prefix: &[u32], _max_length: usize| {
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+            tokenizer,
+        };
+        let decode = DecodeConstants {
+            prefix,
+            timestamp_begin,
+            default_max_length: config.generation.max_length as usize,
+            eos_token_id: config.generation.eos_token_id,
+        };
+        let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
+        let windows = transcribe_long_form_windows_observed(
+            parts,
+            &decode,
+            &device,
+            &samples,
+            LongFormOptions::default(),
+            &observer,
+        )
+        .expect("the composition runs");
+
+        assert_eq!(
+            prepared_lengths.into_inner(),
+            vec![14_848],
+            "the preparation seam sees the window's own samples"
+        );
+        assert_eq!(
+            front_end_shapes.into_inner(),
+            vec![vec![1, 480_000]],
+            "the front-end seam sees the record's sample window"
+        );
+        assert_eq!(windows.len(), 1, "one window reaches the decoder");
+        assert_eq!(
+            windows[0].audio_samples, 14_848,
+            "the window's original length is carried",
+        );
+        assert_eq!(
+            windows[0].chunks,
+            vec![
+                SpeechChunk {
+                    start: 0,
+                    end: 7_424
+                },
+                SpeechChunk {
+                    start: 27_392,
+                    end: 34_816,
+                },
+            ],
+            "the window's original chunk list is carried",
+        );
+    }
+
+    /// A no-speech recording's empty window is skipped before any upload: the
+    /// preparation and front-end seams are never called and no window is
+    /// decoded.
+    #[test]
+    fn an_empty_window_never_reaches_the_preparation_or_the_front_end() {
+        let config = config();
+        let frontend = frontend();
+        let quiet = vec![0.0_f32; 2048];
+        let (prefix, timestamp_begin, tokenizer) =
+            resolve_decode_setup(&config).expect("the committed record resolves the setup");
+        let device = frontend.mel_filters.device();
+        let prepared = std::cell::Cell::new(0usize);
+        let front_end = std::cell::Cell::new(0usize);
+        let decoded = std::cell::Cell::new(0usize);
+        let parts = EngineParts {
+            score_recording: |samples: &[f32]| {
+                assert_eq!(frame_count(samples.len()), 5);
+                Ok(vec![0.0; 5])
+            },
+            prepare_window: |audio: Vec<f32>| {
+                prepared.set(prepared.get() + 1);
+                frontend
+                    .prepare_window(audio)
+                    .map_err(|error| LongFormError::Frontend(error.to_string()))
+            },
+            run_frontend: |_window: Tensor<2>| {
+                front_end.set(front_end.get() + 1);
+                Ok(Tensor::<3>::zeros([1, 128, 3_000], &device))
+            },
+            decode_window: |_mel: &Tensor<3>, prefix: &[u32], _max_length: usize| {
+                decoded.set(decoded.get() + 1);
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+            tokenizer,
+        };
+        let decode = DecodeConstants {
+            prefix,
+            timestamp_begin,
+            default_max_length: config.generation.max_length as usize,
+            eos_token_id: config.generation.eos_token_id,
+        };
+        let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
+        let windows = transcribe_long_form_windows_observed(
+            parts,
+            &decode,
+            &device,
+            &quiet,
+            LongFormOptions::default(),
+            &observer,
+        )
+        .expect("the composition runs");
+
+        assert!(windows.is_empty(), "the no-speech window is not decoded");
+        assert_eq!(prepared.get(), 0, "no waveform is prepared");
+        assert_eq!(front_end.get(), 0, "no tensor reaches the front-end seam");
+        assert_eq!(decoded.get(), 0, "no window is decoded");
+    }
+
+    /// A window longer than the record's sample window is refused on the host
+    /// before any device tensor exists: the refusal is the front-end's own
+    /// sample bound, and the front-end seam never runs.
+    #[test]
+    fn a_window_over_the_sample_window_is_refused_before_the_front_end() {
+        let config = config();
+        let frontend = frontend();
+        let samples = vec![0.5_f32; 560_000];
+        let (prefix, timestamp_begin, tokenizer) =
+            resolve_decode_setup(&config).expect("the committed record resolves the setup");
+        let device = frontend.mel_filters.device();
+        let prepared = std::cell::Cell::new(0usize);
+        let front_end = std::cell::Cell::new(0usize);
+        let parts = EngineParts {
+            score_recording: |samples: &[f32]| Ok(vec![0.9; frame_count(samples.len())]),
+            prepare_window: |audio: Vec<f32>| {
+                prepared.set(prepared.get() + 1);
+                frontend
+                    .prepare_window(audio)
+                    .map_err(|error| LongFormError::Frontend(error.to_string()))
+            },
+            run_frontend: |_window: Tensor<2>| {
+                front_end.set(front_end.get() + 1);
+                Ok(Tensor::<3>::zeros([1, 128, 3_000], &device))
+            },
+            decode_window: |_mel: &Tensor<3>, prefix: &[u32], _max_length: usize| {
+                let mut ids = prefix.to_vec();
+                ids.extend_from_slice(&FIXED_IDS);
+                Ok(ids)
+            },
+            tokenizer,
+        };
+        let decode = DecodeConstants {
+            prefix,
+            timestamp_begin,
+            default_max_length: config.generation.max_length as usize,
+            eos_token_id: config.generation.eos_token_id,
+        };
+        let observer = std::cell::RefCell::new(|_: LongFormTimingEvent| {});
+        let error = match transcribe_long_form_windows_observed(
+            parts,
+            &decode,
+            &device,
+            &samples,
+            LongFormOptions {
+                boundary: BoundaryOptions {
+                    max_speech_duration_s: f64::INFINITY,
+                    ..BoundaryOptions::default()
+                },
+                ..LongFormOptions::default()
+            },
+            &observer,
+        ) {
+            Ok(_) => panic!("the oversized window is refused"),
+            Err(error) => error,
+        };
+
+        assert_eq!(
+            error,
+            LongFormError::Frontend(
+                FrontendError::Samples {
+                    limit: 480_000,
+                    got: 560_000,
+                }
+                .to_string()
+            ),
+            "the front-end's own sample bound is the refusal"
+        );
+        assert_eq!(prepared.get(), 1, "the oversized window is prepared once");
+        assert_eq!(
+            front_end.get(),
+            0,
+            "no device tensor is created for the oversized window"
+        );
     }
 
     /// Zero-sample windows are not decoded and build no map: a recording with
