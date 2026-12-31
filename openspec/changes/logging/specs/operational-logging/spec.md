@@ -112,6 +112,20 @@ The server SHALL install the standard full-text `tracing-subscriber` on stdout w
 - **WHEN** the filter value contains an invalid directive beside valid directives, or contains no valid directive
 - **THEN** the crate's lossy parser emits its diagnostic, valid directives still apply, and an all-invalid value falls back to `info` — proved by the filter construction and review of the recorded acceptance
 
+### Requirement: The default filter silences the hub download client
+
+The default filter SHALL lower `xet_client`, `xet_data`, `xet_runtime`, and `xet_telemetry` to `warn`, silencing their transfer-progress chatter so that a hub model download produces a known-quiet startup at the default level.
+
+#### Scenario: The default silences download chatter
+
+- **WHEN** the server starts without `RUST_LOG` and performs a hub model download
+- **THEN** the server's own `info` events reach the output and none of `xet_client`, `xet_data`, `xet_runtime`, or `xet_telemetry` emit an `info` event — proved by the default filter construction's test and the mutation run that mistypes a default directive, in which that test fails
+
+#### Scenario: An operator restores download detail
+
+- **WHEN** `RUST_LOG=xet_client=info` is set
+- **THEN** `xet_client` transfer-progress events reach the output at `info` without changing the level of `xet_data`, `xet_runtime`, or `xet_telemetry` — proved by the overlay construction's test and the mutation run that reverts the overlay to a replacement, in which that test fails
+
 ### Requirement: Log fields are metadata-only by construction
 
 Every event's fields SHALL come from a typed log record or typed error whose values are counts, durations, sizes, booleans, enum kinds, request ids, model ids, shorthash identifiers, bind addresses, or redacted configuration values. No event SHALL accept transcript text, prompt text, reference text, audio, a bearer token, an uploaded filename, voice content, or a path supplied by a request.
