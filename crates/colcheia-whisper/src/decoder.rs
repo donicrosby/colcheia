@@ -29,7 +29,8 @@ use crate::config::WhisperModelConfig;
 /// Allocate a decoder key/value cache sized from the model configuration.
 ///
 /// The self-attention buffers span the configuration's decoder layer count at
-/// its maximum decode positions, in the device's configured float dtype.
+/// its maximum decode positions, in the device's configured float dtype; a
+/// step writes one position and reads the bucket-sized view of the buffers.
 pub fn new_cache(batch: usize, device: &Device, config: &WhisperModelConfig) -> KVCache {
     KVCache::new(
         batch,
@@ -39,6 +40,15 @@ pub fn new_cache(batch: usize, device: &Device, config: &WhisperModelConfig) -> 
         config.decoder_head_dim(),
         device,
     )
+}
+
+/// Decoder position bucket ends for `config`: the cache bucket ends derived
+/// from its configured positional capacity.
+///
+/// A step that has written `L` positions reads the smallest bucket end at
+/// least `L`; the checkpoint's 448 positions give 16, 32, 64, 128, 256 and 448.
+pub fn position_buckets(config: &WhisperModelConfig) -> Vec<usize> {
+    colcheia_layers::cache::position_bucket_ends(config.max_target_positions as usize)
 }
 
 /// Whisper's token embedding, learned position table, blocks, and final normalization.

@@ -5,7 +5,7 @@
   upload. Gate: host tests cover one sample, a short window, exactly the
   configured maximum, an oversized window and no speech; existing
   frontend-short and long-form composition tests retain their assertions.
-- [ ] Add checkpoint-derived decoder bucket selection, fixed-size indexed
+- [x] Add checkpoint-derived decoder bucket selection, fixed-size indexed
   cache writes and reads, and masking of every unfilled position; reset all
   per-window state. Gate: host tests exercise every length and transition,
   arbitrary tail values, EOS, prompt-inclusive length caps and slot reuse;
