@@ -179,6 +179,30 @@ impl WhisperFrontend {
         Ok(self.log_mel_f32(audio)?.cast(DType::F16))
     }
 
+    /// Prepare one window's waveform for the fixed-shape front-end input.
+    ///
+    /// `audio` is the window's speech chunks concatenated in order. A window
+    /// longer than the preprocessor record's `n_samples` is refused; a shorter
+    /// one is zero-padded on the right to that many samples. Every prepared
+    /// waveform therefore has the record's sample window as its extent, and
+    /// both the padding and the refusal happen on the host, before any device
+    /// tensor exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FrontendError::Samples`] when the window holds more samples
+    /// than `n_samples`.
+    pub fn prepare_window(&self, mut audio: Vec<f32>) -> Result<Vec<f32>, FrontendError> {
+        if audio.len() > self.n_samples {
+            return Err(FrontendError::Samples {
+                limit: self.n_samples,
+                got: audio.len(),
+            });
+        }
+        audio.resize(self.n_samples, 0.0);
+        Ok(audio)
+    }
+
     /// Raw audio -> log-mel in f32, before the F16 output cast.
     ///
     /// This is the precision class the frontend conformance sub-test compares
@@ -495,6 +519,73 @@ mod tests {
         let error = frontend
             .log_mel_f32(audio_tensor(over_long, &device))
             .expect_err("a waveform over the sample window is refused");
+        assert_eq!(
+            error,
+            FrontendError::Samples {
+                limit: 480_000,
+                got: 480_001,
+            }
+        );
+        let message = error.to_string();
+        assert!(message.contains("480001"), "{message}");
+        assert!(message.contains("480000"), "{message}");
+    }
+
+    /// A one-sample window is prepared on the host: the sample stays first
+    /// and every sample up to the record's sample window is zero.
+    #[test]
+    fn a_one_sample_window_is_padded_to_the_sample_window() {
+        let frontend = frontend();
+        let prepared = frontend
+            .prepare_window(vec![0.25])
+            .expect("a one-sample window is prepared");
+        assert_eq!(prepared.len(), 480_000, "the prepared window's extent");
+        assert_eq!(prepared[0], 0.25, "the window's one sample");
+        assert!(
+            prepared[1..].iter().all(|&sample| sample == 0.0),
+            "every sample after the window's own is zero"
+        );
+    }
+
+    /// A short window keeps its samples and is zero-padded on the host to the
+    /// record's sample window.
+    #[test]
+    fn a_short_window_is_zero_padded_to_the_sample_window() {
+        let frontend = frontend();
+        let window: Vec<f32> = committed_waveform()[..96_000].to_vec();
+        let prepared = frontend
+            .prepare_window(window.clone())
+            .expect("a short window is prepared");
+        assert_eq!(prepared.len(), 480_000, "the prepared window's extent");
+        assert_eq!(&prepared[..96_000], &window[..], "the window's samples");
+        assert!(
+            prepared[96_000..].iter().all(|&sample| sample == 0.0),
+            "the padding after the window is zero"
+        );
+    }
+
+    /// A window at the record's sample window is prepared unchanged: no
+    /// padding is appended to a window that fills the extent.
+    #[test]
+    fn a_window_at_the_configured_maximum_is_prepared_unchanged() {
+        let frontend = frontend();
+        let window = committed_waveform();
+        let prepared = frontend
+            .prepare_window(window.clone())
+            .expect("a full window is prepared");
+        assert_eq!(prepared, window, "the full window is prepared unchanged");
+    }
+
+    /// A window longer than the record's sample window is refused on the host
+    /// before any device tensor exists; the refusal names the bound and the
+    /// length given.
+    #[test]
+    fn a_window_over_the_configured_maximum_is_refused() {
+        let frontend = frontend();
+        let error = match frontend.prepare_window(vec![0.0_f32; 480_001]) {
+            Ok(_) => panic!("a window over the sample window is refused"),
+            Err(error) => error,
+        };
         assert_eq!(
             error,
             FrontendError::Samples {
