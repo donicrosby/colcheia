@@ -22,6 +22,7 @@ use colcheia::server::intake::{DecodedAudio, IntakeLimits};
 use colcheia::server::validate::TranscriptionOptions;
 use colcheia::server::{router_with_limits, Transcriber};
 use colcheia_executor::TranscribedSegment;
+use colcheia_test_backends::FaultOnMarker;
 
 /// The marker that turns the child test into the serving side.
 const CHILD: &str = "COLCHEIA_SHUTDOWN_CHILD";
@@ -117,13 +118,10 @@ const HELD_CALL: Duration = Duration::from_secs(60);
 /// The inference deadline the overrun scenario runs with.
 const OVERRUN_INFERENCE_DEADLINE: Duration = Duration::from_millis(300);
 
-/// The engine behind the fault scenario: every call appends a line to the
-/// calls file, so a call after the latch is visible; the call marks the
-/// in-flight file, holds for [`FAULT_HOLD`], then fails.
-struct FaultEngine {
-    started_file: PathBuf,
-    calls_file: PathBuf,
-}
+/// The engine behind the fault scenario: the shared fake configured to fail
+/// every call after holding it in flight, recording each call and marking it
+/// in flight, adapted to the server's [`Transcriber`].
+struct FaultEngine(FaultOnMarker);
 
 impl Transcriber for FaultEngine {
     fn transcribe(
@@ -131,17 +129,7 @@ impl Transcriber for FaultEngine {
         _audio: &DecodedAudio,
         _options: &TranscriptionOptions,
     ) -> Result<Vec<TranscribedSegment>, ApiError> {
-        let mut calls = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.calls_file)
-            .expect("the calls file opens");
-        calls.write_all(b"call\n").expect("the call is recorded");
-        std::fs::write(&self.started_file, b"in flight").expect("the in-flight file is written");
-        std::thread::sleep(FAULT_HOLD);
-        Err(ApiError::internal_with_source(std::io::Error::other(
-            "the device reported a fault",
-        )))
+        self.0.call().map_err(ApiError::internal_with_source)
     }
 }
 
@@ -199,12 +187,16 @@ fn the_server_serves_until_the_scenario_ends() {
             .expect("the listening address is written");
         let shutdown = colcheia::server::shutdown::Shutdown::new();
         let engine: Arc<dyn Transcriber> = match scenario.as_str() {
-            FAULT_SCENARIO => Arc::new(FaultEngine {
-                started_file,
-                calls_file: PathBuf::from(
-                    std::env::var_os(CALLS_FILE).expect("the fault scenario names the calls file"),
-                ),
-            }),
+            FAULT_SCENARIO => Arc::new(FaultEngine(
+                FaultOnMarker::new()
+                    .faulting_every_call()
+                    .marking_in_flight(started_file)
+                    .recording_calls(PathBuf::from(
+                        std::env::var_os(CALLS_FILE)
+                            .expect("the fault scenario names the calls file"),
+                    ))
+                    .holding(FAULT_HOLD),
+            )),
             OVERRUN_SCENARIO => Arc::new(HeldEngine { started_file }),
             other => panic!("unknown scenario {other}"),
         };
