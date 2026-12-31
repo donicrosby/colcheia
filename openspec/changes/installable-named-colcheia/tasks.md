@@ -1,30 +1,74 @@
 # Tasks
 
-## 1. Move the facade to the root package
+## 1. Root package setup
 
-- [ ] 1.1 Move `crates/colcheia/src/` (and all subdirectories) to `src/` at the repository root, preserving the internal structure. Delete `crates/colcheia/` and its `Cargo.toml`. Remove `crates/colcheia` from the workspace members list in root `Cargo.toml`.
-- [ ] 1.2 Add a `[package]` section to root `Cargo.toml` with `name = "colcheia"`, carrying the existing workspace version, edition, and `[lib]` pointing at `src/lib.rs`. Move the facade's dependencies from `crates/colcheia/Cargo.toml` into the root `[dependencies]`. Keep `[workspace]` and `[workspace.dependencies]` as they are; the root package is an implicit workspace member. Gate: `cargo check --workspace` compiles.
+- [ ] 1.1 Add `[package]`, `[lib]`, and `[[bin]]` to root `Cargo.toml`.
+  `name = "colcheia"`, `[lib]` path `"src/lib.rs"`, `[[bin]]` name `"colcheia"`
+  path `"src/main.rs"`. Keep the existing `[workspace]` and
+  `[workspace.dependencies]` sections.
+- [ ] 1.2 Remove `crates/colcheia` and `crates/colcheia-audio-server` from
+  `[workspace.members]` and from `[workspace.dependencies]`.
 
-## 2. Move the server binary to the root package
+## 2. Move the facade to the root
 
-- [ ] 2.1 Add a `[[bin]]` section to root `Cargo.toml` with `name = "colcheia"` pointing at `src/main.rs`. Add `colcheia-audio-server = { workspace = true }` to root `[dependencies]` so the binary can call the server library.
-- [ ] 2.2 Move `crates/colcheia-audio-server/src/main.rs` to `src/main.rs`. Change the `PROGRAM` constant and the `#[command(name = "colcheia-audio-server")]` attribute in `crates/colcheia-audio-server/src/config.rs` from `"colcheia-audio-server"` to `"colcheia"`. Rewire internal use paths: the binary's use of its own crate's symbols (`colcheia_audio_server::*`) stays through the external dependency; the binary's use of the facade's symbols becomes crate-internal (`use crate::*` for architecture, DetectorWeights, etc.). Gate: `cargo check --workspace` compiles.
+- [ ] 2.1 Copy `crates/colcheia/src/lib.rs` → `src/lib.rs`. Add
+  `pub mod server;` to `src/lib.rs` to declare the server module (moved in
+  task 3).
+- [ ] 2.2 Copy `crates/colcheia/src/architecture/` → `src/architecture/`.
+- [ ] 2.3 Copy `crates/colcheia/src/error.rs` → `src/error.rs`.
+- [ ] 2.4 Delete `crates/colcheia/` (Cargo.toml, src/, README.md).
 
-## 3. Turn the server into a library-only crate
+## 3. Move the server internals to the root
 
-- [ ] 3.1 Remove `crates/colcheia-audio-server/src/main.rs` and the `[[bin]]` section from `crates/colcheia-audio-server/Cargo.toml`. Gate: `cargo check -p colcheia-audio-server` (the lib target) compiles.
+- [ ] 3.1 Create `src/server/`. Copy
+  `crates/colcheia-audio-server/src/lib.rs` → `src/server/mod.rs`.
+- [ ] 3.2 Copy every other source file from
+  `crates/colcheia-audio-server/src/` to `src/server/` keeping relative
+  paths (`config.rs`, `startup.rs`, `transcriber.rs`, `routes/mod.rs`,
+  `routes/transcribe.rs`, `server.rs`).
+- [ ] 3.3 Copy `crates/colcheia-audio-server/src/main.rs` → `src/main.rs`.
+  Rewire: `use colcheia_audio_server::*` → `use colcheia::server::*`;
+  `#[command(name = "colcheia-audio-server")]` →
+  `#[command(name = "colcheia")]`; `PROGRAM: &str = "colcheia-audio-server"`
+  → `"colcheia"`.
+- [ ] 3.4 Copy integration tests from `crates/colcheia-audio-server/tests/`
+  → `tests/`. Rewire: `use colcheia_audio_server::*` →
+  `use colcheia::server::*`.
+- [ ] 3.5 Delete `crates/colcheia-audio-server/` (Cargo.toml, src/, tests/,
+  and any other files).
 
-## 4. Update the publish artefacts
+## 4. Update publish artefacts
 
-- [ ] 4.1 Update `docker/serving/Dockerfile`: change `-p colcheia-audio-server` to `-p colcheia`, `target/release/colcheia-audio-server` to `target/release/colcheia`, `/usr/local/bin/colcheia-audio-server` to `/usr/local/bin/colcheia`, and `CMD ["colcheia-audio-server"]` to `CMD ["colcheia"]`.
-- [ ] 4.2 Update `docker/serving/rocm-runtime-subset.sh`: change the example comment's binary name from `colcheia-audio-server` to `colcheia`.
-- [ ] 4.3 Update `compose.yaml`: change the healthcheck's `CMD-SHELL` line to use `/usr/local/bin/colcheia` (if it directly names the binary path; otherwise verify the CMD from the image matches).
-- [ ] 4.4 Update `crates/colcheia-audio-server/src/config.rs`: change `PROGRAM` from `"colcheia-audio-server"` to `"colcheia"` and the `#[command(name = "colcheia-audio-server")]` attribute to `#[command(name = "colcheia")]`.
-- [ ] 4.5 Update every `colcheia-audio-server` reference in `src/main.rs` (the moved server entry point) — doc comments, log messages — to `colcheia`.
-- [ ] 4.6 Search the workspace for `colcheia-audio-server` in README files and update install/run commands to use `colcheia`. Gate: `git grep -n colcheia-audio-server -- . ':!openspec' ':!target' ':!.git'` returns only the crate definition (`crates/colcheia-audio-server/Cargo.toml` name field) and results records (which capture what ran — not to edit).
+- [ ] 4.1 `docker/serving/Dockerfile`: `colcheia-audio-server` → `colcheia`
+  in every occurrence (cargo build `-p`, `COPY --from=builder`, CMD).
+- [ ] 4.2 `docker/serving/rocm-runtime-subset.sh`:
+  `colcheia-audio-server` → `colcheia` in the example comment.
+- [ ] 4.3 `compose.yaml`: binary path in healthcheck `CMD-SHELL` →
+  `/usr/local/bin/colcheia`.
+- [ ] 4.4 `README.md`: every `colcheia-audio-server` → `colcheia`; update
+  install and run sections.
 
-## 5. Document and gate
+## 5. Update the repository-layout spec
 
-- [ ] 5.1 Update `README.md`: the install section documents `cargo install colcheia --locked`; the run section uses `colcheia --model …` and `colcheia --help`; the Running with Compose section names `colcheia` as the binary. The old name `colcheia-audio-server` is stated once as the former name for operators upgrading.
-- [ ] 5.2 Verify the release workflow: the tag version check (`jq` that reads all package versions) still expects uniform versions; the root `colcheia` package's version field matches the workspace version.
-- [ ] 5.3 Run the gates: `bash scripts/openspec-validate.sh` prints `openspec: OK`; `pre-commit run --all-files` is clean.
+- [ ] 5.1 In `openspec/specs/repository-layout/spec.md`, retire the
+  serving-crate clause ("the serving crate reaches model code only through
+  the facade crate") — the serving code and the facade are in the same
+  package. Add a scenario: the root `colcheia` package's binary reaches
+  model code through the crate's own library, and no shared crate depends on
+  a model crate.
+- [ ] 5.2 In the change's delta spec
+  (`openspec/changes/installable-named-colcheia/specs/repository-layout/spec.md`),
+  MODIFY the requirement to state the new shape and retire the
+  serving-crate clause.
+
+## 6. Validate and gate
+
+- [ ] 6.1 `cargo check --workspace` passes with the shared build directory.
+- [ ] 6.2 `cargo metadata --no-deps --format-version 1 | jq '.packages[] |
+  {name, targets: [.targets[].name]}'` lists exactly one package named
+  `colcheia` with `bin` and `lib` targets and no package named
+  `colcheia-audio-server`.
+- [ ] 6.3 `git grep -n colcheia-audio-server -- . ':!openspec'` prints
+  nothing.
+- [ ] 6.4 `bash scripts/openspec-validate.sh` → `openspec: OK`.
+- [ ] 6.5 `git status --porcelain` prints nothing.

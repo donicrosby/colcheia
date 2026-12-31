@@ -10,12 +10,26 @@ published entry point and the Docker image's CMD. The facade is the one
 crate the server depends on to reach model code — the serving crate names
 the facade and never a model crate (`repository-layout` spec).
 
-All workspace members that depend on the facade do so through the crate
-name `colcheia` in their `Cargo.toml`. Cargo resolves that name from
-the workspace's `[workspace.members]` list first, so renaming the root
-package to `colcheia` and keeping the crate name `colcheia-audio-server` as
-the library crate means `colcheia` resolves to the root package in all
-existing `Cargo.toml` entries — no manifest dependency path changes needed.
+**The two-package design is a Cargo cycle.** If the root package `colcheia`
+(holding the facade's `[lib]` and the server's `[[bin]]`) depends on
+`crates/colcheia-audio-server` for the server library, and
+`colcheia-audio-server` path-depends on `colcheia` for the facade, Cargo
+rejects the workspace: `error: cyclic package dependency: package colcheia
+depends on itself`. This was reproduced in a minimal workspace under
+`target/tmp/cycle-repro/` (evidence file line 1).
+
+**The cycle-free shape is one package.** The root `colcheia` holds the
+facade's re-exports (`[lib]`), the server's internals as library modules,
+and the `colcheia` binary (`[[bin]]`). The crate `colcheia-audio-server`
+dissolves; its name survives nowhere. The dependency graph after the move:
+
+- Root `colcheia` (lib + bin): depends on model crates (colcheia-whisper,
+  colcheia-executor, colcheia-voice-activity, colcheia-layers,
+  colcheia-audio-decode, colcheia-beam-search, colcheia-speech-windowing)
+  and shared crates — no cycle, no separate server crate.
+
+A minimal reproduction of this shape at `target/tmp/one-package-repro/`
+passes `cargo check` (evidence file line 3).
 
 ## Goals / Non-Goals
 
@@ -23,6 +37,7 @@ existing `Cargo.toml` entries — no manifest dependency path changes needed.
 - One name `colcheia` for the installable package, the binary and the facade
   library.
 - `cargo install colcheia` installs the server binary.
+- No cycle in the Cargo dependency graph.
 - All existing `colcheia` crate dependencies continue to resolve to the
   facade's symbols through the root package.
 
@@ -58,27 +73,64 @@ namespace prefix is added: `src/architecture/whisper.rs` declares
 the root library. Rejected: the one-variable rule forbids a second crate
 named `colcheia`.
 
+### The server crate dissolves into the root package
+
+The crate `crates/colcheia-audio-server/` is removed entirely. Its source
+files move into the root package:
+
+- Library modules move to `src/server/` — `lib.rs` becomes `src/server/mod.rs`,
+  each other module (`config.rs`, `startup.rs`, `transcriber.rs`,
+  `routes/mod.rs`, `routes/transcribe.rs`, `server.rs`) moves under
+  `src/server/` with the same relative path. The server library is now a
+  public module of the root package: `pub mod server` in `src/lib.rs`.
+- Integration tests move to `tests/` at the repository root, keeping their
+  file names. They reference the server through `use colcheia::server::*`
+  and the facade through `use colcheia::*` (crate-internal).
+- The binary entry (`main.rs`) moves to `src/main.rs` at the root, using
+  `use colcheia::server::*` for server internals and `use colcheia::*` for
+  facade symbols — both are crate-internal paths in a single package.
+
+**Alternative:** keep the server crate as a library-only crate. Rejected
+because it creates the cycle described above.
+
 ### Server binary entry moves to root `src/main.rs`
 
-The server's `fn main()` and its module tree under
-`crates/colcheia-audio-server/src/main.rs` move verbatim to root
-`src/main.rs`, with one change: the dependency on the facade becomes a
-crate-internal use (the binary and the library live in the same package,
-so the binary reaches the facade's symbols through `use colcheia::…`).
-The server's library — `crates/colcheia-audio-server/src/lib.rs` and every
-module it re-exports — stays in `crates/colcheia-audio-server/` and the
-root binary depends on it through `colcheia-audio-server` in its
-`[dependencies]`.
+The server's `fn main()` moves from
+`crates/colcheia-audio-server/src/main.rs` to root `src/main.rs`. Every
+`use colcheia_audio_server::` becomes `use colcheia::server::`, and every
+`use colcheia::` stays (it is now crate-internal). The `#[command(name)]`
+attribute changes from `"colcheia-audio-server"` to `"colcheia"`.
 
-**Alternative:** merge the server's library into the root package too.
-Rejected because `colcheia-audio-server` is a well-bounded internal module
-that says what it does; the rename's scope ends at the public surface.
+### `crates/colcheia-audio-server/` is removed entirely
 
-### `crates/colcheia-audio-server` drops its `[[bin]]` target
+The directory `crates/colcheia-audio-server/` is deleted — its
+`Cargo.toml`, `src/`, `tests/`, and any other files. The workspace
+`[workspace.members]` list drops `crates/colcheia-audio-server`. The
+workspace `[workspace.dependencies]` section drops the
+`colcheia-audio-server` entry.
 
-The server crate's `Cargo.toml` removes the `[[bin]]` section and the file
-`crates/colcheia-audio-server/src/main.rs` is deleted. Its `[lib]` section
-stays unchanged. Every other source file under that crate stays.
+### `crates/colcheia/` is removed entirely
+
+The directory `crates/colcheia/` is deleted — its `Cargo.toml`, `src/`,
+and `README.md`. The workspace `[workspace.members]` list drops
+`crates/colcheia`. The workspace `[workspace.dependencies]` section drops
+the `colcheia` entry (the root package is not listed as a workspace
+dependency — it is the root).
+
+### Module path for server internals: `src/server/`
+
+The server crate's library modules land under `src/server/` in the root
+package, declared as `pub mod server;` in `src/lib.rs`. This keeps the
+server's module tree self-contained under one namespace. The module is
+public so integration tests can reach it, and the binary reaches it through
+`use colcheia::server::*`.
+
+### Integration tests move to root `tests/`
+
+The server crate's integration tests under
+`crates/colcheia-audio-server/tests/` move to `tests/` at the repository
+root. Each test file's `use colcheia_audio_server::` imports become
+`use colcheia::server::`. No test logic changes.
 
 ### Image compatibility
 
@@ -89,6 +141,16 @@ path is created: the one-variable rule forbids it. The README's install and
 run sections name `colcheia` and document that the binary name changed from
 `colcheia-audio-server`.
 
+### The repository-layout spec's serving-crate rule is retired as trivially true
+
+The main spec's requirement "the serving crate reaches model code only
+through the facade crate" names a serving crate that no longer exists
+separately. The root `colcheia` package holds both the facade and the
+server binary; the binary's use of model code goes through the crate's own
+library (the facade). The existing dependency-direction rule — a shared
+crate MUST NOT depend on a model crate — covers every other crate in the
+workspace. The serving-crate clause is retired with no replacement.
+
 ### Move list
 
 Every file that moves:
@@ -98,18 +160,25 @@ Every file that moves:
 3. `src/architecture/whisper.rs` ← `crates/colcheia/src/architecture/whisper.rs`
 4. `src/error.rs` ← `crates/colcheia/src/error.rs`
 5. `src/main.rs` ← `crates/colcheia-audio-server/src/main.rs`
-6. `crates/colcheia-audio-server/src/main.rs` → removed
+6. `src/server/mod.rs` ← `crates/colcheia-audio-server/src/lib.rs`
+7. `src/server/config.rs` ← `crates/colcheia-audio-server/src/config.rs`
+8. `src/server/startup.rs` ← `crates/colcheia-audio-server/src/startup.rs`
+9. `src/server/transcriber.rs` ← `crates/colcheia-audio-server/src/transcriber.rs`
+10. `src/server/routes/mod.rs` ← `crates/colcheia-audio-server/src/routes/mod.rs`
+11. `src/server/routes/transcribe.rs` ← `crates/colcheia-audio-server/src/routes/transcribe.rs`
+12. `src/server/server.rs` ← `crates/colcheia-audio-server/src/server.rs`
+13. `tests/` ← `crates/colcheia-audio-server/tests/` (every test file)
+14. `crates/colcheia-audio-server/` → removed
+15. `crates/colcheia/` → removed
 
-Every use path that changes (the `crate::` prefix in `src/main.rs` for
-symbols that lived in `colcheia-audio-server`'s own crate):
+Every use path that changes:
 
-- The root binary's use of `colcheia_audio_server::*` stays through
-  `colcheia-audio-server = { workspace = true }` in root `[dependencies]`.
-- The root binary's use of the facade's symbols (`colcheia::*`) is now
-  crate-internal: `use crate::architecture`, `use crate::DetectorWeights`,
-  etc. — but only when the binary already imported from `colcheia`. The move
-  does not rewire the binary's own internal imports (the symbols it reaches
-  through `colcheia_audio_server` stay on that path).
+- `use colcheia_audio_server::*` → `use colcheia::server::*` in the binary
+  and in integration tests.
+- `use colcheia::*` stays (now crate-internal in the root package).
+- `colcheia_audio_server::` prefix anywhere → `colcheia::server::`.
+- `crate::` references in the moved server modules stay `crate::` — they
+  now refer to the root package instead of `colcheia-audio-server`.
 
 Every publish artefact naming the binary:
 
@@ -124,22 +193,29 @@ Every publish artefact naming the binary:
 - `README.md`: every `cargo build -p colcheia-audio-server`,
   `colcheia-audio-server --model`, `colcheia-audio-server --help`,
   `/usr/local/bin/colcheia-audio-server` → `colcheia`
-- `crates/colcheia-audio-server/src/config.rs`:
-  `PROGRAM: &str = "colcheia-audio-server"` → `"colcheia"`;
+- `src/server/config.rs`: `PROGRAM: &str = "colcheia-audio-server"` → `"colcheia"`;
   `#[command(name = "colcheia-audio-server")]` → `#[command(name = "colcheia")]`
-- `crates/colcheia-audio-server/src/main.rs` (moved to root):
-  the doc comment and log messages that print the program name
+- `src/main.rs`: the doc comment and log messages that print the program name
 - `crates/colcheia/README.md`: removed with the crate
 - Every other README that names `colcheia-audio-server` as the binary:
   changed to `colcheia`, or updated to say the root package is the
   installable
-- Test `PROGRAM` constants and fixture strings under
-  `crates/colcheia-audio-server/tests/` that reference the binary name
+- Test `PROGRAM` constants and fixture strings under `tests/` that reference
+  the binary name
 - `.github/workflows/ci.yml`: `--test-threads` lines that name
   `-p colcheia-audio-server` → `-p colcheia` (none found — the CI runs
   `--workspace`; verify at implementation)
 - Results files under `crates/colcheia-whisper/results/`: records of past
   runs — not to be edited (they capture what ran at the time).
+
+Every manifest change:
+
+- Root `Cargo.toml`: adds `[package]`, `[lib]`, `[[bin]]`; removes
+  `crates/colcheia-audio-server` from `[workspace.members]` and
+  `[workspace.dependencies]`; removes `crates/colcheia` from
+  `[workspace.members]` and `[workspace.dependencies]`.
+- `crates/colcheia-audio-server/Cargo.toml`: removed.
+- `crates/colcheia/Cargo.toml`: removed.
 
 ### Version and publish
 
@@ -155,6 +231,12 @@ No `cargo-install` features change.
   failure on upgrade.** Mitigation: the README's release notes section names
   the rename and the new binary path. No shim is provided — the one-variable
   rule forbids it.
-- **The root `src/` directory did not exist before.** Creating it does not
-  conflict with any existing file at the repository root. Verified: `src/`
-  is not in `.gitignore` and no file named `src` exists at the root.
+- **The root `src/` and `tests/` directories did not exist before.**
+  Creating them does not conflict with any existing file at the repository
+  root. Verified: `src/` and `tests/` are not in `.gitignore` and no file
+  named `src` or `tests` exists at the root.
+- **The server library's public surface changes from
+  `colcheia_audio_server::` to `colcheia::server::`.** Callers outside the
+  workspace that used the server as a library (unlikely — it is a binary
+  crate) would need to update their imports. The README documents the
+  rename.
