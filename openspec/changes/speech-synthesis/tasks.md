@@ -50,7 +50,7 @@
       frames, seed determinism, and the record's maximum-frame cap. Gate:
       `cargo test -p colcheia-qwen3-tts sampling` green — a fixed seed
       reproduces an identical code sequence on the default runtime.
-- [ ] 2.4 Register the architecture with the executor: `Architecture` impl
+- [x] 2.4 Register the architecture with the executor: `Architecture` impl
       (id, load from `CheckpointSource`, per-stream cache-slot allocation and
       reset, warmup shapes), loader-registry entry, model-home resolution,
       and the wiring crate's registry addition. Gate: `cargo test -p

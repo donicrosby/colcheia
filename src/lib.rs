@@ -23,6 +23,9 @@ use colcheia_executor::EngineStartup;
 
 pub use architecture::whisper::{WhisperArchitecture, WhisperEngine, WhisperLoadError};
 pub use colcheia_executor::{ArchitectureId, CheckpointSource, ExecutorError};
+pub use colcheia_qwen3_tts::architecture::{
+    Qwen3TtsArchitecture, Qwen3TtsArchitectureError, Qwen3TtsEngine,
+};
 pub use colcheia_whisper::{
     long_form_setup, transcribe_long_form, transcribe_long_form_reporting, LongFormPieces,
 };
@@ -96,10 +99,16 @@ impl ArchitectureSpec {
 
 /// The explicit compile-time architecture list: one entry per model crate,
 /// each cited by its model crate's name constant.
-pub static ARCHITECTURES: &[ArchitectureSpec] = &[ArchitectureSpec {
-    name: colcheia_whisper::ARCHITECTURE_ID,
-    start: start_whisper,
-}];
+pub static ARCHITECTURES: &[ArchitectureSpec] = &[
+    ArchitectureSpec {
+        name: colcheia_whisper::ARCHITECTURE_ID,
+        start: start_whisper,
+    },
+    ArchitectureSpec {
+        name: colcheia_qwen3_tts::ARCHITECTURE_ID,
+        start: start_qwen3_tts,
+    },
+];
 
 /// Register whisper, load its engine from `source` and resolve it typed.
 fn start_whisper(
@@ -113,6 +122,18 @@ fn start_whisper(
         arguments.detector_weights.clone(),
     ))?;
     startup.start::<WhisperArchitecture>(&id, source)?;
+    Ok(())
+}
+
+/// Register Qwen3-TTS, load its engine from `source` and resolve it typed.
+fn start_qwen3_tts(
+    startup: &mut EngineStartup,
+    arguments: &ServeArguments,
+    source: &CheckpointSource,
+) -> Result<(), ExecutorError> {
+    let id = Qwen3TtsArchitecture::architecture_id();
+    startup.register(Qwen3TtsArchitecture::new(arguments.device.clone()))?;
+    startup.start::<Qwen3TtsArchitecture>(&id, source)?;
     Ok(())
 }
 
@@ -172,6 +193,13 @@ mod tests {
     }
 
     #[test]
+    fn the_talker_architecture_name_resolves_to_its_entry() {
+        let spec = architecture(colcheia_qwen3_tts::ARCHITECTURE_ID)
+            .expect("the registered talker name resolves");
+        assert_eq!(spec.name, "qwen3-tts");
+    }
+
+    #[test]
     fn an_unknown_architecture_name_fails_closed_naming_the_registered_set() {
         let error = architecture("not-a-model").expect_err("an unknown name is refused");
         assert!(
@@ -182,6 +210,12 @@ mod tests {
             error
                 .to_string()
                 .contains(colcheia_whisper::ARCHITECTURE_ID),
+            "the refusal names the registered set: {error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains(colcheia_qwen3_tts::ARCHITECTURE_ID),
             "the refusal names the registered set: {error}"
         );
     }
