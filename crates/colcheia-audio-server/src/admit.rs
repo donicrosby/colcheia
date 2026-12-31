@@ -10,7 +10,6 @@
 //! `Retry-After` until the process restarts, and no recovery is attempted —
 //! device recovery is the operator's act.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,6 +20,7 @@ use tokio::time::timeout;
 
 use crate::error::ApiError;
 use crate::intake::DecodedAudio;
+use crate::probes::ServingState;
 use crate::stream::{self, StreamItem};
 use crate::validate::TranscriptionOptions;
 use crate::Transcriber;
@@ -86,7 +86,7 @@ enum Job {
 
 /// The state shared by an admission controller and its worker.
 struct Shared {
-    latched: AtomicBool,
+    serving: ServingState,
     worker_rx: Mutex<Option<mpsc::Receiver<Job>>>,
 }
 
@@ -107,18 +107,33 @@ impl Default for Admission {
 }
 
 impl Admission {
-    /// An admission controller with the given limits.
+    /// An admission controller with the given limits over a loaded, healthy
+    /// serving state.
     #[must_use]
     pub fn new(limits: AdmissionLimits) -> Self {
+        Self::with_serving_state(limits, ServingState::ready())
+    }
+
+    /// An admission controller with the given limits over an explicit serving
+    /// state: the startup that still loads its engine passes a state that is
+    /// not ready yet.
+    #[must_use]
+    pub fn with_serving_state(limits: AdmissionLimits, serving: ServingState) -> Self {
         let (queue, worker_rx) = mpsc::channel(limits.queue_capacity);
         Self {
             limits,
             queue,
             shared: Arc::new(Shared {
-                latched: AtomicBool::new(false),
+                serving,
                 worker_rx: Mutex::new(Some(worker_rx)),
             }),
         }
+    }
+
+    /// A handle to the serving state the probes render.
+    #[must_use]
+    pub fn serving_state(&self) -> ServingState {
+        self.shared.serving.clone()
     }
 
     /// Compose a transcription behind the queue.
@@ -204,7 +219,7 @@ impl Admission {
     /// Answer 503 when the server has latched unhealthy; the engine is not
     /// called again until the process restarts.
     fn refuse_if_latched(&self) -> Result<(), ApiError> {
-        if self.shared.latched.load(Ordering::Acquire) {
+        if self.shared.serving.is_latched() {
             return Err(ApiError::unavailable(RETRY_AFTER_SECONDS));
         }
         Ok(())
@@ -265,7 +280,7 @@ async fn worker_loop(mut rx: mpsc::Receiver<Job>, shared: Arc<Shared>) {
                         .await
                         .unwrap_or_else(|join| Err(ApiError::internal_with_source(join)));
                 if result.is_err() {
-                    shared.latched.store(true, Ordering::Release);
+                    shared.serving.latch();
                 }
                 let _ = reply.send(result);
             }
@@ -283,7 +298,7 @@ async fn worker_loop(mut rx: mpsc::Receiver<Job>, shared: Arc<Shared>) {
                 .await
                 .unwrap_or_else(|join| Err(ApiError::internal_with_source(join)));
                 if outcome.is_err() {
-                    shared.latched.store(true, Ordering::Release);
+                    shared.serving.latch();
                 }
             }
         }

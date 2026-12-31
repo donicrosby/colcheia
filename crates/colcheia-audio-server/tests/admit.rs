@@ -88,6 +88,24 @@ async fn post(
     (status, headers, body)
 }
 
+async fn probe(app: axum::Router, path: &str) -> (StatusCode, Bytes) {
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(path)
+                .body(Body::empty())
+                .expect("the request is well formed"),
+        )
+        .await
+        .expect("the router responds");
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body collects");
+    (status, body)
+}
+
 fn app(engine: Arc<dyn Transcriber>, limits: AdmissionLimits) -> axum::Router {
     router_with_admission(engine, Auth::unauthed(), Admission::new(limits))
 }
@@ -311,10 +329,27 @@ async fn fault_latches_503() {
     });
     let app = app(engine, AdmissionLimits::default());
 
+    // Before the fault a loaded, healthy server answers both probes healthy
+    // and ready.
+    let (status, body) = probe(app.clone(), "/health").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_ref(), b"healthy");
+    let (status, body) = probe(app.clone(), "/ready").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_ref(), b"ready");
+
     let (status, _headers, body) = post(app.clone(), &[("model", "whisper-1")]).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     let body: Value = serde_json::from_slice(&body).expect("an error envelope");
     assert_eq!(body["error"]["type"], "server_error");
+
+    // The fault is visible on both probes while the server stays running.
+    let (status, body) = probe(app.clone(), "/health").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body.as_ref(), b"unhealthy");
+    let (status, body) = probe(app.clone(), "/ready").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body.as_ref(), b"unhealthy");
 
     // The latch answers every later request 503 without calling the engine;
     // no recovery is attempted.
