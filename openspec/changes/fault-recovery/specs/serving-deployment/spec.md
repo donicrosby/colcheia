@@ -14,7 +14,7 @@ volume, a health check, bounded logs, and a stop grace period.
 - **AND** the service uses `env_file`, not an `environment` map that sets omitted optional variables to empty values
 - **AND** the server binds `0.0.0.0:8000` inside the container and publishes port 8000 on host loopback only
 - **AND** the ROCm device mappings and numeric host video and render group IDs are supplied, with the default seccomp profile retained
-- **AND** one named cache volume, a `/health` probe, bounded log rotation, and an eleven-minute stop grace period are configured
+- **AND** one named cache volume, a `/health` probe, `restart: unless-stopped`, bounded log rotation, and an eleven-minute stop grace period are configured
 - **Proved by:** `docker compose config` and inspection of `compose.yaml` and `.env.example`.
 
 ## ADDED Requirements
@@ -23,7 +23,7 @@ volume, a health check, bounded logs, and a stop grace period.
 
 After an engine-call error latches the server, the process SHALL refuse new
 transcription, let in-flight requests finish or reach their existing deadlines,
-and exit with a failure code so the Compose `restart: always` policy starts a
+and exit with a failure code so the Compose `restart: unless-stopped` policy starts a
 fresh container. The restarted server SHALL load a new engine and make
 `/ready` answer 200 without operator intervention.
 

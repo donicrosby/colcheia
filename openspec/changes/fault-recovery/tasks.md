@@ -33,7 +33,7 @@
 - [ ] On an isolated compatible Docker host, run a disposable deployment that
   injects an engine fault, observes the failing request and in-flight outcome,
   both probes at 503, the container exit with a failure code, the restart under
-  the `restart: always` policy, and a fresh `/ready` answering 200. Include
+  the `restart: unless-stopped` policy, and a fresh `/ready` answering 200. Include
   starting and healthy controls. Observe the actual drain and stop timing and
   separately exercise a slow or failed API call; record measured times and any
   deviations. Never use a live shared host. Gate: the integration evidence

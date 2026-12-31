@@ -8,14 +8,14 @@ the service stays unavailable until an operator restarts it.
 
 ## What Changes
 
-- Keep the server alive and latched after an engine-call failure, report its
+- Keep the server alive and latched only while draining after an engine-call failure, report its
   cause in a redacted error log, and return the existing failure response when
   the HTTP response has not started. A started stream ends under its existing
   error-termination contract.
 - Make `/health` and `/ready` report the latched engine, and withdraw readiness
   during a bounded graceful shutdown.
 - After the drain, the process exits with a failure code so the Compose
-  `restart: always` policy starts a fresh container. The process itself
+  `restart: unless-stopped` policy starts a fresh container. The process itself
   triggers the restart by exiting.
 
 ## Non-goals

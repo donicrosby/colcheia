@@ -83,7 +83,7 @@ shows an unhealthy running container remaining up with no restart, and
 independently confirms the policy cannot restart a running container on health
 status alone. The process must exit for the restart to happen, and it does
 under the latch rule above: after a latched fault the server drains in-flight
-work and exits with a failure code, so the `restart: always` policy starts a
+work and exits with a failure code, so the `restart: unless-stopped` policy starts a
 fresh container.
 
 The healthcheck stays: it is what `docker ps` and the probes show, and the
@@ -109,7 +109,7 @@ After a latched engine fault, the process drains in-flight requests under their
 existing inference and write deadlines (600 s and 30 s by default), then exits
 with a failure exit code. The drain is bounded by what the server controls: a
 device call that outlives the deadline is abandoned; the Compose
-`stop_grace_period` stays as the hard bound for SIGTERM. The `restart: always`
+`stop_grace_period` stays as the hard bound for SIGTERM. The `restart: unless-stopped`
 policy on the serving service starts a fresh container; the new engine loads
 and `/ready` answers 200 once it is accepting work.
 
