@@ -534,15 +534,18 @@ the documented mapping, training).
   **Decode steps after the prefix.** After the prefix write and
   `advance_by(prefix_len)`, each talker step writes one position with
   `write_self` (1 position) and advances with `advance`. The unfilled tail
-  (positions `[filled, bucket)`) is zero in the cache and masked by
-  `AttentionCache::lengths`, which carries the committed fill level, not the
-  bucket depth. The cache's struct-level doc at cache.rs:55-69 states
-  "the AttentionCache carries the committed fill level … so the downstream
-  attention masks out unfilled slots."
+  (positions `[filled, bucket)`) is zero after `reset()`
+  (`fill_unfilled_self_slots(0.0)`, cache.rs:212-215), and masked regardless.
+  `SelfAttentionStep`'s struct-level doc at cache.rs:55-69 states "its
+  `lengths` tensor carries the filled length `L` as data and its `depth` is
+  the bucket end. The portable fallback builds the `[batch, heads, seq_q,
+  bucket]` boolean mask from `lengths` and masks every position at or beyond
+  `L` — the unfilled tail, whose values never reach the scores".
 
-  **Warm-up.** The executor warms every served shape before readiness
-  (fixed-shape inference spec, requirement "The executor warms every served
-  shape before readiness"). The talker's architecture returns
+  **Warm-up.** Warm-up uses the same discipline as the transcription decoder:
+  the requirement "Readiness follows complete served-path warm-up"
+  (`openspec/changes/fixed-shape-inference/specs/fixed-shape-inference/spec.md:82`)
+  applies. The talker's architecture returns
   `WarmupShape` entries: `talker:prefix:<N>` per prefix bucket and
   `talker:decode:<N>` per decode bucket, in the order the served path
   encounters them. The warm-up function runs the real talker forward pass
