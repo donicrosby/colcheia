@@ -618,4 +618,276 @@ mod tests {
             Err(ExecutorError::ArchitectureNotLoaded { id: not_loaded }) if not_loaded == id
         ));
     }
+
+    /// A fake architecture whose warm-up records every bucket it runs and can
+    /// refuse the shape enumeration, one chosen bucket or the closing reset.
+    struct WarmupArchitecture {
+        id: ArchitectureId,
+        events: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        fail_shapes: bool,
+        fail_bucket: Option<&'static str>,
+        fail_reset: bool,
+    }
+
+    impl WarmupArchitecture {
+        const SHAPES: [&'static str; 3] = ["detector:576", "encoder:3000", "decoder:16"];
+
+        fn new(id: ArchitectureId) -> (Self, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+            let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            (
+                Self {
+                    id,
+                    events: std::sync::Arc::clone(&events),
+                    fail_shapes: false,
+                    fail_bucket: None,
+                    fail_reset: false,
+                },
+                events,
+            )
+        }
+    }
+
+    impl Architecture for WarmupArchitecture {
+        type Engine = FakeEngine;
+        type Cache = ();
+        type Error = FakeError;
+
+        fn id(&self) -> ArchitectureId {
+            self.id.clone()
+        }
+
+        fn checkpoint_files(&self) -> &'static [&'static str] {
+            &[]
+        }
+
+        fn load(&self, _source: &CheckpointSource) -> Result<Self::Engine, Self::Error> {
+            Ok(FakeEngine(73))
+        }
+
+        fn allocate_cache(&self, _engine: &Self::Engine) -> Result<Self::Cache, Self::Error> {
+            Ok(())
+        }
+
+        fn reset_cache(&self, _cache: &mut Self::Cache) -> Result<(), Self::Error> {
+            if self.fail_reset {
+                return Err(FakeError);
+            }
+            self.events
+                .lock()
+                .expect("the recording is not poisoned")
+                .push("reset".to_string());
+            Ok(())
+        }
+
+        fn warmup_shapes(&self, _engine: &Self::Engine) -> Result<Vec<WarmupShape>, Self::Error> {
+            if self.fail_shapes {
+                return Err(FakeError);
+            }
+            Ok(Self::SHAPES
+                .iter()
+                .map(|shape| WarmupShape::new(*shape))
+                .collect())
+        }
+
+        fn warmup(
+            &self,
+            _engine: &mut Self::Engine,
+            _cache: &mut Self::Cache,
+            shape: &WarmupShape,
+        ) -> Result<Duration, Self::Error> {
+            if self.fail_bucket == Some(shape.as_str()) {
+                return Err(FakeError);
+            }
+            self.events
+                .lock()
+                .expect("the recording is not poisoned")
+                .push(format!("warmup:{}", shape.as_str()));
+            Ok(Duration::from_micros(7))
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct LogBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogBuffer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .expect("the log buffer is not poisoned")
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Capture the `info`-level events emitted while `emit` runs.
+    fn capture_info(emit: impl FnOnce()) -> String {
+        let buffer = LogBuffer::default();
+        let writer = buffer.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, emit);
+        let bytes = buffer.0.lock().expect("the buffer is not poisoned").clone();
+        String::from_utf8(bytes).expect("the log lines are utf-8")
+    }
+
+    #[test]
+    fn startup_warms_every_served_shape_once_in_order_and_resets_the_cache() {
+        let id = ArchitectureId::new("warm");
+        let (architecture, events) = WarmupArchitecture::new(id.clone());
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
+        startup
+            .register(architecture)
+            .expect("registration succeeds");
+
+        startup
+            .start::<WarmupArchitecture>(&id, &local_source())
+            .expect("the start warms every shape and returns the engine");
+
+        assert_eq!(
+            *events.lock().expect("the recording is not poisoned"),
+            vec![
+                "warmup:detector:576",
+                "warmup:encoder:3000",
+                "warmup:decoder:16",
+                "reset",
+            ],
+            "every bucket runs once in the enumerated order and the slot resets after the last"
+        );
+    }
+
+    #[test]
+    fn startup_logs_one_metadata_only_completion_record_per_bucket() {
+        let id = ArchitectureId::new("warm");
+        let (architecture, _events) = WarmupArchitecture::new(id.clone());
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
+        startup
+            .register(architecture)
+            .expect("registration succeeds");
+
+        let text = capture_info(|| {
+            startup
+                .start::<WarmupArchitecture>(&id, &local_source())
+                .expect("the start warms every shape");
+        });
+        let records: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("shape="))
+            .collect();
+
+        assert_eq!(
+            records.len(),
+            WarmupArchitecture::SHAPES.len(),
+            "one completion record per bucket: {text}"
+        );
+        for (record, shape) in records.iter().zip(WarmupArchitecture::SHAPES) {
+            assert!(
+                record.contains(&format!("shape={shape}")),
+                "the record names its bucket: {record}"
+            );
+            assert!(
+                record.contains("duration_us=7"),
+                "the record carries the bucket's measured duration: {record}"
+            );
+            assert!(
+                !record.contains("warmup:") && !record.contains('{'),
+                "the record carries only bucket metadata, never the warmed input: {record}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_warm_up_stage_refusal_ends_startup_with_its_typed_cause() {
+        let id = ArchitectureId::new("warm");
+
+        // The shape enumeration refuses before any bucket runs.
+        let (mut architecture, events) = WarmupArchitecture::new(id.clone());
+        architecture.fail_shapes = true;
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
+        startup
+            .register(architecture)
+            .expect("registration succeeds");
+        let error = startup
+            .start::<WarmupArchitecture>(&id, &local_source())
+            .expect_err("a refused enumeration ends the start");
+        assert!(
+            matches!(error, ExecutorError::WarmupShapes { .. }),
+            "the enumeration refusal is its own typed stage: {error}"
+        );
+        assert!(std::error::Error::source(&error)
+            .expect("the architecture refusal is the source")
+            .downcast_ref::<FakeError>()
+            .is_some());
+        assert!(events
+            .lock()
+            .expect("the recording is not poisoned")
+            .is_empty());
+
+        // Each bucket refuses in its turn and stops the following buckets.
+        for (index, bucket) in WarmupArchitecture::SHAPES.iter().enumerate() {
+            let (mut architecture, events) = WarmupArchitecture::new(id.clone());
+            architecture.fail_bucket = Some(bucket);
+            let mut startup = EngineStartup::new().expect("the environment resolves a model home");
+            startup
+                .register(architecture)
+                .expect("registration succeeds");
+            let error = startup
+                .start::<WarmupArchitecture>(&id, &local_source())
+                .expect_err("a refused bucket ends the start");
+            assert!(
+                matches!(&error, ExecutorError::Warmup { shape, .. } if shape.as_str() == *bucket),
+                "the refusal names the refused bucket `{bucket}`: {error}"
+            );
+            assert!(
+                error.to_string().contains(bucket),
+                "the display names the bucket: {error}"
+            );
+            assert!(std::error::Error::source(&error)
+                .expect("the architecture refusal is the source")
+                .downcast_ref::<FakeError>()
+                .is_some());
+            let recorded = events
+                .lock()
+                .expect("the recording is not poisoned")
+                .clone();
+            assert_eq!(
+                recorded,
+                WarmupArchitecture::SHAPES[..index]
+                    .iter()
+                    .map(|shape| format!("warmup:{shape}"))
+                    .collect::<Vec<_>>(),
+                "no bucket runs past the refused one and the slot is not reset"
+            );
+        }
+
+        // The closing reset refuses after every bucket ran.
+        let (mut architecture, events) = WarmupArchitecture::new(id.clone());
+        architecture.fail_reset = true;
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
+        startup
+            .register(architecture)
+            .expect("registration succeeds");
+        let error = startup
+            .start::<WarmupArchitecture>(&id, &local_source())
+            .expect_err("a refused reset ends the start");
+        assert!(
+            matches!(error, ExecutorError::CacheReset { .. }),
+            "the reset refusal is its typed stage: {error}"
+        );
+        assert!(std::error::Error::source(&error)
+            .expect("the architecture refusal is the source")
+            .downcast_ref::<FakeError>()
+            .is_some());
+        assert_eq!(
+            events.lock().expect("the recording is not poisoned").len(),
+            WarmupArchitecture::SHAPES.len(),
+            "every bucket ran before the reset refused"
+        );
+    }
 }

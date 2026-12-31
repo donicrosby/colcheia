@@ -341,7 +341,7 @@ impl ArchitectureRegistry {
             tracing::info!(
                 target: module_path!(),
                 architecture = %id,
-                shape = shape.as_str(),
+                shape = %shape,
                 duration_us = duration.as_micros() as u64,
             );
         }

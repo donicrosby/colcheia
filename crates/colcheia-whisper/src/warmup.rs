@@ -24,7 +24,9 @@ use colcheia_executor::{DecodeError, RequestError, WarmupShape};
 use colcheia_layers::cache::{position_bucket_ends, CacheError, KVCache};
 use colcheia_voice_activity::{DetectorConfig, DetectorError};
 
-use crate::config::{ConfigError, WhisperCheckpointConfig, WhisperPreprocessorConfig};
+use crate::config::{
+    ConfigError, WhisperCheckpointConfig, WhisperGenerationConfig, WhisperPreprocessorConfig,
+};
 use crate::frontend::FrontendError;
 use crate::long_form::LongFormPieces;
 
@@ -214,6 +216,17 @@ fn warm_encoder(
     Ok(())
 }
 
+/// The every-position suppression list of a warm-up decode: the served list
+/// with the end token appended, so the production loop cannot stop on EOS
+/// before its length bound.
+fn forced_continuation_suppression(generation: &WhisperGenerationConfig) -> Vec<u32> {
+    let mut suppress_tokens = generation.suppress_tokens.clone();
+    if !suppress_tokens.contains(&generation.eos_token_id) {
+        suppress_tokens.push(generation.eos_token_id);
+    }
+    suppress_tokens
+}
+
 /// Drive the production timestamped greedy loop through `positions` positions
 /// of the real incremental decoder path, then reset the cache slot.
 ///
@@ -245,10 +258,7 @@ fn warm_decoder(
     )
     .map_err(WarmupError::Request)?;
 
-    let mut suppress_tokens = generation.suppress_tokens.clone();
-    if !suppress_tokens.contains(&generation.eos_token_id) {
-        suppress_tokens.push(generation.eos_token_id);
-    }
+    let suppress_tokens = forced_continuation_suppression(generation);
     let constants = TimestampedDecodeConstants {
         forced_prefix: &prefix,
         max_length: positions,
@@ -319,4 +329,182 @@ fn warm_decoder(
         .reset()
         .map_err(|source| WarmupError::Cache { source })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use burn::tensor::Device;
+    use colcheia_voice_activity::{
+        FramingConfig, VoiceActivityDetector, VoiceActivityNetwork, WeightsFile,
+    };
+
+    use super::*;
+    use crate::config::WhisperModelConfig;
+    use crate::decoder::WhisperDecoder;
+    use crate::encoder::WhisperEncoder;
+    use crate::frontend::WhisperFrontend;
+    use crate::new_cache;
+
+    const CONFIG_JSON: &str = include_str!("../tests/fixtures/whisper-large-v3-turbo/config.json");
+    const GENERATION_JSON: &str =
+        include_str!("../tests/fixtures/whisper-large-v3-turbo/generation_config.json");
+
+    fn generation() -> WhisperGenerationConfig {
+        WhisperGenerationConfig::from_json_str(GENERATION_JSON)
+            .expect("the committed generation record parses")
+    }
+
+    fn checkpoint() -> WhisperCheckpointConfig {
+        WhisperCheckpointConfig {
+            model: WhisperModelConfig::from_json_str(CONFIG_JSON)
+                .expect("the committed config parses"),
+            generation: generation(),
+        }
+    }
+
+    #[test]
+    fn forced_continuation_cannot_stop_on_eos() {
+        let generation = generation();
+        let prefix = generation
+            .timestamped_prefix()
+            .expect("the timestamped prefix resolves");
+        let timestamp_begin = generation
+            .timestamp_begin()
+            .expect("the timestamp range resolves");
+        let vocab_size = checkpoint().model.vocab_size;
+        let eos = generation.eos_token_id;
+        let max_length = prefix.len() + 5;
+        // A scorer that favours the end token at every position.
+        let scorer = |_step: usize, _token: u32| -> Result<Vec<f32>, StepError> {
+            let mut logits = vec![0.0_f32; vocab_size as usize];
+            logits[eos as usize] = 10.0;
+            Ok(logits)
+        };
+        let observer = RefCell::new(|_: TimestampedDecodeEvent| {});
+
+        // The served constants let the loop stop on the end token.
+        let served = TimestampedDecodeConstants {
+            forced_prefix: &prefix,
+            max_length,
+            eos_token: eos,
+            suppress_tokens: &generation.suppress_tokens,
+            begin_suppress_tokens: &generation.begin_suppress_tokens,
+            timestamp_begin,
+            max_initial_timestamp_index: generation.max_initial_timestamp_index,
+        };
+        let stopped = greedy_decode_timestamped_captured_observed(&served, None, &observer, scorer)
+            .expect("the served loop runs");
+        assert!(
+            stopped.contains(&eos),
+            "the served loop stops on the end token: {stopped:?}"
+        );
+        assert!(stopped.len() < max_length);
+
+        // The forced continuation suppresses the end token at every position:
+        // the same loop cannot stop on EOS and reaches its length bound.
+        let suppress_tokens = forced_continuation_suppression(&generation);
+        let forced = TimestampedDecodeConstants {
+            suppress_tokens: &suppress_tokens,
+            ..served
+        };
+        let continued =
+            greedy_decode_timestamped_captured_observed(&forced, None, &observer, scorer)
+                .expect("the forced loop runs");
+        assert_eq!(continued.len(), max_length);
+        assert!(!continued.contains(&eos));
+    }
+
+    fn tiny_checkpoint() -> (WhisperCheckpointConfig, WhisperPreprocessorConfig) {
+        let mut checkpoint = checkpoint();
+        checkpoint.model.d_model = 4;
+        checkpoint.model.encoder_ffn_dim = 8;
+        checkpoint.model.decoder_ffn_dim = 8;
+        checkpoint.model.encoder_attention_heads = 2;
+        checkpoint.model.decoder_attention_heads = 2;
+        checkpoint.model.encoder_layers = 1;
+        checkpoint.model.decoder_layers = 1;
+        checkpoint.model.max_source_positions = 64;
+        checkpoint.model.max_target_positions = 48;
+        let preprocessor = WhisperPreprocessorConfig {
+            n_fft: 400,
+            n_samples: 20_480,
+        };
+        (checkpoint, preprocessor)
+    }
+
+    fn tiny_pieces(
+        checkpoint: &WhisperCheckpointConfig,
+        preprocessor: &WhisperPreprocessorConfig,
+    ) -> (LongFormPieces, Device) {
+        let device = Device::flex();
+        let device = crate::loader::device_configured_for_checkpoint(&device)
+            .expect("a device with no tensors yet is configured for the checkpoint");
+        let detector = VoiceActivityDetector::new(
+            VoiceActivityNetwork::new(&device, FramingConfig::release()),
+            WeightsFile::ReleaseSafetensors,
+            device.clone(),
+        );
+        let encoder = WhisperEncoder::new(&device, &checkpoint.model);
+        let decoder = WhisperDecoder::new(&device, &checkpoint.model)
+            .expect("the tiny record builds the decoder");
+        let frontend = WhisperFrontend::new(
+            &device,
+            checkpoint.model.num_mel_bins,
+            preprocessor.n_fft,
+            preprocessor.n_samples,
+        )
+        .expect("the committed filterbank serves the record's mel bins");
+        (
+            LongFormPieces {
+                detector,
+                encoder,
+                decoder,
+                frontend,
+            },
+            device,
+        )
+    }
+
+    #[test]
+    fn every_served_bucket_runs_once_and_leaves_its_state_reset() {
+        let (checkpoint, preprocessor) = tiny_checkpoint();
+        let (mut pieces, device) = tiny_pieces(&checkpoint, &preprocessor);
+        let mut cache = new_cache(1, &device, &checkpoint.model);
+        let shapes = served_shapes(&checkpoint);
+        assert_eq!(
+            shapes.iter().map(WarmupShape::as_str).collect::<Vec<_>>(),
+            vec![
+                "detector:576",
+                "encoder:128",
+                "decoder:16",
+                "decoder:32",
+                "decoder:48",
+            ]
+        );
+
+        for shape in &shapes {
+            run(&mut pieces, &checkpoint, &preprocessor, &mut cache, shape)
+                .unwrap_or_else(|error| panic!("the `{shape}` bucket warms: {error}"));
+            assert_eq!(cache.len(), 0, "the slot is reset after `{shape}`");
+            assert!(
+                cache
+                    .cross(0)
+                    .expect("the slot has the decoder's one layer")
+                    .is_none(),
+                "the cross-attention cache is dropped after `{shape}`"
+            );
+            assert!(
+                pieces.detector.context().iter().all(|&value| value == 0.0),
+                "the detector context is reset after `{shape}`"
+            );
+        }
+
+        let unknown = WarmupShape::new("decoder:7");
+        assert!(matches!(
+            run(&mut pieces, &checkpoint, &preprocessor, &mut cache, &unknown),
+            Err(WarmupError::UnknownShape { shape }) if shape == unknown
+        ));
+    }
 }
