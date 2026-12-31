@@ -13,12 +13,12 @@ end the stream without a done event or a replacement HTTP status.
 #### Scenario: Deltas arrive per window, in order
 - **WHEN** a streaming request is served through a multi-window composition
 - **THEN** each delta's payload is one segment's text, the delta order equals the composed segment order, and the first delta arrives after the first window completes rather than after the whole recording
-- Proved by: host test `stream_deltas_arrive_per_window` in `crates/colcheia-audio-server/tests/stream.rs`
+- Proved by: host test `stream_deltas_arrive_per_window` in `tests/stream.rs`
 
 #### Scenario: The done event carries the full transcript and duration usage
 - **WHEN** the composition completes successfully
 - **THEN** the final event is `transcript.text.done` with the full `text`, `languages: [{"code":"en"}]` and `usage: {"type":"duration","seconds":…}`, and a client disconnect before completion drops the request's audio and stops the sink
-- Proved by: host tests `stream_done_carries_full_text` and `client_disconnect_stops_the_sink` in `crates/colcheia-audio-server/tests/stream.rs`
+- Proved by: host tests `stream_done_carries_full_text` and `client_disconnect_stops_the_sink` in `tests/stream.rs`
 
 #### Scenario: A started stream fails
 - **WHEN** an engine call returns an error after HTTP 200 has been committed
@@ -34,12 +34,12 @@ bound upload, inference and response write with the design's deadlines.
 #### Scenario: A full queue or an over-wait is a status, not a hold
 - **WHEN** a request arrives with 8 requests already queued, or waits more than 30 s for the worker
 - **THEN** it is answered 429 `rate_limit_error` with `Retry-After`, immediately in the first case and at the deadline in the second
-- Proved by: host tests `queue_overflow_is_429` and `queue_wait_timeout_is_429` in `crates/colcheia-audio-server/tests/admit.rs`
+- Proved by: host tests `queue_overflow_is_429` and `queue_wait_timeout_is_429` in `tests/admit.rs`
 
 #### Scenario: Every phase has a deadline
 - **WHEN** the upload exceeds 60 s, the inference exceeds 600 s, or any single response write stalls 30 s
 - **THEN** the request is answered with the design's status (503 with `Retry-After` for the inference deadline) and no request is held past its deadline; an inference deadline leaves the in-flight composition running until it completes or a deployment restart ends it, with the next request queued behind it while the engine is healthy; the 30 s write deadline applies per write, never to the stream's total life — a healthy stream writing deltas over minutes is not abandoned by it, the stream's total life is bounded by the inference deadline, and a write deadline hit mid-stream ends the stream (the status is already sent)
-- Proved by: host tests `inference_deadline_is_503` and `write_deadline_is_per_write` in `crates/colcheia-audio-server/tests/admit.rs` and `slow_intake_is_408` in `crates/colcheia-audio-server/tests/intake.rs`
+- Proved by: host tests `inference_deadline_is_503` and `write_deadline_is_per_write` in `tests/admit.rs` and `slow_intake_is_408` in `tests/intake.rs`
 
 ### Requirement: Device absence and faults answer with status
 
@@ -53,7 +53,7 @@ attempt no in-process engine recovery.
 #### Scenario: Absence at startup is fail-fast
 - **WHEN** the device factory finds no present device among the compiled-in runtimes
 - **THEN** the process exits non-zero with one log line naming the absence, never hanging and never falling back to CPU
-- Proved by: host test `device_absence_is_a_typed_error` in `crates/colcheia-audio-server`
+- Proved by: host test `device_absence_is_a_typed_error` in `tests/startup.rs`
 
 #### Scenario: A fault latches; validation errors do not
 - **WHEN** the engine call returns an error, or a request fails validation or decode before inference
