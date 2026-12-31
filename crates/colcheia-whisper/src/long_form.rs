@@ -1800,4 +1800,46 @@ mod tests {
             "the composition reports every boundary exactly at its place in the sequence"
         );
     }
+
+    /// A recording the serving endpoint accepts, shorter than the detector's own
+    /// window, transcribes through the long-form entry point: the detector's
+    /// probabilities cover the same frames the windowing machine consumes, so a
+    /// short recording with no speech yields one empty window and an empty
+    /// transcript, never a refusal.
+    ///
+    /// The detector's weights are read from `VOICE_ACTIVITY_BASELINE_WEIGHTS`;
+    /// without it the test is skipped with the reason printed.
+    #[test]
+    fn short_recordings_transcribe_through_the_long_form_entry_point() {
+        let Some(weights) = std::env::var_os("VOICE_ACTIVITY_BASELINE_WEIGHTS").map(PathBuf::from)
+        else {
+            println!(
+                "skipping short_recordings_transcribe_through_the_long_form_entry_point: \
+                 set VOICE_ACTIVITY_BASELINE_WEIGHTS to the detector's weights file"
+            );
+            return;
+        };
+        let config = config();
+        let frontend = frontend();
+        let mut detector =
+            VoiceActivityDetector::from_file(&weights, &Device::flex(), &DetectorConfig::default())
+                .expect("the detector loads");
+        for samples in [8_000usize, 28_160, 46_400] {
+            let recording = vec![0.0f32; samples];
+            let segments = transcribe_long_form_with(
+                &recording,
+                &config,
+                &frontend,
+                LongFormOptions::default(),
+                |samples| {
+                    detector
+                        .score_recording(samples)
+                        .map_err(|error| LongFormError::Detector(error.to_string()))
+                },
+                |_mel, _prefix, _max_length| Ok(Vec::new()),
+            )
+            .unwrap_or_else(|error| panic!("{samples} samples transcribe: {error}"));
+            println!("{samples} samples: {} segments", segments.len());
+        }
+    }
 }

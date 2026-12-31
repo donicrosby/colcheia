@@ -1,6 +1,8 @@
 //! The streaming detector: one probability per frame, with the frame-by-frame
 //! context and recurrent state carried through a batched pass over a whole
-//! recording.
+//! recording. The recording is padded to a whole number of frames plus one
+//! full frame before it is scored, the reference library's rule, so the
+//! probabilities cover the same frames the speech-windowing machine consumes.
 
 use std::path::Path;
 
@@ -15,11 +17,13 @@ pub use crate::error::DetectorError;
 
 /// A streaming voice-activity detector.
 ///
-/// [`score_recording`](Self::score_recording) frames a whole recording: each
-/// frame is prefixed with the trailing context samples of the previous frame's
-/// new samples (zeros for the first), the recurrent cell state is carried from
-/// frame to frame, and one speech probability is returned per frame with a
-/// partial last frame zero-padded to a whole frame. Every call starts from
+/// [`score_recording`](Self::score_recording) frames a whole recording: the
+/// recording is first padded to a whole number of frames plus one full frame,
+/// the reference library's rule, and then each frame is prefixed with the
+/// trailing context samples of the previous frame's new samples (zeros for the
+/// first), the recurrent cell state is carried from frame to frame, and one
+/// speech probability is returned per frame with a partial last frame
+/// zero-padded to a whole frame. Every call starts from
 /// zero state, so a new recording never inherits the previous one's context or
 /// state; [`context`](Self::context) reports the context the last call left.
 #[derive(Debug)]
@@ -83,7 +87,9 @@ impl VoiceActivityDetector {
         self.weights_file
     }
 
-    /// The context prefixed to the next frame.
+    /// The context prefixed to the next frame: the trailing
+    /// [`context_samples`](FramingConfig::context_samples) of the scoring's
+    /// last complete frame, zeros for a recording shorter than one frame.
     pub fn context(&self) -> &[f32] {
         &self.context
     }
@@ -96,14 +102,21 @@ impl VoiceActivityDetector {
     /// Frame a whole recording on the host as one framed input.
     ///
     /// Row `i` holds the trailing context samples of frame `i - 1`'s new
-    /// samples followed by its new samples; the first row's context is zeros,
-    /// and a partial last frame is zero-padded to a whole frame. The rows are
+    /// samples followed by its new samples; the first row's context is zeros.
+    /// The recording is padded to the reference library's length first — a
+    /// whole number of frames plus one full frame, so a recording whose length
+    /// is already a whole number of frames still gains one zero frame — and a
+    /// partial last frame is zero-padded to a whole frame. The rows are
     /// returned flattened, `frame_samples()` per row.
     fn framed_recording(&self, samples: &[f32]) -> Vec<f32> {
         let context_samples = self.framing.context_samples();
         let new_samples = self.framing.new_samples();
         let frame_samples = self.framing.frame_samples();
-        let frames = samples.len().div_ceil(new_samples);
+        let frames = if samples.is_empty() {
+            0
+        } else {
+            (samples.len() + new_samples - samples.len() % new_samples) / new_samples
+        };
         let mut framed = vec![0.0; frames * frame_samples];
         let mut offset = 0;
         for (index, row) in framed.chunks_exact_mut(frame_samples).enumerate() {
@@ -124,9 +137,10 @@ impl VoiceActivityDetector {
     /// encoder's layers each pass over every frame's row once, the recurrence
     /// then steps row by row over the precomputed encoder outputs carrying its
     /// state, and the head runs over all of the recurrence's outputs in one
-    /// pass. The probabilities are read back once, and a partial last frame is
-    /// zero-padded to a whole frame. An empty recording scores no frame and
-    /// returns an empty vector.
+    /// pass. The probabilities are read back once: one per frame of the
+    /// recording padded to a whole number of frames plus one full frame, a
+    /// partial last frame zero-padded to a whole frame. An empty recording
+    /// scores no frame and returns an empty vector.
     ///
     /// The path is backend-agnostic by construction: it composes the same
     /// tensor operations on the device the detector was built on, with no
@@ -146,7 +160,14 @@ impl VoiceActivityDetector {
         }
         let frame_samples = self.framing.frame_samples();
         let frames = framed.len() / frame_samples;
-        let trailing_context = framed[framed.len() - self.framing.context_samples()..].to_vec();
+        let context_samples = self.framing.context_samples();
+        // The context the next frame is prefixed with: the trailing context
+        // samples of the last complete frame, which is the last row's context
+        // field. For the reference's padded last row or a zero-padded tail that
+        // field holds the recording's own samples, not the pad; it is zeros for
+        // a recording shorter than one frame.
+        let last_row = framed.len() - frame_samples;
+        let trailing_context = framed[last_row..last_row + context_samples].to_vec();
         let input = Tensor::<2>::from_data(
             TensorData::new(framed, [frames, frame_samples]),
             (&self.device, DType::F32),
@@ -217,6 +238,8 @@ mod tests {
 
     /// The inputs a per-frame pass builds, one per frame, from the same
     /// samples: the running context, the new samples, and the zero-padded tail.
+    /// A recording that is already a whole number of frames scores one extra
+    /// zero frame, the reference library's padding.
     fn frame_by_frame_inputs(detector: &VoiceActivityDetector, samples: &[f32]) -> Vec<Vec<f32>> {
         let framing = detector.framing();
         let new_samples = framing.new_samples();
@@ -240,6 +263,11 @@ mod tests {
             let mut input = Vec::with_capacity(framing.frame_samples());
             input.extend_from_slice(&context);
             input.extend_from_slice(&last_frame);
+            inputs.push(input);
+        } else if !samples.is_empty() {
+            let mut input = Vec::with_capacity(framing.frame_samples());
+            input.extend_from_slice(&context);
+            input.extend_from_slice(&vec![0.0; new_samples]);
             inputs.push(input);
         }
         inputs
@@ -368,7 +396,7 @@ mod tests {
         assert_eq!(
             one_call.context(),
             &samples[samples.len() - framing.context_samples()..],
-            "the whole-recording call leaves the last frame's trailing context"
+            "the whole-recording call leaves the recording's trailing context"
         );
 
         // The second frame scored with the state the first frame left must not
@@ -395,7 +423,7 @@ mod tests {
         let first_probabilities = reused
             .score_recording(&first)
             .expect("score the first recording");
-        assert_eq!(first_probabilities.len(), 2);
+        assert_eq!(first_probabilities.len(), 3);
         let second_on_reused = reused
             .score_recording(&second)
             .expect("score the second recording without an explicit reset");
@@ -435,9 +463,12 @@ mod tests {
             expected[full_frames].to_bits(),
             "the partial last frame is scored as a zero-padded whole frame"
         );
-        assert!(
-            detector.context().iter().all(|value| *value == 0.0),
-            "the padded frame's trailing context is zeros"
+        let context_samples = framing.context_samples();
+        assert_eq!(
+            detector.context(),
+            &samples[full_frames * framing.new_samples() - context_samples
+                ..full_frames * framing.new_samples()],
+            "the continuation context is the last complete frame's trailing samples"
         );
     }
 
@@ -449,10 +480,14 @@ mod tests {
         let empty = detector.score_recording(&[]).expect("score nothing");
         assert!(empty.is_empty());
 
-        let one = detector
+        let whole = detector
             .score_recording(&vec![0.0; frame])
             .expect("score one exact frame");
-        assert_eq!(one.len(), 1);
+        assert_eq!(
+            whole.len(),
+            2,
+            "a whole number of frames scores one padded frame more"
+        );
 
         let one_padded = detector
             .score_recording(&vec![0.0; frame - 1])
@@ -463,6 +498,33 @@ mod tests {
             .score_recording(&vec![0.0; frame + 1])
             .expect("score one frame and a one-sample tail");
         assert_eq!(two.len(), 2);
+    }
+
+    /// Every recording the serving endpoint accepts is scored into as many
+    /// probabilities as the speech-windowing machine consumes: the recording
+    /// padded to a whole number of frames plus one full frame, one probability
+    /// per frame of the padded recording.
+    ///
+    /// The machine refuses a probability track of any other length
+    /// (`FrameCountMismatch`), so a recording whose length is already a whole
+    /// number of frames must still score the padded frame; without it the
+    /// long-form pipeline leaves the score track one frame short and the
+    /// request fails.
+    #[test]
+    fn a_recording_scores_one_probability_per_padded_frame() {
+        let (mut detector, _device) = release_detector();
+        let new_samples = detector.framing().new_samples();
+        for samples in [8_000usize, 28_160, 46_400] {
+            let probabilities = detector
+                .score_recording(&vec![0.0; samples])
+                .expect("score a short recording");
+            let padded = samples + (new_samples - samples % new_samples);
+            assert_eq!(
+                probabilities.len(),
+                padded / new_samples,
+                "{samples} samples must score one probability per padded frame"
+            );
+        }
     }
 
     #[test]
