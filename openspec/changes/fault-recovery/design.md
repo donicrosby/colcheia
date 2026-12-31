@@ -39,9 +39,12 @@ Once latched, admission refuses new transcription requests with 503 and
 `Retry-After`. A previously accepted queued request must be checked again at
 pickup: do not call a latched engine. Answer an uncommitted queued request 503
 with `Retry-After`, or end an already-started stream by its existing error
-termination. No request begins a new engine call on a known-bad engine. An
-engine fault never panics or exits the server. Existing validation and decode
-errors retain their 4xx responses and do not latch.
+termination. No request begins a new engine call on a known-bad engine. An engine fault never panics. After the latch, the server refuses new transcription requests with
+the existing shutdown response, lets every in-flight request finish or reach
+its existing queue, inference and write deadlines, and then exits with a
+failure exit code so the Compose restart policy starts a fresh container. The
+engine is never reused after a fault; a restart constructs a new one. Existing
+validation and decode errors retain their 4xx responses and do not latch.
 
 ## Probes and shutdown
 
@@ -60,7 +63,7 @@ they receive the deadline's existing response, or an already-started stream is
 terminated. The client deadline is not cancellation: the blocking device call
 may continue after the response, so it must not be awaited indefinitely during
 shutdown. Docker's eventual forced stop bounds the process, conditional on a
-functioning daemon and healer. This refines the probes change's otherwise
+functioning daemon. This refines the probes change's otherwise
 unbounded promise to wait for completion.
 
 ## Compose health and restart
@@ -77,8 +80,14 @@ VERIFIED -- [Docker's restart-policy reference](https://docs.docker.com/engine/c
 relates restart policies to container exit or daemon restart, not a running
 container's health. [Namju Kim's Compose health and restart investigation](https://namju.kim/en/posts/docker-compose-healthcheck-restart/)
 shows an unhealthy running container remaining up with no restart, and
-independently confirms the need for a separate healer. A restart policy alone
-is insufficient; keep it for process exits and add the healer below.
+independently confirms the policy cannot restart a running container on health
+status alone. The process must exit for the restart to happen, and it does
+under the latch rule above: after a latched fault the server drains in-flight
+work and exits with a failure code, so the `restart: always` policy starts a
+fresh container.
+
+The healthcheck stays: it is what `docker ps` and the probes show, and the
+probes' 503 is the signal the exit follows.
 
 VERIFIED -- [Docker's HEALTHCHECK reference](https://docs.docker.com/reference/dockerfile/#healthcheck)
 says checks run after the previous check finishes and that a first success
@@ -94,91 +103,33 @@ plus the timeout-inclusive check budget applies, assuming the same daemon
 scheduling. A fault may occur just after readiness but before the first healthy
 probe, so this distinction matters.
 
-## Healer and scope
+## Exit and restart
 
-Use `willfarrell/autoheal:1.2.0` pinned by the registry's multi-platform index
-digest as a separate service with `restart: unless-stopped` and
-`network_mode: none`. Keep the tag alongside the digest so Dependabot can
-select later releases. Set `AUTOHEAL_CONTAINER_LABEL` to
-`colcheia.autoheal`, `AUTOHEAL_INTERVAL` to `5`,
-`AUTOHEAL_DEFAULT_STOP_TIMEOUT` to `660`, and `CURL_TIMEOUT` to `690`. Set
-`colcheia.autoheal: "true"` on the serving service only, and set its
-`autoheal.stop.timeout: "660"` explicitly. Do not use the special selector
-`all`. The configured label scopes normal healer action, not Docker authority:
-any other host container manually carrying the same selector label also matches.
-The healer itself carries no selector label. Do not expose a network port.
+After a latched engine fault, the process drains in-flight requests under their
+existing inference and write deadlines (600 s and 30 s by default), then exits
+with a failure exit code. The drain is bounded by what the server controls: a
+device call that outlives the deadline is abandoned; the Compose
+`stop_grace_period` stays as the hard bound for SIGTERM. The `restart: always`
+policy on the serving service starts a fresh container; the new engine loads
+and `/ready` answers 200 once it is accepting work.
 
-VERIFIED -- [Autoheal's `1.2.0` README](https://github.com/willfarrell/docker-autoheal/blob/1.2.0/README.md)
-and [entrypoint](https://github.com/willfarrell/docker-autoheal/blob/1.2.0/docker-entrypoint)
-select containers using both `health=unhealthy` and the configured label with
-value `true`; the entrypoint sends a Docker restart API request with the stop
-timeout taken from `autoheal.stop.timeout`, defaulting to ten seconds. Its
-poll loop waits five seconds between completed passes. Starting and healthy
-containers are not selected. The explicit 660 s override is essential:
-`stop_grace_period` alone does not override autoheal's explicit API timeout.
-VERIFIED -- [Docker restart](https://docs.docker.com/reference/cli/docker/container/restart/)
-uses the configured stop signal, or SIGTERM if none is set, and sends SIGKILL
-if the specified stop timeout expires. The serving image must retain the default
-SIGTERM and its server must handle it gracefully.
-
-The timeout-inclusive healthy-to-unhealthy estimate is 105 s. Under a healthy,
-responsive daemon and an available healer with no earlier blocked pass, add up
-to one 5 s polling interval, Docker API latency and 660 s stop grace: the
-nominal accounting is 770 s plus API and scheduling latency. The explicit 690 s curl timeout exceeds the 660 s stop grace, rather than
-using the healer's 30 s default. This avoids a normal stop taking more than
-30 s producing premature client timeouts and repeated restart requests. The
-same timeout also bounds list requests, so a stalled list may delay a poll by
-up to 690 s; it is not part of the nominal 770 s accounting. VERIFIED -- [Moby
-v28.0.0 `containerRestart`](https://github.com/moby/moby/blob/v28.0.0/daemon/restart.go)
-detaches stop-and-start from request cancellation. A sufficiently slow restart
-can therefore continue after the healer times out and may overlap a later poll.
-ASSUMED -- overlapping requests on the target daemon do not prevent eventual
-readiness; verify in an isolated integration run. This is not a hard wall-clock
-bound from a fault: a stalled daemon, failed restart, busy or dead healer,
-pre-first-success startup period, or a compromised container can delay it. The
-healer logs failed attempts and retries on later passes; device work is forcibly
-ended only if Docker actually executes the restart and its grace expires.
-
-## Supply chain and socket authority
-
-VERIFIED -- GitHub's [Dependabot supported ecosystems](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories)
-lists Docker Compose separately as `docker-compose`; its [options reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference)
-requires a directory and schedule. The existing `docker` entries cover image
-build directories, not the root Compose manifest. Configure a weekly
-`docker-compose` update for `/` with the existing seven-day cooldown. The
-[Dependabot Compose file fetcher at commit ffd081f7a9ac86b269fad3571073a15e0337cdf4](https://github.com/dependabot/dependabot-core/blob/ffd081f7a9ac86b269fad3571073a15e0337cdf4/docker_compose/lib/dependabot/docker_compose/file_fetcher.rb)
-matches `compose.yaml`. VERIFIED -- the [Compose update checker at the same commit](https://github.com/dependabot/dependabot-core/blob/ffd081f7a9ac86b269fad3571073a15e0337cdf4/docker_compose/lib/dependabot/docker_compose/update_checker.rb)
-checks an existing image digest and obtains an updated digest for a versioned
-tag. ASSUMED -- the hosted job can parse this repository's manifest and apply
-updates; verify its run after publication. VERIFIED -- the pulled image's entrypoint matches the `1.2.0` source tag.
-At implementation, resolve the published multi-platform index digest for the
-same tag and pin it in `compose.yaml`; do not place digests in documents.
-The numbered image is old and may have outdated base packages; Dependabot
-cannot invent a new upstream version. Security review must decide whether its
-maintenance and Docker-socket authority are acceptable.
-
-Mount the Docker socket read-write into the healer only. VERIFIED -- [Docker
-Engine security](https://docs.docker.com/engine/security/) explains that daemon
-control can mount and alter the host filesystem: access to a rootful daemon is
-host-root-equivalent, regardless of the label filter. A compromised healer can
-control other containers and the host; a label is an operational selection,
-not a security boundary. This deployment accepts that authority to provide
-unattended recovery on standalone Compose. A host systemd unit watching
-Docker's `health_status` events was rejected because it requires an independently
-installed host service outside the repository's deployment. Operators unable to
-trust the image or give it daemon access must rely on orchestration outside Compose and
-not this Compose healer.
+This is the same loop as a deterministic startup failure: a missing device or
+an unreachable model already exits non-zero at startup and loops under the same
+restart policy. A latched fault after a healthy start is that loop with the
+same bound.
 
 ## Verification and risks
 
-Host tests use this repository's fake transcriber and controlled clocks to prove
-both response states, the latch race, redacted logs, probe transitions and the
-deadline-bound drain without a GPU. A deployment integration test on a compatible
-isolated Docker host observes a deliberately unhealthy labeled service restart,
-a fresh server reach readiness, and unlabeled, starting and healthy controls
-remaining untouched. It also verifies the actual stop timeout and a delayed or
-failing daemon call. This exercise measures the external integration; it does
-not assert the healer's internal implementation. Do not use a live shared host
-or restart unrelated containers. Document repeated failures and restart loops:
-a fresh engine is attempted, but recovery is not guaranteed if the underlying
-fault persists.
+- Loaded vs. incremental: the engine's own warm-up step is not restarted for
+  measurement until the `probes` change is built; the restart covers loading
+  only.
+- The drain bound is the inference deadline plus per-write deadlines; a
+  stale device call cannot be cancelled and the hard bound is the Compose
+  `stop_grace_period`. A long device call may make the container exit slower
+  than expected; this is not a new condition — the same call survives
+  SIGTERM today.
+- Docker does not rate-limit restarts; the restart-backoff policy is a
+  future improvement tracked in Compose. An exponential backoff needs state
+  across restarts (Compose does not hold it) or an daemon that does.
+  Without a backoff, an unrecoverable fault loops at daemon speed until a
+  deployment or an operator intervenes.

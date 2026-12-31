@@ -6,8 +6,7 @@
 
 The deployment SHALL provide a serving service using the tagged published image,
 an environment file, host-local port publication, device access, a named cache
-volume, a health check, bounded logs, and a stop grace period. The deployment
-SHALL also provide the scoped healer service.
+volume, a health check, bounded logs, and a stop grace period.
 
 #### Scenario: Rendering with an empty token
 - **WHEN** an operator copies the example configuration to `.env`, leaves `COLCHEIA_API_TOKEN` empty, and runs `docker compose config` with the required image tag and host group IDs set
@@ -20,30 +19,29 @@ SHALL also provide the scoped healer service.
 
 ## ADDED Requirements
 
-### Requirement: An unhealthy serving container is restarted
+### Requirement: A latched engine exits under the restart policy
 
-The Compose deployment SHALL run a separate, label-scoped healer that restarts
-only unhealthy containers for the serving service and gives their in-flight
-requests the configured bounded drain interval.
+After an engine-call error latches the server, the process SHALL refuse new
+transcription, let in-flight requests finish or reach their existing deadlines,
+and exit with a failure code so the Compose `restart: always` policy starts a
+fresh container. The restarted server SHALL load a new engine and make
+`/ready` answer 200 without operator intervention.
 
-#### Scenario: A latched serving engine is replaced
-- **WHEN** a previously healthy serving container latches an engine fault and `/health` fails repeatedly
-- **THEN** Docker marks the container unhealthy and, while the healer and Docker daemon are available, the healer requests its restart without operator intervention
-- **AND** the restart sends the termination signal, allows the configured stop grace, and starts a fresh engine whose `/ready` remains 503 until the engine is ready
-- **AND** after a prior successful health check, the nominal detection time is 90 s for immediate responses, or up to 105 s allowing the healthcheck timeouts and timely Docker scheduling
+#### Scenario: A latched server restarts through the restart policy
 
-#### Scenario: The healer respects health and scope
-- **WHEN** a serving container is starting or healthy, or another container is unhealthy without the serving label
-- **THEN** the healer does not restart that container
-- **AND** only the serving service carries the healer's selector label in the deployment
-
-#### Scenario: The deployment is rendered for automatic updates
-- **WHEN** an operator renders the deployment
-- **THEN** the healer has no network access, uses a version-tagged, digest-pinned image, and has read-write access to the Docker socket
-- **AND** its restart stop timeout is 660 s and its API request timeout is 690 s
-- **AND** Dependabot monitors the root Compose file for image-version updates
+- **WHEN** an engine call returns an error after startup, latching the server
+- **THEN** new transcription requests are refused with the existing shutdown
+  response
+- **AND** in-flight requests finish or reach their existing inference and write
+  deadlines
+- **AND** the process exits with a non-zero code
+- **AND** the Compose restart policy starts a fresh container whose `/ready`
+  answers 200 once engine loading completes
 
 #### Scenario: Drain exceeds the permitted grace
+
 - **WHEN** a terminated container does not exit within its stop grace
-- **THEN** Docker may forcibly stop it and start a fresh instance, rather than waiting for uncancellable device work
-- **AND** the stop grace exceeds the configured inference deadline for the supplied deployment settings
+- **THEN** Docker may forcibly stop it and start a fresh instance, rather than
+  waiting for uncancellable device work
+- **AND** the stop grace exceeds the configured inference deadline for the
+  supplied deployment settings

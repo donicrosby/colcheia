@@ -44,9 +44,11 @@ bound upload, inference and response write with the design's deadlines.
 ### Requirement: Device absence and faults answer with status
 
 The server SHALL exit non-zero when no device is present at startup. An
-engine-call error SHALL latch the engine unhealthy without panicking or
-exiting, and the server SHALL attempt no in-process recovery. The deployment
-may restart the unhealthy process.
+engine-call error SHALL latch the engine unhealthy without panicking; after
+the latch, the server SHALL refuse new transcription, let every in-flight
+request finish or reach its existing deadline, and exit with a failure code
+so the Compose restart policy starts a fresh container. The server SHALL
+attempt no in-process engine recovery.
 
 #### Scenario: Absence at startup is fail-fast
 - **WHEN** the device factory finds no present device among the compiled-in runtimes
@@ -57,7 +59,7 @@ may restart the unhealthy process.
 - **WHEN** the engine call returns an error, or a request fails validation or decode before inference
 - **THEN** an engine error latches the server; its request receives 500 if its HTTP response has not started, otherwise its stream ends without a done event; the cause is logged without request content or credentials
 - **AND** subsequent inference requests receive 503 with `Retry-After`, while pre-inference validation and decode failures retain their 4xx responses without latching
-- **AND** the process remains running, does not panic or attempt engine recovery, and the latch persists until a process restart
+- **AND** the process refuses new work, lets in-flight requests finish or reach their deadlines, and exits with a failure code so the restart policy starts a fresh engine; the latch persists until process exit
 - Proved by: host tests for fault responses, redacted cause logs, and the persistent latch.
 
 ## ADDED Requirements

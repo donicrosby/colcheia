@@ -18,7 +18,7 @@
 
 ## Probes and drain
 
-- [ ] Integrate the active `probes` change's shared state and probe routes with
+- [x] Integrate the active `probes` change's shared state and probe routes with
   the admission latch. Test both probe endpoints, the 503 admission refusal,
   startup readiness and a fresh instance becoming ready. Probe tests must not
   require a device. Gate: `cargo test -p colcheia-audio-server --test probes`.
@@ -30,29 +30,15 @@
 
 ## Compose and operations
 
-- [ ] Add the label-scoped autoheal service, its explicit 660-second restart
-  timeout, network isolation, restart policy and Docker socket access described
-  in the design. Resolve and pin the image's multi-platform digest and verify
-  that its entrypoint matches the cited tag; keep the serving service's existing
-  healthcheck and grace. Gate: `docker compose config` with example required
-  values, inspection of selector and socket scope, and an image/source match.
-- [ ] Add the root `docker-compose` Dependabot ecosystem with weekly scheduling
-  and the existing seven-day cooldown. Check the configured manifest path and
-  that the image is versioned. Gate: inspect `.github/dependabot.yml` and the
-  rendered Compose configuration; a future Dependabot run is the proof of
-  remote update discovery.
-- [ ] Document the root-equivalent daemon authority, the label's limited
-  selection scope, the need for the healer, startup grace and timing assumptions,
-  and the operator obligation to keep the stop grace longer than any configured
-  inference deadline. Include how to identify repeated faults or failed restarts.
-  Gate: inspect the deployment README against the design.
 - [ ] On an isolated compatible Docker host, run a disposable deployment that
   injects an engine fault, observes the failing request and in-flight outcome,
-  both probes at 503, Docker `unhealthy`, a healer restart and fresh `/ready`.
-  Include an unlabeled unhealthy control and starting/healthy controls. Observe
-  the actual restart stop timeout and separately exercise a slow or failed API
-  call; record measured times and any deviations. Never use a live shared host.
-  Gate: the integration evidence records each observed state and control.
+  both probes at 503, the container exit with a failure code, the restart under
+  the `restart: always` policy, and a fresh `/ready` answering 200. Include
+  starting and healthy controls. Observe the actual drain and stop timing and
+  separately exercise a slow or failed API call; record measured times and any
+  deviations. Never use a live shared host. Gate: the integration evidence
+  records each observed state and control, including `docker inspect` state
+  transitions.
 
 ## Close-out
 
