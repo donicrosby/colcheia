@@ -496,6 +496,36 @@ mod tests {
 
     #[test]
     fn every_served_bucket_runs_once_and_leaves_its_state_reset() {
+        // The device's default float dtype locks process-wide at its first
+        // tensor or its first configure, and the lib test binary's other tests
+        // create tensors on the flex device first; the child is the process in
+        // which this test is the device's first user.
+        const CHILD_VARIABLE: &str = "WARMUP_BUCKETS_CHILD";
+        if std::env::var_os(CHILD_VARIABLE).is_none() {
+            let output = std::process::Command::new(
+                std::env::current_exe().expect("the test binary's own path"),
+            )
+            .args([
+                "--exact",
+                "warmup::tests::every_served_bucket_runs_once_and_leaves_its_state_reset",
+                "--nocapture",
+            ])
+            .env(CHILD_VARIABLE, "1")
+            .output()
+            .expect("spawn the child test process");
+            assert!(
+                output.status.success(),
+                "the bucket warm-up failed in the child process: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "the child process ran this one test: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        }
+
         let (checkpoint, preprocessor) = tiny_checkpoint();
         let (mut pieces, device) = tiny_pieces(&checkpoint, &preprocessor);
         let mut cache = new_cache(1, &device, &checkpoint.model);
