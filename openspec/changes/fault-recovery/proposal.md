@@ -8,14 +8,15 @@ the service stays unavailable until an operator restarts it.
 
 ## What Changes
 
-- Keep the server alive and latched after an engine-call failure, report its
+- Keep the server alive and latched only while draining after an engine-call failure, report its
   cause in a redacted error log, and return the existing failure response when
   the HTTP response has not started. A started stream ends under its existing
   error-termination contract.
 - Make `/health` and `/ready` report the latched engine, and withdraw readiness
   during a bounded graceful shutdown.
-- Add a label-scoped healer to the Compose deployment. It restarts the unhealthy
-  serving container, leaving a new engine to load before readiness returns.
+- After the drain, the process exits with a failure code so the Compose
+  `restart: unless-stopped` policy starts a fresh container. The process itself
+  triggers the restart by exiting.
 
 ## Non-goals
 
@@ -33,9 +34,9 @@ the service stays unavailable until an operator restarts it.
 
 ## Impact
 
-The audio server's admission, probe and shutdown paths, the Compose file,
-Dependabot configuration and deployment documentation are affected. The active
-`probes` change defines early bind, probe routes and graceful shutdown; those
-features are not yet implemented and must be integrated with this change.
-Archive `probes` before this change so its probe requirements exist before the
-deltas that refine them are folded. No runtime-specific engine code is needed.
+The audio server's admission, probe and shutdown paths, the Compose file and
+deployment documentation are affected. The active `probes` change defines early
+bind, probe routes and graceful shutdown; those features are not yet
+implemented and must be integrated with this change. Archive `probes` before
+this change so its probe requirements exist before the deltas that refine them
+are folded. No runtime-specific engine code is needed.
