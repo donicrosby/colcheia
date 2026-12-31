@@ -127,4 +127,12 @@ pub enum Qwen3TtsError {
     /// The named language is not in the record's codec language table.
     #[error("unknown language: {language}")]
     UnknownLanguage { language: String },
+    /// The checkpoint's talker weights could not be applied to the decoder's
+    /// module tree.
+    #[error("could not load the talker weights from {file}: {source}")]
+    WeightsLoad {
+        file: PathBuf,
+        #[source]
+        source: burn_store::SafetensorsStoreError,
+    },
 }

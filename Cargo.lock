@@ -1524,6 +1524,8 @@ dependencies = [
  "burn",
  "burn-cubecl",
  "burn-signal",
+ "burn-store",
+ "colcheia-layers",
  "cubek",
  "safetensors",
  "serde",

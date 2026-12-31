@@ -29,7 +29,7 @@
 
 ## 2. Talker decoder and generation loop
 
-- [ ] 2.1 Implement the talker decoder block: dual-track input composition
+- [x] 2.1 Implement the talker decoder block: dual-track input composition
       (text embedding through the projection added to the aggregated codec
       embeddings), grouped-query attention with the interleaved
       multi-section rotary embedding (sections and positions-per-second from

@@ -12,6 +12,10 @@ burn = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df
 burn-cubecl = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["hip", "fft", "std", "persistence"] }
 # log-mel and resampling kernels for the front end
 burn-signal = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["rocm", "std"] }
+# applies the checkpoint's safetensors weights to the model's module tree
+burn-store = { git = "https://github.com/tracel-ai/burn", rev = "b4c723732f2819c5952df1a54b9f587b6a3e477a", default-features = false, features = ["std", "safetensors", "memmap"] }
+# shared attention and decoder KV-cache primitives the talker runs over
+colcheia-layers = { path = "../colcheia-layers" }
 # tiled attention and matmul kernels the talker runs on
 cubek = { git = "https://github.com/tracel-ai/cubek", rev = "736edc96064e5a5e8ac3cd19d47dd41dfef842dd", default-features = false, features = ["attention", "attention-tiled", "matmul", "std", "stdlib"] }
 # derives the checkpoint documents' deserializers
