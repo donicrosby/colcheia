@@ -99,9 +99,10 @@ impl EngineStartup {
     }
 
     /// Load the architecture registered under `id` from `source`, allocate
-    /// its one cache slot through the architecture trait and resolve its
-    /// engine typed by the architecture that loaded it. The source is
-    /// resolved through the default checkpoint loader before the load.
+    /// its one cache slot through the architecture trait, warm every served
+    /// shape and resolve its engine typed by the architecture that loaded
+    /// it. The source is resolved through the default checkpoint loader before
+    /// the load.
     ///
     /// # Errors
     ///
@@ -112,7 +113,10 @@ impl EngineStartup {
     /// [`ExecutorError::ArchitectureLoad`] when the architecture refuses the
     /// resolved source — with the architecture's typed refusal as its
     /// source — [`ExecutorError::CacheAllocation`] when the slot allocation
-    /// is refused, and the registry's typed refusal when `A` did not load
+    /// is refused, [`ExecutorError::WarmupShapes`] or
+    /// [`ExecutorError::Warmup`] when the shape enumeration or a bucket is
+    /// refused, [`ExecutorError::CacheReset`] when the closing reset is
+    /// refused, and the registry's typed refusal when `A` did not load
     /// the engine.
     pub fn start<A: Architecture>(
         &mut self,
@@ -160,6 +164,7 @@ impl EngineStartup {
         };
         self.registry.load(id, &resolved)?;
         self.registry.allocate_cache::<A>(id)?;
+        self.registry.warmup::<A>(id)?;
         self.registry.engine::<A>(id)
     }
 

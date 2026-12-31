@@ -1,11 +1,11 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use burn::tensor::{DType, Device, Int, Tensor, TensorData};
+use burn::tensor::Device;
 use colcheia_executor::{Architecture, ArchitectureId, CheckpointSource, WarmupShape};
 use colcheia_layers::cache::{CacheError, KVCache};
 use colcheia_whisper::{
-    new_cache, ConfigError, FrontendError, LongFormLoadError, LongFormPieces,
-    WhisperCheckpointConfig, WhisperPreprocessorConfig,
+    new_cache, ConfigError, LongFormLoadError, LongFormPieces, WhisperCheckpointConfig,
+    WhisperPreprocessorConfig,
 };
 
 use crate::DetectorWeights;
@@ -59,23 +59,15 @@ impl WhisperArchitecture {
         Ok(new_cache(CACHE_BATCH, &self.device, &checkpoint.model))
     }
 
-    /// The warm-up shapes the checkpoint's records declare.
+    /// The warm-up buckets the checkpoint's served path can reach, in the
+    /// order the served path runs them.
     ///
-    /// The front-end runs over one audio window of `n_samples` samples; the
-    /// encoder runs over that window's mel, `2 * max_source_positions` frames
-    /// because its convolutional stem halves the frame count into the
-    /// position table; the decoder takes one step over a slot of
-    /// `max_target_positions` positions.
-    pub fn served_shapes(
-        checkpoint: &WhisperCheckpointConfig,
-        preprocessor: &WhisperPreprocessorConfig,
-    ) -> Vec<WarmupShape> {
-        let model = &checkpoint.model;
-        vec![
-            WarmupShape::new(format!("frontend:{}", preprocessor.n_samples)),
-            WarmupShape::new(format!("encoder:{}", model.max_source_positions * 2)),
-            WarmupShape::new(format!("decoder:{}", model.max_target_positions)),
-        ]
+    /// The detector bucket names its fixed row extent; the encoder bucket
+    /// names the mel frame count the waveform's front-end run produces; each
+    /// decoder bucket names one position-bucket end derived from the
+    /// positional capacity.
+    pub fn served_shapes(checkpoint: &WhisperCheckpointConfig) -> Vec<WarmupShape> {
+        colcheia_whisper::warmup::served_shapes(checkpoint)
     }
 }
 
@@ -102,20 +94,15 @@ pub enum WhisperLoadError {
     },
     /// A remote checkpoint source was given and no resolver fetches it.
     RemoteUnresolved,
-    /// The front-end refused the warm-up window.
-    Frontend {
-        /// The model crate's front-end error.
-        source: FrontendError,
-    },
-    /// The decoder cache refused the warm-up step.
+    /// The decoder cache refused a reset.
     Cache {
         /// The model crate's cache error.
         source: CacheError,
     },
-    /// The shape is not one the served checkpoint declares.
-    UnknownWarmupShape {
-        /// The shape the caller asked to warm.
-        shape: WarmupShape,
+    /// A warm-up bucket refused its stage.
+    Warmup {
+        /// The model crate's warm-up error.
+        source: colcheia_whisper::warmup::WarmupError,
     },
 }
 
@@ -132,17 +119,8 @@ impl std::fmt::Display for WhisperLoadError {
             Self::RemoteUnresolved => {
                 formatter.write_str("a remote checkpoint source is not resolved by this build")
             }
-            Self::Frontend { .. } => {
-                formatter.write_str("the front-end refused the warm-up window")
-            }
-            Self::Cache { .. } => formatter.write_str("the decoder cache refused the warm-up step"),
-            Self::UnknownWarmupShape { shape } => {
-                write!(
-                    formatter,
-                    "the warm-up shape `{}` is not served",
-                    shape.as_str()
-                )
-            }
+            Self::Cache { .. } => formatter.write_str("the decoder cache refused a reset"),
+            Self::Warmup { .. } => formatter.write_str("a warm-up bucket was refused"),
         }
     }
 }
@@ -153,9 +131,9 @@ impl std::error::Error for WhisperLoadError {
             Self::CheckpointConfig { source } => Some(source),
             Self::PreprocessorConfig { source } => Some(source),
             Self::Pieces { source } => Some(source),
-            Self::Frontend { source } => Some(source),
             Self::Cache { source } => Some(source),
-            Self::RemoteUnresolved | Self::UnknownWarmupShape { .. } => None,
+            Self::Warmup { source } => Some(source),
+            Self::RemoteUnresolved => None,
         }
     }
 }
@@ -217,10 +195,7 @@ impl Architecture for WhisperArchitecture {
     }
 
     fn warmup_shapes(&self, engine: &WhisperEngine) -> Result<Vec<WarmupShape>, WhisperLoadError> {
-        Ok(Self::served_shapes(
-            &engine.checkpoint,
-            &engine.preprocessor,
-        ))
+        Ok(Self::served_shapes(&engine.checkpoint))
     }
 
     fn warmup(
@@ -229,74 +204,14 @@ impl Architecture for WhisperArchitecture {
         cache: &mut KVCache,
         shape: &WarmupShape,
     ) -> Result<Duration, WhisperLoadError> {
-        let model = &engine.checkpoint.model;
-        let (family, length) =
-            shape
-                .as_str()
-                .split_once(':')
-                .ok_or_else(|| WhisperLoadError::UnknownWarmupShape {
-                    shape: shape.clone(),
-                })?;
-        let length: u32 = length
-            .parse()
-            .map_err(|_| WhisperLoadError::UnknownWarmupShape {
-                shape: shape.clone(),
-            })?;
-
-        let started = Instant::now();
-        match (family, length) {
-            ("frontend", samples) if samples == engine.preprocessor.n_samples => {
-                let audio = Tensor::<2>::zeros([1, samples as usize], (&self.device, DType::F32));
-                let mel = engine
-                    .pieces
-                    .frontend
-                    .forward(audio)
-                    .map_err(|source| WhisperLoadError::Frontend { source })?;
-                let _ = mel.to_data();
-            }
-            ("encoder", frames) if frames == model.max_source_positions * 2 => {
-                let mel = Tensor::<3>::zeros(
-                    [1, model.num_mel_bins as usize, frames as usize],
-                    (&self.device, DType::F16),
-                );
-                let hidden = engine.pieces.encoder.forward(mel);
-                let _ = hidden.to_data();
-            }
-            ("decoder", positions) if positions == model.max_target_positions => {
-                let token = Tensor::<2, Int>::from_data(
-                    TensorData::new(
-                        vec![i64::from(
-                            engine.checkpoint.generation.decoder_start_token_id,
-                        )],
-                        [1, 1],
-                    ),
-                    &self.device,
-                );
-                let hidden = Tensor::<3>::zeros(
-                    [
-                        1,
-                        model.max_source_positions as usize,
-                        model.d_model as usize,
-                    ],
-                    (&self.device, DType::F16),
-                );
-                let logits = engine
-                    .pieces
-                    .decoder
-                    .forward(token, hidden, Some(cache))
-                    .map_err(|source| WhisperLoadError::Cache { source })?;
-                let _ = logits.to_data();
-                // The step wrote the slot's first position: a fresh slot keeps
-                // warm-up state out of the first request.
-                *cache = new_cache(CACHE_BATCH, &self.device, model);
-            }
-            _ => {
-                return Err(WhisperLoadError::UnknownWarmupShape {
-                    shape: shape.clone(),
-                })
-            }
-        }
-        Ok(started.elapsed())
+        colcheia_whisper::warmup::run(
+            &mut engine.pieces,
+            &engine.checkpoint,
+            &engine.preprocessor,
+            cache,
+            shape,
+        )
+        .map_err(|source| WhisperLoadError::Warmup { source })
     }
 }
 
@@ -356,37 +271,33 @@ mod tests {
         }
     }
 
-    fn preprocessor_config(n_samples: u32) -> WhisperPreprocessorConfig {
-        WhisperPreprocessorConfig {
-            n_fft: 400,
-            n_samples,
-        }
-    }
-
     #[test]
     fn served_shapes_follow_the_checkpoint_configuration() {
-        let shapes = WhisperArchitecture::served_shapes(
-            &checkpoint_config(1500, 448),
-            &preprocessor_config(480_000),
-        );
+        // 448 derives five position buckets below its capacity and the
+        // capacity itself; 224 derives four below the capacity and 224.
         assert_eq!(
-            shapes,
+            WhisperArchitecture::served_shapes(&checkpoint_config(1500, 448)),
             vec![
-                WarmupShape::new("frontend:480000"),
+                WarmupShape::new("detector:576"),
                 WarmupShape::new("encoder:3000"),
+                WarmupShape::new("decoder:16"),
+                WarmupShape::new("decoder:32"),
+                WarmupShape::new("decoder:64"),
+                WarmupShape::new("decoder:128"),
+                WarmupShape::new("decoder:256"),
                 WarmupShape::new("decoder:448"),
             ]
         );
 
-        let other = WhisperArchitecture::served_shapes(
-            &checkpoint_config(750, 224),
-            &preprocessor_config(240_000),
-        );
         assert_eq!(
-            other,
+            WhisperArchitecture::served_shapes(&checkpoint_config(750, 224)),
             vec![
-                WarmupShape::new("frontend:240000"),
+                WarmupShape::new("detector:576"),
                 WarmupShape::new("encoder:1500"),
+                WarmupShape::new("decoder:16"),
+                WarmupShape::new("decoder:32"),
+                WarmupShape::new("decoder:64"),
+                WarmupShape::new("decoder:128"),
                 WarmupShape::new("decoder:224"),
             ]
         );

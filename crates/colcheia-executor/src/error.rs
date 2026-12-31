@@ -7,6 +7,8 @@
 //! - CacheAllocation carries the slot allocation's typed refusal.
 //! - CacheReset carries the slot reset's typed refusal.
 //! - ArchitectureLoad carries the loader's typed refusal.
+//! - WarmupShapes carries the refused warm-up shape enumeration.
+//! - Warmup carries the refused warm-up bucket and its shape's name.
 //! - InvalidCommitRecord refuses a ref record or hub-reported commit that is
 //!   not a full 40-hex sha.
 //! - RefSymlink refuses a ref path that is a symlink.
@@ -56,6 +58,21 @@ pub enum ExecutorError {
     #[error("failed to load architecture `{id}`")]
     ArchitectureLoad {
         id: crate::ArchitectureId,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The registered architecture refused to enumerate its warm-up shapes.
+    #[error("failed to enumerate architecture `{id}` warm-up shapes")]
+    WarmupShapes {
+        id: crate::ArchitectureId,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The registered architecture refused a warm-up bucket.
+    #[error("failed to warm architecture `{id}` shape `{shape}`")]
+    Warmup {
+        id: crate::ArchitectureId,
+        shape: crate::WarmupShape,
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },

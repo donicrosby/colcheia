@@ -39,6 +39,12 @@ impl WarmupShape {
     }
 }
 
+impl std::fmt::Display for WarmupShape {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 /// Operations an application provides for one served architecture.
 pub trait Architecture: Send + Sync + 'static {
     /// The loaded architecture-specific engine.
