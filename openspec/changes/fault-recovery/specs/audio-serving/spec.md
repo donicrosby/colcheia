@@ -23,7 +23,7 @@ end the stream without a done event or a replacement HTTP status.
 #### Scenario: A started stream fails
 - **WHEN** an engine call returns an error after HTTP 200 has been committed
 - **THEN** the stream ends without `transcript.text.done` and no second HTTP status or error envelope is sent
-- Proved by: a host test with a fake transcriber that reports a delta before returning an error.
+- Proved by: nothing pins it yet; the fault-response task's host tests will.
 
 ### Requirement: Admission is bounded by the device
 
