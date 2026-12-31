@@ -91,7 +91,7 @@ run sections name `colcheia` and document that the binary name changed from
 
 ### Move list
 
-Every file that moves (the change body's "What the design decides"):
+Every file that moves:
 
 1. `src/lib.rs` ← `crates/colcheia/src/lib.rs`
 2. `src/architecture/mod.rs` ← `crates/colcheia/src/architecture/mod.rs`
@@ -125,13 +125,16 @@ Every publish artefact naming the binary:
   `colcheia-audio-server --model`, `colcheia-audio-server --help`,
   `/usr/local/bin/colcheia-audio-server` → `colcheia`
 - `crates/colcheia-audio-server/src/config.rs`:
-  `PROGRAM: &str = "colcheia-audio-server"` → `"colcheia"`
+  `PROGRAM: &str = "colcheia-audio-server"` → `"colcheia"`;
+  `#[command(name = "colcheia-audio-server")]` → `#[command(name = "colcheia")]`
 - `crates/colcheia-audio-server/src/main.rs` (moved to root):
   the doc comment and log messages that print the program name
 - `crates/colcheia/README.md`: removed with the crate
 - Every other README that names `colcheia-audio-server` as the binary:
   changed to `colcheia`, or updated to say the root package is the
   installable
+- Test `PROGRAM` constants and fixture strings under
+  `crates/colcheia-audio-server/tests/` that reference the binary name
 - `.github/workflows/ci.yml`: `--test-threads` lines that name
   `-p colcheia-audio-server` → `-p colcheia` (none found — the CI runs
   `--workspace`; verify at implementation)

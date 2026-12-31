@@ -8,7 +8,7 @@
 ## 2. Move the server binary to the root package
 
 - [ ] 2.1 Add a `[[bin]]` section to root `Cargo.toml` with `name = "colcheia"` pointing at `src/main.rs`. Add `colcheia-audio-server = { workspace = true }` to root `[dependencies]` so the binary can call the server library.
-- [ ] 2.2 Move `crates/colcheia-audio-server/src/main.rs` to `src/main.rs`. Change the `PROGRAM` constant in the moved `main.rs` (or its imported module) from `"colcheia-audio-server"` to `"colcheia"`. Rewire internal use paths: the binary's use of its own crate's symbols (`colcheia_audio_server::*`) stays through the external dependency; the binary's use of the facade's symbols becomes crate-internal (`use crate::*` for architecture, DetectorWeights, etc.). Gate: `cargo check --workspace` compiles.
+- [ ] 2.2 Move `crates/colcheia-audio-server/src/main.rs` to `src/main.rs`. Change the `PROGRAM` constant and the `#[command(name = "colcheia-audio-server")]` attribute in `crates/colcheia-audio-server/src/config.rs` from `"colcheia-audio-server"` to `"colcheia"`. Rewire internal use paths: the binary's use of its own crate's symbols (`colcheia_audio_server::*`) stays through the external dependency; the binary's use of the facade's symbols becomes crate-internal (`use crate::*` for architecture, DetectorWeights, etc.). Gate: `cargo check --workspace` compiles.
 
 ## 3. Turn the server into a library-only crate
 
@@ -19,7 +19,7 @@
 - [ ] 4.1 Update `docker/serving/Dockerfile`: change `-p colcheia-audio-server` to `-p colcheia`, `target/release/colcheia-audio-server` to `target/release/colcheia`, `/usr/local/bin/colcheia-audio-server` to `/usr/local/bin/colcheia`, and `CMD ["colcheia-audio-server"]` to `CMD ["colcheia"]`.
 - [ ] 4.2 Update `docker/serving/rocm-runtime-subset.sh`: change the example comment's binary name from `colcheia-audio-server` to `colcheia`.
 - [ ] 4.3 Update `compose.yaml`: change the healthcheck's `CMD-SHELL` line to use `/usr/local/bin/colcheia` (if it directly names the binary path; otherwise verify the CMD from the image matches).
-- [ ] 4.4 Update `crates/colcheia-audio-server/src/config.rs`: change `PROGRAM` from `"colcheia-audio-server"` to `"colcheia"`.
+- [ ] 4.4 Update `crates/colcheia-audio-server/src/config.rs`: change `PROGRAM` from `"colcheia-audio-server"` to `"colcheia"` and the `#[command(name = "colcheia-audio-server")]` attribute to `#[command(name = "colcheia")]`.
 - [ ] 4.5 Update every `colcheia-audio-server` reference in `src/main.rs` (the moved server entry point) — doc comments, log messages — to `colcheia`.
 - [ ] 4.6 Search the workspace for `colcheia-audio-server` in README files and update install/run commands to use `colcheia`. Gate: `git grep -n colcheia-audio-server -- . ':!openspec' ':!target' ':!.git'` returns only the crate definition (`crates/colcheia-audio-server/Cargo.toml` name field) and results records (which capture what ran — not to edit).
 
