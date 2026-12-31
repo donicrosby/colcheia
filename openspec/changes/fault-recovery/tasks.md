@@ -18,7 +18,7 @@
 
 ## Probes and drain
 
-- [ ] Integrate the active `probes` change's shared state and probe routes with
+- [x] Integrate the active `probes` change's shared state and probe routes with
   the admission latch. Test both probe endpoints, the 503 admission refusal,
   startup readiness and a fresh instance becoming ready. Probe tests must not
   require a device. Gate: `cargo test -p colcheia --test probes`.

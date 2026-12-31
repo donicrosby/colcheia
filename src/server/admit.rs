@@ -11,7 +11,6 @@
 //! engine call, the process drains and exits with failure, and the deployment
 //! restarts it — no recovery is attempted in-process.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +21,7 @@ use tokio::time::timeout;
 
 use crate::server::error::ApiError;
 use crate::server::intake::DecodedAudio;
+use crate::server::probes::ServingState;
 use crate::server::shutdown::Shutdown;
 use crate::server::stream::{self, StreamItem};
 use crate::server::validate::TranscriptionOptions;
@@ -88,23 +88,23 @@ enum Job {
 
 /// The state shared by an admission controller and its worker.
 struct Shared {
-    latched: AtomicBool,
+    serving: ServingState,
     shutdown: Shutdown,
     worker_rx: Mutex<Option<mpsc::Receiver<Job>>>,
 }
 
 impl Shared {
-    /// Record an engine fault: latch the admission and raise the graceful
-    /// shutdown, so the process drains and exits with failure for the
-    /// deployment to restart it.
+    /// Record an engine fault: latch the serving state unhealthy and raise
+    /// the graceful shutdown, so the process drains and exits with failure
+    /// for the deployment to restart it.
     fn latch(&self) {
-        self.latched.store(true, Ordering::Release);
+        self.serving.latch();
         self.shutdown.fault();
     }
 
     /// Whether an engine fault has latched.
     fn is_latched(&self) -> bool {
-        self.latched.load(Ordering::Acquire)
+        self.serving.is_latched()
     }
 }
 
@@ -129,16 +129,40 @@ impl Admission {
     /// `shutdown` so the process exits and the deployment restarts it.
     #[must_use]
     pub fn new(limits: AdmissionLimits, shutdown: Shutdown) -> Self {
+        Self::with_serving_state_and_shutdown(limits, ServingState::ready(), shutdown)
+    }
+
+    /// An admission controller with the given limits over an explicit serving
+    /// state: the startup that still loads its engine passes a state that is
+    /// not ready yet.
+    #[must_use]
+    pub fn with_serving_state(limits: AdmissionLimits, serving: ServingState) -> Self {
+        Self::with_serving_state_and_shutdown(limits, serving, Shutdown::new())
+    }
+
+    /// The shared constructor: the limits, the serving state the probes
+    /// render and the shutdown request an engine fault raises.
+    fn with_serving_state_and_shutdown(
+        limits: AdmissionLimits,
+        serving: ServingState,
+        shutdown: Shutdown,
+    ) -> Self {
         let (queue, worker_rx) = mpsc::channel(limits.queue_capacity);
         Self {
             limits,
             queue,
             shared: Arc::new(Shared {
-                latched: AtomicBool::new(false),
+                serving,
                 shutdown,
                 worker_rx: Mutex::new(Some(worker_rx)),
             }),
         }
+    }
+
+    /// A handle to the serving state the probes render.
+    #[must_use]
+    pub fn serving_state(&self) -> ServingState {
+        self.shared.serving.clone()
     }
 
     /// Compose a transcription behind the queue.
