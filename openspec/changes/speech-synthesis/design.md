@@ -551,7 +551,7 @@ the documented mapping, training).
   encounters them. The warm-up function runs the real talker forward pass
   through each shape: for prefix shapes, a dummy input of the bucket length
   with a fresh cache; for decode shapes, one step at that bucket position.
-  The enumeration is described in task 2.4 (below).
+  The enumeration is described in task 2.6 of the task list.
 
   **Compatibility with the Whisper decoder spec.** The Whisper decoder spec
   (`openspec/specs/whisper-decoder/spec.md`, requirement "Incremental cache

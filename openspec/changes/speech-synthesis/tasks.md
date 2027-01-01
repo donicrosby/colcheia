@@ -71,6 +71,16 @@
       loader-registry entry, model-home resolution,
       and the wiring crate's registry addition. Gate: `cargo test -p
       colcheia-qwen3-tts -p colcheia-executor -p colcheia` green on the host.
+- [ ] 2.5 Use the prefix write in the talker attention and prove prompt-then-steps
+      equals the reference: pass the prompt through `write_self_prefix` with
+      the fixed-depth cache, then each decode step through `write_self`. Gate:
+      `cargo test -p colcheia-qwen3-tts talker` proves prompt-then-steps equals
+      the committed reference within the fixture test's tolerance.
+- [ ] 2.6 Enumerate the talker's shapes in the executor's warm-up: derive the
+      prefix and decode bucket ends from the cache's tables, and warm each
+      prefix bucket end and each step shape before readiness only when the
+      talker is loaded. Gate: the executor warm-up tests verify all enumerated
+      shapes are run before readiness and skipped when the talker is not loaded.
 
 ## 3. Code predictor, vocoder and end-to-end synthesis
 
