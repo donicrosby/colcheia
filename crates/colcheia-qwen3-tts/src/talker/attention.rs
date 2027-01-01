@@ -77,8 +77,10 @@ impl TalkerAttention {
 
     /// Attend `hidden` shaped `[batch, seq, hidden]`.
     ///
-    /// With a cache, `hidden` must have one sequence position; that position is
-    /// written once and attends through the returned active cache window.
+    /// Without a cache, the sequence is attended causally in one call. With a
+    /// cache and more than one position, the prompt is written and attended
+    /// through its fixed-depth prefix window. A one-position cache call writes
+    /// the next decode step.
     pub fn forward(
         &self,
         hidden: Tensor<3>,
@@ -96,11 +98,18 @@ impl TalkerAttention {
         let (cosine, sine) = rotary.cos_sin(positions);
         let (query, key) = rotary.apply(query, key, &cosine, &sine);
 
-        let cached = cache.is_some();
-        let (key, value) = match cache {
-            Some(cache) => cache.write_self(layer, key, value)?,
-            None => (key, value),
+        let (key, value, fixed_cache) = match cache {
+            Some(cache) if seq > 1 => {
+                let written = cache.write_self_prefix(layer, key, value)?;
+                (written.key, written.value, Some(written.cache))
+            }
+            Some(cache) => {
+                let written = cache.write_self(layer, key, value)?;
+                (written.key, written.value, Some(written.cache))
+            }
+            None => (key, value, None),
         };
+        let cached = fixed_cache.is_some();
         let attended = attention_direct::attention(
             AttentionInputs {
                 query,
@@ -108,12 +117,12 @@ impl TalkerAttention {
                 value,
                 mask: None,
                 attn_bias: None,
-                cache: None,
+                cache: fixed_cache,
             },
             AttentionModuleOptions {
                 scale: Some(self.scale),
                 softcap: None,
-                is_causal: !cached,
+                is_causal: !cached || seq > 1,
                 causal_alignment: CausalAlignment::BottomRight,
                 sliding_window: None,
             },
