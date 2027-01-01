@@ -29,7 +29,7 @@
 
 ## 2. Talker decoder and generation loop
 
-- [ ] 2.0 Add `write_self_prefix` and `advance_by(n)` to `KVCache`
+- [x] 2.0 Add `write_self_prefix` and `advance_by(n)` to `KVCache`
       (`crates/colcheia-layers/src/cache.rs`). `write_self_prefix` writes
       `positions` key/value pairs at the committed length and returns
       `SelfAttentionStep` with the bucket view at
