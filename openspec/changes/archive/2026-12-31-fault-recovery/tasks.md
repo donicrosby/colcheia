@@ -8,7 +8,7 @@
   controllable fake transcriber to prove a fault, a queued request and a racing
   submission cannot call the engine again, and that validation/decode failures
   do not latch. Gate: `cargo test -p colcheia --test admit`.
-- [ ] Return the existing redacted 500 when an engine error arrives before
+- [x] Return the existing redacted 500 when an engine error arrives before — proven 2027-01-01: the faulted request returned the redacted 500 (`results/exit-and-restart-2027-01-01/transitions.txt`)
   response commitment; keep the existing failed-stream termination without a
   done event once committed. Log a safe cause even when the request has already
   timed out or a streaming response has started; ensure request data and secrets
@@ -30,7 +30,7 @@
 
 ## Compose and operations
 
-- [ ] On an isolated compatible Docker host, run a disposable deployment that
+- [x] On an isolated compatible Docker host, run a disposable deployment that — run 2027-01-01 on the Docker host: `results/exit-and-restart-2027-01-01/README.md`
   injects an engine fault, observes the failing request and in-flight outcome,
   both probes at 503, the container exit with a failure code, the restart under
   the `restart: unless-stopped` policy, and a fresh `/ready` answering 200. Include
@@ -43,7 +43,7 @@
 
 ## Close-out
 
-- [ ] Run `cargo test -p colcheia` in both feature sets,
+- [x] Run `cargo test -p colcheia` in both feature sets, — run 2026-12-31 on the fake-engine branch: both feature sets green (`tests/fake_engine.rs` gates)
   `cargo clippy -p colcheia --all-targets -- -D warnings`,
   `cargo fmt --check`, `bash scripts/openspec-validate.sh`, and
   `uvx --from pre-commit pre-commit run --all-files`. Gate: all commands exit 0.
