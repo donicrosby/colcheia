@@ -28,10 +28,23 @@ runtime would report a result it did not produce.
 - `report`: the one call a test makes first; it prints
   `<test name> [<runtime>]` and returns the selected `Backend`.
 - `BACKEND_VAR`: the variable's name, defined once.
+- `FaultOnMarker` and `FAULT_MARKER`: the fake transcription engine.
 
 Belongs elsewhere: production code never names a runtime — the variable
 is where a runtime is declared. The serving device factory in
 `colcheia-executor` runs its own probe with its own refusal.
+
+## The fake transcription engine
+
+`FaultOnMarker` answers one fixed segment per call, or fails with the
+device fault the server's engine-fault latch recognizes. A call fails
+while the marker file `/tmp/colcheia-fault` exists at call time; the
+serving tests configure the engine to fail every call instead, recording
+each call to a file and holding it in flight before it fails.
+
+The server's opt-in `fake-engine` build constructs this engine in place
+of the model load, so a deployment proof can fault the server without a
+checkpoint or a device.
 
 ## Using it
 
@@ -45,5 +58,5 @@ test, and that is deliberate.
 ## What it does not do
 
 It installs no drivers and skips no test: a machine without the named
-runtime fails loudly. It is a test-and-benchmark facility; nothing in
-production depends on it.
+runtime fails loudly. It is a test-and-benchmark facility; the server
+compiles it in only under the opt-in `fake-engine` feature.
