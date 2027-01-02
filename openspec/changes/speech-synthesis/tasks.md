@@ -76,7 +76,7 @@
       the fixed-depth cache, then each decode step through `write_self`. Gate:
       `cargo test -p colcheia-qwen3-tts talker` proves prompt-then-steps equals
       the committed reference within the fixture test's tolerance.
-- [ ] 2.6 Enumerate the talker's shapes in the executor's warm-up: derive the
+- [x] 2.6 Enumerate the talker's shapes in the executor's warm-up: derive the
       prefix and decode bucket ends from the cache's tables, and warm each
       prefix bucket end and each step shape before readiness only when the
       talker is loaded. Gate: the executor warm-up tests verify all enumerated

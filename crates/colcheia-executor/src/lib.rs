@@ -11,6 +11,7 @@ mod device;
 mod error;
 mod registry;
 mod startup;
+mod warmup;
 
 pub mod decode;
 pub mod pipeline;
@@ -35,3 +36,4 @@ pub use pipeline::{
 };
 pub use registry::ArchitectureRegistry;
 pub use startup::EngineStartup;
+pub use warmup::prefix_step_shapes;

@@ -706,6 +706,76 @@ mod tests {
         }
     }
 
+    /// A fake architecture whose warm-up shapes are the talker's prefix and
+    /// step shapes, enumerated from the cache's position bucket table.
+    struct TalkerWarmupArchitecture {
+        id: ArchitectureId,
+        events: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl TalkerWarmupArchitecture {
+        /// The capacity the design's bucket example reads: 448 positions.
+        const CAPACITY: usize = 448;
+
+        fn new(id: ArchitectureId) -> (Self, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+            let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            (
+                Self {
+                    id,
+                    events: std::sync::Arc::clone(&events),
+                },
+                events,
+            )
+        }
+    }
+
+    impl Architecture for TalkerWarmupArchitecture {
+        type Engine = FakeEngine;
+        type Cache = ();
+        type Error = FakeError;
+
+        fn id(&self) -> ArchitectureId {
+            self.id.clone()
+        }
+
+        fn checkpoint_files(&self) -> &'static [&'static str] {
+            &[]
+        }
+
+        fn load(&self, _source: &CheckpointSource) -> Result<Self::Engine, Self::Error> {
+            Ok(FakeEngine(73))
+        }
+
+        fn allocate_cache(&self, _engine: &Self::Engine) -> Result<Self::Cache, Self::Error> {
+            Ok(())
+        }
+
+        fn reset_cache(&self, _cache: &mut Self::Cache) -> Result<(), Self::Error> {
+            self.events
+                .lock()
+                .expect("the recording is not poisoned")
+                .push("reset".to_string());
+            Ok(())
+        }
+
+        fn warmup_shapes(&self, _engine: &Self::Engine) -> Result<Vec<WarmupShape>, Self::Error> {
+            Ok(crate::prefix_step_shapes("talker", Self::CAPACITY))
+        }
+
+        fn warmup(
+            &self,
+            _engine: &mut Self::Engine,
+            _cache: &mut Self::Cache,
+            shape: &WarmupShape,
+        ) -> Result<Duration, Self::Error> {
+            self.events
+                .lock()
+                .expect("the recording is not poisoned")
+                .push(format!("warmup:{}", shape.as_str()));
+            Ok(Duration::from_micros(7))
+        }
+    }
+
     #[derive(Clone, Default)]
     struct LogBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
@@ -759,6 +829,80 @@ mod tests {
                 "reset",
             ],
             "every bucket runs once in the enumerated order and the slot resets after the last"
+        );
+    }
+
+    #[test]
+    fn startup_warms_every_enumerated_talker_shape_before_readiness() {
+        let id = ArchitectureId::new("talker");
+        let (architecture, events) = TalkerWarmupArchitecture::new(id.clone());
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
+        startup
+            .register(architecture)
+            .expect("registration succeeds");
+
+        startup
+            .start::<TalkerWarmupArchitecture>(&id, &local_source())
+            .expect("the start warms every enumerated talker shape and returns the engine");
+
+        let ends = colcheia_layers::cache::position_bucket_ends(TalkerWarmupArchitecture::CAPACITY);
+        let mut expected: Vec<String> = ends
+            .iter()
+            .flat_map(|end| {
+                [
+                    format!("warmup:talker:prefix:{end}"),
+                    format!("warmup:talker:decode:{end}"),
+                ]
+            })
+            .collect();
+        expected.push("reset".to_string());
+        assert_eq!(
+            *events.lock().expect("the recording is not poisoned"),
+            expected,
+            "every enumerated shape runs in order before the start returns and the slot resets after the last"
+        );
+    }
+
+    #[test]
+    fn the_talker_warm_up_is_skipped_when_the_talker_is_not_loaded() {
+        let other_id = ArchitectureId::new("warm");
+        let (other, other_events) = WarmupArchitecture::new(other_id.clone());
+        let talker_id = ArchitectureId::new("talker");
+        let (talker, talker_events) = TalkerWarmupArchitecture::new(talker_id.clone());
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
+        startup.register(other).expect("registration succeeds");
+        startup.register(talker).expect("registration succeeds");
+
+        startup
+            .start::<WarmupArchitecture>(&other_id, &local_source())
+            .expect("a start of the other architecture warms only its own shapes");
+
+        assert!(
+            talker_events
+                .lock()
+                .expect("the recording is not poisoned")
+                .is_empty(),
+            "the talker is registered but not loaded: its shapes are not warmed"
+        );
+        assert!(
+            other_events
+                .lock()
+                .expect("the recording is not poisoned")
+                .iter()
+                .all(|event| !event.contains("talker:")),
+            "a start of the other architecture warms no talker shape"
+        );
+
+        let missing_id = ArchitectureId::new("talker-missing");
+        let mut startup = EngineStartup::new().expect("the environment resolves a model home");
+        let (other, _events) = WarmupArchitecture::new(other_id.clone());
+        startup.register(other).expect("registration succeeds");
+        let error = startup
+            .start::<TalkerWarmupArchitecture>(&missing_id, &local_source())
+            .expect_err("the registry holds no talker entry to load");
+        assert!(
+            matches!(error, ExecutorError::UnknownArchitecture { .. }),
+            "the missing talker is refused by the registry before any shape runs: {error}"
         );
     }
 
