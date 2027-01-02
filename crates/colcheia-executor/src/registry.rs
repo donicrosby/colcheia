@@ -1,8 +1,9 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::error::Error;
+use std::time::Duration;
 
-use crate::{Architecture, ArchitectureId, CheckpointSource, ExecutorError};
+use crate::{Architecture, ArchitectureId, CheckpointSource, ExecutorError, WarmupShape};
 
 trait ErasedArchitecture: Send + Sync {
     fn load(
@@ -16,6 +17,21 @@ trait ErasedArchitecture: Send + Sync {
     fn reset_cache(&self, cache: &mut (dyn Any + Send))
         -> Result<(), Box<dyn Error + Send + Sync>>;
     fn engine_type_id(&self) -> TypeId;
+
+    /// The served shapes the wrapped architecture enumerates from its loaded
+    /// engine.
+    fn warmup_shapes(
+        &self,
+        engine: &(dyn Any + Send + Sync),
+    ) -> Result<Vec<WarmupShape>, Box<dyn Error + Send + Sync>>;
+
+    /// Run one warm-up bucket of the wrapped architecture.
+    fn warmup(
+        &self,
+        engine: &mut (dyn Any + Send + Sync),
+        cache: &mut (dyn Any + Send),
+        shape: &WarmupShape,
+    ) -> Result<Duration, Box<dyn Error + Send + Sync>>;
 
     /// The files the wrapped architecture reads from a checkpoint directory.
     fn checkpoint_files(&self) -> &'static [&'static str];
@@ -60,6 +76,39 @@ impl<A: Architecture> ErasedArchitecture for A {
 
     fn engine_type_id(&self) -> TypeId {
         TypeId::of::<A::Engine>()
+    }
+
+    fn warmup_shapes(
+        &self,
+        engine: &(dyn Any + Send + Sync),
+    ) -> Result<Vec<WarmupShape>, Box<dyn Error + Send + Sync>> {
+        let engine = engine.downcast_ref::<A::Engine>().ok_or_else(|| {
+            Box::new(ExecutorError::ArchitectureMismatch {
+                id: Architecture::id(self),
+            }) as Box<dyn Error + Send + Sync>
+        })?;
+        Architecture::warmup_shapes(self, engine)
+            .map_err(|error| Box::new(error) as Box<dyn Error + Send + Sync>)
+    }
+
+    fn warmup(
+        &self,
+        engine: &mut (dyn Any + Send + Sync),
+        cache: &mut (dyn Any + Send),
+        shape: &WarmupShape,
+    ) -> Result<Duration, Box<dyn Error + Send + Sync>> {
+        let engine = engine.downcast_mut::<A::Engine>().ok_or_else(|| {
+            Box::new(ExecutorError::ArchitectureMismatch {
+                id: Architecture::id(self),
+            }) as Box<dyn Error + Send + Sync>
+        })?;
+        let cache = cache.downcast_mut::<A::Cache>().ok_or_else(|| {
+            Box::new(ExecutorError::ArchitectureMismatch {
+                id: Architecture::id(self),
+            }) as Box<dyn Error + Send + Sync>
+        })?;
+        Architecture::warmup(self, engine, cache, shape)
+            .map_err(|error| Box::new(error) as Box<dyn Error + Send + Sync>)
     }
 
     fn checkpoint_files(&self) -> &'static [&'static str] {
@@ -236,6 +285,74 @@ impl ArchitectureRegistry {
                 source,
             })?;
         Ok(cache)
+    }
+
+    /// Warm every served shape the architecture enumerates: run each bucket
+    /// once through the architecture trait, log one metadata-only completion
+    /// record with the bucket's wall duration, and reset the cache slot
+    /// afterwards.
+    ///
+    /// The record carries the architecture identifier, the shape name and the
+    /// duration only.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExecutorError::UnknownArchitecture`] when `id` is not
+    /// registered, [`ExecutorError::ArchitectureMismatch`] when the engine or
+    /// cache type does not match `A`, [`ExecutorError::ArchitectureNotLoaded`]
+    /// when the engine has not been loaded, [`ExecutorError::CacheNotAllocated`]
+    /// when no cache has been allocated yet, [`ExecutorError::WarmupShapes`]
+    /// carrying the architecture's typed refusal when the shape enumeration
+    /// fails, [`ExecutorError::Warmup`] naming the shape and carrying the
+    /// architecture's typed refusal when a bucket fails, and
+    /// [`ExecutorError::CacheReset`] when the closing reset is refused.
+    pub fn warmup<A: Architecture>(&mut self, id: &ArchitectureId) -> Result<(), ExecutorError> {
+        let entry = self.entry_mut(id)?;
+        if entry.engine_type != TypeId::of::<A::Engine>()
+            || entry.cache_type != TypeId::of::<A::Cache>()
+        {
+            return Err(ExecutorError::ArchitectureMismatch { id: id.clone() });
+        }
+        let engine = entry
+            .engine
+            .as_mut()
+            .and_then(|engine| engine.downcast_mut::<A::Engine>())
+            .ok_or_else(|| ExecutorError::ArchitectureNotLoaded { id: id.clone() })?;
+        let cache = entry
+            .cache
+            .as_mut()
+            .and_then(|cache| cache.downcast_mut::<A::Cache>())
+            .ok_or_else(|| ExecutorError::CacheNotAllocated { id: id.clone() })?;
+        let shapes = entry.architecture.warmup_shapes(engine).map_err(|source| {
+            ExecutorError::WarmupShapes {
+                id: id.clone(),
+                source,
+            }
+        })?;
+        for shape in &shapes {
+            let duration = entry
+                .architecture
+                .warmup(engine, cache, shape)
+                .map_err(|source| ExecutorError::Warmup {
+                    id: id.clone(),
+                    shape: shape.clone(),
+                    source,
+                })?;
+            tracing::info!(
+                target: module_path!(),
+                architecture = %id,
+                shape = %shape,
+                duration_us = duration.as_micros() as u64,
+            );
+        }
+        entry
+            .architecture
+            .reset_cache(cache)
+            .map_err(|source| ExecutorError::CacheReset {
+                id: id.clone(),
+                source,
+            })?;
+        Ok(())
     }
 
     fn entry_mut(

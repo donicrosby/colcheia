@@ -1336,9 +1336,10 @@ mod tests {
                 let row: Vec<f32> = input_tokens.iter().map(|&t| t as f32).collect();
                 let key = Tensor::from_data(TensorData::new(row.clone(), [2, 1, 1, 1]), &device);
                 let value = Tensor::from_data(TensorData::new(row, [2, 1, 1, 1]), &device);
-                let (keys, _) = cache.write_self(0, key, value).expect("step cache write");
+                let step_view = cache.write_self(0, key, value).expect("step cache write");
                 cache.advance().expect("step cache advance");
-                let committed = keys
+                let committed = step_view
+                    .key
                     .narrow(2, 0, cache.len())
                     .to_data()
                     .try_to_vec::<f32>()

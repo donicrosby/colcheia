@@ -69,34 +69,44 @@ impl MultiHeadAttention {
             .reshape([batch, seq_q, self.heads, self.head_dim])
             .swap_dims(1, 2);
 
-        let (key, value) = match context {
-            Some(context) => match cache.as_deref_mut() {
-                Some(cache) => {
-                    if cache.cross(layer)?.is_none() {
-                        let (key, value) = project_key_value(self, context);
-                        cache.store_cross(layer, key, value)?;
+        let (key, value, step_cache) = match context {
+            Some(context) => {
+                let (key, value) = match cache.as_deref_mut() {
+                    Some(cache) => {
+                        if cache.cross(layer)?.is_none() {
+                            let (key, value) = project_key_value(self, context);
+                            cache.store_cross(layer, key, value)?;
+                        }
+                        cache
+                            .cross(layer)?
+                            .expect("cross pair stored for a valid layer is present")
                     }
-                    cache
-                        .cross(layer)?
-                        .expect("cross pair stored for a valid layer is present")
-                }
-                None => project_key_value(self, context),
-            },
+                    None => project_key_value(self, context),
+                };
+                (key, value, None)
+            }
             None => {
                 let (key, value) = project_key_value(self, input);
                 match cache {
-                    Some(cache) => cache.write_self(layer, key, value)?,
-                    None => (key, value),
+                    Some(cache) => {
+                        let step = cache.write_self(layer, key, value)?;
+                        (step.key, step.value, Some(step.cache))
+                    }
+                    None => (key, value, None),
                 }
             }
         };
 
         // The attention call launches cubek's fused routine directly through
         // the selection's rule plan, no tuner; a call the routines decline runs
-        // burn's attention and is counted (`colcheia_layers::attention_direct`). The
-        // options carry the same unit scale, causal flag and alignment burn's
-        // attention received; the counts the routine reads are the filled
-        // window the cache narrowed the key and value to.
+        // burn's attention and is counted (`colcheia_layers::attention_direct`).
+        // The options carry the same unit scale, causal flag and alignment
+        // burn's attention received. A cached self-attention step carries its
+        // fixed-depth attention cache beside the bucket-sized key and value
+        // view, so burn's fallback masks every unfilled bucket position from
+        // the cache's lengths data and the routine declines the call; a
+        // teacher-forced or cross-attention call carries no cache and runs the
+        // direct launch.
         let output = colcheia_layers::attention_direct::attention(
             colcheia_layers::attention_direct::AttentionInputs {
                 query: q,
@@ -104,7 +114,7 @@ impl MultiHeadAttention {
                 value,
                 mask: None,
                 attn_bias: None,
-                cache: None,
+                cache: step_cache,
             },
             AttentionModuleOptions {
                 scale: Some(1.0),
