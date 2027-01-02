@@ -127,4 +127,27 @@ pub enum Qwen3TtsError {
     /// The named language is not in the record's codec language table.
     #[error("unknown language: {language}")]
     UnknownLanguage { language: String },
+    /// The prompt's text track is shorter than the assistant prefix, one text
+    /// token and the closing suffix the composer slices it into.
+    #[error(
+        "the prompt text track has {tokens} ids; the assistant prefix, text and closing suffix need at least {minimum}"
+    )]
+    PromptTooShort { tokens: usize, minimum: usize },
+    /// The checkpoint's talker weights could not be applied to the decoder's
+    /// module tree.
+    #[error("could not load the talker weights from {file}: {source}")]
+    WeightsLoad {
+        file: PathBuf,
+        #[source]
+        source: burn_store::SafetensorsStoreError,
+    },
+    /// The decoder cache refused a step of the frame loop.
+    #[error("{0}")]
+    Cache(#[from] colcheia_layers::cache::CacheError),
+    /// A frame's logits could not be read back from the device to the host.
+    #[error("could not read the frame logits back to the host: {message}")]
+    LogitsReadback { message: String },
+    /// The sampling pipeline left no finite score to draw from.
+    #[error("the sampling pipeline left no finite score to draw from")]
+    NoSamplingCandidate,
 }

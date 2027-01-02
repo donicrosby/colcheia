@@ -8,23 +8,72 @@
 //! ownership, so in-place aliasing remains ASSUMED; the decoder cache identity
 //! conformance test compares cached and uncached logits.
 
+use burn::tensor::module::AttentionCache;
 use burn::tensor::{DType, Device, Int, Tensor, TensorData};
 
 /// Pre-allocated self- and cross-attention state for incremental decoding.
 ///
 /// The self-attention buffers are allocated at `batch` rows (one per beam
-/// during beam decoding). Each layer's cross-attention keys and values are
-/// stored once, at batch 1 when the encoder output is shared by every beam,
-/// and broadcast across the batch on read.
+/// during beam decoding) and at the full positional capacity. A step reads a
+/// layer's buffers through the smallest position bucket that holds the filled
+/// length, so the attention extent changes only at the bucket ends. Each
+/// layer's cross-attention keys and values are stored once, at batch 1 when the
+/// encoder output is shared by every beam, and broadcast across the batch on
+/// read.
 #[derive(Debug)]
 pub struct KVCache {
     self_keys: Vec<Tensor<4>>,
     self_values: Vec<Tensor<4>>,
     cross_keys: Vec<Option<Tensor<4>>>,
     cross_values: Vec<Option<Tensor<4>>>,
+    buckets: Vec<usize>,
     batch: usize,
     len: usize,
     capacity: usize,
+}
+
+/// Ends of the decoder self-attention position buckets for a cache of
+/// `capacity` positions: 16, 32, 64, 128 and 256 where each lies strictly below
+/// `capacity`, then `capacity` itself, sorted ascending and deduplicated.
+///
+/// A step that has written `L` positions reads the smallest bucket end at
+/// least `L`; every bucket is one fixed attention extent, so a decode meets a
+/// new extent only at these boundaries. A 448-position decoder therefore reads
+/// 16, 32, 64, 128, 256 and 448 positions.
+pub fn position_bucket_ends(capacity: usize) -> Vec<usize> {
+    let mut ends: Vec<usize> = [16, 32, 64, 128, 256]
+        .into_iter()
+        .filter(|&end| end < capacity)
+        .collect();
+    ends.push(capacity);
+    ends.sort_unstable();
+    ends.dedup();
+    ends
+}
+
+/// The self-attention operands of one cache write.
+///
+/// `key` and `value` are the layer's buffers viewed at the bucket end that
+/// holds the written position, `[batch, heads, bucket, head_dim]`.
+///
+/// `cache` is the fixed-depth attention cache the call reads: its `lengths`
+/// tensor carries the filled length `L` as data and its `depth` is the bucket
+/// end. The portable fallback builds the `[batch, heads, seq_q, bucket]`
+/// boolean mask from `lengths` and masks every position at or beyond `L` — the
+/// unfilled tail, whose values never reach the scores (VERIFIED —
+/// `AttentionCache`, `crates/burn-tensor/src/tensor/module.rs:1322-1352`;
+/// `attention_fallback_over_cache` and `hidden_keys`,
+/// `crates/burn-backend/src/backend/ops/modules/attention.rs:156-189,230-274`;
+/// and the dispatch to it in `crates/burn-cubecl/src/kernel/attention/base.rs:36-68`,
+/// at the burn pin).
+pub struct SelfAttentionStep {
+    /// Bucket-sized view of the layer's key buffer.
+    pub key: Tensor<4>,
+    /// Bucket-sized view of the layer's value buffer.
+    pub value: Tensor<4>,
+    /// The fixed-depth attention cache that reads the filled prefix and masks
+    /// the rest of the bucket.
+    pub cache: AttentionCache,
 }
 
 impl KVCache {
@@ -70,6 +119,7 @@ impl KVCache {
             self_values,
             cross_keys: (0..layers).map(|_| None).collect(),
             cross_values: (0..layers).map(|_| None).collect(),
+            buckets: position_bucket_ends(capacity),
             batch,
             len: 0,
             capacity,
@@ -96,23 +146,60 @@ impl KVCache {
         self.capacity
     }
 
-    /// Commit the position written by the preceding decoder forward.
-    pub fn advance(&mut self) -> Result<(), CacheError> {
-        if self.len >= self.capacity {
+    /// Ascending ends of the position buckets this cache reads through.
+    pub fn bucket_ends(&self) -> &[usize] {
+        &self.buckets
+    }
+
+    /// The bucket end that holds a step which has written `filled` positions:
+    /// the smallest bucket end at least `filled`.
+    pub fn bucket_end(&self, filled: usize) -> Result<usize, CacheError> {
+        if filled == 0 {
+            return Err(CacheError::InvalidSelfInput);
+        }
+        if filled > self.capacity {
             return Err(CacheError::CapacityExceeded {
                 capacity: self.capacity,
             });
         }
-        self.len += 1;
+        self.buckets
+            .iter()
+            .copied()
+            .find(|&end| end >= filled)
+            .ok_or(CacheError::CapacityExceeded {
+                capacity: self.capacity,
+            })
+    }
+
+    /// Commit the position written by the preceding decoder forward.
+    pub fn advance(&mut self) -> Result<(), CacheError> {
+        self.advance_by(1)
+    }
+
+    /// Commit the `positions` positions written by a prefix forward.
+    ///
+    /// The committed length must stay at or below the capacity; a block
+    /// larger than the room left is refused by [`Self::write_self_prefix`]
+    /// before any slot is written.
+    pub fn advance_by(&mut self, positions: usize) -> Result<(), CacheError> {
+        self.len = self
+            .len
+            .checked_add(positions)
+            .filter(|end| *end <= self.capacity)
+            .ok_or(CacheError::CapacityExceeded {
+                capacity: self.capacity,
+            })?;
         Ok(())
     }
 
     /// Overwrite every self-attention slot at or beyond `len` with `value`.
     ///
-    /// The attention read window is `[0, len + 1)`; the cache-length invariance property
-    /// asserts that unfilled slots cannot leak into attention, so its test fills them with a
-    /// non-zero value and requires the result to stay bitwise identical to a clean run. A
-    /// zero fill does not discriminate — a zero key rounds quiet in F16.
+    /// The attention view is the bucket-sized `[0, bucket)` slice and its mask
+    /// excludes every position at or beyond `len + 1`, so the unfilled slots
+    /// sit inside the view and must not reach the result; the cache-length
+    /// invariance property fills them with a non-zero finite value and requires
+    /// the result to stay bitwise identical to a clean run. A zero fill does
+    /// not discriminate — a zero key rounds quiet in F16.
     pub fn fill_unfilled_self_slots(&mut self, value: f32) -> Result<(), CacheError> {
         let start = self.len;
         let capacity = self.capacity;
@@ -128,36 +215,37 @@ impl KVCache {
         Ok(())
     }
 
-    /// Return the slot to its fresh state: the committed length is zero and
-    /// every unfilled self-attention position is re-filled with zero.
-    ///
-    /// The cross-attention cache needs no clearing: the next decode's first
-    /// forward stores every layer's cross keys and values anew.
+    /// Return the slot to its fresh state: the committed length is zero, every
+    /// unfilled self-attention position is re-filled with zero, and every
+    /// layer's cross-attention cache is dropped so the next window's encoder
+    /// output is stored anew. No state from a previous window survives the
+    /// reset.
     pub fn reset(&mut self) -> Result<(), CacheError> {
         self.len = 0;
+        for slot in &mut self.cross_keys {
+            *slot = None;
+        }
+        for slot in &mut self.cross_values {
+            *slot = None;
+        }
         self.fill_unfilled_self_slots(0.0)
     }
 
+    /// Write one position into `layer`'s self-attention buffers and return the
+    /// bucket-sized view and the fixed-depth attention cache for the step.
+    ///
+    /// The position lands at the committed length. The returned view covers
+    /// `[0, bucket)` where `bucket` is the smallest bucket end at least the new
+    /// length, and the returned attention cache carries the new length as its
+    /// `lengths` data with `bucket` as its `depth`. Call [`Self::advance`]
+    /// after the decoder forward succeeds.
     pub fn write_self(
         &mut self,
         layer: usize,
         key: Tensor<4>,
         value: Tensor<4>,
-    ) -> Result<(Tensor<4>, Tensor<4>), CacheError> {
-        let Some(keys) = self.self_keys.get_mut(layer) else {
-            return Err(CacheError::InvalidLayer { layer });
-        };
-        let Some(values) = self.self_values.get_mut(layer) else {
-            return Err(CacheError::InvalidLayer { layer });
-        };
+    ) -> Result<SelfAttentionStep, CacheError> {
         let [batch, heads, positions, head_dim] = key.dims();
-        if positions != 1
-            || batch != keys.dims()[0]
-            || heads != keys.dims()[1]
-            || head_dim != keys.dims()[3]
-        {
-            return Err(CacheError::InvalidSelfInput);
-        }
         if value.dims() != key.dims() {
             return Err(CacheError::InvalidSelfInput);
         }
@@ -168,6 +256,21 @@ impl KVCache {
             .ok_or(CacheError::CapacityExceeded {
                 capacity: self.capacity,
             })?;
+        let bucket = self.bucket_end(end)?;
+        let Some(keys) = self.self_keys.get_mut(layer) else {
+            return Err(CacheError::InvalidLayer { layer });
+        };
+        let Some(values) = self.self_values.get_mut(layer) else {
+            return Err(CacheError::InvalidLayer { layer });
+        };
+        if positions != 1
+            || batch != keys.dims()[0]
+            || heads != keys.dims()[1]
+            || head_dim != keys.dims()[3]
+        {
+            return Err(CacheError::InvalidSelfInput);
+        }
+        let device = keys.device();
         let start = self.len;
         *keys = keys
             .clone()
@@ -175,10 +278,73 @@ impl KVCache {
         *values = values
             .clone()
             .slice_assign([0..batch, 0..heads, start..end, 0..head_dim], value);
-        Ok((
-            keys.clone().narrow(2, 0, end),
-            values.clone().narrow(2, 0, end),
-        ))
+        let lengths = Tensor::<1, Int>::from_data(
+            TensorData::new(vec![end as i64; self.batch], [self.batch]),
+            &device,
+        );
+        Ok(SelfAttentionStep {
+            key: keys.clone().narrow(2, 0, bucket),
+            value: values.clone().narrow(2, 0, bucket),
+            cache: AttentionCache::new(lengths, bucket),
+        })
+    }
+
+    /// Write `positions` positions into `layer`'s self-attention buffers and
+    /// return the bucket-sized view and the fixed-depth attention cache for
+    /// the forward pass that reads them.
+    ///
+    /// The block lands at the committed length, `[len, len + positions)`, with
+    /// no gap. The returned view covers `[0, bucket)` where `bucket` is the
+    /// smallest bucket end at least the new length, and the returned attention
+    /// cache carries the new length as its `lengths` data with `bucket` as its
+    /// `depth`, so every slot past the block is masked out of the result. The
+    /// write does not advance the cache: call [`Self::advance_by`] with
+    /// `positions` after the decoder forward succeeds. Any positive number of
+    /// positions is accepted while the block fits the capacity.
+    pub fn write_self_prefix(
+        &mut self,
+        layer: usize,
+        key: Tensor<4>,
+        value: Tensor<4>,
+    ) -> Result<SelfAttentionStep, CacheError> {
+        let [batch, heads, positions, head_dim] = key.dims();
+        if positions == 0 || value.dims() != key.dims() {
+            return Err(CacheError::InvalidSelfInput);
+        }
+        let end = self
+            .len
+            .checked_add(positions)
+            .filter(|end| *end <= self.capacity)
+            .ok_or(CacheError::CapacityExceeded {
+                capacity: self.capacity,
+            })?;
+        let bucket = self.bucket_end(end)?;
+        let Some(keys) = self.self_keys.get_mut(layer) else {
+            return Err(CacheError::InvalidLayer { layer });
+        };
+        let Some(values) = self.self_values.get_mut(layer) else {
+            return Err(CacheError::InvalidLayer { layer });
+        };
+        if batch != keys.dims()[0] || heads != keys.dims()[1] || head_dim != keys.dims()[3] {
+            return Err(CacheError::InvalidSelfInput);
+        }
+        let device = keys.device();
+        let start = self.len;
+        *keys = keys
+            .clone()
+            .slice_assign([0..batch, 0..heads, start..end, 0..head_dim], key);
+        *values = values
+            .clone()
+            .slice_assign([0..batch, 0..heads, start..end, 0..head_dim], value);
+        let lengths = Tensor::<1, Int>::from_data(
+            TensorData::new(vec![end as i64; self.batch], [self.batch]),
+            &device,
+        );
+        Ok(SelfAttentionStep {
+            key: keys.clone().narrow(2, 0, bucket),
+            value: values.clone().narrow(2, 0, bucket),
+            cache: AttentionCache::new(lengths, bucket),
+        })
     }
 
     /// Return the layer's cross-attention keys and values, broadcast to the
@@ -324,7 +490,7 @@ mod tests {
     use super::KVCache;
 
     #[test]
-    fn cache_writes_at_len_and_narrow_includes_the_new_position() {
+    fn cache_write_views_the_bucket_holding_the_new_position() {
         let device = Device::flex();
         let mut cache = KVCache::allocate(1, 1, 1, 3, 2, &device, DType::F32);
 
@@ -332,18 +498,37 @@ mod tests {
             Tensor::from_data(TensorData::new(vec![1.0_f32, 2.0], [1, 1, 1, 2]), &device);
         let first_value =
             Tensor::from_data(TensorData::new(vec![3.0_f32, 4.0], [1, 1, 1, 2]), &device);
-        let (keys, values) = cache
+        let first = cache
             .write_self(0, first_key, first_value)
             .expect("first cache write");
 
-        assert_eq!(keys.dims(), [1, 1, 1, 2]);
         assert_eq!(
-            keys.to_data().try_to_vec::<f32>().expect("key values"),
-            vec![1.0, 2.0]
+            first.key.dims(),
+            [1, 1, 3, 2],
+            "capacity 3 is its own bucket"
         );
         assert_eq!(
-            values.to_data().try_to_vec::<f32>().expect("value values"),
-            vec![3.0, 4.0]
+            first.key.to_data().try_to_vec::<f32>().expect("key values"),
+            vec![1.0, 2.0, 0.0, 0.0, 0.0, 0.0],
+            "the written position is at the front of the bucket view"
+        );
+        assert_eq!(
+            first
+                .value
+                .to_data()
+                .try_to_vec::<f32>()
+                .expect("value values"),
+            vec![3.0, 4.0, 0.0, 0.0, 0.0, 0.0]
+        );
+        assert_eq!(first.cache.depth, 3);
+        assert_eq!(
+            first
+                .cache
+                .lengths
+                .to_data()
+                .try_to_vec::<i32>()
+                .expect("lengths"),
+            vec![1]
         );
         assert_eq!(cache.len(), 0, "writing does not advance the cache");
 
@@ -352,20 +537,294 @@ mod tests {
             Tensor::from_data(TensorData::new(vec![5.0_f32, 6.0], [1, 1, 1, 2]), &device);
         let second_value =
             Tensor::from_data(TensorData::new(vec![7.0_f32, 8.0], [1, 1, 1, 2]), &device);
-        let (keys, values) = cache
+        let second = cache
             .write_self(0, second_key, second_value)
             .expect("second cache write");
 
-        assert_eq!(keys.dims(), [1, 1, 2, 2]);
+        assert_eq!(second.key.dims(), [1, 1, 3, 2]);
         assert_eq!(
-            keys.to_data().try_to_vec::<f32>().expect("key values"),
-            vec![1.0, 2.0, 5.0, 6.0]
+            second
+                .key
+                .to_data()
+                .try_to_vec::<f32>()
+                .expect("key values"),
+            vec![1.0, 2.0, 5.0, 6.0, 0.0, 0.0]
         );
         assert_eq!(
-            values.to_data().try_to_vec::<f32>().expect("value values"),
-            vec![3.0, 4.0, 7.0, 8.0]
+            second
+                .value
+                .to_data()
+                .try_to_vec::<f32>()
+                .expect("value values"),
+            vec![3.0, 4.0, 7.0, 8.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            second
+                .cache
+                .lengths
+                .to_data()
+                .try_to_vec::<i32>()
+                .expect("lengths"),
+            vec![2]
         );
         assert_eq!(cache.len(), 1, "writing does not advance the cache");
+    }
+
+    #[test]
+    fn bucket_ends_keep_the_power_of_two_ends_below_the_capacity() {
+        use super::position_bucket_ends;
+
+        assert_eq!(position_bucket_ends(1), vec![1]);
+        assert_eq!(position_bucket_ends(16), vec![16]);
+        assert_eq!(position_bucket_ends(17), vec![16, 17]);
+        assert_eq!(position_bucket_ends(32), vec![16, 32]);
+        assert_eq!(position_bucket_ends(48), vec![16, 32, 48]);
+        assert_eq!(position_bucket_ends(100), vec![16, 32, 64, 100]);
+        assert_eq!(position_bucket_ends(256), vec![16, 32, 64, 128, 256]);
+        assert_eq!(position_bucket_ends(448), vec![16, 32, 64, 128, 256, 448]);
+        assert_eq!(position_bucket_ends(512), vec![16, 32, 64, 128, 256, 512]);
+
+        let device = Device::flex();
+        let cache = KVCache::allocate(1, 1, 1, 448, 1, &device, DType::F32);
+        assert_eq!(cache.bucket_ends(), [16, 32, 64, 128, 256, 448]);
+        let mut expected = 16usize;
+        for filled in 1..=448 {
+            if filled > expected {
+                expected = *cache
+                    .bucket_ends()
+                    .iter()
+                    .find(|&&end| end >= filled)
+                    .expect("a bucket holds every length up to the capacity");
+            }
+            assert_eq!(
+                cache.bucket_end(filled).expect("bucket end"),
+                expected,
+                "length {filled} reads the smallest bucket end at least it"
+            );
+        }
+        assert!(matches!(
+            cache.bucket_end(449),
+            Err(super::CacheError::CapacityExceeded { capacity: 448 })
+        ));
+        assert!(matches!(
+            cache.bucket_end(0),
+            Err(super::CacheError::InvalidSelfInput)
+        ));
+    }
+
+    #[test]
+    fn self_write_views_each_bucket_end_and_masks_the_unfilled_tail() {
+        let device = Device::flex();
+        let mut cache = KVCache::allocate(1, 1, 2, 48, 1, &device, DType::F32);
+        assert_eq!(cache.bucket_ends(), [16, 32, 48]);
+
+        for position in 0..48usize {
+            let filled = position + 1;
+            let bucket = match filled {
+                1..=16 => 16,
+                17..=32 => 32,
+                _ => 48,
+            };
+            let key = Tensor::from_data(
+                TensorData::new(vec![position as f32, -(position as f32)], [1, 2, 1, 1]),
+                &device,
+            );
+            let value = Tensor::from_data(
+                TensorData::new(vec![100.0_f32 + position as f32; 2], [1, 2, 1, 1]),
+                &device,
+            );
+            let step = cache
+                .write_self(0, key, value)
+                .expect("self write at every length");
+
+            assert_eq!(
+                step.key.dims(),
+                [1, 2, bucket, 1],
+                "length {filled} hands attention a bucket-sized view"
+            );
+            assert_eq!(step.cache.depth, bucket);
+            assert_eq!(
+                step.cache
+                    .lengths
+                    .to_data()
+                    .try_to_vec::<i32>()
+                    .expect("lengths"),
+                vec![filled as i32]
+            );
+            let keys = step.key.to_data().try_to_vec::<f32>().expect("key view");
+            assert_eq!(keys.len(), 2 * bucket);
+            for written in 0..filled {
+                assert_eq!(keys[written], written as f32, "head 0 slot {written}");
+                assert_eq!(
+                    keys[bucket + written],
+                    -(written as f32),
+                    "head 1 slot {written}"
+                );
+            }
+            for tail in filled..bucket {
+                assert_eq!(keys[tail], 0.0, "unfilled head-0 slot {tail} stays clean");
+                assert_eq!(
+                    keys[bucket + tail],
+                    0.0,
+                    "unfilled head-1 slot {tail} stays clean"
+                );
+            }
+            cache.advance().expect("advance after each write");
+        }
+        assert_eq!(cache.len(), 48);
+    }
+
+    #[test]
+    fn prefix_write_views_the_full_bucket_and_masks_the_unfilled_tail() {
+        let device = Device::flex();
+        let mut cache = KVCache::allocate(1, 1, 2, 48, 1, &device, DType::F32);
+        assert_eq!(cache.bucket_ends(), [16, 32, 48]);
+
+        let prefix = 5usize;
+        let keys: Vec<f32> = (0..2 * prefix).map(|slot| slot as f32 + 1.0).collect();
+        let values: Vec<f32> = keys.iter().map(|key| key + 100.0).collect();
+        let key = Tensor::from_data(TensorData::new(keys.clone(), [1, 2, prefix, 1]), &device);
+        let value = Tensor::from_data(TensorData::new(values.clone(), [1, 2, prefix, 1]), &device);
+        let step = cache
+            .write_self_prefix(0, key, value)
+            .expect("prefix write inside the first bucket");
+
+        assert_eq!(
+            step.key.dims(),
+            [1, 2, 16, 1],
+            "the view is the bucket that holds the written block"
+        );
+        assert_eq!(step.cache.depth, 16);
+        assert_eq!(
+            step.cache
+                .lengths
+                .to_data()
+                .try_to_vec::<i32>()
+                .expect("lengths"),
+            vec![prefix as i32],
+            "lengths carry the filled count so attention masks the unfilled tail"
+        );
+        for (label, tensor, expected) in
+            [("key", &step.key, &keys), ("value", &step.value, &values)]
+        {
+            let viewed = tensor.to_data().try_to_vec::<f32>().expect("bucket view");
+            for head in 0..2 {
+                for slot in 0..16 {
+                    let got = viewed[head * 16 + slot];
+                    if slot < prefix {
+                        assert_eq!(
+                            got,
+                            expected[head * prefix + slot],
+                            "{label} head {head} slot {slot}"
+                        );
+                    } else {
+                        assert_eq!(
+                            got, 0.0,
+                            "unfilled {label} head {head} slot {slot} stays zero"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(cache.len(), 0, "a prefix write does not advance the cache");
+
+        cache.advance_by(prefix).expect("commit the prefix");
+        assert_eq!(cache.len(), prefix);
+
+        let next_key =
+            Tensor::from_data(TensorData::new(vec![7.0_f32, 8.0], [1, 2, 1, 1]), &device);
+        let next_value =
+            Tensor::from_data(TensorData::new(vec![9.0_f32, 10.0], [1, 2, 1, 1]), &device);
+        let step = cache
+            .write_self(0, next_key, next_value)
+            .expect("a step after the prefix lands at the committed length");
+        let viewed = step
+            .key
+            .to_data()
+            .try_to_vec::<f32>()
+            .expect("key view after the prefix");
+        assert_eq!(
+            viewed[prefix], 7.0,
+            "the next write lands right after the block"
+        );
+        assert_eq!(viewed[16 + prefix], 8.0, "second head after the block");
+        assert_eq!(
+            step.cache
+                .lengths
+                .to_data()
+                .try_to_vec::<i32>()
+                .expect("lengths"),
+            vec![(prefix + 1) as i32]
+        );
+    }
+
+    #[test]
+    fn prefix_write_places_the_block_at_a_bucket_end_and_refuses_past_capacity() {
+        let device = Device::flex();
+        let mut cache = KVCache::allocate(1, 1, 1, 32, 1, &device, DType::F32);
+        assert_eq!(cache.bucket_ends(), [16, 32]);
+
+        let key16 = Tensor::from_data(
+            TensorData::new(
+                (0..16).map(|slot| slot as f32).collect::<Vec<_>>(),
+                [1, 1, 16, 1],
+            ),
+            &device,
+        );
+        let step = cache
+            .write_self_prefix(0, key16.clone(), key16)
+            .expect("a block that fills the first bucket exactly");
+        assert_eq!(step.key.dims(), [1, 1, 16, 1]);
+        assert_eq!(
+            step.cache
+                .lengths
+                .to_data()
+                .try_to_vec::<i32>()
+                .expect("lengths"),
+            vec![16]
+        );
+        cache.advance_by(16).expect("commit the full bucket");
+        assert_eq!(cache.len(), 16);
+
+        let too_long =
+            Tensor::from_data(TensorData::new(vec![1.0_f32; 17], [1, 1, 17, 1]), &device);
+        assert!(matches!(
+            cache.write_self_prefix(0, too_long.clone(), too_long),
+            Err(super::CacheError::CapacityExceeded { capacity: 32 })
+        ));
+        assert_eq!(
+            cache.len(),
+            16,
+            "a refused write leaves the cache untouched"
+        );
+
+        let key2 = Tensor::from_data(TensorData::new(vec![1.0_f32, 2.0], [1, 1, 2, 1]), &device);
+        let step = cache
+            .write_self_prefix(0, key2.clone(), key2)
+            .expect("a block crossing the bucket end views the larger bucket");
+        assert_eq!(step.key.dims(), [1, 1, 32, 1]);
+        assert_eq!(step.cache.depth, 32);
+        assert_eq!(
+            step.cache
+                .lengths
+                .to_data()
+                .try_to_vec::<i32>()
+                .expect("lengths"),
+            vec![18]
+        );
+        let viewed = step.key.to_data().try_to_vec::<f32>().expect("key view");
+        assert_eq!(viewed[0], 0.0);
+        assert_eq!(viewed[15], 15.0);
+        assert_eq!(viewed[16], 1.0);
+        assert_eq!(viewed[17], 2.0);
+        assert_eq!(viewed[18], 0.0);
+        cache.advance_by(2).expect("commit the crossing block");
+        assert_eq!(cache.len(), 18);
+        assert!(matches!(
+            cache.advance_by(15),
+            Err(super::CacheError::CapacityExceeded { capacity: 32 })
+        ));
+        assert_eq!(cache.len(), 18, "a refused advance leaves the length alone");
     }
 
     #[test]
@@ -434,6 +893,34 @@ mod tests {
             vec![0.0; 6],
             "every unfilled value position is re-filled with zero"
         );
+    }
+
+    #[test]
+    fn reset_drops_every_layers_cross_attention_cache() {
+        let device = Device::flex();
+        let mut cache = KVCache::allocate(1, 2, 1, 3, 1, &device, DType::F32);
+
+        for layer in 0..2 {
+            let key = Tensor::from_data(
+                TensorData::new(vec![1.0_f32 + layer as f32, 2.0], [1, 1, 2, 1]),
+                &device,
+            );
+            let value = Tensor::from_data(
+                TensorData::new(vec![3.0_f32 + layer as f32, 4.0], [1, 1, 2, 1]),
+                &device,
+            );
+            cache.store_cross(layer, key, value).expect("store cross");
+            assert!(cache.cross(layer).expect("read cross").is_some());
+        }
+
+        cache.reset().expect("reset the slot");
+
+        for layer in 0..2 {
+            assert!(
+                cache.cross(layer).expect("read cross").is_none(),
+                "a reset drops layer {layer}'s previous-window cross-attention"
+            );
+        }
     }
 
     #[test]

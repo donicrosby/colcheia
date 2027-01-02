@@ -1,7 +1,7 @@
 //! The streaming detector: one probability per frame, with the frame-by-frame
-//! context and recurrent state carried through a batched pass over a whole
-//! recording. The recording is padded to a whole number of frames plus one
-//! full frame before it is scored, the reference library's rule, so the
+//! context and recurrent state carried row by row at one fixed device extent
+//! per invocation. The recording is padded to a whole number of frames plus
+//! one full frame before it is scored, the reference library's rule, so the
 //! probabilities cover the same frames the speech-windowing machine consumes.
 
 use std::path::Path;
@@ -17,13 +17,12 @@ pub use crate::error::DetectorError;
 
 /// A streaming voice-activity detector.
 ///
-/// [`score_recording`](Self::score_recording) frames a whole recording: the
-/// recording is first padded to a whole number of frames plus one full frame,
-/// the reference library's rule, and then each frame is prefixed with the
-/// trailing context samples of the previous frame's new samples (zeros for the
-/// first), the recurrent cell state is carried from frame to frame, and one
-/// speech probability is returned per frame with a partial last frame
-/// zero-padded to a whole frame. Every call starts from
+/// [`score_recording`](Self::score_recording) frames a whole recording on the
+/// host, then scores one row at a time with a fixed device shape: a frame is
+/// prefixed with the trailing context samples of the previous frame's new
+/// samples (zeros for the first), the recurrent cell state is carried from
+/// frame to frame, and one speech probability is returned per frame with a
+/// partial last frame zero-padded to a whole frame. Every call starts from
 /// zero state, so a new recording never inherits the previous one's context or
 /// state; [`context`](Self::context) reports the context the last call left.
 #[derive(Debug)]
@@ -99,15 +98,11 @@ impl VoiceActivityDetector {
         self.context.fill(0.0);
     }
 
-    /// Frame a whole recording on the host as one framed input.
-    ///
-    /// Row `i` holds the trailing context samples of frame `i - 1`'s new
-    /// samples followed by its new samples; the first row's context is zeros.
-    /// The recording is padded to the reference library's length first — a
-    /// whole number of frames plus one full frame, so a recording whose length
-    /// is already a whole number of frames still gains one zero frame — and a
-    /// partial last frame is zero-padded to a whole frame. The rows are
-    /// returned flattened, `frame_samples()` per row.
+    /// Frame one recording on the host. Each row holds the trailing context
+    /// samples of the previous frame followed by the current frame's new
+    /// samples; the first row's context and any partial-frame tail are zero.
+    /// A recording already at a whole-frame length gains the reference's extra
+    /// zero frame. Rows are returned flattened, `frame_samples()` per row.
     fn framed_recording(&self, samples: &[f32]) -> Vec<f32> {
         let context_samples = self.framing.context_samples();
         let new_samples = self.framing.new_samples();
@@ -133,14 +128,14 @@ impl VoiceActivityDetector {
 
     /// Score a whole recording from zero state.
     ///
-    /// The recording is framed on the host as one input and uploaded once. The
-    /// encoder's layers each pass over every frame's row once, the recurrence
-    /// then steps row by row over the precomputed encoder outputs carrying its
-    /// state, and the head runs over all of the recurrence's outputs in one
-    /// pass. The probabilities are read back once: one per frame of the
-    /// recording padded to a whole number of frames plus one full frame, a
-    /// partial last frame zero-padded to a whole frame. An empty recording
-    /// scores no frame and returns an empty vector.
+    /// The recording is framed on the host as rows of the declared frame
+    /// extent. Each row is uploaded alone as a `[1, frame_samples]` input: the
+    /// encoder runs on that row, the recurrence takes one step carrying its
+    /// state, the head produces the row's probability, and the probability is
+    /// read back to the host before the next row. The number of invocations
+    /// follows the frame count; no input's shape does. A partial last frame is
+    /// zero-padded to a whole frame. An empty recording scores no frame and
+    /// returns an empty vector.
     ///
     /// The path is backend-agnostic by construction: it composes the same
     /// tensor operations on the device the detector was built on, with no
@@ -168,38 +163,32 @@ impl VoiceActivityDetector {
         // a recording shorter than one frame.
         let last_row = framed.len() - frame_samples;
         let trailing_context = framed[last_row..last_row + context_samples].to_vec();
-        let input = Tensor::<2>::from_data(
-            TensorData::new(framed, [frames, frame_samples]),
-            (&self.device, DType::F32),
-        );
-        let encoded = self.network.encode_rows(input);
         let mut state = None;
-        let mut recurrent_outputs = Vec::with_capacity(frames);
-        for index in 0..frames {
-            // A view of one row's precomputed output: the encoder sequence is
-            // owned once and read by reference, never copied per frame. The
-            // framework's `narrow` consumes the handle, so the view takes a
-            // handle clone (an `Arc` bump), not a buffer copy.
-            let row = encoded.clone().narrow(1, index, 1);
-            let (output, next_state) =
-                self.network
-                    .forward_encoded(row, state.take())
-                    .map_err(|error| DetectorError::Recurrent {
+        let mut values = Vec::with_capacity(frames);
+        for row in framed.chunks_exact(frame_samples) {
+            let input = Tensor::<2>::from_data(
+                TensorData::new(row.to_vec(), [1, frame_samples]),
+                (&self.device, DType::F32),
+            );
+            let (probability, next_state) =
+                self.network.forward(input, state.take()).map_err(|error| {
+                    DetectorError::Recurrent {
                         message: error.to_string(),
-                    })?;
-            recurrent_outputs.push(output);
+                    }
+                })?;
+            let row_values = probability
+                .reshape([1])
+                .into_data()
+                .try_to_vec::<f32>()
+                .map_err(|error| DetectorError::Tensor {
+                    message: error.to_string(),
+                })?;
+            let value = *row_values.first().ok_or_else(|| DetectorError::Tensor {
+                message: "the row set returned no probability".to_owned(),
+            })?;
+            values.push(value);
             state = Some(next_state);
         }
-        let values = self
-            .network
-            .head_rows(recurrent_outputs)
-            .reshape([frames])
-            .into_data()
-            .try_to_vec::<f32>()
-            .map_err(|error| DetectorError::Tensor {
-                message: error.to_string(),
-            })?;
-
         self.context.copy_from_slice(&trailing_context);
         Ok(values)
     }
@@ -409,6 +398,25 @@ mod tests {
             carried.to_bits(),
             from_zero.to_bits(),
             "the second frame's probability depends on the first frame's recurrent state"
+        );
+    }
+
+    #[test]
+    fn empty_recording_scores_no_device_rows_and_resets_context() {
+        let (mut detector, _) = release_detector();
+        let samples = constructed_waveform(detector.framing().new_samples() * 3 + 37, 16);
+        detector
+            .score_recording(&samples)
+            .expect("score a non-empty recording");
+        assert!(detector.context().iter().any(|value| *value != 0.0));
+
+        let probabilities = detector
+            .score_recording(&[])
+            .expect("score the empty recording");
+        assert!(probabilities.is_empty(), "empty input scores no rows");
+        assert!(
+            detector.context().iter().all(|value| *value == 0.0),
+            "empty input resets the context"
         );
     }
 

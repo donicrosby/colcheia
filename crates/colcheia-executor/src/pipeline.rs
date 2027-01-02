@@ -296,16 +296,26 @@ fn concatenate(samples: &[f32], chunks: &[SpeechChunk]) -> Vec<f32> {
 }
 
 /// The parts an architecture composes into the long-form pipeline: the
-/// speech-activity scoring, front-end run, per-window encode-and-decode and
-/// tokenization seams a loaded engine hands the pipeline.
+/// speech-activity scoring, host-side window preparation, front-end run,
+/// per-window encode-and-decode and tokenization seams a loaded engine hands
+/// the pipeline.
 ///
 /// A model crate's glue constructs the parts for its composition — the
 /// pipeline never builds them — and hands them over whole; each field keeps
 /// the closure the ungrouped composition took.
-pub struct EngineParts<Score, Frontend, Decode, Text> {
+pub struct EngineParts<Score, Prepare, Frontend, Decode, Text> {
     /// The speech-activity scoring seam: the recording's samples in, one
     /// probability per frame out.
     pub score_recording: Score,
+    /// The window preparation seam: one window's speech chunks, concatenated
+    /// in order on the host, in; its waveform at the front end's fixed sample
+    /// extent out.
+    ///
+    /// The seam zero-pads a short window on the host and refuses a window
+    /// longer than the extent with the front end's own sample-bound error. The
+    /// pipeline creates a window's device tensor from the prepared waveform,
+    /// never from the raw audio.
+    pub prepare_window: Prepare,
     /// The front-end run seam: one window's audio on the device in, its
     /// log-mel out.
     pub run_frontend: Frontend,
@@ -341,11 +351,12 @@ pub struct DecodeConstants {
 ///
 /// The speech-activity seam scores the recording, the boundary machine cuts
 /// the score track into windows, and each window then runs the audio cut, the
-/// parts' front-end run, their encode-and-decode seam, the segment builder
-/// over their tokenizer, and the silence map that restores recording time.
-/// `decode` carries the generation configuration's constants — the forced
-/// prefix, the timestamp range's start, the default length bound and the end
-/// token — which the caller resolved from its configuration record.
+/// parts' host-side preparation of its waveform to the front end's fixed
+/// extent, their front-end run, their encode-and-decode seam, the segment
+/// builder over their tokenizer, and the silence map that restores recording
+/// time. `decode` carries the generation configuration's constants — the
+/// forced prefix, the timestamp range's start, the default length bound and
+/// the end token — which the caller resolved from its configuration record.
 ///
 /// # Errors
 ///
@@ -357,18 +368,21 @@ pub struct DecodeConstants {
 /// # Panics
 ///
 /// Panics only when a window's sample range is not on the device after the
-/// upload, which a backend defect would indicate.
-pub fn transcribe_long_form_composed<Score, Frontend, Decode, Text, E, O>(
+/// upload, which a backend defect would indicate; in debug builds it also
+/// panics when the preparation seam returns a waveform shorter than the
+/// window's own samples, which a seam defect would indicate.
+pub fn transcribe_long_form_composed<Score, Prepare, Frontend, Decode, Text, E, O>(
     samples: &[f32],
     device: &Device,
     options: LongFormOptions,
-    parts: EngineParts<Score, Frontend, Decode, Text>,
+    parts: EngineParts<Score, Prepare, Frontend, Decode, Text>,
     decode: &DecodeConstants,
     segment_sink: &mut dyn FnMut(&[TranscribedSegment]),
     observer: &std::cell::RefCell<O>,
 ) -> Result<Vec<TranscribedWindow>, LongFormError>
 where
     Score: FnMut(&[f32]) -> Result<Vec<f32>, LongFormError>,
+    Prepare: FnMut(Vec<f32>) -> Result<Vec<f32>, LongFormError>,
     Frontend: FnMut(Tensor<2>) -> Result<Tensor<3>, LongFormError>,
     Decode: FnMut(&Tensor<3>, &[u32], usize) -> Result<Vec<u32>, LongFormError>,
     Text: TranscriptText<E>,
@@ -377,6 +391,7 @@ where
 {
     let EngineParts {
         mut score_recording,
+        mut prepare_window,
         mut run_frontend,
         mut decode_window,
         tokenizer,
@@ -419,8 +434,14 @@ where
         observe_long_form_event(observer, LongFormTimingEvent::WindowAudioStart);
         let audio = concatenate(samples, cut);
         let count = audio.len();
+        let waveform = prepare_window(audio)?;
+        let extent = waveform.len();
+        debug_assert!(
+            extent >= count,
+            "a prepared waveform holds at least the window's own samples"
+        );
         let window = Tensor::<2>::from_data(
-            TensorData::new(audio, [1, count]),
+            TensorData::new(waveform, [1, extent]),
             (device, burn::tensor::DType::F32),
         );
         observe_long_form_event(observer, LongFormTimingEvent::WindowAudioComplete);

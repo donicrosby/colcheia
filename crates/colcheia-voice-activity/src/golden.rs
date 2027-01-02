@@ -432,6 +432,65 @@ fn baseline_file_framing_is_settled_by_the_golden() {
     );
 }
 
+/// Score the committed inputs on one detector instance: after an empty input
+/// and after another recording, a recording still meets its oracle. The
+/// committed inputs are multi-row recordings with a partial final row, so the
+/// pass covers multi-row scoring, a partial final row, empty input and
+/// consecutive recordings.
+#[test]
+fn consecutive_recordings_and_empty_input_meet_the_detector_oracle() {
+    let device = Device::flex();
+    let document = provenance();
+    let mut scored = 0usize;
+    for (oracle, variable, file) in [
+        ("baseline", BASELINE_VARIABLE, WeightsFile::BaselineOnnx),
+        ("release", RELEASE_VARIABLE, WeightsFile::ReleaseSafetensors),
+    ] {
+        let Some(weights) = weights_path(
+            "consecutive_recordings_and_empty_input_meet_the_detector_oracle",
+            variable,
+        ) else {
+            continue;
+        };
+        let config = DetectorConfig::for_file(file);
+        let mut detector = VoiceActivityDetector::from_file(&weights, &device, &config)
+            .unwrap_or_else(|error| panic!("{oracle}: load: {error}"));
+        for pass in 0..2 {
+            for name in INPUTS {
+                let empty = detector
+                    .score_recording(&[])
+                    .unwrap_or_else(|error| panic!("{oracle} / {name}: score empty: {error}"));
+                assert!(
+                    empty.is_empty(),
+                    "{oracle} / {name} pass {pass}: an empty recording scores no frame"
+                );
+                let samples = read_waveform(name, &document);
+                let port = detector
+                    .score_recording(&samples)
+                    .unwrap_or_else(|error| panic!("{oracle} / {name}: score: {error}"));
+                let reference = read_dump(oracle, name, &document);
+                let agreement = Agreement::between(&port, &reference);
+                println!(
+                    "{oracle} / {name} pass {pass}: {} frames compared, greatest |difference| {:e} at frame {}",
+                    agreement.frames, agreement.max_abs_diff, agreement.at_frame
+                );
+                assert!(
+                    !agreement.nan_or_inf,
+                    "{oracle} / {name} pass {pass}: the port produced NaN or Inf"
+                );
+                assert!(
+                    agreement.max_abs_diff <= RULE,
+                    "{oracle} / {name} pass {pass}: greatest |difference| {:e} is above the numeric rule {:e}",
+                    agreement.max_abs_diff,
+                    RULE
+                );
+            }
+        }
+        scored += 1;
+    }
+    println!("consecutive recordings: {scored} of 2 weights files present");
+}
+
 #[test]
 fn the_real_files_load_and_prove_their_keys() {
     let mut loaded = Vec::new();
@@ -510,8 +569,8 @@ fn the_default_file_construction_loads_the_baseline_and_the_release() {
             .expect("the baseline file scores a frame");
         assert_eq!(
             probabilities.len(),
-            1,
-            "one whole frame scores one probability"
+            2,
+            "a whole frame scores its frame plus the reference's extra zero frame"
         );
         assert!(
             probabilities[0].is_finite(),
@@ -537,8 +596,8 @@ fn the_default_file_construction_loads_the_baseline_and_the_release() {
             .expect("the release file scores a frame");
         assert_eq!(
             probabilities.len(),
-            1,
-            "one whole frame scores one probability"
+            2,
+            "a whole frame scores its frame plus the reference's extra zero frame"
         );
         assert!(
             probabilities[0].is_finite(),

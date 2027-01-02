@@ -59,6 +59,20 @@ fn the_tokenizer_resolves_the_speaker_and_language_tables() {
             .tokenize("Hello, world.", speaker, language)
             .unwrap_or_else(|error| panic!("tokenize for {speaker}/{language}: {error}"));
         assert_eq!(tokens.speaker_id as usize, talker.speaker_ids[speaker]);
-        assert_eq!(tokens.language_id as usize, talker.language_ids[language]);
+        assert_eq!(
+            tokens.language_id,
+            Some(talker.language_ids[language] as u32)
+        );
     }
+}
+
+#[test]
+fn the_tokenizer_leaves_the_language_slot_open_for_auto() {
+    let checkpoint = SyntheticTokenizer::new();
+    let tokenizer =
+        Qwen3TtsTextTokenizer::from_pretrained(checkpoint.path()).expect("load the tokenizer");
+    let tokens = tokenizer
+        .tokenize("Hello, world.", "serena", "auto")
+        .expect("tokenize with the language left open");
+    assert_eq!(tokens.language_id, None);
 }

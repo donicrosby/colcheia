@@ -1459,6 +1459,7 @@ dependencies = [
  "colcheia-audio-decode",
  "colcheia-executor",
  "colcheia-layers",
+ "colcheia-qwen3-tts",
  "colcheia-test-backends",
  "colcheia-whisper",
  "serde",
@@ -1503,6 +1504,8 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tiny_http",
+ "tracing",
+ "tracing-subscriber",
  "url",
 ]
 
@@ -1522,7 +1525,11 @@ dependencies = [
  "burn",
  "burn-cubecl",
  "burn-signal",
+ "burn-store",
+ "colcheia-executor",
+ "colcheia-layers",
  "cubek",
+ "rand 0.10.4",
  "safetensors",
  "serde",
  "serde_json",
@@ -1542,6 +1549,7 @@ name = "colcheia-test-backends"
 version = "0.1.0"
 dependencies = [
  "burn",
+ "colcheia-executor",
  "cubecl-hip-sys",
  "cudarc",
 ]

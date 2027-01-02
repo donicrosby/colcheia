@@ -1,21 +1,21 @@
 # Tasks
 
-- [ ] Add host-side full-window waveform preparation, preserve original chunk
+- [x] Add host-side full-window waveform preparation, preserve original chunk
   metadata, skip empty windows and refuse an oversized unsplit chunk before
   upload. Gate: host tests cover one sample, a short window, exactly the
   configured maximum, an oversized window and no speech; existing
   frontend-short and long-form composition tests retain their assertions.
-- [ ] Add checkpoint-derived decoder bucket selection, fixed-size indexed
+- [x] Add checkpoint-derived decoder bucket selection, fixed-size indexed
   cache writes and reads, and masking of every unfilled position; reset all
   per-window state. Gate: host tests exercise every length and transition,
   arbitrary tail values, EOS, prompt-inclusive length caps and slot reuse;
   compare with the old decoder under the existing numeric rule.
-- [ ] Score detector rows at one fixed device extent while carrying context
+- [x] Score detector rows at one fixed device extent while carrying context
   and recurrent state and collecting probabilities on the host. Gate: the
   detector golden and windowing tests cover multi-row, partial final row,
   empty input and consecutive recordings; values and chunk boundaries meet
   their existing oracle rules.
-- [ ] Warm the complete served path, including detector, cross-cache creation
+- [x] Warm the complete served path, including detector, cross-cache creation
   and reuse, all decoder position buckets through the target cap, logits
   readback, synchronization and state reset. Gate: startup tests observe each
   bucket once, prove forced continuation cannot stop on EOS, count the

@@ -1,0 +1,425 @@
+{
+  "model_repo": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+  "model_revision": "85e237c12c027371202489a0ec509ded67b5e4b5",
+  "image_digest": "sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76",
+  "reference": "qwen-tts==0.1.1",
+  "speaker": "ryan",
+  "dtype": "float32",
+  "cases": [
+    {
+      "name": "hello_world_think_streaming",
+      "text": "Hello, world.",
+      "slug": "hello_world",
+      "mode": "think",
+      "language": "English",
+      "layout": "streaming"
+    },
+    {
+      "name": "hello_world_think_non_streaming",
+      "text": "Hello, world.",
+      "slug": "hello_world",
+      "mode": "think",
+      "language": "English",
+      "layout": "non_streaming"
+    },
+    {
+      "name": "hello_world_nothink_streaming",
+      "text": "Hello, world.",
+      "slug": "hello_world",
+      "mode": "nothink",
+      "language": "auto",
+      "layout": "streaming"
+    },
+    {
+      "name": "hello_world_nothink_non_streaming",
+      "text": "Hello, world.",
+      "slug": "hello_world",
+      "mode": "nothink",
+      "language": "auto",
+      "layout": "non_streaming"
+    },
+    {
+      "name": "quick_brown_fox_think_streaming",
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "slug": "quick_brown_fox",
+      "mode": "think",
+      "language": "English",
+      "layout": "streaming"
+    },
+    {
+      "name": "quick_brown_fox_think_non_streaming",
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "slug": "quick_brown_fox",
+      "mode": "think",
+      "language": "English",
+      "layout": "non_streaming"
+    },
+    {
+      "name": "quick_brown_fox_nothink_streaming",
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "slug": "quick_brown_fox",
+      "mode": "nothink",
+      "language": "auto",
+      "layout": "streaming"
+    },
+    {
+      "name": "quick_brown_fox_nothink_non_streaming",
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "slug": "quick_brown_fox",
+      "mode": "nothink",
+      "language": "auto",
+      "layout": "non_streaming"
+    },
+    {
+      "name": "text_to_speech_think_streaming",
+      "text": "Text to speech.",
+      "slug": "text_to_speech",
+      "mode": "think",
+      "language": "English",
+      "layout": "streaming"
+    },
+    {
+      "name": "text_to_speech_think_non_streaming",
+      "text": "Text to speech.",
+      "slug": "text_to_speech",
+      "mode": "think",
+      "language": "English",
+      "layout": "non_streaming"
+    },
+    {
+      "name": "text_to_speech_nothink_streaming",
+      "text": "Text to speech.",
+      "slug": "text_to_speech",
+      "mode": "nothink",
+      "language": "auto",
+      "layout": "streaming"
+    },
+    {
+      "name": "text_to_speech_nothink_non_streaming",
+      "text": "Text to speech.",
+      "slug": "text_to_speech",
+      "mode": "nothink",
+      "language": "auto",
+      "layout": "non_streaming"
+    },
+    {
+      "name": "good_morning_think_streaming",
+      "text": "Good morning!",
+      "slug": "good_morning",
+      "mode": "think",
+      "language": "English",
+      "layout": "streaming"
+    },
+    {
+      "name": "good_morning_think_non_streaming",
+      "text": "Good morning!",
+      "slug": "good_morning",
+      "mode": "think",
+      "language": "English",
+      "layout": "non_streaming"
+    },
+    {
+      "name": "good_morning_nothink_streaming",
+      "text": "Good morning!",
+      "slug": "good_morning",
+      "mode": "nothink",
+      "language": "auto",
+      "layout": "streaming"
+    },
+    {
+      "name": "good_morning_nothink_non_streaming",
+      "text": "Good morning!",
+      "slug": "good_morning",
+      "mode": "nothink",
+      "language": "auto",
+      "layout": "non_streaming"
+    }
+  ],
+  "shapes": {
+    "hello_world_input_ids": [
+      12
+    ],
+    "hello_world_think_streaming_text_ids": [
+      10
+    ],
+    "hello_world_think_streaming_codec_ids": [
+      7
+    ],
+    "hello_world_think_streaming_trailing_ids": [
+      4
+    ],
+    "hello_world_think_streaming_prompt_embeddings": [
+      10,
+      1024
+    ],
+    "hello_world_think_streaming_trailing_embeddings": [
+      4,
+      1024
+    ],
+    "hello_world_think_non_streaming_text_ids": [
+      15
+    ],
+    "hello_world_think_non_streaming_codec_ids": [
+      12
+    ],
+    "hello_world_think_non_streaming_trailing_ids": [
+      1
+    ],
+    "hello_world_think_non_streaming_prompt_embeddings": [
+      15,
+      1024
+    ],
+    "hello_world_think_non_streaming_trailing_embeddings": [
+      1,
+      1024
+    ],
+    "hello_world_nothink_streaming_text_ids": [
+      9
+    ],
+    "hello_world_nothink_streaming_codec_ids": [
+      6
+    ],
+    "hello_world_nothink_streaming_trailing_ids": [
+      4
+    ],
+    "hello_world_nothink_streaming_prompt_embeddings": [
+      9,
+      1024
+    ],
+    "hello_world_nothink_streaming_trailing_embeddings": [
+      4,
+      1024
+    ],
+    "hello_world_nothink_non_streaming_text_ids": [
+      14
+    ],
+    "hello_world_nothink_non_streaming_codec_ids": [
+      11
+    ],
+    "hello_world_nothink_non_streaming_trailing_ids": [
+      1
+    ],
+    "hello_world_nothink_non_streaming_prompt_embeddings": [
+      14,
+      1024
+    ],
+    "hello_world_nothink_non_streaming_trailing_embeddings": [
+      1,
+      1024
+    ],
+    "quick_brown_fox_input_ids": [
+      18
+    ],
+    "quick_brown_fox_think_streaming_text_ids": [
+      10
+    ],
+    "quick_brown_fox_think_streaming_codec_ids": [
+      7
+    ],
+    "quick_brown_fox_think_streaming_trailing_ids": [
+      10
+    ],
+    "quick_brown_fox_think_streaming_prompt_embeddings": [
+      10,
+      1024
+    ],
+    "quick_brown_fox_think_streaming_trailing_embeddings": [
+      10,
+      1024
+    ],
+    "quick_brown_fox_think_non_streaming_text_ids": [
+      21
+    ],
+    "quick_brown_fox_think_non_streaming_codec_ids": [
+      18
+    ],
+    "quick_brown_fox_think_non_streaming_trailing_ids": [
+      1
+    ],
+    "quick_brown_fox_think_non_streaming_prompt_embeddings": [
+      21,
+      1024
+    ],
+    "quick_brown_fox_think_non_streaming_trailing_embeddings": [
+      1,
+      1024
+    ],
+    "quick_brown_fox_nothink_streaming_text_ids": [
+      9
+    ],
+    "quick_brown_fox_nothink_streaming_codec_ids": [
+      6
+    ],
+    "quick_brown_fox_nothink_streaming_trailing_ids": [
+      10
+    ],
+    "quick_brown_fox_nothink_streaming_prompt_embeddings": [
+      9,
+      1024
+    ],
+    "quick_brown_fox_nothink_streaming_trailing_embeddings": [
+      10,
+      1024
+    ],
+    "quick_brown_fox_nothink_non_streaming_text_ids": [
+      20
+    ],
+    "quick_brown_fox_nothink_non_streaming_codec_ids": [
+      17
+    ],
+    "quick_brown_fox_nothink_non_streaming_trailing_ids": [
+      1
+    ],
+    "quick_brown_fox_nothink_non_streaming_prompt_embeddings": [
+      20,
+      1024
+    ],
+    "quick_brown_fox_nothink_non_streaming_trailing_embeddings": [
+      1,
+      1024
+    ],
+    "text_to_speech_input_ids": [
+      12
+    ],
+    "text_to_speech_think_streaming_text_ids": [
+      10
+    ],
+    "text_to_speech_think_streaming_codec_ids": [
+      7
+    ],
+    "text_to_speech_think_streaming_trailing_ids": [
+      4
+    ],
+    "text_to_speech_think_streaming_prompt_embeddings": [
+      10,
+      1024
+    ],
+    "text_to_speech_think_streaming_trailing_embeddings": [
+      4,
+      1024
+    ],
+    "text_to_speech_think_non_streaming_text_ids": [
+      15
+    ],
+    "text_to_speech_think_non_streaming_codec_ids": [
+      12
+    ],
+    "text_to_speech_think_non_streaming_trailing_ids": [
+      1
+    ],
+    "text_to_speech_think_non_streaming_prompt_embeddings": [
+      15,
+      1024
+    ],
+    "text_to_speech_think_non_streaming_trailing_embeddings": [
+      1,
+      1024
+    ],
+    "text_to_speech_nothink_streaming_text_ids": [
+      9
+    ],
+    "text_to_speech_nothink_streaming_codec_ids": [
+      6
+    ],
+    "text_to_speech_nothink_streaming_trailing_ids": [
+      4
+    ],
+    "text_to_speech_nothink_streaming_prompt_embeddings": [
+      9,
+      1024
+    ],
+    "text_to_speech_nothink_streaming_trailing_embeddings": [
+      4,
+      1024
+    ],
+    "text_to_speech_nothink_non_streaming_text_ids": [
+      14
+    ],
+    "text_to_speech_nothink_non_streaming_codec_ids": [
+      11
+    ],
+    "text_to_speech_nothink_non_streaming_trailing_ids": [
+      1
+    ],
+    "text_to_speech_nothink_non_streaming_prompt_embeddings": [
+      14,
+      1024
+    ],
+    "text_to_speech_nothink_non_streaming_trailing_embeddings": [
+      1,
+      1024
+    ],
+    "good_morning_input_ids": [
+      11
+    ],
+    "good_morning_think_streaming_text_ids": [
+      10
+    ],
+    "good_morning_think_streaming_codec_ids": [
+      7
+    ],
+    "good_morning_think_streaming_trailing_ids": [
+      3
+    ],
+    "good_morning_think_streaming_prompt_embeddings": [
+      10,
+      1024
+    ],
+    "good_morning_think_streaming_trailing_embeddings": [
+      3,
+      1024
+    ],
+    "good_morning_think_non_streaming_text_ids": [
+      14
+    ],
+    "good_morning_think_non_streaming_codec_ids": [
+      11
+    ],
+    "good_morning_think_non_streaming_trailing_ids": [
+      1
+    ],
+    "good_morning_think_non_streaming_prompt_embeddings": [
+      14,
+      1024
+    ],
+    "good_morning_think_non_streaming_trailing_embeddings": [
+      1,
+      1024
+    ],
+    "good_morning_nothink_streaming_text_ids": [
+      9
+    ],
+    "good_morning_nothink_streaming_codec_ids": [
+      6
+    ],
+    "good_morning_nothink_streaming_trailing_ids": [
+      3
+    ],
+    "good_morning_nothink_streaming_prompt_embeddings": [
+      9,
+      1024
+    ],
+    "good_morning_nothink_streaming_trailing_embeddings": [
+      3,
+      1024
+    ],
+    "good_morning_nothink_non_streaming_text_ids": [
+      13
+    ],
+    "good_morning_nothink_non_streaming_codec_ids": [
+      10
+    ],
+    "good_morning_nothink_non_streaming_trailing_ids": [
+      1
+    ],
+    "good_morning_nothink_non_streaming_prompt_embeddings": [
+      13,
+      1024
+    ],
+    "good_morning_nothink_non_streaming_trailing_embeddings": [
+      1,
+      1024
+    ]
+  },
+  "prompt_sha256": "0a2062c6aeded1dde93a0c3c2a8578a0b6df887dc555d1fccaa01a47b3d412fe"
+}

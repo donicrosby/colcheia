@@ -29,32 +29,58 @@
 
 ## 2. Talker decoder and generation loop
 
-- [ ] 2.1 Implement the talker decoder block: dual-track input composition
+- [x] 2.0 Add `write_self_prefix` and `advance_by(n)` to `KVCache`
+      (`crates/colcheia-layers/src/cache.rs`). `write_self_prefix` writes
+      `positions` key/value pairs at the committed length and returns
+      `SelfAttentionStep` with the bucket view at
+      `bucket_end(self.len + positions)`; `advance_by(n)` commits `n`
+      positions. Gate: `cargo test -p colcheia-layers cache` green, including
+      a new test `prefix_write_views_the_full_bucket_and_masks_the_unfilled_tail`
+      that writes a multi-position prefix, verifies the bucket-sliced view
+      matches the committed positions, and proves the tail is zero.
+
+- [x] 2.1 Implement the talker decoder block: dual-track input composition
       (text embedding through the projection added to the aggregated codec
       embeddings), grouped-query attention with the interleaved
       multi-section rotary embedding (sections and positions-per-second from
-      the record) over the executor's cache slot, RMSNorm and SwiGLU blocks,
-      codec head. Gate: `cargo test -p colcheia-qwen3-tts talker` green —
+      the record) over the executor's cache slot. The attention forward
+      calls `write_self_prefix` + `advance_by` for the prompt pass
+      (`seq > 1`) and `write_self` + `advance` for each decode step
+      (`seq == 1`). RMSNorm and SwiGLU blocks, codec head.
+      Gate: `cargo test -p colcheia-qwen3-tts talker` green —
       incremental decode equals full-context decode on the fixture prefix,
       and teacher-forced logits equal the committed reference logits within
       the fixture tolerance.
-- [ ] 2.2 Implement the prompt composer: ChatML assistant prefix, codec
+- [x] 2.2 Implement the prompt composer: ChatML assistant prefix, codec
       prefill (think/nothink, think-bos, language id, think-eos), voice
       conditioning slot, codec pad and bos, then the aligned dual-track body
       for streaming and the laid-down text track for non-streaming. Gate:
       `cargo test -p colcheia-qwen3-tts prompt` green — composed prompts
       equal the reference fixtures token for token and embedding for
       embedding.
-- [ ] 2.3 Implement sampling and the frame loop: temperature, top-k, top-p,
+- [x] 2.3 Implement sampling and the frame loop: temperature, top-k, top-p,
       repetition penalty, the recorded stop and suppression ids, minimum
       frames, seed determinism, and the record's maximum-frame cap. Gate:
       `cargo test -p colcheia-qwen3-tts sampling` green — a fixed seed
       reproduces an identical code sequence on the default runtime.
-- [ ] 2.4 Register the architecture with the executor: `Architecture` impl
+- [x] 2.4 Register the architecture with the executor: `Architecture` impl
       (id, load from `CheckpointSource`, per-stream cache-slot allocation and
-      reset, warmup shapes), loader-registry entry, model-home resolution,
+      reset, warmup shapes — prefix buckets from
+      `position_bucket_ends(max_prefix_len)` and decode buckets from the same
+      table, enumerated as `talker:prefix:<N>` and `talker:decode:<N>`),
+      loader-registry entry, model-home resolution,
       and the wiring crate's registry addition. Gate: `cargo test -p
       colcheia-qwen3-tts -p colcheia-executor -p colcheia` green on the host.
+- [x] 2.5 Use the prefix write in the talker attention and prove prompt-then-steps
+      equals the reference: pass the prompt through `write_self_prefix` with
+      the fixed-depth cache, then each decode step through `write_self`. Gate:
+      `cargo test -p colcheia-qwen3-tts talker` proves prompt-then-steps equals
+      the committed reference within the fixture test's tolerance.
+- [ ] 2.6 Enumerate the talker's shapes in the executor's warm-up: derive the
+      prefix and decode bucket ends from the cache's tables, and warm each
+      prefix bucket end and each step shape before readiness only when the
+      talker is loaded. Gate: the executor warm-up tests verify all enumerated
+      shapes are run before readiness and skipped when the talker is not loaded.
 
 ## 3. Code predictor, vocoder and end-to-end synthesis
 

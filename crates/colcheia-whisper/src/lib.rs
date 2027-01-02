@@ -17,6 +17,7 @@ pub mod frontend;
 mod loader;
 mod long_form;
 pub mod provenance;
+pub mod warmup;
 
 pub use config::{
     cross_check_safetensors_header, read_safetensors_header, ConfigError, WhisperCheckpointConfig,
