@@ -71,7 +71,7 @@
       loader-registry entry, model-home resolution,
       and the wiring crate's registry addition. Gate: `cargo test -p
       colcheia-qwen3-tts -p colcheia-executor -p colcheia` green on the host.
-- [ ] 2.5 Use the prefix write in the talker attention and prove prompt-then-steps
+- [x] 2.5 Use the prefix write in the talker attention and prove prompt-then-steps
       equals the reference: pass the prompt through `write_self_prefix` with
       the fixed-depth cache, then each decode step through `write_self`. Gate:
       `cargo test -p colcheia-qwen3-tts talker` proves prompt-then-steps equals

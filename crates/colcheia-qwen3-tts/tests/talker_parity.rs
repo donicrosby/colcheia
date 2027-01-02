@@ -243,22 +243,7 @@ fn talker_teacher_forced_logits_match_reference_fixture() {
     let steps = tensor(fixture_values("step_inputs"), [1, 5, 1024], &device);
     let reference = fixture_values("logits");
 
-    // The reference's first row is the prefill's last position from one
-    // full-context pass; its other five rows are the decode steps against the
-    // cache the prefill filled. Its position index carries the same position
-    // on all three rows (the reference expands one cache position across the
-    // rows), so the fixture replay uses the same index; the distinct-row
-    // layout is read by the incremental test and the rotary unit tests.
-    let prefill_positions = position_rows(&(0..21).collect::<Vec<_>>(), 1, &device);
-    let prefill_logits = decoder
-        .forward(prefill.clone(), &prefill_positions, None)
-        .expect("the prefill pass runs");
-    let prefill_values = prefill_logits
-        .to_data()
-        .try_to_vec::<f32>()
-        .expect("the prefill logits read");
-    let mut actual = prefill_values[20 * 3072..21 * 3072].to_vec();
-
+    let prefix_positions = position_rows(&(0..21).collect::<Vec<_>>(), 1, &device);
     let mut cache = KVCache::new(
         1,
         decoder.model.layers.len(),
@@ -267,14 +252,17 @@ fn talker_teacher_forced_logits_match_reference_fixture() {
         decoder.head_dim,
         &device,
     );
-    for position in 0..21 {
-        let input = prefill.clone().slice(s![.., position..position + 1, ..]);
-        let positions = position_rows(&[position], 1, &device);
-        decoder
-            .forward(input, &positions, Some(&mut cache))
-            .expect("a prefill position fills the cache");
-        cache.advance().expect("the cache advances");
-    }
+    let prefix_logits = decoder
+        .forward(prefill, &prefix_positions, Some(&mut cache))
+        .expect("the prompt prefix fills the cache");
+    let mut actual = prefix_logits
+        .slice(s![.., 20..21, ..])
+        .to_data()
+        .try_to_vec::<f32>()
+        .expect("the final prefix logits read");
+    cache
+        .advance_by(21)
+        .expect("the cache advances over the prompt prefix");
     for step in 0..5 {
         let input = steps.clone().slice(s![.., step..step + 1, ..]);
         let positions = position_rows(&[21 + step], 1, &device);

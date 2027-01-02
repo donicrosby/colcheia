@@ -250,14 +250,18 @@ fn two_streams_allocate_distinct_slots_and_a_reset_restores_the_initial_state() 
     };
 
     // A write into the first slot leaves the second one at its initial state.
-    let (keys, _) = first
+    let keys = first
         .write_self(0, written(1.0), written(-1.0))
-        .expect("write the first slot");
+        .expect("write the first slot")
+        .key;
+    let bucket = first
+        .bucket_end(first.len() + 1)
+        .expect("the written position fits the cache");
     assert_eq!(
         keys.to_data()
             .try_to_vec::<f32>()
             .expect("read the key back"),
-        vec![1.0; 8]
+        [vec![1.0; 8], vec![0.0; (bucket - 1) * 8]].concat()
     );
     first.advance().expect("advance the first slot");
     assert_eq!(first.len(), 1);
@@ -270,28 +274,36 @@ fn two_streams_allocate_distinct_slots_and_a_reset_restores_the_initial_state() 
         .expect("reset the first slot");
     assert_eq!(first.len(), 0);
     first.advance().expect("advance the reset slot");
-    let (keys, _) = first
+    let keys = first
         .write_self(0, written(2.0), written(-2.0))
-        .expect("write after the reset");
+        .expect("write after the reset")
+        .key;
+    let bucket = first
+        .bucket_end(first.len() + 1)
+        .expect("the written position fits the cache");
     let read_back = keys
         .to_data()
         .try_to_vec::<f32>()
         .expect("read the keys back");
     assert_eq!(
         read_back,
-        [vec![0.0; 8], vec![2.0; 8]].concat(),
+        [vec![0.0; 8], vec![2.0; 8], vec![0.0; (bucket - 2) * 8]].concat(),
         "the slot reads back zero at the position the reset cleared and the new write above it"
     );
 
     // The second slot still reads back its own initial state.
-    let (keys, _) = second
+    let keys = second
         .write_self(0, written(3.0), written(-3.0))
-        .expect("write the second slot");
+        .expect("write the second slot")
+        .key;
+    let bucket = second
+        .bucket_end(second.len() + 1)
+        .expect("the written position fits the cache");
     assert_eq!(
         keys.to_data()
             .try_to_vec::<f32>()
             .expect("read the key back"),
-        vec![3.0; 8]
+        [vec![3.0; 8], vec![0.0; (bucket - 1) * 8]].concat()
     );
 }
 

@@ -1,7 +1,13 @@
+#![cfg(not(feature = "fake-engine"))]
+
 //! The startup host tests: the configuration inputs, their mapping to the
 //! executor's typed checkpoint source, and the registry seam the served
 //! architecture resolves through — the engine faked, the resolution proven
 //! at the seam.
+//!
+//! The `fake-engine` build replaces the model-loading construction with the
+//! fake transcription engine; these tests drive the replaced construction and
+//! do not apply there — `tests/fake_engine.rs` covers that build.
 //!
 //! One test binary: the configuration reads the process environment, so the
 //! tests serialize their environment mutations under one guard.

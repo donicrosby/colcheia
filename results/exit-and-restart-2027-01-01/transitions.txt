@@ -1,0 +1,19 @@
+00:23:55Z binary: c1f1a89323ac6f8d size=136741504 marker-in-binary: 1
+00:23:55Z ready after start: 200  health: 200
+running exit=0 restarts=0 started=2027-01-01T00:23:55.627358592Z finished=0001-01-01T00:00:00Z health=starting
+00:23:56Z baseline request: {"text":"Good morning."}
+HTTP 200
+00:23:56Z inject: create /tmp/colcheia-fault inside the container
+00:23:56Z request after injection: {"error":{"message":"The server had an error while processing your request","type":"server_error","param":null,"code":null}}
+HTTP 500
+00:25:28Z restart count 1 -> 1 after 92s
+running exit=0 restarts=1 started=2027-01-01T00:23:56.451351217Z finished=2027-01-01T00:23:56.159901769Z health=healthy
+00:25:28Z ready after restart: 200  health: 200
+running exit=0 restarts=1 started=2027-01-01T00:23:56.451351217Z finished=2027-01-01T00:23:56.159901769Z health=healthy
+[2m2027-01-01T00:23:55.738804Z[0m [32m INFO[0m [2mcolcheia::server::startup[0m[2m:[0m the transcription engine is constructed [3mengine[0m[2m=[0mfake
+colcheia listening on 0.0.0.0:8000
+[2m2027-01-01T00:23:56.157407Z[0m [31mERROR[0m [2mcolcheia::server::log[0m[2m:[0m [3mreq[0m[2m=[0m2 [3mstatus[0m[2m=[0m500 [3merror_class[0m[2m=[0m"server_error" [3mdecoded_seconds[0m[2m=[0m3.0 [3mfault[0m[2m=[0mThe server had an error while processing your request: the device reported a fault
+[2m2027-01-01T00:23:56.157419Z[0m [31mERROR[0m [2mcolcheia::server::shutdown[0m[2m:[0m shutting down after an engine fault [3mtrigger[0m[2m=[0m"engine_fault"
+[2m2027-01-01T00:23:56.157611Z[0m [32m INFO[0m [2mcolcheia::server::shutdown[0m[2m:[0m shutdown drained [3mdrain_ms[0m[2m=[0m0
+[2m2027-01-01T00:23:56.574327Z[0m [32m INFO[0m [2mcolcheia::server::startup[0m[2m:[0m the transcription engine is constructed [3mengine[0m[2m=[0mfake
+colcheia listening on 0.0.0.0:8000
