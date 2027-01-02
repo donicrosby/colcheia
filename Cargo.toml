@@ -15,6 +15,7 @@ path = "src/main.rs"
 [features]
 default = ["engine"]
 engine = []
+fake-engine = ["dep:colcheia-test-backends"]
 
 [workspace]
 resolver = "2"
@@ -42,6 +43,7 @@ clap = { version = "=4.6.10", features = ["derive", "env"] }
 colcheia-audio-decode = { path = "crates/colcheia-audio-decode" }
 colcheia-executor = { path = "crates/colcheia-executor" }
 colcheia-layers = { path = "crates/colcheia-layers" }
+colcheia-test-backends = { path = "crates/colcheia-test-backends", optional = true }
 colcheia-whisper = { path = "crates/colcheia-whisper" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }

@@ -21,8 +21,10 @@ use colcheia::server::startup::Started;
 use colcheia::server::startup::StartupError;
 #[cfg(feature = "engine")]
 use colcheia::server::startup::{start, FacadeRegistry};
-#[cfg(feature = "engine")]
+#[cfg(all(feature = "engine", not(feature = "fake-engine")))]
 use colcheia::server::transcriber::LongFormTranscriber;
+#[cfg(feature = "engine")]
+use colcheia::server::Transcriber;
 #[cfg(feature = "engine")]
 use std::sync::Arc;
 #[cfg(not(feature = "engine"))]
@@ -130,22 +132,31 @@ async fn serve_started(started: Started) -> Result<ExitCode, StartupError> {
         .config
         .intake_limits()
         .map_err(StartupError::Config)?;
-    let transcriber =
-        LongFormTranscriber::new(started.startup, started.id, started.config.logit_margins);
+    #[cfg(not(feature = "fake-engine"))]
+    let engine: Arc<dyn Transcriber> = Arc::new(LongFormTranscriber::new(
+        started.startup,
+        started.id,
+        started.config.logit_margins,
+    ));
+    #[cfg(feature = "fake-engine")]
+    let engine: Arc<dyn Transcriber> = started.engine;
     let listener = tokio::net::TcpListener::bind(started.config.bind)
         .await
         .map_err(StartupError::Listener)?;
+    #[cfg(not(feature = "fake-engine"))]
     eprintln!(
         "colcheia listening on {} on {:?}",
         started.config.bind, started.device
     );
+    #[cfg(feature = "fake-engine")]
+    eprintln!("colcheia listening on {}", started.config.bind);
     let auth = match &started.config.api_token {
         Some(token) => colcheia::server::auth::Auth::authed(token.as_str().into()),
         None => colcheia::server::auth::Auth::unauthed(),
     };
     let shutdown = colcheia::server::shutdown::Shutdown::new();
     let router = colcheia::server::router_with_limits(
-        Arc::new(transcriber),
+        engine,
         auth,
         colcheia::server::admit::Admission::new(admission_limits, shutdown.clone()),
         intake_limits,

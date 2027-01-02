@@ -12,6 +12,8 @@ pub mod config;
 pub mod device;
 pub mod encode;
 pub mod error;
+#[cfg(feature = "fake-engine")]
+mod fake;
 pub mod intake;
 pub mod log;
 pub mod models;

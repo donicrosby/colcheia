@@ -42,6 +42,10 @@ use std::sync::OnceLock;
 
 use burn::tensor::Device;
 
+mod fault;
+
+pub use fault::{FaultOnMarker, FAULT_MARKER};
+
 /// The environment variable that names the runtime.
 pub const BACKEND_VAR: &str = "COLCHEIA_BACKEND";
 

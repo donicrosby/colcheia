@@ -2,15 +2,30 @@
 //! in order — configuration, the typed checkpoint source, the resolve, the
 //! device, the detector weights fetch, then the registry's start — before any
 //! listener binds.
+//!
+//! With the `fake-engine` feature the engine is the fake transcription
+//! engine: the model inputs, the device, the detector weights and the
+//! registry are not consulted.
 
 use burn::tensor::Device;
-use colcheia::{ArchitectureSpec, DetectorWeights, ServeArguments};
+#[cfg(not(feature = "fake-engine"))]
+use colcheia::DetectorWeights;
+use colcheia::{ArchitectureSpec, ServeArguments};
+#[cfg(not(feature = "fake-engine"))]
 use colcheia_executor::{
-    fetch_detector_weights, ArchitectureId, DetectorWeightsError, DetectorWeightsOrigin,
-    DetectorWeightsSource, DeviceAbsence, EngineStartup, ExecutorError, HubCheckpointLoader,
+    fetch_detector_weights, DetectorWeightsOrigin, DetectorWeightsSource, HubCheckpointLoader,
 };
+use colcheia_executor::{
+    ArchitectureId, DetectorWeightsError, DeviceAbsence, EngineStartup, ExecutorError,
+};
+#[cfg(feature = "fake-engine")]
+use colcheia_test_backends::FaultOnMarker;
+#[cfg(feature = "fake-engine")]
+use std::sync::Arc;
 
 use crate::server::config::{Config, ConfigError, ModelInputs};
+#[cfg(feature = "fake-engine")]
+use crate::server::Transcriber;
 
 /// Settle the configuration and start the served engine through `registry`:
 /// the model inputs map to the executor's typed checkpoint source, the
@@ -48,38 +63,65 @@ pub fn start_with_config(
         .map_err(StartupError::Config)?;
     config.admission_limits().map_err(StartupError::Config)?;
     config.intake_limits().map_err(StartupError::Config)?;
-    let inputs = config.model_inputs().map_err(StartupError::Config)?;
-    let detector_weights = config
-        .detector_weights_source()
-        .map_err(StartupError::Config)?;
-    let mut startup = EngineStartup::new().map_err(StartupError::Engine)?;
-    startup
-        .resolve_checkpoint(&inputs.source)
-        .map_err(StartupError::Engine)?;
-    let device = open_device().map_err(StartupError::Device)?;
-    let resolution = DetectorWeightsResolution::of(&detector_weights);
-    let cache_dir = detector_weights_cache_dir()?;
-    let outcome = fetch_detector_weights(&detector_weights, &cache_dir).map_err(|source| {
-        StartupError::DetectorWeights {
-            resolution: resolution.clone(),
-            source: Box::new(source),
+
+    #[cfg(feature = "fake-engine")]
+    let started = {
+        let _ = (registry, open_device);
+        Started {
+            config: config.clone(),
+            engine: Arc::new(FaultOnMarker::new()),
         }
-    })?;
-    resolution.emit(outcome.origin);
-    let arguments = ServeArguments {
-        device: device.clone(),
-        detector_weights: DetectorWeights::from(outcome.bytes),
     };
-    let id = registry.start(&mut startup, &arguments, &inputs)?;
-    Ok(Started {
-        config: config.clone(),
-        startup,
-        id,
-        device,
-    })
+
+    #[cfg(not(feature = "fake-engine"))]
+    let started = {
+        let inputs = config.model_inputs().map_err(StartupError::Config)?;
+        let detector_weights = config
+            .detector_weights_source()
+            .map_err(StartupError::Config)?;
+        let mut startup = EngineStartup::new().map_err(StartupError::Engine)?;
+        startup
+            .resolve_checkpoint(&inputs.source)
+            .map_err(StartupError::Engine)?;
+        let device = open_device().map_err(StartupError::Device)?;
+        let resolution = DetectorWeightsResolution::of(&detector_weights);
+        let cache_dir = detector_weights_cache_dir()?;
+        let outcome = fetch_detector_weights(&detector_weights, &cache_dir).map_err(|source| {
+            StartupError::DetectorWeights {
+                resolution: resolution.clone(),
+                source: Box::new(source),
+            }
+        })?;
+        resolution.emit(outcome.origin);
+        let arguments = ServeArguments {
+            device: device.clone(),
+            detector_weights: DetectorWeights::from(outcome.bytes),
+        };
+        let id = registry.start(&mut startup, &arguments, &inputs)?;
+        Started {
+            config: config.clone(),
+            startup,
+            id,
+            device,
+        }
+    };
+
+    // The startup log names the engine that was constructed.
+    #[cfg(feature = "fake-engine")]
+    let engine_name = "fake";
+    #[cfg(not(feature = "fake-engine"))]
+    let engine_name = started.id.as_str();
+    tracing::info!(
+        target: module_path!(),
+        engine = %engine_name,
+        "the transcription engine is constructed",
+    );
+
+    Ok(started)
 }
 
 /// The started engine and the configuration and device that settled it.
+#[cfg(not(feature = "fake-engine"))]
 pub struct Started {
     pub config: Config,
     pub startup: EngineStartup,
@@ -87,12 +129,30 @@ pub struct Started {
     pub device: Device,
 }
 
+#[cfg(not(feature = "fake-engine"))]
 impl std::fmt::Debug for Started {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Started")
             .field("config", &self.config)
             .field("id", &self.id)
             .field("device", &self.device)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The started fake engine and the configuration that settled it.
+#[cfg(feature = "fake-engine")]
+pub struct Started {
+    pub config: Config,
+    pub engine: Arc<dyn Transcriber>,
+}
+
+#[cfg(feature = "fake-engine")]
+impl std::fmt::Debug for Started {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Started")
+            .field("config", &self.config)
+            .field("engine", &"fake")
             .finish_non_exhaustive()
     }
 }
@@ -114,6 +174,7 @@ pub struct DetectorWeightsResolution {
 
 impl DetectorWeightsResolution {
     /// Name the resolution of `source`.
+    #[cfg(not(feature = "fake-engine"))]
     fn of(source: &DetectorWeightsSource) -> Self {
         Self {
             kind: source.kind(),
@@ -126,6 +187,7 @@ impl DetectorWeightsResolution {
     /// Emit the resolution as the startup line's structured event; a copy
     /// served from the cache file carries `cached: true`, the line's only
     /// difference from a fresh fetch.
+    #[cfg(not(feature = "fake-engine"))]
     fn emit(&self, origin: DetectorWeightsOrigin) {
         tracing::info!(
             target: module_path!(),
@@ -156,6 +218,7 @@ impl std::fmt::Display for DetectorWeightsResolution {
 
 /// The detector-weights cache: a `detector-weights` directory in the shared
 /// model home, beside the resolved checkpoints.
+#[cfg(not(feature = "fake-engine"))]
 fn detector_weights_cache_dir() -> Result<std::path::PathBuf, ExecutorError> {
     let loader = HubCheckpointLoader::from_env()
         .map_err(|source| ExecutorError::CheckpointResolve { source })?;
@@ -297,7 +360,7 @@ impl From<ExecutorError> for StartupError {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "fake-engine")))]
 mod tests {
     use super::*;
     use colcheia_executor::parse_detector_weights_source;
